@@ -1,0 +1,88 @@
+<launch>
+  <arg name="base_frame" default="panda_link0" />
+  <arg name="arm_id" default="panda" />
+  <arg name="start_rviz" default="true" />
+  <arg name="franka_state_topic" default="/franka_state_controller/franka_states" />
+  <arg name="rviz_config" default="$(find on_orbit_apps)/rviz/on_orbit_runtime.rviz" />
+  <arg name="show_runtime_text" default="true" />
+  <arg name="show_base_frame" default="false" />
+  <arg name="show_current_ee_frame" default="true" />
+  <arg name="show_current_ee_arrow" default="true" />
+  <arg name="show_current_ee_label" default="true" />
+  <arg name="show_reference_target" default="true" />
+  <arg name="show_reference_target_label" default="true" />
+  <arg name="current_ee_frame_axis_length" default="0.12" />
+  <arg name="current_ee_frame_axis_width" default="0.01" />
+  <!--
+    是否由 visualizer 节点从 FrankaState.q 提取关节角并发布 /joint_states。
+    当主栈已经启动了 joint_state_controller 时，应设为 false 以避免重复。
+    当仅单独启动可视化时，需要设为 true（默认值）。
+  -->
+  <arg name="publish_joint_states" default="true" />
+  <!--
+    是否由本 launch 启动 robot_state_publisher。
+    当本 launch 作为独立入口启动（与 hardware_stack 或 simulation 并行运行）时，
+    主栈通常已经启动了 robot_state_publisher，此时应设为 false 以避免重复。
+    当没有主栈时（纯回放/离线查看），需要设为 true。
+  -->
+  <arg name="launch_robot_state_publisher" default="false" />
+  <!--
+    是否同时启动 Foxglove WebSocket bridge。
+    在当前 docker-compose 使用 host 网络的前提下，默认绑定到 127.0.0.1，
+    宿主机上的 Foxglove Desktop 可直接连接 ws://localhost:8765。
+  -->
+  <arg name="start_foxglove_bridge" default="false" />
+  <arg name="foxglove_bridge_port" default="8765" />
+  <arg name="foxglove_bridge_address" default="127.0.0.1" />
+  <!--
+    默认关闭 Foxglove services introspection。
+    原因：某些系统 service（如 /franka_gripper/set_logger_level）会在类型探测时超时，
+    foxglove_bridge 会因此周期性打印无意义错误。若确实需要在 Foxglove 中浏览/调用 ROS service，
+    可显式覆盖这两个参数。
+  -->
+  <arg name="foxglove_capabilities" default="[clientPublish,parameters,parametersSubscribe,connectionGraph,assets]" />
+  <arg name="foxglove_service_whitelist" default="[]" />
+  <arg name="foxglove_service_type_retrieval_timeout_ms" default="250" />
+
+  <node if="$(arg launch_robot_state_publisher)"
+        pkg="robot_state_publisher"
+        type="robot_state_publisher"
+        name="on_orbit_robot_state_publisher"
+        output="screen">
+    <remap from="joint_states" to="/joint_states" />
+  </node>
+
+  <node pkg="on_orbit_apps"
+        type="runtime_visualizer.py"
+        name="on_orbit_runtime_visualizer"
+        output="screen">
+    <param name="base_frame" value="$(arg base_frame)" />
+    <param name="arm_id" value="$(arg arm_id)" />
+    <param name="franka_state_topic" value="$(arg franka_state_topic)" />
+    <param name="publish_joint_states" value="$(arg publish_joint_states)" />
+    <param name="show_runtime_text" value="$(arg show_runtime_text)" />
+    <param name="show_base_frame" value="$(arg show_base_frame)" />
+    <param name="show_current_ee_frame" value="$(arg show_current_ee_frame)" />
+    <param name="show_current_ee_arrow" value="$(arg show_current_ee_arrow)" />
+    <param name="show_current_ee_label" value="$(arg show_current_ee_label)" />
+    <param name="show_reference_target" value="$(arg show_reference_target)" />
+    <param name="show_reference_target_label" value="$(arg show_reference_target_label)" />
+    <param name="current_ee_frame_axis_length" value="$(arg current_ee_frame_axis_length)" />
+    <param name="current_ee_frame_axis_width" value="$(arg current_ee_frame_axis_width)" />
+  </node>
+
+  <include if="$(arg start_foxglove_bridge)" file="$(find foxglove_bridge)/launch/foxglove_bridge.launch">
+    <arg name="port" value="$(arg foxglove_bridge_port)" />
+    <arg name="address" value="$(arg foxglove_bridge_address)" />
+    <arg name="capabilities" value="$(arg foxglove_capabilities)" />
+    <arg name="service_whitelist" value="$(arg foxglove_service_whitelist)" />
+    <arg name="service_type_retrieval_timeout_ms" value="$(arg foxglove_service_type_retrieval_timeout_ms)" />
+  </include>
+
+  <node if="$(arg start_rviz)"
+        pkg="rviz"
+        type="rviz"
+        name="on_orbit_rviz"
+        args="-d $(arg rviz_config) -f $(arg base_frame)"
+        output="screen" />
+</launch>

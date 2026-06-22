@@ -1,0 +1,26 @@
+<launch>
+  <!--
+    仅规划入口。
+
+    当你只想调试 planner/supervisor 架构，而不连接真机、也不启动 Gazebo 时，
+    使用这个入口最合适。它是算法调试里最安全的 launch 文件，
+    因为它避开了所有硬件与 controller_manager 依赖。
+  -->
+  <arg name="use_sim_time" default="false" />
+  <arg name="supervisor_params" default="$(find on_orbit_bringup)/config/supervisor.yaml" />
+  <arg name="initial_mode" default="IMP_DECOUPLED" />
+  <arg name="initial_planner" default="decoupled" />
+  <arg name="initial_controller" default="imp" />
+  <arg name="use_controller_manager" default="false" />
+
+  <!-- 直接复用可重用的 upper stack -->
+  <include file="$(find on_orbit_bringup)/launch/includes/upper_stack.launch">
+    <arg name="use_sim_time" value="$(arg use_sim_time)" />
+    <arg name="supervisor_params" value="$(arg supervisor_params)" />
+    <arg name="initial_mode" value="$(arg initial_mode)" />
+    <arg name="initial_planner" value="$(arg initial_planner)" />
+    <arg name="initial_controller" value="$(arg initial_controller)" />
+    <!-- 纯规划模式下，supervisor 不应尝试切换控制器 -->
+    <arg name="use_controller_manager" value="$(arg use_controller_manager)" />
+  </include>
+</launch>

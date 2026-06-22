@@ -1,0 +1,4 @@
+string planner_id
+---
+bool accepted
+string message

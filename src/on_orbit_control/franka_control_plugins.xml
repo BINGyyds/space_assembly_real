@@ -1,0 +1,18 @@
+<library path="lib/libon_orbit_control_controllers">
+  <class
+      name="on_orbit_control/ImpedanceController"
+      type="on_orbit_control::ImpedanceController"
+      base_class_type="controller_interface::ControllerBase">
+    <description>
+      Cartesian impedance torque controller that consumes unified on-orbit references.
+    </description>
+  </class>
+  <class
+      name="on_orbit_control/HqpController"
+      type="on_orbit_control::HqpController"
+      base_class_type="controller_interface::ControllerBase">
+    <description>
+      Velocity-projection HQP-style controller that consumes unified on-orbit references.
+    </description>
+  </class>
+</library>

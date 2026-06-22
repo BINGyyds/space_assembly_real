@@ -1,0 +1,21 @@
+# SE3 planner configuration
+# Backend: SE(3)/TOPPRA time-optimal planner
+backend: se3
+trajectory_dt: 0.001          # sampling step (s)
+hold_last_point: true
+status_publish_rate: 2.0      # heartbeat for supervisor readiness
+
+# Default kinematic constraints (can be overridden per-command via options_yaml)
+v_max: 0.01       # m/s  translational velocity limit
+w_max: 0.1        # rad/s rotational velocity limit
+a_max: 0.01        # m/s^2 translational acceleration limit
+alpha_max: 0.1    # rad/s^2 rotational acceleration limit
+
+# Default waypoints (used when command carries no options_yaml)
+# Comment out to require explicit waypoints in every command.
+# default_positions:
+#   - [0.4,  0.0, 0.4]
+#   - [0.5,  0.0, 0.4]
+# default_orientations:       # xyzw
+#   - [0.0, 0.0, 0.0, 1.0]
+#   - [0.0, 0.0, 0.0, 1.0]

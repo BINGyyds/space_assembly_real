@@ -1,0 +1,30 @@
+# Structured experiment-data logger.
+#
+# 这个日志器会把实验过程中最常用的数据统一写入：
+#   closed/<session>/
+#     - metadata.json
+#     - events.jsonl
+#     - samples.jsonl
+#     - commands/
+#     - references/
+
+log_root: /workspace/closed
+session_prefix: experiment
+sample_rate: 10.0
+
+planner_command_topic: /on_orbit/planner/command
+mode_state_topic: /on_orbit/mode_state
+reference_topic: /on_orbit/reference
+franka_state_topic: /franka_state_controller/franka_states
+supervisor_events_topic: /on_orbit_supervisor/debug/events
+
+planner_status_topics:
+  decoupled: /on_orbit/planners/decoupled/status
+  se3: /on_orbit/planners/se3/status
+
+controller_debug_topics: {}
+shared_controller_debug_topic: /on_orbit/controller_debug/state
+controller_active_reference_pose_topics:
+  imp: /imp_controller/debug/active_reference_pose
+  hqp: /hqp_controller/debug/active_reference_pose
+shared_controller_active_reference_pose_topic: /on_orbit/controller_debug/active_reference_pose

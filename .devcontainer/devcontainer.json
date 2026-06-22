@@ -1,0 +1,64 @@
+{
+    "name": "Franka ROS Dev",
+    "dockerComposeFile": [
+        "../docker-compose.yml"
+    ],
+
+    // Dev Container 直接复用 docker-compose 中定义好的 ros1-franka 服务。
+    "service": "ros1-franka",
+
+    // VS Code 进入容器后默认打开的工作目录。
+    "workspaceFolder": "/workspace",
+
+    // 避免 VS Code 额外生成依赖 BuildKit 前端镜像的包装 Dockerfile。
+    // 如果宿主机 UID/GID 不是 1000，请在 .env 里覆盖 LOCAL_UID / LOCAL_GID。
+    "updateRemoteUserUID": false,
+    
+    // 容器首次创建后可选执行的命令。
+    // 如果后续需要在容器里补充 rosdep 索引，可以再打开这一行。
+    // "postCreateCommand": "sudo apt-get update && rosdep update",
+
+    // 配置 VS Code 在容器内的行为。
+    "customizations": {
+        "vscode": {
+            // 自动安装的扩展。
+            "extensions": [
+                "llvm-vs-code-extensions.vscode-clangd", // Clangd (核心需求)
+                "ms-vscode.cpptools",                     // C/C++ 基础支持
+                "ms-iot.vscode-ros",                      // ROS 支持
+                "twxs.cmake",                             // CMake 支持
+                "bbenoist.Doxygen",                       // Doxygen 语法支持
+                "cschlosser.doxdocgen",                  // Doxygen 注释生成
+                "xaver.clang-format",                    // Clang-Format
+                "vadimcn.vscode-lldb",                   // CodeLLDB 调试
+                "OpenAI.chatgpt",                        // Codex - OpenAI 官方扩展
+                "oderwat.indent-rainbow",                // 缩进高亮
+                "Gruntfuggly.todo-tree",                 // TODO/FIXME 树视图
+                "zhuangtongfa.Material-theme",           // One Dark Pro
+                "mhutchie.git-graph",                     // Git 图形化
+                "eamodio.gitlens"                         // 强大的 Git 工具
+            ],
+            // 容器内的编辑器设置。
+            "settings": {
+                // 禁用微软默认的 IntelliSense，避免与 Clangd 冲突。
+                "C_Cpp.intelliSenseEngine": "disabled",
+
+                // 告诉 ROS 插件当前使用的是 Noetic。
+                "ros.distro": "noetic",
+
+                // Clangd 索引参数：
+                // compile_commands.json 预期会生成在 /workspace 根目录。
+                "clangd.arguments": [
+                    "--background-index",
+                    "--compile-commands-dir=/workspace", 
+                    "-j=4",
+                    "--clang-tidy",
+                    "--header-insertion=iwyu"
+                ]
+            }
+        }
+    },
+
+    // 指定容器内的默认用户，和 Dockerfile 保持一致。
+    "remoteUser": "developer"
+}

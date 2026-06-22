@@ -1,0 +1,14 @@
+问题：
+
+1.末端估计外力符号取反
+2.[ERROR] [1775045757.426988244]: Failed to retrieve service type or service description of service /franka_gripper/set_logger_level: Timed out when retrieving service type  打印信息需要关闭
+3. 需要整理控制器 规划器之间的映射关系
+4. 整理各种模式的意思 适合做一个表进行查表
+
+
+5. hqp报错信息枚举
+6. hqp调试优化
+
+关节速度建议限制在0.1
+
+hqp状态需要严格更新

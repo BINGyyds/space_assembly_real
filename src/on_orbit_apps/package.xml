@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>on_orbit_apps</name>
+  <version>0.0.0</version>
+  <description>Experiment runners, demos, and one-shot application entrypoints for the on-orbit stack.</description>
+
+  <maintainer email="developer@todo.todo">developer</maintainer>
+  <license>TODO</license>
+
+  <buildtool_depend>catkin</buildtool_depend>
+  <depend>controller_manager_msgs</depend>
+  <depend>franka_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>on_orbit_msgs</depend>
+  <depend>rospy</depend>
+  <depend>sensor_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend>std_srvs</depend>
+  <depend>trajectory_msgs</depend>
+  <depend>visualization_msgs</depend>
+</package>

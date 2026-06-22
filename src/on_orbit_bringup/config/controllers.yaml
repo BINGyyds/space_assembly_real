@@ -1,0 +1,126 @@
+# Canonical controller parameter file for on_orbit_bringup.
+
+# 本仓库自定义的 ros_control 控制器插件。
+#
+# 关键点：
+# - 这里的条目只负责把配置放到参数服务器。
+# - 控制器本体由硬件/仿真后端中的 controller_manager 去加载，
+#   它们不是独立启动的 ROS 节点。
+# - arm_id 会在 launch include 时做替换，因此同一份配置既可用于真机，
+#   也可用于 Gazebo。
+
+imp_controller:
+  type: on_orbit_control/ImpedanceController
+  arm_id: $(arg arm_id)
+  joint_names:
+    - $(arg arm_id)_joint1
+    - $(arg arm_id)_joint2
+    - $(arg arm_id)_joint3
+    - $(arg arm_id)_joint4
+    - $(arg arm_id)_joint5
+    - $(arg arm_id)_joint6
+    - $(arg arm_id)_joint7
+  reference_topic: /on_orbit/reference
+  command_timeout: 0.25
+  max_joint_velocity: 0.4
+  joint_velocity_feedback_gain: 15.0
+  max_delta_torque: 10.0
+  debug_enabled: true
+  debug_publish_rate: 50.0
+
+  pinocchio_compare_enabled: false
+  pinocchio_compare_rate: 5.0
+  pinocchio_compare_urdf_param: /pinocchio_robot_description
+  pinocchio_compare_flange_frame: $(arg arm_id)_link8
+  pinocchio_compare_csv_path: /workspace/imp_controller_pinocchio_compare.csv
+  
+  configure_collision_behavior: true
+  collision_behavior_service: /franka_control/set_full_collision_behavior
+  collision_behavior_wait_timeout: 5.0
+  collision_torque_threshold: 80.0
+  collision_force_threshold: 80.0
+
+  # Shared imp/hqp torque-tracking tuning.
+  translational_stiffness_xy: 2000.0
+  translational_stiffness_z: 300.0
+  rotational_stiffness: 100.0
+  translational_damping: 100.0
+  rotational_damping: 20.0
+  nullspace_damping: 0.5
+  nullspace_stiffness: 1.0
+  # Optional nullspace home posture [rad]. Leave [] to use the startup joint angles.
+  homepos: [0.03987129695316112,0.4700103918235609,-0.08410785167370968,-1.6627253802099085,0.06398421076738162,2.1409467369297666,-0.7747013820428088]
+  pseudoinverse_damping: 1.0e-4
+  translational_integral_limit: 0.2
+  rotational_integral_limit: 0.2
+  translational_integral_gain: 10.0
+  rotational_integral_gain: 5.0
+  contact_alpha_gain: 0.006
+  contact_alpha_limit: 0.4
+  external_force_filter_alpha: 0.6
+
+  # Impedance-specific tuning.
+  wrench_feedforward_scale: 1.0
+  translational_error_clip: 0.4
+  rotational_error_clip: 0.3
+
+hqp_controller:
+  # 更偏向高约束跟踪的控制器，通常给 SE3 规划路径使用。
+  type: on_orbit_control/HqpController
+  arm_id: $(arg arm_id)
+  joint_names:
+    - $(arg arm_id)_joint1
+    - $(arg arm_id)_joint2
+    - $(arg arm_id)_joint3
+    - $(arg arm_id)_joint4
+    - $(arg arm_id)_joint5
+    - $(arg arm_id)_joint6
+    - $(arg arm_id)_joint7
+  reference_topic: /on_orbit/reference
+  command_timeout: 0.25
+  max_joint_velocity: 0.4
+  joint_velocity_feedback_gain: 25.0
+  max_delta_torque: 30.0
+  debug_enabled: true
+  debug_publish_rate: 50.0
+  pinocchio_compare_enabled: false
+  pinocchio_compare_rate: 5.0
+  pinocchio_compare_urdf_param: /pinocchio_robot_description
+  pinocchio_compare_flange_frame: $(arg arm_id)_link8
+  pinocchio_compare_csv_path: /workspace/hqp_controller_pinocchio_compare.csv
+  configure_collision_behavior: true
+  collision_behavior_service: /franka_control/set_full_collision_behavior
+  collision_behavior_wait_timeout: 5.0
+  collision_torque_threshold: 80.0
+  collision_force_threshold: 80.0
+
+  # Shared imp/hqp torque-tracking tuning. Keep this block aligned with imp_controller.
+  translational_stiffness_xy: 2000.0
+  translational_stiffness_z: 300.0
+  rotational_stiffness: 100.0
+  translational_damping: 100.0
+  rotational_damping: 20.0
+  nullspace_damping: 0.5
+  nullspace_stiffness: 1.0
+  # Optional nullspace home posture [rad]. Leave [] to use the startup joint angles.
+  homepos: [0.03987129695316112,0.4700103918235609,-0.08410785167370968,-1.6627253802099085,0.06398421076738162,2.1409467369297666,-0.7747013820428088]
+
+  pseudoinverse_damping: 1.0e-4
+  translational_integral_limit: 0.2
+  rotational_integral_limit: 0.2
+  translational_integral_gain: 10.0
+  rotational_integral_gain: 5.0
+  contact_alpha_gain: 0.006
+  contact_alpha_limit: 0.4
+  external_force_filter_alpha: 0.6
+
+  # HQP-specific tuning.
+  wrench_feedforward_scale: 0.0
+  body_jacobian_dot_filter_alpha: 0.7
+  hqp_solver_dt: 0.001
+  hqp_manipulability_threshold: 0.1
+  hqp_sigma_threshold: 0.1
+  hqp_sigma_gradient_step: 1.0e-5
+  hqp_singularity_gain_scale: 1.0
+  hqp_high_manipulability_damping_gain: 5.0
+  hqp_near_singularity_damping_gain: 1.0

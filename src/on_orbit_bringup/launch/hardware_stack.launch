@@ -1,0 +1,88 @@
+<launch>
+  <!--
+    真机入口。
+
+    启动顺序：
+      1. include 官方 franka_control bringup
+      2. 加载本项目自定义 ros_control 插件参数
+      3. 启动可复用的上层栈（planners + supervisor）
+
+    当前架构最重要的分层是：
+      - franka_control.launch owns the robot connection, robot_description,
+        joint state publishing, and the embedded controller_manager
+      - 本仓库负责更高层的 planner/supervisor 流程，以及
+        注册在 on_orbit_control 里的自定义控制器
+  -->
+
+  <!-- robot_ip 一般来自 docker-compose 注入的 FRANKA_ROBOT_IP -->
+  <arg name="robot_ip" default="$(optenv FRANKA_ROBOT_IP 172.16.0.2)" />
+  <!-- robot 选择 Franka 型号；arm_id 是 ROS 命名中的前缀 -->
+  <arg name="robot" default="panda" />
+  <arg name="arm_id" default="$(arg robot)" />
+  <!-- 是否同时启动 Franka hand/gripper -->
+  <arg name="load_gripper" default="true" />
+  <!-- 透传给官方 Franka URDF 的额外 xacro 参数 -->
+  <arg name="xacro_args" default="" />
+  <arg name="use_sim_time" default="false" />
+  <!--
+    为兼容旧接口保留的参数。
+    当前真机模式始终假设 controller_manager 存在，
+    所以下面的 upper stack 会固定以 use_controller_manager:=true 启动。
+  -->
+  <arg name="start_controller_spawner" default="true" />
+  <arg name="supervisor_params" default="$(find on_orbit_bringup)/config/supervisor.yaml" />
+  <arg name="initial_mode" default="IMP_DECOUPLED" />
+  <arg name="initial_planner" default="decoupled" />
+  <arg name="initial_controller" default="imp" />
+  <!-- 本项目自定义控制器的参数声明文件 -->
+  <arg name="controllers_params" default="$(find on_orbit_bringup)/config/controllers.yaml" />
+
+  <!--
+    官方 Franka 真机 bringup。
+
+    这个 include 会带来以下内容：
+      - /franka_control node
+      - /franka_gripper node (optional)
+      - /robot_description
+      - /franka_state_controller 的参数
+      - /position_joint_trajectory_controller 与
+        /effort_joint_trajectory_controller 的默认参数
+      - /controller_manager 的 services（前提是 franka_control 完成初始化）
+  -->
+  <include file="$(find franka_control)/launch/franka_control.launch">
+    <arg name="robot_ip" value="$(arg robot_ip)" />
+    <arg name="robot" value="$(arg robot)" />
+    <arg name="arm_id" value="$(arg arm_id)" />
+    <arg name="load_gripper" value="$(arg load_gripper)" />
+    <arg name="xacro_args" value="$(arg xacro_args)" />
+  </include>
+
+  <!--
+    为 Pinocchio 单独生成一份带 inertial 的模型描述。
+    不覆盖官方 /robot_description，避免影响真机主链路；
+    仅供 Pinocchio 质量矩阵/动力学对比使用。
+  -->
+  <param name="pinocchio_robot_description"
+         command="$(find xacro)/xacro $(find franka_description)/robots/$(arg robot)/$(arg robot).urdf.xacro hand:=$(arg load_gripper) arm_id:=$(arg arm_id) gazebo:=true $(arg xacro_args)" />
+
+  <!--
+    将自定义控制器加载到参数服务器。
+
+    它们不是独立 ROS 节点，而是 ros_control 插件。
+    真正的加载动作由 /franka_control 内部的 controller_manager 完成。
+  -->
+  <rosparam file="$(arg controllers_params)" command="load" subst_value="true" />
+
+  <!--
+    在硬件 bringup 发起后，再启动 planner/supervisor 层。
+    由于这里是真机路径，所以允许 supervisor 调用 controller_manager。
+  -->
+  <include file="$(find on_orbit_bringup)/launch/includes/upper_stack.launch">
+    <arg name="use_sim_time" value="$(arg use_sim_time)" />
+    <arg name="supervisor_params" value="$(arg supervisor_params)" />
+    <arg name="initial_mode" value="$(arg initial_mode)" />
+    <arg name="initial_planner" value="$(arg initial_planner)" />
+    <arg name="initial_controller" value="$(arg initial_controller)" />
+    <arg name="use_controller_manager" value="true" />
+  </include>
+</launch>
