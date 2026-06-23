@@ -1,90 +1,89 @@
-# Franka ROS1 Docker Environment (On-Orbit 架构 2.0)
+# Space Assembly Real
 
-这个仓库用于在 Ubuntu 24 宿主机上，通过 Docker 容器提供 Ubuntu 20.04 + ROS1 Noetic + Franka 的开发与运行环境。当前代码库围绕 on-orbit 架构 2.0 组织，主链路覆盖：
+本仓库用于 Franka 真机实验的最小开发环境。当前阶段只基于 `libfranka 0.9.2` 做直接控制与测试，Docker 环境为 Ubuntu 20.04 / ROS Noetic。
 
-- `PlannerCommand` 统一命令入口
-- `decoupled / se3` 规划后端
-- supervisor 模式切换与轨迹转发
-- `imp / hqp` 两套控制器
-- 真机 / Gazebo 复用同一上层栈
+`ref/` 目录只作为本地参考，默认不提交到远端。当前 Docker 结构参考了旧真机仓库中验证过的工作流，但保留为轻量版本，不安装 `franka_ros` 控制栈。
 
-## 文档入口
+## 目录
 
-详细文档已整理在仓库的 `docs/` 目录中，GitHub 上可直接阅读。建议从这里开始：
+```text
+space_assembly_real/
+|-- docker/ubuntu-focal/Dockerfile
+|-- docker-compose.yml
+|-- .env.example
+|-- scripts/
+|-- libfranka/      # submodule, fixed at 0.9.2
+`-- README.md
+```
 
-- [GitHub 文档目录](docs/)
-- [GitHub 文档首页](docs/index.md)
-- [文档首页](docs/index.md)
-- [快速开始](docs/quickstart.md)
-- [架构总览](docs/architecture.md)
-- [模块说明](docs/packages.md)
-- [运行与命令](docs/commands.md)
-- [绘图与后处理](docs/plotting.md)
-- [模式与状态映射](docs/mode-and-status.md)
-- [观测与日志](docs/observability.md)
+## 克隆
 
-如果在毕业论文中引用仓库，推荐直接给出：
+```bash
+git clone --recursive git@github.com:BINGyyds/space_assembly_real.git
+cd space_assembly_real
+```
 
-- 仓库主页：`https://github.com/ming751/franka_experiment_ming`
-- 文档目录：`https://github.com/ming751/franka_experiment_ming/tree/main/docs`
+如果已经克隆过但没有拉 submodule：
 
-## 最短启动路径
+```bash
+git submodule update --init --recursive
+```
 
-复制环境变量模板：
+## 配置
 
 ```bash
 cp .env.example .env
 ```
 
-启动容器并进入：
+按工控机和 Franka 控制柜网络修改 `.env`：
 
-```bash
-docker compose up --build -d
-docker exec -it ros1-franka bash
+```env
+ROBOT_IP=172.16.0.2
+FRANKA_ROBOT_IP=172.16.0.2
+LOCAL_UID=1000
+LOCAL_GID=1000
 ```
 
-在容器内编译：
+## 构建与进入容器
 
 ```bash
-source /opt/ros/noetic/setup.bash
-cd /workspace
-catkin_make
-source /workspace/devel/setup.bash
+docker compose build
+scripts/dev_shell.sh
 ```
 
-启动手动实验主入口：
+也可以直接进入：
 
 ```bash
-roslaunch on_orbit_bringup manual_experiment.launch
+docker compose run --rm dev
 ```
 
-另一个终端发送规划命令：
+## 只读检查
+
+进入容器后先运行：
 
 ```bash
-rosrun on_orbit_apps planner_demo.py \
-  _planner_id:=se3 \
-  _target_type:=absolute \
-  _use_waypoints:=false \
-  _target_position:=[0.50,0.20,0.30] \
-  _target_orientation:=[0.0,0.0,0.0,1.0]
+scripts/check_franka_readonly.sh
 ```
 
-## 生成文档站
-
-安装依赖：
+等价命令：
 
 ```bash
-python3 -m pip install -r requirements-docs.txt
+echo_robot_state "$ROBOT_IP"
+print_joint_poses "$ROBOT_IP"
 ```
 
-本地预览：
+## 小幅运动示例
+
+只读检查通过、确认工作空间安全后再运行：
 
 ```bash
-mkdocs serve
+generate_joint_position_motion "$ROBOT_IP"
+generate_cartesian_pose_motion "$ROBOT_IP"
 ```
 
-静态构建：
+## 注意
 
-```bash
-mkdocs build --strict
-```
+- Docker 只负责统一依赖环境，不替代宿主机实时内核。
+- 真机测试前需要确认 FCI 已在 Desk 中激活。
+- 工控机需要能访问 Franka Control 的 FCI IP。
+- 当前不引入 `franka_ros` 控制器，后续 ROS1 架构单独开发。

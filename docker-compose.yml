@@ -1,79 +1,56 @@
-# 这个 compose 文件的目标是：
-# 在 Ubuntu 24 宿主机上，通过 Ubuntu 20.04 容器提供 ROS1 Noetic + Franka 的运行环境。
-# 这样宿主机不需要直接安装 ROS1，也能继续和 Franka 机械臂通信。
+# 这个 compose 文件用于在工控机上启动 Franka 真机开发容器。
+# 当前阶段只验证 libfranka 直接控制；后续 ROS1 控制架构再单独扩展。
 
 services:
-  ros1-franka:
-    # 使用项目内的 Dockerfile 构建专用镜像。
+  dev:
+    # 使用项目内 Dockerfile 构建镜像，构建上下文仍然是仓库根目录，方便 COPY libfranka submodule。
     build:
       context: .
       dockerfile: docker/ubuntu-focal/Dockerfile
       args:
-        # 默认沿用常见 Linux 首用户的 1000:1000；
-        # 如果另一台机器不是这个 UID/GID，可在 .env 中覆盖。
+        # 对齐宿主机 UID/GID，避免挂载目录中生成 root 文件。
         USER_ID: ${LOCAL_UID:-1000}
         GROUP_ID: ${LOCAL_GID:-1000}
+        # 工控机网络不稳定时，可在 .env 中调大这两个值。
+        APT_RETRIES: ${APT_RETRIES:-5}
+        APT_TIMEOUT: ${APT_TIMEOUT:-30}
 
-    container_name: ros1-franka
+    image: space-assembly-real:noetic-libfranka-0.9.2
+    container_name: space_assembly_real_dev
     working_dir: /workspace
     stdin_open: true
     tty: true
 
-    # ROS 节点通信和机械臂网络访问通常更依赖宿主机网络环境，
-    # 因此这里直接复用宿主机网络命名空间，避免额外端口映射和广播问题。
+    # 真机通信直接使用宿主机网络，避免额外端口映射影响 FCI 连接。
     network_mode: host
 
-    # 共享 IPC，方便图形界面、共享内存以及部分实时相关能力的使用。
+    # 共享 IPC，并开放实时调度/锁内存相关能力。
     ipc: host
-
-    # Franka/实时控制相关程序通常需要更高的调度和网络能力。
     cap_add:
-      - SYS_NICE
-      - NET_ADMIN
       - IPC_LOCK
-
-    # 为低延迟或实时调度预留资源限制。
+      - SYS_NICE
     ulimits:
       rtprio: 99
       memlock: -1
       stack: 67108864
 
     environment:
-      # 图形界面相关环境变量，用于 RViz、rqt 等 X11 程序。
-      DISPLAY: ${DISPLAY}
-      QT_X11_NO_MITSHM: "1"
-      TERM: xterm-256color
+      # Franka Control FCI IP。
+      ROBOT_IP: ${ROBOT_IP:-172.16.0.2}
+      FRANKA_ROBOT_IP: ${FRANKA_ROBOT_IP:-172.16.0.2}
 
-      # 让 CMake 在工作区生成 compile_commands.json，便于 clangd 索引。
-      CMAKE_EXPORT_COMPILE_COMMANDS: "1"
-
-      # ROS 网络配置。
-      # 如果宿主机和机器人处于同一网段，这里通常需要填宿主机可被访问的实际 IP。
+      # 预留 ROS1 网络变量。当前 libfranka 只读/运动示例不依赖 roscore。
       ROS_MASTER_URI: ${ROS_MASTER_URI:-http://127.0.0.1:11311}
       ROS_IP: ${ROS_IP:-127.0.0.1}
       ROS_HOSTNAME: ${ROS_HOSTNAME:-127.0.0.1}
-      # 将 ROS 节点日志统一写到仓库根目录，便于项目内排查。
       ROS_LOG_DIR: ${ROS_LOG_DIR:-/workspace/log/ros}
-
-      # Franka 机械臂控制柜的 IP。
-      FRANKA_ROBOT_IP: ${FRANKA_ROBOT_IP:-172.16.0.2}
-
-      # X11 鉴权文件路径，避免容器内 GUI 被宿主机拒绝访问。
-      XAUTHORITY: ${XAUTHORITY:-/tmp/.docker.xauth}
+      TERM: ${TERM:-xterm-256color}
 
     volumes:
-      # 挂载整个仓库，容器内开发即宿主机本地文件。
-      - ./:/workspace:rw
-
-      # 允许容器访问宿主机 X11 socket。
-      - /tmp/.X11-unix:/tmp/.X11-unix:rw
-
-      # 挂载 X11 鉴权文件。
-      - ${XAUTHORITY:-/tmp/.docker.xauth}:${XAUTHORITY:-/tmp/.docker.xauth}:rw
-
-      # 同步宿主机时间，避免日志和 ROS 时间排查时出现时区错位。
+      # 挂载整个仓库，容器内开发直接写回宿主机。
+      - .:/workspace:rw
+      # 同步宿主机时间，便于真机日志排查。
       - /etc/localtime:/etc/localtime:ro
 
-    # 默认以普通开发用户运行，减少挂载目录权限问题。
     user: developer
     command: bash

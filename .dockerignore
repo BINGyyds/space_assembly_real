@@ -1,0 +1,16 @@
+.git
+**/.git
+.env
+ref/
+**/build
+**/devel
+**/install
+**/log
+**/logs
+.cache
+.ccache
+.catkin_tools
+.venv
+venv
+env
+libfranka/build

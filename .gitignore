@@ -1,54 +1,42 @@
-# Windows metadata
-*:Zone.Identifier
-Thumbs.db
-Desktop.ini
-
-# Local environment and secrets
+# local config
 .env
 !.env.example
-.venv/
-venv/
-env/
 
-# Editor and local assistant state
+# local references
+/ref/
+
+# editor / assistant
 .vscode/
 .idea/
 .clangd/
-**/.clangd/
-.vscode-server/
 .codex/
 .agents/
 
-# ROS/catkin workspace products
+# build outputs
 build/
 devel/
 install/
 log/
 logs/
 .catkin_tools/
-.catkin_workspace
-
-# CMake products
 CMakeFiles/
 CMakeCache.txt
 cmake_install.cmake
 compile_commands.json
-CTestTestfile.cmake
-Testing/
 
-# ccache and tool caches
-.ccache/
+# caches
 .cache/
-
-# Python products
+.ccache/
+.venv/
+venv/
+env/
 __pycache__/
 *.py[cod]
-*$py.class
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
 
-# Compiled artifacts
+# binaries and libraries
 *.o
 *.a
 *.so
@@ -56,30 +44,20 @@ __pycache__/
 *.dll
 *.exe
 
-# ROS/runtime data
+# ROS / experiment data
 *.bag
 *.bag.active
 *.db3
 *.mcap
 *.log
-
-# Experiment logs and generated reports
 closed/
 figures/
 site/
-*_controller_pinocchio_compare.csv
-*_controller_pinocchio_compare_*.png
-*_controller_pinocchio_compare_summary.md
 
-# Accidental files created from roslaunch argument typos, e.g. launch_visualization:=true
+# accidental roslaunch argument files
 *:=*
 
-# Stale top-level submodule checkouts. Keep src/toppra/ tracked.
-/toppra/
-/On-orbit-assembly-contact-dynamics-simulation/
-
-# Large/local media captures
-*.cast
-
-# Font files copied locally for plots/docs
-*.ttf
+# OS metadata
+*:Zone.Identifier
+Thumbs.db
+Desktop.ini
