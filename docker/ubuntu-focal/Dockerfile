@@ -74,16 +74,18 @@ RUN set -eux; \
       -DBUILD_EXAMPLES=ON; \
     cmake --build /opt/libfranka-build -j$(nproc); \
     cmake --install /opt/libfranka-build; \
+    echo "/usr/local/lib" >/etc/ld.so.conf.d/libfranka.conf; \
+    ldconfig; \
     rm -rf /opt/libfranka-build
 
 # 开启 ccache，加快后续在容器内重复编译。
 ENV PATH=/usr/lib/ccache:$PATH
-ENV CCACHE_DIR=/workspace/.ccache
+ENV CCACHE_DIR=/workspace/space_assembly_real/.ccache
 
 # 进入容器后默认加载 ROS Noetic 环境，方便后续扩展 ROS1 工具链。
 RUN echo "source /opt/ros/noetic/setup.bash" >> /home/developer/.bashrc \
     && chown developer:$(id -gn developer) /home/developer/.bashrc
 
-WORKDIR /workspace
+WORKDIR /workspace/space_assembly_real
 USER developer
 CMD ["/bin/bash"]

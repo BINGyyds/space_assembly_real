@@ -20,7 +20,6 @@ space_assembly_real/
 
 ```bash
 git clone --recursive git@github.com:BINGyyds/space_assembly_real.git
-cd space_assembly_real
 ```
 
 如果已经克隆过但没有拉 submodule：
@@ -48,13 +47,14 @@ LOCAL_GID=1000
 
 ```bash
 docker compose build
-scripts/dev_shell.sh
+docker compose down
+docker compose up -d
 ```
 
-也可以直接进入：
+进入容器：
 
 ```bash
-docker compose run --rm dev
+docker exec -it space_assembly_real_dev bash
 ```
 
 ## 只读检查
@@ -65,12 +65,7 @@ docker compose run --rm dev
 scripts/check_franka_readonly.sh
 ```
 
-等价命令：
-
-```bash
-echo_robot_state "$ROBOT_IP"
-print_joint_poses "$ROBOT_IP"
-```
+确认与franka之间的通信正常
 
 ## 小幅运动示例
 
