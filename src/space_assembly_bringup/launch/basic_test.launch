@@ -8,6 +8,13 @@
   <arg name="start_franka_control" default="false" />
   <arg name="start_controller" default="false" />
   <arg name="start_basic_test" default="true" />
+  <arg name="start_foxglove_bridge" default="false" />
+
+  <arg name="foxglove_bridge_address" default="$(optenv FOXGLOVE_ADDRESS 0.0.0.0)" />
+  <arg name="foxglove_bridge_port" default="$(optenv FOXGLOVE_PORT 8765)" />
+  <arg name="foxglove_capabilities" default="[clientPublish,parameters,parametersSubscribe,connectionGraph,assets]" />
+  <arg name="foxglove_service_whitelist" default="[]" />
+  <arg name="foxglove_service_type_retrieval_timeout_ms" default="250" />
 
   <arg name="controller_config" default="$(find space_assembly_bringup)/config/se3_impedance_controller.yaml" />
   <arg name="basic_test_config" default="$(find space_assembly_bringup)/config/basic_test.yaml" />
@@ -35,4 +42,12 @@
         type="basic_test"
         name="basic_test"
         output="screen" />
+
+  <include if="$(arg start_foxglove_bridge)" file="$(find space_assembly_bringup)/launch/foxglove.launch">
+    <arg name="address" value="$(arg foxglove_bridge_address)" />
+    <arg name="port" value="$(arg foxglove_bridge_port)" />
+    <arg name="capabilities" value="$(arg foxglove_capabilities)" />
+    <arg name="service_whitelist" value="$(arg foxglove_service_whitelist)" />
+    <arg name="service_type_retrieval_timeout_ms" value="$(arg foxglove_service_type_retrieval_timeout_ms)" />
+  </include>
 </launch>

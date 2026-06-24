@@ -1,0 +1,26 @@
+<launch>
+  <!--
+    Foxglove WebSocket bridge 入口。
+
+    默认绑定 0.0.0.0，配合 docker compose 的 host network 使用时，
+    Foxglove 客户端可通过 ws://<工控机IP>:8765 连接。
+  -->
+  <arg name="address" default="$(optenv FOXGLOVE_ADDRESS 0.0.0.0)" />
+  <arg name="port" default="$(optenv FOXGLOVE_PORT 8765)" />
+
+  <!--
+    默认关闭 service 调用相关能力。
+    某些 Franka/gripper service 在类型探测时可能超时，关闭后可减少无意义报错。
+  -->
+  <arg name="capabilities" default="[clientPublish,parameters,parametersSubscribe,connectionGraph,assets]" />
+  <arg name="service_whitelist" default="[]" />
+  <arg name="service_type_retrieval_timeout_ms" default="250" />
+
+  <include file="$(find foxglove_bridge)/launch/foxglove_bridge.launch">
+    <arg name="address" value="$(arg address)" />
+    <arg name="port" value="$(arg port)" />
+    <arg name="capabilities" value="$(arg capabilities)" />
+    <arg name="service_whitelist" value="$(arg service_whitelist)" />
+    <arg name="service_type_retrieval_timeout_ms" value="$(arg service_type_retrieval_timeout_ms)" />
+  </include>
+</launch>

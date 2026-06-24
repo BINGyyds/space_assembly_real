@@ -79,6 +79,8 @@ docker exec -it space_assembly_real_dev bash
 
 推荐在 VS Code 中通过 Dev Containers 使用本仓库，而不是手动附加到已经运行的容器。这样 VS Code 会读取 `.devcontainer/devcontainer.json`，自动应用工作目录、扩展和 clangd 设置。
 
+如果需要从个人电脑连接远程工控机，并在工控机容器内开发和编译，参考 [Remote SSH 连接工控机进行容器开发](docs/remote_ssh_devcontainer.md)。
+
 使用流程：
 
 ```text
@@ -205,18 +207,44 @@ src/space_assembly_bringup/config/basic_test.yaml
 
 ## Foxglove
 
-镜像中包含 `foxglove_bridge`。需要可视化 ROS topic 时，可启动：
+镜像中包含 `foxglove_bridge`，仓库提供了统一的 launch 入口。由于容器使用 `network_mode: host`，不需要额外配置端口映射。
 
 ```bash
-roslaunch --screen foxglove_bridge foxglove_bridge.launch \
-  address:="${FOXGLOVE_ADDRESS:-0.0.0.0}" \
-  port:="${FOXGLOVE_PORT:-8765}"
+roslaunch space_assembly_bringup foxglove.launch
 ```
 
 在 Foxglove 中连接：
 
 ```text
 ws://<工控机IP>:8765
+```
+
+也可以随 `basic_test` 一起启动：
+
+```bash
+roslaunch space_assembly_bringup basic_test.launch \
+  start_franka_control:=true \
+  start_controller:=true \
+  start_basic_test:=true \
+  start_foxglove_bridge:=true
+```
+
+推荐先观察这些 topic：
+
+```text
+/space_assembly/se3/reference
+/space_assembly/se3/status
+/franka_state_controller/franka_states
+/joint_states
+/tf
+/tf_static
+```
+
+默认 Foxglove bridge 绑定参数来自环境变量：
+
+```text
+FOXGLOVE_ADDRESS=0.0.0.0
+FOXGLOVE_PORT=8765
 ```
 
 ## 注意事项
