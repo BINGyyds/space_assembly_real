@@ -11,7 +11,6 @@ space_assembly_real/
 |-- docker/ubuntu-focal/Dockerfile
 |-- docker-compose.yml
 |-- .env.example
-|-- scripts/
 |-- libfranka/      # submodule, fixed at 0.9.2
 `-- README.md
 ```
@@ -59,13 +58,40 @@ docker exec -it space_assembly_real_dev bash
 
 ## 只读检查
 
-进入容器后先运行：
+进入容器后先运行 libfranka 官方只读示例：
 
 ```bash
-scripts/check_franka_readonly.sh
+echo_robot_state "$ROBOT_IP"
+print_joint_poses "$ROBOT_IP"
 ```
 
-确认与franka之间的通信正常
+确认与 Franka 之间的通信正常。
+
+## Foxglove 可视化
+
+当前只适配 Foxglove bridge，用来把 ROS topic 暴露给 Foxglove。它不会自动发布 Franka 状态；后续需要再写 `libfranka -> ROS topic` 的状态发布节点。
+
+容器内先启动 ROS master：
+
+```bash
+roscore
+```
+
+另开一个容器终端启动 bridge：
+
+```bash
+docker exec -it space_assembly_real_dev bash
+roslaunch --screen foxglove_bridge foxglove_bridge.launch \
+  address:="${FOXGLOVE_ADDRESS:-0.0.0.0}" \
+  port:="${FOXGLOVE_PORT:-8765}"
+```
+
+在 Foxglove 中连接：
+
+```text
+ws://<工控机IP>:8765
+```
+
 
 ## 小幅运动示例
 

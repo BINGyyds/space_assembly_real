@@ -48,6 +48,7 @@ RUN set -eux; \
       ros-noetic-hardware-interface \
       ros-noetic-realtime-tools \
       ros-noetic-ros-control \
+      ros-noetic-foxglove-bridge \
       software-properties-common \
       sudo \
       tree \
