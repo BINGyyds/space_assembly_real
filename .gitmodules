@@ -1,3 +1,0 @@
-[submodule "libfranka"]
-	path = libfranka
-	url = https://github.com/frankarobotics/libfranka.git

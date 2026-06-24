@@ -1,5 +1,5 @@
 # 这里固定使用 Ubuntu 20.04 / ROS Noetic 环境。
-# 当前阶段只做 libfranka 0.9.2 直接控制，不安装 franka_ros，避免 Franka 版本混用。
+# 使用 ROS apt 版 libfranka/franka_ros，和旧真机仓库验证过的版本组合保持一致。
 FROM ros:noetic-ros-base-focal
 
 # 避免 apt 安装时弹出交互式提示。
@@ -16,8 +16,18 @@ ARG USER_ID=1000
 ARG GROUP_ID=1000
 ARG APT_RETRIES=5
 ARG APT_TIMEOUT=30
+ARG ROS_LIBFRANKA_VERSION=0.9.2-1focal.20250426.004608
+ARG ROS_FRANKA_CONTROL_VERSION=0.10.1-1focal.20250521.012537
+ARG ROS_FRANKA_DESCRIPTION_VERSION=0.10.1-1focal.20250519.234307
+ARG ROS_FRANKA_EXAMPLE_CONTROLLERS_VERSION=0.10.1-1focal.20250521.013021
+ARG ROS_FRANKA_GAZEBO_VERSION=0.10.1-1focal.20250521.013929
+ARG ROS_FRANKA_GRIPPER_VERSION=0.10.1-1focal.20250520.000301
+ARG ROS_FRANKA_HW_VERSION=0.10.1-1focal.20250520.000357
+ARG ROS_FRANKA_MSGS_VERSION=0.10.1-1focal.20250426.013424
+ARG ROS_FRANKA_ROS_VERSION=0.10.1-1focal.20250521.015020
+ARG ROS_FRANKA_VISUALIZATION_VERSION=0.10.1-1focal.20250519.235403
 
-# 安装基础开发工具、调试工具、ROS control 头文件和 libfranka 源码构建依赖。
+# 安装基础开发工具、调试工具、ROS control 组件，以及 apt 版 libfranka/franka_ros。
 RUN set -eux; \
     APT_OPTS="-o Acquire::Retries=${APT_RETRIES} -o Acquire::http::Timeout=${APT_TIMEOUT} -o Acquire::https::Timeout=${APT_TIMEOUT}"; \
     apt-get ${APT_OPTS} update; \
@@ -45,10 +55,25 @@ RUN set -eux; \
       ros-noetic-catkin \
       ros-noetic-controller-interface \
       ros-noetic-controller-manager \
+      ros-noetic-franka-control=${ROS_FRANKA_CONTROL_VERSION} \
+      ros-noetic-franka-description=${ROS_FRANKA_DESCRIPTION_VERSION} \
+      ros-noetic-franka-example-controllers=${ROS_FRANKA_EXAMPLE_CONTROLLERS_VERSION} \
+      ros-noetic-franka-gazebo=${ROS_FRANKA_GAZEBO_VERSION} \
+      ros-noetic-franka-gripper=${ROS_FRANKA_GRIPPER_VERSION} \
+      ros-noetic-franka-hw=${ROS_FRANKA_HW_VERSION} \
+      ros-noetic-franka-msgs=${ROS_FRANKA_MSGS_VERSION} \
+      ros-noetic-franka-ros=${ROS_FRANKA_ROS_VERSION} \
+      ros-noetic-franka-visualization=${ROS_FRANKA_VISUALIZATION_VERSION} \
       ros-noetic-hardware-interface \
+      ros-noetic-joint-state-publisher \
+      ros-noetic-joint-trajectory-controller \
+      ros-noetic-libfranka=${ROS_LIBFRANKA_VERSION} \
       ros-noetic-realtime-tools \
+      ros-noetic-robot-state-publisher \
       ros-noetic-ros-control \
+      ros-noetic-ros-controllers \
       ros-noetic-foxglove-bridge \
+      ros-noetic-xacro \
       software-properties-common \
       sudo \
       tree \
@@ -63,21 +88,6 @@ RUN set -eux; \
     usermod -aG sudo developer; \
     echo 'developer ALL=(ALL) NOPASSWD:ALL' >/etc/sudoers.d/developer; \
     chmod 0440 /etc/sudoers.d/developer
-
-# 使用仓库 submodule 中固定的 libfranka 0.9.2 源码构建并安装官方示例。
-COPY libfranka /opt/libfranka-src
-
-RUN set -eux; \
-    test -f /opt/libfranka-src/common/CMakeLists.txt; \
-    cmake -S /opt/libfranka-src -B /opt/libfranka-build \
-      -DCMAKE_BUILD_TYPE=Release \
-      -DBUILD_TESTS=OFF \
-      -DBUILD_EXAMPLES=ON; \
-    cmake --build /opt/libfranka-build -j$(nproc); \
-    cmake --install /opt/libfranka-build; \
-    echo "/usr/local/lib" >/etc/ld.so.conf.d/libfranka.conf; \
-    ldconfig; \
-    rm -rf /opt/libfranka-build
 
 # 开启 ccache，加快后续在容器内重复编译。
 ENV PATH=/usr/lib/ccache:$PATH

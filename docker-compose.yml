@@ -1,9 +1,9 @@
 # 这个 compose 文件用于在工控机上启动 Franka 真机开发容器。
-# 当前阶段只验证 libfranka 直接控制；后续 ROS1 控制架构再单独扩展。
+# 当前镜像包含 apt 版 libfranka 0.9.2 和 franka_ros 0.10.1。
 
 services:
   dev:
-    # 使用项目内 Dockerfile 构建镜像，构建上下文仍然是仓库根目录，方便 COPY libfranka submodule。
+    # 使用项目内 Dockerfile 构建镜像。
     build:
       context: .
       dockerfile: docker/ubuntu-focal/Dockerfile
@@ -15,7 +15,7 @@ services:
         APT_RETRIES: ${APT_RETRIES:-5}
         APT_TIMEOUT: ${APT_TIMEOUT:-30}
 
-    image: space-assembly-real:noetic-libfranka-0.9.2
+    image: space-assembly-real:noetic-franka-ros-0.10.1-libfranka-0.9.2
     container_name: space_assembly_real_dev
     working_dir: /workspace/space_assembly_real
     stdin_open: true
