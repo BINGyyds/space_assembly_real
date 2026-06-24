@@ -1,0 +1,10 @@
+<library path="lib/libspace_assembly_control_controllers">
+  <class
+      name="space_assembly_control/Se3ImpedanceController"
+      type="space_assembly_control::Se3ImpedanceController"
+      base_class_type="controller_interface::ControllerBase">
+    <description>
+      SE(3) impedance torque controller for Franka Panda hold and force-control experiments.
+    </description>
+  </class>
+</library>

@@ -1,0 +1,58 @@
+{
+  "name": "Space Assembly Real",
+  "dockerComposeFile": [
+    "../docker-compose.yml"
+  ],
+
+  // 复用 docker-compose.yml 中的真机开发服务。
+  "service": "dev",
+  "runServices": [
+    "dev"
+  ],
+
+  // 容器内标准 catkin 工作区；宿主机只挂载 ./src 到该目录的 src/。
+  "workspaceFolder": "/home/developer/catkin_ws",
+
+  // UID/GID 已由 Dockerfile build args 和 .env 控制，避免 Dev Containers 再改用户。
+  "remoteUser": "developer",
+  "updateRemoteUserUID": false,
+
+  // 关闭 VS Code 时不自动停止容器，避免误中断正在运行的 ROS/真机调试进程。
+  "shutdownAction": "none",
+
+  // 初始化 catkin_tools 配置，但不自动编译。
+  "postCreateCommand": "bash -lc 'cd /home/developer/catkin_ws && catkin init && catkin config --extend /opt/ros/noetic --cmake-args -DCMAKE_EXPORT_COMPILE_COMMANDS=ON'",
+
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "llvm-vs-code-extensions.vscode-clangd",
+        "ms-vscode.cpptools",
+        "ms-vscode.cmake-tools",
+        "vadimcn.vscode-lldb",
+        "OpenAI.chatgpt",
+        "eamodio.gitlens",
+        "mhutchie.git-graph",
+        "oderwat.indent-rainbow",
+        "Gruntfuggly.todo-tree"
+      ],
+      "settings": {
+        "C_Cpp.intelliSenseEngine": "disabled",
+        "cmake.configureOnOpen": false,
+        "clangd.path": "/usr/bin/clangd",
+        "terminal.integrated.defaultProfile.linux": "bash",
+        "files.associations": {
+          "*.launch": "xml",
+          "*.xacro": "xml"
+        },
+        "clangd.arguments": [
+          "--background-index",
+          "--clang-tidy",
+          "--compile-commands-dir=/home/developer/catkin_ws",
+          "--header-insertion=iwyu",
+          "--query-driver=/usr/bin/g++,/usr/bin/gcc,/usr/lib/ccache/g++,/usr/lib/ccache/gcc"
+        ]
+      }
+    }
+  }
+}

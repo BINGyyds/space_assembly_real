@@ -1,0 +1,6 @@
+state_topic: /franka_state_controller/franka_states
+reference_topic: /space_assembly/se3/reference
+frame_id: $(arg arm_id)_link0
+publish_rate: 100.0
+wait_timeout: 30.0
+detail: basic_test_hold_current_pose

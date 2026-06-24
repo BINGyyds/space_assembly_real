@@ -17,7 +17,7 @@ services:
 
     image: space-assembly-real:noetic-franka-ros-0.10.1-libfranka-0.9.2
     container_name: space_assembly_real_dev
-    working_dir: /workspace/space_assembly_real
+    working_dir: /home/developer/catkin_ws
     stdin_open: true
     tty: true
 
@@ -42,14 +42,14 @@ services:
       ROS_MASTER_URI: ${ROS_MASTER_URI:-http://127.0.0.1:11311}
       ROS_IP: ${ROS_IP:-127.0.0.1}
       ROS_HOSTNAME: ${ROS_HOSTNAME:-127.0.0.1}
-      ROS_LOG_DIR: ${ROS_LOG_DIR:-/workspace/space_assembly_real/log/ros}
+      ROS_LOG_DIR: ${ROS_LOG_DIR:-/home/developer/catkin_ws/log/ros}
       FOXGLOVE_ADDRESS: ${FOXGLOVE_ADDRESS:-0.0.0.0}
       FOXGLOVE_PORT: ${FOXGLOVE_PORT:-8765}
       TERM: ${TERM:-xterm-256color}
 
     volumes:
-      # 挂载整个仓库，容器内开发直接写回宿主机。
-      - .:/workspace/space_assembly_real:rw
+      # 只挂载 ROS packages，build/devel/logs 留在容器内部，避免污染宿主机仓库。
+      - ./src:/home/developer/catkin_ws/src:rw
       # 同步宿主机时间，便于真机日志排查。
       - /etc/localtime:/etc/localtime:ro
 

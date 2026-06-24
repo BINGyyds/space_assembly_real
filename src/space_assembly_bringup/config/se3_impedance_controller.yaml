@@ -1,0 +1,29 @@
+se3_impedance_controller:
+  type: space_assembly_control/Se3ImpedanceController
+  arm_id: $(arg arm_id)
+  joint_names:
+    - $(arg arm_id)_joint1
+    - $(arg arm_id)_joint2
+    - $(arg arm_id)_joint3
+    - $(arg arm_id)_joint4
+    - $(arg arm_id)_joint5
+    - $(arg arm_id)_joint6
+    - $(arg arm_id)_joint7
+
+  reference_topic: /space_assembly/se3/reference
+  status_topic: /space_assembly/se3/status
+  command_timeout: 0.25
+  status_publish_rate: 50.0
+
+  apparent_inertia: [2.0, 2.0, 2.0, 0.15, 0.15, 0.15]
+  stiffness: [120.0, 120.0, 120.0, 8.0, 8.0, 8.0]
+  damping_ratio: 1.0
+  nullspace_stiffness: 1.0
+  nullspace_damping: 0.5
+
+  operational_space_damping: 1.0e-5
+  body_jacobian_dot_filter_alpha: 0.2
+  max_delta_torque: 1.0
+  absolute_torque_limit: 60.0
+  max_position_error: 0.05
+  max_orientation_error: 0.35

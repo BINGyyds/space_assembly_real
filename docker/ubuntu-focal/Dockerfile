@@ -36,6 +36,8 @@ RUN set -eux; \
       build-essential \
       ca-certificates \
       ccache \
+      clang-format \
+      clangd \
       cmake \
       curl \
       gdb \
@@ -91,12 +93,14 @@ RUN set -eux; \
 
 # 开启 ccache，加快后续在容器内重复编译。
 ENV PATH=/usr/lib/ccache:$PATH
-ENV CCACHE_DIR=/workspace/space_assembly_real/.ccache
+ENV CCACHE_DIR=/home/developer/.ccache
 
 # 进入容器后默认加载 ROS Noetic 环境，方便后续扩展 ROS1 工具链。
-RUN echo "source /opt/ros/noetic/setup.bash" >> /home/developer/.bashrc \
+RUN mkdir -p /home/developer/catkin_ws/src /home/developer/.ccache \
+    && chown -R developer:$(id -gn developer) /home/developer/catkin_ws /home/developer/.ccache \
+    && echo "source /opt/ros/noetic/setup.bash" >> /home/developer/.bashrc \
     && chown developer:$(id -gn developer) /home/developer/.bashrc
 
-WORKDIR /workspace/space_assembly_real
+WORKDIR /home/developer/catkin_ws
 USER developer
 CMD ["/bin/bash"]
