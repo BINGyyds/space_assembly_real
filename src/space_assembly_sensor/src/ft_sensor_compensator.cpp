@@ -16,26 +16,51 @@ namespace {
 using space_assembly_sensor::FtSensorCalibrationConfig;
 using space_assembly_sensor::FtSensorCalibrationResult;
 
+/**
+ * @brief 将 FrankaState::O_T_EE 数组转换为 Eigen 齐次变换矩阵。
+ * @param values Franka state 中按列主序存储的 4x4 末端位姿数组。
+ * @return Eigen 4x4 齐次变换矩阵。
+ */
 Eigen::Matrix4d transformFromFrankaArray(const franka_msgs::FrankaState::_O_T_EE_type& values)
 {
     return Eigen::Map<const Eigen::Matrix<double, 4, 4, Eigen::ColMajor>>(values.data());
 }
 
+/**
+ * @brief 从 WrenchStamped 中取出传感器坐标系下的力。
+ * @param message 原始六维力消息。
+ * @return 传感器坐标系 {S} 下的三维力。
+ */
 Eigen::Vector3d forceFromMessage(const geometry_msgs::WrenchStamped& message)
 {
     return Eigen::Vector3d(message.wrench.force.x, message.wrench.force.y, message.wrench.force.z);
 }
 
+/**
+ * @brief 从 WrenchStamped 中取出传感器坐标系下的力矩。
+ * @param message 原始六维力消息。
+ * @return 传感器坐标系 {S} 下的三维力矩。
+ */
 Eigen::Vector3d torqueFromMessage(const geometry_msgs::WrenchStamped& message)
 {
     return Eigen::Vector3d(message.wrench.torque.x, message.wrench.torque.y, message.wrench.torque.z);
 }
 
+/**
+ * @brief 将 Eigen 三维向量转换为 std::vector。
+ * @param value 输入 Eigen 三维向量。
+ * @return 三元素数组。
+ */
 std::vector<double> eigenVectorToStd(const Eigen::Vector3d& value)
 {
     return {value.x(), value.y(), value.z()};
 }
 
+/**
+ * @brief 将 3x3 矩阵按行主序展开。
+ * @param matrix 输入 3x3 矩阵。
+ * @return 按 row-major 顺序排列的 9 个数。
+ */
 std::vector<double> eigenMatrixToRowMajorStd(const Eigen::Matrix3d& matrix)
 {
     std::vector<double> values;
@@ -48,6 +73,14 @@ std::vector<double> eigenMatrixToRowMajorStd(const Eigen::Matrix3d& matrix)
     return values;
 }
 
+/**
+ * @brief 读取固定长度数组参数。
+ * @param nh 参数所在 NodeHandle。
+ * @param name 参数名。
+ * @param default_value 参数不存在时使用的默认值，同时用于长度检查。
+ * @param value 输出参数值。
+ * @return 参数不存在或长度正确时返回 true，长度不匹配时返回 false。
+ */
 bool readVectorParam(const ros::NodeHandle& nh,
                      const std::string& name,
                      const std::vector<double>& default_value,
@@ -64,6 +97,14 @@ bool readVectorParam(const ros::NodeHandle& nh,
     return true;
 }
 
+/**
+ * @brief 读取 3 维向量参数。
+ * @param nh 参数所在 NodeHandle。
+ * @param name 参数名。
+ * @param default_value 参数不存在时使用的默认值。
+ * @param value 输出 Eigen 三维向量。
+ * @return 参数读取和长度检查成功返回 true。
+ */
 bool readVector3Param(const ros::NodeHandle& nh,
                       const std::string& name,
                       const Eigen::Vector3d& default_value,
@@ -77,6 +118,14 @@ bool readVector3Param(const ros::NodeHandle& nh,
     return true;
 }
 
+/**
+ * @brief 读取 3x3 矩阵参数。
+ * @param nh 参数所在 NodeHandle。
+ * @param name 参数名。
+ * @param default_value 参数不存在时使用的默认矩阵。
+ * @param value 输出 Eigen 3x3 矩阵。
+ * @return 参数读取和长度检查成功返回 true。
+ */
 bool readMatrix3Param(const ros::NodeHandle& nh,
                       const std::string& name,
                       const Eigen::Matrix3d& default_value,
@@ -92,9 +141,21 @@ bool readMatrix3Param(const ros::NodeHandle& nh,
     return true;
 }
 
+/**
+ * @brief FT sensor 运行时补偿节点。
+ *
+ * 节点订阅 raw wrench 和 Franka state，按当前末端姿态扣除零偏与工具重力，
+ * 并发布表达在末端控制坐标系中的接触 wrench。
+ */
 class FtSensorCompensator
 {
 public:
+    /**
+     * @brief 构造补偿器。
+     * @param config 固定的传感器安装几何参数。
+     * @param calibration 多姿态静态标定结果。
+     * @param output_frame_id 输出 WrenchStamped 使用的 frame_id。
+     */
     FtSensorCompensator(FtSensorCalibrationConfig config,
                         FtSensorCalibrationResult calibration,
                         std::string output_frame_id)
@@ -104,6 +165,10 @@ public:
     {
     }
 
+    /**
+     * @brief 缓存最新 raw wrench。
+     * @param message 传感器原始六维力消息。
+     */
     void wrenchCallback(const geometry_msgs::WrenchStampedConstPtr& message)
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -111,6 +176,10 @@ public:
         has_wrench_ = true;
     }
 
+    /**
+     * @brief 缓存最新 Franka state。
+     * @param message Franka 状态消息，用于获得当前 O_T_EE 姿态。
+     */
     void stateCallback(const franka_msgs::FrankaStateConstPtr& message)
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -118,11 +187,19 @@ public:
         has_state_ = true;
     }
 
+    /**
+     * @brief 设置补偿后接触力发布器。
+     * @param publisher 已由 ROS NodeHandle 创建的 WrenchStamped publisher。
+     */
     void setPublisher(const ros::Publisher& publisher)
     {
         publisher_ = publisher;
     }
 
+    /**
+     * @brief 定时计算并发布补偿后的接触 wrench。
+     * @param event ROS 定时器事件，本函数不依赖其中的时间信息。
+     */
     void timerCallback(const ros::TimerEvent&)
     {
         geometry_msgs::WrenchStamped wrench_snapshot;
@@ -137,6 +214,8 @@ public:
         }
 
         const Eigen::Matrix3d rotation_base_ee = transformFromFrankaArray(state_snapshot.O_T_EE).block<3, 3>(0, 0);
+
+        // 使用当前末端姿态计算工具重力项，再从 raw wrench 中扣除。
         const auto contact = space_assembly_sensor::compensateFtSensorWrench(config_,
                                                                               calibration_,
                                                                               rotation_base_ee,
@@ -170,6 +249,12 @@ private:
 
 }  // 匿名命名空间
 
+/**
+ * @brief FT sensor 运行时补偿节点入口。
+ * @param argc 命令行参数数量。
+ * @param argv 命令行参数数组。
+ * @return 节点正常退出返回 0，参数错误返回非零。
+ */
 int main(int argc, char** argv)
 {
     ros::init(argc, argv, "ft_sensor_compensator");
@@ -190,6 +275,8 @@ int main(int argc, char** argv)
 
     FtSensorCalibrationConfig config;
     FtSensorCalibrationResult calibration;
+
+    // 这些参数通常由 ft_sensor_calibrator 的输出复制回 bringup 配置。
     if (!readMatrix3Param(private_nh, "rotation_ee_sensor", Eigen::Matrix3d::Identity(), &config.rotation_ee_sensor) ||
         !readVector3Param(private_nh, "position_ee_sensor", Eigen::Vector3d::Zero(), &config.position_ee_sensor) ||
         !readVector3Param(private_nh, "gravity_base", Eigen::Vector3d(0.0, 0.0, -9.80665), &config.gravity_base) ||

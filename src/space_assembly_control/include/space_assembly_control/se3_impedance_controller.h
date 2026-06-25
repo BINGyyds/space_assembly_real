@@ -19,6 +19,12 @@
 
 namespace space_assembly_control {
 
+/**
+ * @brief Franka ros_control SE(3) 笛卡尔阻抗控制器插件。
+ *
+ * 该控制器运行在 EffortJointInterface 上。实时控制逻辑位于 update()，
+ * 非实时 reference 通过 RealtimeBuffer 传入。
+ */
 class Se3ImpedanceController
     : public controller_interface::MultiInterfaceController<
         franka_hw::FrankaModelInterface,
@@ -28,12 +34,39 @@ class Se3ImpedanceController
 public:
     EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
+    /**
+     * @brief ros_control 初始化入口。
+     * @param robot_hw ros_control 硬件抽象指针。
+     * @param node_handle 控制器私有命名空间 NodeHandle。
+     * @return 初始化成功返回 true，否则返回 false。
+     */
     bool init(hardware_interface::RobotHW* robot_hw, ros::NodeHandle& node_handle) override;
+
+    /**
+     * @brief 控制器启动回调。
+     * @param time 启动时间戳。
+     */
     void starting(const ros::Time& time) override;
+
+    /**
+     * @brief 1 kHz 实时控制周期。
+     * @param time 当前控制周期时间戳。
+     * @param period 与上一周期的时间间隔。
+     */
     void update(const ros::Time& time, const ros::Duration& period) override;
+
+    /**
+     * @brief 控制器停止回调。
+     * @param time 停止时间戳。
+     */
     void stopping(const ros::Time& time) override;
 
 private:
+    /**
+     * @brief 非实时订阅到的目标 reference。
+     *
+     * 该结构体写入 realtime buffer 后供 update() 读取。
+     */
     struct Reference
     {
         EIGEN_MAKE_ALIGNED_OPERATOR_NEW
@@ -49,6 +82,11 @@ private:
         std::string detail;
     };
 
+    /**
+     * @brief 当前控制周期实际采用的目标。
+     *
+     * reference 过期或超限时会退回 hold 当前状态。
+     */
     struct DesiredState
     {
         EIGEN_MAKE_ALIGNED_OPERATOR_NEW
@@ -62,6 +100,9 @@ private:
         std::string detail;
     };
 
+    /**
+     * @brief 力矩计算结果及用于状态发布的 SE(3) 误差。
+     */
     struct TorqueResult
     {
         EIGEN_MAKE_ALIGNED_OPERATOR_NEW
@@ -71,13 +112,55 @@ private:
         math::Vector6d error_dot = math::Vector6d::Zero();
     };
 
+    /**
+     * @brief 读取 YAML 参数并构造惯量、刚度和阻尼矩阵。
+     * @param node_handle 控制器私有命名空间 NodeHandle。
+     * @return 参数读取和检查成功返回 true。
+     */
     bool loadParameters(ros::NodeHandle& node_handle);
+
+    /**
+     * @brief 获取实时控制所需硬件 handle。
+     * @param robot_hw ros_control 硬件抽象指针。
+     * @param joint_names 7 个 Panda 关节名称。
+     * @return handle 获取成功返回 true。
+     */
     bool initHandles(hardware_interface::RobotHW* robot_hw, const std::vector<std::string>& joint_names);
+
+    /**
+     * @brief reference topic 的非实时回调。
+     * @param message 输入的 SE(3) reference 消息。
+     */
     void referenceCallback(const space_assembly_msgs::Se3ReferenceConstPtr& message);
+
+    /**
+     * @brief 根据 reference 有效性、超时和误差阈值选择本周期目标。
+     * @param time 当前控制周期时间戳。
+     * @param model_data 当前机器人模型数据。
+     * @return 本周期实际用于控制的目标状态。
+     */
     DesiredState selectDesiredState(const ros::Time& time, const math::ModelData& model_data);
+
+    /**
+     * @brief 执行 SE(3) 阻抗控制律和 nullspace 项。
+     * @param model_data 当前机器人模型数据。
+     * @param desired 本周期目标状态。
+     * @param period 与上一周期的时间间隔。
+     * @return 7 维关节力矩以及用于状态发布的误差。
+     */
     TorqueResult computeTorque(const math::ModelData& model_data,
                                const DesiredState& desired,
                                const ros::Duration& period);
+
+    /**
+     * @brief 非实时节流发布控制状态。
+     * @param time 当前控制周期时间戳。
+     * @param desired 本周期目标状态。
+     * @param result 力矩计算结果。
+     * @param commanded_torque 实际下发到关节接口的力矩。
+     * @param torque_rate_saturated 本周期是否触发力矩变化率限制。
+     * @param model_data 当前机器人模型数据。
+     */
     void publishStatus(const ros::Time& time,
                        const DesiredState& desired,
                        const TorqueResult& result,

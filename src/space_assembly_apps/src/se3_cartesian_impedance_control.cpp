@@ -8,13 +8,25 @@
 
 namespace {
 
+/**
+ * @brief 将 FrankaState::O_T_EE 数组转换为 Eigen 齐次变换矩阵。
+ * @param values Franka state 中按列主序存储的 4x4 末端位姿数组。
+ * @return Eigen 4x4 齐次变换矩阵。
+ */
 Eigen::Matrix4d transformFromFrankaArray(const franka_msgs::FrankaState::_O_T_EE_type& values)
 {
+    // FrankaState::O_T_EE 按列主序保存 4x4 齐次变换矩阵。
     return Eigen::Map<const Eigen::Matrix<double, 4, 4, Eigen::ColMajor>>(values.data());
 }
 
+/**
+ * @brief 将 Eigen 齐次变换转换为 ROS Pose。
+ * @param transform Eigen 4x4 齐次变换矩阵。
+ * @return 用于 Se3Reference 消息的 ROS Pose。
+ */
 geometry_msgs::Pose poseFromTransform(const Eigen::Matrix4d& transform)
 {
+    // 将 Eigen 齐次变换转换成 ROS Pose，用于发布 Se3Reference。
     geometry_msgs::Pose pose;
     const Eigen::Matrix3d rotation = transform.block<3, 3>(0, 0);
     Eigen::Quaterniond quaternion(rotation);
@@ -24,6 +36,7 @@ geometry_msgs::Pose poseFromTransform(const Eigen::Matrix4d& transform)
         quaternion.normalize();
     }
     if (quaternion.w() < 0.0) {
+        // 统一四元数符号，避免同一姿态在可视化中出现符号跳变。
         quaternion.coeffs() *= -1.0;
     }
 
@@ -39,6 +52,15 @@ geometry_msgs::Pose poseFromTransform(const Eigen::Matrix4d& transform)
 
 }  // 匿名命名空间
 
+/**
+ * @brief SE(3) 笛卡尔阻抗控制 hold 示例入口。
+ *
+ * 节点读取第一帧 Franka 末端位姿，并持续发布固定的 Se3Reference。
+ *
+ * @param argc 命令行参数数量。
+ * @param argv 命令行参数数组。
+ * @return 节点正常退出返回 0，等待 Franka state 超时返回非零。
+ */
 int main(int argc, char** argv)
 {
     ros::init(argc, argv, "se3_cartesian_impedance_control");
@@ -62,6 +84,7 @@ int main(int argc, char** argv)
     publish_rate = std::max(1.0, publish_rate);
     wait_timeout = std::max(0.1, wait_timeout);
 
+    // 示例节点只读取第一帧当前末端位姿，之后固定该位姿作为 hold reference。
     ROS_INFO_STREAM("se3_cartesian_impedance_control: waiting for current Franka state on " << state_topic);
     const auto state =
         ros::topic::waitForMessage<franka_msgs::FrankaState>(state_topic, nh, ros::Duration(wait_timeout));
@@ -80,12 +103,14 @@ int main(int argc, char** argv)
     reference.has_q_nominal = false;
     reference.detail = detail;
 
+    // reference 使用 latched publisher，晚启动的控制器也能收到最近一次目标。
     ros::Publisher publisher = nh.advertise<space_assembly_msgs::Se3Reference>(reference_topic, 1, true);
     ros::Rate rate(publish_rate);
 
     ROS_INFO_STREAM("se3_cartesian_impedance_control: publishing hold reference to "
                     << reference_topic << " at " << publish_rate << " Hz");
     while (ros::ok()) {
+        // 只刷新时间戳，不改变目标位姿；实时闭环仍由控制器内部执行。
         reference.header.stamp = ros::Time::now();
         publisher.publish(reference);
         ros::spinOnce();

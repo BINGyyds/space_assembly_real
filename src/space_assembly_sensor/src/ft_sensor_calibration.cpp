@@ -5,6 +5,11 @@
 
 namespace space_assembly_sensor {
 
+/**
+ * @brief 计算三维向量的反对称矩阵。
+ * @param value 输入三维向量。
+ * @return 反对称矩阵，满足 skew(a) * b = a x b。
+ */
 Eigen::Matrix3d skew(const Eigen::Vector3d& value)
 {
     Eigen::Matrix3d matrix;
@@ -14,16 +19,32 @@ Eigen::Matrix3d skew(const Eigen::Vector3d& value)
     return matrix;
 }
 
+/**
+ * @brief 将传感器原始 wrench 从 {S} 转换到末端控制坐标系 {E}。
+ * @param config 固定的传感器安装几何参数。
+ * @param force_sensor 传感器坐标系 {S} 下的原始力。
+ * @param torque_sensor 传感器坐标系 {S} 下的原始力矩。
+ * @return 末端控制坐标系 {E} 下的 wrench。
+ */
 FtSensorWrenchEe transformFtSensorWrenchToEe(const FtSensorCalibrationConfig& config,
                                              const Eigen::Vector3d& force_sensor,
                                              const Eigen::Vector3d& torque_sensor)
 {
     FtSensorWrenchEe wrench;
     wrench.force = config.rotation_ee_sensor * force_sensor;
+
+    // 力矩需要同时做方向旋转和力作用点平移：
+    // tau_E = R_E_S * tau_S + p_E_S x f_E。
     wrench.torque = config.rotation_ee_sensor * torque_sensor + config.position_ee_sensor.cross(wrench.force);
     return wrench;
 }
 
+/**
+ * @brief 使用多姿态静态样本辨识负载质量、质心和 wrench 零偏。
+ * @param samples 多个静态姿态下的 raw wrench 均值和末端姿态。
+ * @param config 固定的传感器安装几何参数。
+ * @return 多姿态静态标定结果及拟合残差。
+ */
 FtSensorCalibrationResult solveFtSensorStaticCalibration(const std::vector<FtSensorStaticSample>& samples,
                                                          const FtSensorCalibrationConfig& config)
 {
@@ -38,6 +59,9 @@ FtSensorCalibrationResult solveFtSensorStaticCalibration(const std::vector<FtSen
     Eigen::VectorXd force_b(3 * sample_count);
     for (int i = 0; i < sample_count; ++i) {
         const Eigen::Vector3d gravity_ee = samples[i].rotation_base_ee.transpose() * config.gravity_base;
+
+        // 力平衡：f_raw_E = mass * g_E + force_bias_E。
+        // 未知量为 [mass, force_bias_x, force_bias_y, force_bias_z]。
         force_a.block<3, 1>(3 * i, 0) = gravity_ee;
         force_a.block<3, 3>(3 * i, 1) = Eigen::Matrix3d::Identity();
         force_b.segment<3>(3 * i) = config.rotation_ee_sensor * samples[i].force_sensor;
@@ -58,6 +82,8 @@ FtSensorCalibrationResult solveFtSensorStaticCalibration(const std::vector<FtSen
         const FtSensorWrenchEe raw_wrench_ee =
             transformFtSensorWrenchToEe(config, samples[i].force_sensor, samples[i].torque_sensor);
 
+        // 力矩平衡：tau_raw_E = r_com_E x (mass * g_E) + torque_bias_E。
+        // 已由力方程得到 mass，未知量为 [r_com_E, torque_bias_E]。
         torque_a.block<3, 3>(3 * i, 0) = -skew(gravity_force_ee);
         torque_a.block<3, 3>(3 * i, 3) = Eigen::Matrix3d::Identity();
         torque_b.segment<3>(3 * i) = raw_wrench_ee.torque;
@@ -82,6 +108,15 @@ FtSensorCalibrationResult solveFtSensorStaticCalibration(const std::vector<FtSen
     return result;
 }
 
+/**
+ * @brief 运行时从 raw wrench 中扣除零偏和工具重力。
+ * @param config 固定的传感器安装几何参数。
+ * @param calibration 多姿态静态标定结果。
+ * @param rotation_base_ee 当前末端坐标系 {E} 相对基坐标系的旋转矩阵。
+ * @param force_sensor 传感器坐标系 {S} 下的原始力。
+ * @param torque_sensor 传感器坐标系 {S} 下的原始力矩。
+ * @return 表达在末端控制坐标系 {E} 中的净接触 wrench。
+ */
 FtSensorWrenchEe compensateFtSensorWrench(const FtSensorCalibrationConfig& config,
                                           const FtSensorCalibrationResult& calibration,
                                           const Eigen::Matrix3d& rotation_base_ee,
@@ -93,6 +128,7 @@ FtSensorWrenchEe compensateFtSensorWrench(const FtSensorCalibrationConfig& confi
     const Eigen::Vector3d gravity_force_ee = calibration.mass * gravity_ee;
     const Eigen::Vector3d gravity_torque_ee = calibration.center_of_mass_ee.cross(gravity_force_ee);
 
+    // contact wrench 是真正希望后续力控 benchmark 使用的外部接触力估计。
     FtSensorWrenchEe contact_wrench;
     contact_wrench.force = raw_wrench_ee.force - calibration.force_bias_ee - gravity_force_ee;
     contact_wrench.torque = raw_wrench_ee.torque - calibration.torque_bias_ee - gravity_torque_ee;

@@ -20,26 +20,51 @@ using space_assembly_sensor::FtSensorCalibrationConfig;
 using space_assembly_sensor::FtSensorCalibrationResult;
 using space_assembly_sensor::FtSensorStaticSample;
 
+/**
+ * @brief 将 FrankaState::O_T_EE 数组转换为 Eigen 齐次变换矩阵。
+ * @param values Franka state 中按列主序存储的 4x4 末端位姿数组。
+ * @return Eigen 4x4 齐次变换矩阵。
+ */
 Eigen::Matrix4d transformFromFrankaArray(const franka_msgs::FrankaState::_O_T_EE_type& values)
 {
     return Eigen::Map<const Eigen::Matrix<double, 4, 4, Eigen::ColMajor>>(values.data());
 }
 
+/**
+ * @brief 从 WrenchStamped 中取出传感器坐标系下的力。
+ * @param message 原始六维力消息。
+ * @return 传感器坐标系 {S} 下的三维力。
+ */
 Eigen::Vector3d forceFromMessage(const geometry_msgs::WrenchStamped& message)
 {
     return Eigen::Vector3d(message.wrench.force.x, message.wrench.force.y, message.wrench.force.z);
 }
 
+/**
+ * @brief 从 WrenchStamped 中取出传感器坐标系下的力矩。
+ * @param message 原始六维力消息。
+ * @return 传感器坐标系 {S} 下的三维力矩。
+ */
 Eigen::Vector3d torqueFromMessage(const geometry_msgs::WrenchStamped& message)
 {
     return Eigen::Vector3d(message.wrench.torque.x, message.wrench.torque.y, message.wrench.torque.z);
 }
 
+/**
+ * @brief 将 Eigen 三维向量转换为 std::vector。
+ * @param value 输入 Eigen 三维向量。
+ * @return 便于写入 YAML/CSV 的三元素数组。
+ */
 std::vector<double> eigenVectorToStd(const Eigen::Vector3d& value)
 {
     return {value.x(), value.y(), value.z()};
 }
 
+/**
+ * @brief 将 3x3 矩阵按行主序展开。
+ * @param matrix 输入 3x3 矩阵。
+ * @return 按 row-major 顺序排列的 9 个数。
+ */
 std::vector<double> eigenMatrixToRowMajorStd(const Eigen::Matrix3d& matrix)
 {
     std::vector<double> values;
@@ -52,6 +77,11 @@ std::vector<double> eigenMatrixToRowMajorStd(const Eigen::Matrix3d& matrix)
     return values;
 }
 
+/**
+ * @brief 将数值数组格式化为 YAML 一行数组。
+ * @param values 输入数值数组。
+ * @return 形如 "[a, b, c]" 的字符串。
+ */
 std::string formatVector(const std::vector<double>& values)
 {
     std::ostringstream stream;
@@ -66,6 +96,14 @@ std::string formatVector(const std::vector<double>& values)
     return stream.str();
 }
 
+/**
+ * @brief 读取固定长度数组参数。
+ * @param nh 参数所在 NodeHandle。
+ * @param name 参数名。
+ * @param default_value 参数不存在时使用的默认值，同时用于长度检查。
+ * @param value 输出参数值。
+ * @return 参数不存在或长度正确时返回 true，长度不匹配时返回 false。
+ */
 bool readVectorParam(const ros::NodeHandle& nh,
                      const std::string& name,
                      const std::vector<double>& default_value,
@@ -82,6 +120,14 @@ bool readVectorParam(const ros::NodeHandle& nh,
     return true;
 }
 
+/**
+ * @brief 读取 3 维向量参数。
+ * @param nh 参数所在 NodeHandle。
+ * @param name 参数名。
+ * @param default_value 参数不存在时使用的默认值。
+ * @param value 输出 Eigen 三维向量。
+ * @return 参数读取和长度检查成功返回 true。
+ */
 bool readVector3Param(const ros::NodeHandle& nh,
                       const std::string& name,
                       const Eigen::Vector3d& default_value,
@@ -95,6 +141,14 @@ bool readVector3Param(const ros::NodeHandle& nh,
     return true;
 }
 
+/**
+ * @brief 读取 3x3 矩阵参数。
+ * @param nh 参数所在 NodeHandle。
+ * @param name 参数名。
+ * @param default_value 参数不存在时使用的默认矩阵。
+ * @param value 输出 Eigen 3x3 矩阵。
+ * @return 参数读取和长度检查成功返回 true。
+ */
 bool readMatrix3Param(const ros::NodeHandle& nh,
                       const std::string& name,
                       const Eigen::Matrix3d& default_value,
@@ -110,9 +164,18 @@ bool readMatrix3Param(const ros::NodeHandle& nh,
     return true;
 }
 
+/**
+ * @brief 保存标定期间最新的 raw wrench 和 Franka state。
+ *
+ * 标定节点使用 ros::spinOnce() 主动收消息，采样循环从该缓存中读取最新数据。
+ */
 class LatestMessages
 {
 public:
+    /**
+     * @brief 缓存最新 raw wrench。
+     * @param message 传感器原始六维力消息。
+     */
     void wrenchCallback(const geometry_msgs::WrenchStampedConstPtr& message)
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -120,6 +183,10 @@ public:
         ++wrench_sequence_;
     }
 
+    /**
+     * @brief 缓存最新 Franka state。
+     * @param message Franka 状态消息，标定时主要使用 O_T_EE。
+     */
     void stateCallback(const franka_msgs::FrankaStateConstPtr& message)
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -127,6 +194,16 @@ public:
         ++state_sequence_;
     }
 
+    /**
+     * @brief 在当前静态姿态下采集 raw wrench 均值。
+     * @param sample_count 期望采集的样本数。
+     * @param sample_rate 采样循环频率。
+     * @param wait_timeout 等待足够样本的超时时间。
+     * @param sample 输出静态标定样本。
+     * @param mean_force_sensor 输出传感器坐标系下的平均力。
+     * @param mean_torque_sensor 输出传感器坐标系下的平均力矩。
+     * @return 完整采满 sample_count 返回 true；采到部分样本返回 false。
+     */
     bool collectMeanSample(int sample_count,
                            double sample_rate,
                            double wait_timeout,
@@ -149,6 +226,7 @@ public:
             bool has_new_wrench = false;
             bool has_state = false;
             {
+                // 回调和采样循环共享最新消息，用 mutex 保证读取一致。
                 std::lock_guard<std::mutex> lock(mutex_);
                 has_new_wrench = wrench_sequence_ > last_wrench_sequence;
                 has_state = state_sequence_ > 0;
@@ -189,6 +267,12 @@ private:
     std::uint64_t state_sequence_ = 0;
 };
 
+/**
+ * @brief 写出单姿态 raw wrench 均值。
+ * @param output_path 输出 YAML 路径。
+ * @param force_sensor 传感器坐标系下的平均力。
+ * @param torque_sensor 传感器坐标系下的平均力矩。
+ */
 void writeSinglePoseResult(const std::string& output_path,
                            const Eigen::Vector3d& force_sensor,
                            const Eigen::Vector3d& torque_sensor)
@@ -200,6 +284,11 @@ void writeSinglePoseResult(const std::string& output_path,
     file << "single_pose_raw_torque_sensor: " << formatVector(eigenVectorToStd(torque_sensor)) << "\n";
 }
 
+/**
+ * @brief 写出多姿态标定原始样本。
+ * @param csv_path 输出 CSV 路径。
+ * @param samples 多姿态静态采样结果。
+ */
 void writeSamplesCsv(const std::string& csv_path, const std::vector<FtSensorStaticSample>& samples)
 {
     std::ofstream file(csv_path);
@@ -224,6 +313,16 @@ void writeSamplesCsv(const std::string& csv_path, const std::vector<FtSensorStat
     }
 }
 
+/**
+ * @brief 写出可供补偿节点使用的 FT sensor 标定结果。
+ * @param output_path 输出 YAML 路径。
+ * @param config 固定的传感器安装几何参数。
+ * @param result 多姿态静态标定结果。
+ * @param raw_wrench_topic 原始六维力 topic。
+ * @param state_topic Franka state topic。
+ * @param output_topic 补偿后接触力 topic。
+ * @param output_frame_id 补偿后消息使用的坐标系。
+ */
 void writeFtSensorCalibrationResult(const std::string& output_path,
                                     const FtSensorCalibrationConfig& config,
                                     const FtSensorCalibrationResult& result,
@@ -253,6 +352,12 @@ void writeFtSensorCalibrationResult(const std::string& output_path,
 
 }  // 匿名命名空间
 
+/**
+ * @brief FT sensor 标定节点入口。
+ * @param argc 命令行参数数量。
+ * @param argv 命令行参数数组。
+ * @return 标定成功返回 0，采样或拟合失败返回非零。
+ */
 int main(int argc, char** argv)
 {
     ros::init(argc, argv, "ft_sensor_calibrator");
@@ -302,6 +407,7 @@ int main(int argc, char** argv)
     ROS_INFO_STREAM("ft_sensor_calibrator: Franka state topic = " << state_topic);
 
     if (mode == "single_pose_bias") {
+        // 只采一组静态平均值，不求质量和质心。
         FtSensorStaticSample sample;
         Eigen::Vector3d force_sensor;
         Eigen::Vector3d torque_sensor;
@@ -325,6 +431,7 @@ int main(int argc, char** argv)
     samples.reserve(static_cast<std::size_t>(pose_count));
     std::string line;
     for (int pose_index = 0; ros::ok() && pose_index < pose_count; ++pose_index) {
+        // 姿态切换由现场操作者完成，避免标定工具直接控制机械臂运动。
         std::cout << "\n请将机械臂移动到第 " << (pose_index + 1) << "/" << pose_count
                   << " 个静态标定位姿，确认末端无接触并静止后按 Enter。" << std::endl;
         if (!std::getline(std::cin, line)) {
