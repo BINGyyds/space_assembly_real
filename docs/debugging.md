@@ -100,7 +100,31 @@ torque_rate_saturated
 
 如果 `active_reference=false`，优先检查 reference 是否超时或未发布。
 
-## 6. Foxglove
+## 6. 末端六维力传感器
+
+先确认传感器驱动已经发布 raw wrench：
+
+```bash
+rostopic echo -n1 /space_assembly/ft_sensor/raw
+rostopic hz /space_assembly/ft_sensor/raw
+```
+
+单姿态通电检查：
+
+```bash
+tools/run_ft_sensor_calibration.sh mode:=single_pose_bias
+```
+
+正式多姿态标定前，先确认 `ft_sensor_calibration.yaml` 中的 CAD 外参已经填写。标定完成后启动补偿节点：
+
+```bash
+tools/run_ft_sensor_compensation.sh
+rostopic echo -n1 /space_assembly/ft_sensor/contact_wrench
+```
+
+如果无接触时补偿 wrench 随末端姿态明显漂移，优先检查传感器坐标系、力方向符号、`rotation_ee_sensor` 和 `position_ee_sensor`。
+
+## 7. Foxglove
 
 在工控机现场启动：
 
@@ -119,6 +143,8 @@ ws://<工控机IP>:8765
 ```text
 /space_assembly/se3/reference
 /space_assembly/se3/status
+/space_assembly/ft_sensor/raw
+/space_assembly/ft_sensor/contact_wrench
 /franka_state_controller/franka_states
 /joint_states
 /tf

@@ -14,5 +14,6 @@
   <exec_depend>franka_control</exec_depend>
   <exec_depend>space_assembly_apps</exec_depend>
   <exec_depend>space_assembly_control</exec_depend>
+  <exec_depend>space_assembly_sensor</exec_depend>
   <exec_depend>space_assembly_msgs</exec_depend>
 </package>

@@ -25,9 +25,21 @@ se3_cartesian_impedance_control.launch
   -> controller.launch
   -> se3_cartesian_impedance_control 节点
   -> /space_assembly/se3/reference
+
+ft_sensor_calibration.launch
+  -> ft_sensor_calibrator 节点
+  -> /space_assembly/ft_sensor/raw
+  -> /franka_state_controller/franka_states
+  -> 标定质量、质心和 wrench 零偏
+
+ft_sensor_compensation.launch
+  -> ft_sensor_compensator 节点
+  -> /space_assembly/ft_sensor/contact_wrench
 ```
 
 `se3_cartesian_impedance_control` 的作用是读取第一帧 `/franka_state_controller/franka_states`，固定当前 `O_T_EE` 为目标位姿，并持续发布 hold reference。它不生成轨迹、不做 step、不承担 benchmark 语义。
+
+末端六维力传感器当前只作为非实时观测和后续 benchmark 的准备链路。标定与补偿节点不放在 1 kHz 控制器里，补偿后的 contact wrench 先用于 Foxglove、日志和方向验证。
 
 ## 后续阶段
 
@@ -53,6 +65,8 @@ experiment
 tools/run_hardware.sh
 tools/run_controller.sh
 tools/run_se3_cartesian_impedance_control.sh
+tools/run_ft_sensor_calibration.sh
+tools/run_ft_sensor_compensation.sh
 tools/run_foxglove.sh
 ```
 
