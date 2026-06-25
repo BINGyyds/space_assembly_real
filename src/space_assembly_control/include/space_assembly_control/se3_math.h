@@ -22,17 +22,17 @@ using Matrix7x6d = Eigen::Matrix<double, 7, 6>;
 
 struct ModelData
 {
-  EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+    EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
-  Vector7d q = Vector7d::Zero();
-  Vector7d dq = Vector7d::Zero();
-  Vector7d coriolis = Vector7d::Zero();
-  Vector7d tau_ext = Vector7d::Zero();
-  Vector7d tau_commanded = Vector7d::Zero();
-  Matrix7d mass = Matrix7d::Identity();
-  Matrix6x7d body_jacobian = Matrix6x7d::Zero();
-  Eigen::Matrix4d transform = Eigen::Matrix4d::Identity();
-  Vector6d body_twist = Vector6d::Zero();
+    Vector7d q = Vector7d::Zero();
+    Vector7d dq = Vector7d::Zero();
+    Vector7d coriolis = Vector7d::Zero();
+    Vector7d tau_ext = Vector7d::Zero();
+    Vector7d tau_commanded = Vector7d::Zero();
+    Matrix7d mass = Matrix7d::Identity();
+    Matrix6x7d body_jacobian = Matrix6x7d::Zero();
+    Eigen::Matrix4d transform = Eigen::Matrix4d::Identity();
+    Vector6d body_twist = Vector6d::Zero();
 };
 
 Eigen::Matrix3d skew(const Eigen::Vector3d& vector);

@@ -1,0 +1,126 @@
+# 调试与排障
+
+真机调试按阶段推进，先确认底层通信，再启动自定义控制器。
+
+## 1. FCI Baseline
+
+先确认 libfranka 可以和 Franka Control 通信：
+
+```bash
+echo_robot_state "$ROBOT_IP"
+print_joint_poses "$ROBOT_IP"
+```
+
+如果这里失败，优先检查 Franka Desk 中 FCI 是否激活、工控机到 Franka Control 的网段和 IP 配置。
+
+## 2. franka_control Baseline
+
+启动官方 ROS bringup：
+
+```bash
+roslaunch franka_control franka_control.launch \
+  robot_ip:="$FRANKA_ROBOT_IP" \
+  load_gripper:=false \
+  robot:=panda
+```
+
+另开终端检查：
+
+```bash
+rostopic echo -n1 /franka_state_controller/franka_states
+rostopic echo -n1 /joint_states
+rosservice call /controller_manager/list_controllers
+```
+
+如果没有 `/controller_manager` service，说明 `franka_control` 尚未正常初始化。
+
+## 3. 自定义控制器
+
+检查插件是否可见：
+
+```bash
+rospack plugins --attrib=plugin controller_interface | grep space_assembly_control
+```
+
+启动控制器层：
+
+```bash
+tools/run_controller.sh
+```
+
+确认 `se3_impedance_controller` 处于 running：
+
+```bash
+rosservice call /controller_manager/list_controllers
+```
+
+## 4. Reference 链路
+
+启动当前示例：
+
+```bash
+tools/run_se3_cartesian_impedance_control.sh
+```
+
+检查 reference 是否持续发布：
+
+```bash
+rostopic echo -n1 /space_assembly/se3/reference
+rostopic hz /space_assembly/se3/reference
+```
+
+默认发布频率来自：
+
+```text
+src/space_assembly_bringup/config/se3_cartesian_impedance_control.yaml
+```
+
+## 5. Controller Status
+
+检查控制器状态：
+
+```bash
+rostopic echo -n1 /space_assembly/se3/status
+rostopic hz /space_assembly/se3/status
+```
+
+重点看：
+
+```text
+active_reference
+detail
+error
+error_dot
+commanded_torque
+measured_external_torque
+torque_rate_saturated
+```
+
+如果 `active_reference=false`，优先检查 reference 是否超时或未发布。
+
+## 6. Foxglove
+
+启动：
+
+```bash
+tools/run_foxglove.sh
+```
+
+个人电脑连接：
+
+```text
+ws://<工控机IP>:8765
+```
+
+推荐观察：
+
+```text
+/space_assembly/se3/reference
+/space_assembly/se3/status
+/franka_state_controller/franka_states
+/joint_states
+/tf
+/tf_static
+```
+
+如果连接不上，确认 `FOXGLOVE_ADDRESS=0.0.0.0`、端口为 `8765`，并检查工控机防火墙。

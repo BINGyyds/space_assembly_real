@@ -168,18 +168,21 @@ source devel/setup.bash
 /home/developer/catkin_ws
 ```
 
-当前 Docker Compose 只挂载宿主机的 `src/`：
+当前 Docker Compose 挂载宿主机的 `src/` 和 `tools/`：
 
 ```text
 宿主机: /home/lrb/Workspace/space_assembly_real/src
 容器内: /home/developer/catkin_ws/src
+
+宿主机: /home/lrb/Workspace/space_assembly_real/tools
+容器内: /home/developer/catkin_ws/tools
 ```
 
 因此：
 
-- ROS package 源码在容器内可以直接编辑。
+- ROS package 源码和 `tools/` 运行脚本在容器内可以直接编辑。
 - `build/`、`devel/`、`logs/` 只存在于容器内部，不污染宿主机仓库。
-- README、`.devcontainer/`、`docker-compose.yml` 等仓库根目录文件，需要在 Remote SSH 的工控机宿主机窗口中编辑。
+- README、`.devcontainer/`、`docker-compose.yml` 等其他仓库根目录文件，需要在 Remote SSH 的工控机宿主机窗口中编辑。
 
 ## 运行真机测试
 
@@ -193,29 +196,38 @@ source devel/setup.bash
 无真机时先检查 launch 参数：
 
 ```bash
-roslaunch space_assembly_bringup basic_test.launch \
+roslaunch space_assembly_bringup se3_cartesian_impedance_control.launch \
   start_franka_control:=false \
   start_controller:=false \
-  start_basic_test:=false
+  start_se3_cartesian_impedance_control:=false
 ```
 
 真机 hold 测试：
 
 ```bash
-roslaunch space_assembly_bringup basic_test.launch \
+roslaunch space_assembly_bringup se3_cartesian_impedance_control.launch \
   start_franka_control:=true \
   start_controller:=true \
-  start_basic_test:=true
+  start_se3_cartesian_impedance_control:=true
 ```
 
 带 Foxglove bridge 的真机 hold 测试：
 
 ```bash
-roslaunch space_assembly_bringup basic_test.launch \
+roslaunch space_assembly_bringup se3_cartesian_impedance_control.launch \
   start_franka_control:=true \
   start_controller:=true \
-  start_basic_test:=true \
+  start_se3_cartesian_impedance_control:=true \
   start_foxglove_bridge:=true
+```
+
+也可以使用容器内脚本：
+
+```bash
+tools/run_hardware.sh
+tools/run_controller.sh
+tools/run_se3_cartesian_impedance_control.sh
+tools/run_foxglove.sh
 ```
 
 在个人电脑 Foxglove 中连接：

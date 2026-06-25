@@ -3,4 +3,4 @@ reference_topic: /space_assembly/se3/reference
 frame_id: $(arg arm_id)_link0
 publish_rate: 100.0
 wait_timeout: 30.0
-detail: basic_test_hold_current_pose
+detail: se3_cartesian_impedance_control_hold_current_pose

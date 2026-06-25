@@ -1,0 +1,59 @@
+# Pipeline 规划
+
+本仓库当前处于 SE(3) 笛卡尔阻抗控制基础能力验证阶段。命名上区分三类入口：
+
+```text
+se3_cartesian_impedance_control  当前基础能力示例
+benchmark                        后续正式 benchmark
+experiment                       后续完整实验
+```
+
+## 当前阶段
+
+当前可运行的主链路是：
+
+```text
+hardware.launch
+  -> franka_control.launch
+
+controller.launch
+  -> hardware.launch
+  -> se3_impedance_controller 参数
+  -> controller_manager/spawner
+
+se3_cartesian_impedance_control.launch
+  -> controller.launch
+  -> se3_cartesian_impedance_control 节点
+  -> /space_assembly/se3/reference
+```
+
+`se3_cartesian_impedance_control` 的作用是读取第一帧 `/franka_state_controller/franka_states`，固定当前 `O_T_EE` 为目标位姿，并持续发布 hold reference。它不生成轨迹、不做 step、不承担 benchmark 语义。
+
+## 后续阶段
+
+后续流程按下面顺序扩展：
+
+```text
+benchmark
+  -> 在已验证的 SE(3) 阻抗控制器上增加标准测试流程
+  -> 记录误差、力矩、外力、接触状态和执行结果
+
+experiment
+  -> 组合 benchmark、日志、可视化和任务编排
+  -> 对应完整真机实验流程
+```
+
+如果后续 benchmark 需要多 waypoint 轨迹，并要求速度、加速度或力矩约束下的时间参数化，再单独评估是否引入 TOPPRA。当前 hold 示例不需要 TOPPRA。
+
+## 运行入口
+
+容器内可直接使用：
+
+```bash
+tools/run_hardware.sh
+tools/run_controller.sh
+tools/run_se3_cartesian_impedance_control.sh
+tools/run_foxglove.sh
+```
+
+这些脚本只负责加载 ROS/catkin 环境并转发到对应 launch。

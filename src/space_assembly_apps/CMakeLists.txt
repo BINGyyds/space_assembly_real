@@ -23,18 +23,18 @@ include_directories(
   ${EIGEN3_INCLUDE_DIRS}
 )
 
-add_executable(basic_test
-  src/basic_test.cpp
+add_executable(se3_cartesian_impedance_control
+  src/se3_cartesian_impedance_control.cpp
 )
 
-target_compile_features(basic_test PRIVATE cxx_std_17)
+target_compile_features(se3_cartesian_impedance_control PRIVATE cxx_std_17)
 
-add_dependencies(basic_test ${catkin_EXPORTED_TARGETS})
+add_dependencies(se3_cartesian_impedance_control ${catkin_EXPORTED_TARGETS})
 
-target_link_libraries(basic_test
+target_link_libraries(se3_cartesian_impedance_control
   ${catkin_LIBRARIES}
 )
 
-install(TARGETS basic_test
+install(TARGETS se3_cartesian_impedance_control
   RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )

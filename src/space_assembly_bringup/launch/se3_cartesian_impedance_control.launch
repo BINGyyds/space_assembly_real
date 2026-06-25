@@ -5,10 +5,14 @@
   <arg name="load_gripper" default="false" />
   <arg name="xacro_args" default="" />
 
-  <arg name="start_franka_control" default="false" />
-  <arg name="start_controller" default="false" />
-  <arg name="start_basic_test" default="true" />
+  <arg name="start_franka_control" default="true" />
+  <arg name="start_controller" default="true" />
+  <arg name="start_se3_cartesian_impedance_control" default="true" />
   <arg name="start_foxglove_bridge" default="false" />
+
+  <arg name="controller_config" default="$(find space_assembly_bringup)/config/se3_impedance_controller.yaml" />
+  <arg name="se3_cartesian_impedance_control_config"
+       default="$(find space_assembly_bringup)/config/se3_cartesian_impedance_control.yaml" />
 
   <arg name="foxglove_bridge_address" default="$(optenv FOXGLOVE_ADDRESS 0.0.0.0)" />
   <arg name="foxglove_bridge_port" default="$(optenv FOXGLOVE_PORT 8765)" />
@@ -16,31 +20,27 @@
   <arg name="foxglove_service_whitelist" default="[]" />
   <arg name="foxglove_service_type_retrieval_timeout_ms" default="250" />
 
-  <arg name="controller_config" default="$(find space_assembly_bringup)/config/se3_impedance_controller.yaml" />
-  <arg name="basic_test_config" default="$(find space_assembly_bringup)/config/basic_test.yaml" />
-
-  <include if="$(arg start_franka_control)" file="$(find franka_control)/launch/franka_control.launch">
+  <include file="$(find space_assembly_bringup)/launch/controller.launch">
     <arg name="robot_ip" value="$(arg robot_ip)" />
     <arg name="robot" value="$(arg robot)" />
     <arg name="arm_id" value="$(arg arm_id)" />
     <arg name="load_gripper" value="$(arg load_gripper)" />
     <arg name="xacro_args" value="$(arg xacro_args)" />
+    <arg name="start_franka_control" value="$(arg start_franka_control)" />
+    <arg name="start_controller" value="$(arg start_controller)" />
+    <arg name="controller_config" value="$(arg controller_config)" />
   </include>
 
-  <rosparam file="$(arg controller_config)" command="load" subst_value="true" />
-  <rosparam if="$(arg start_basic_test)" file="$(arg basic_test_config)" command="load" ns="basic_test" subst_value="true" />
+  <rosparam if="$(arg start_se3_cartesian_impedance_control)"
+            file="$(arg se3_cartesian_impedance_control_config)"
+            command="load"
+            ns="se3_cartesian_impedance_control"
+            subst_value="true" />
 
-  <node if="$(arg start_controller)"
-        pkg="controller_manager"
-        type="spawner"
-        name="space_assembly_controller_spawner"
-        args="se3_impedance_controller"
-        output="screen" />
-
-  <node if="$(arg start_basic_test)"
+  <node if="$(arg start_se3_cartesian_impedance_control)"
         pkg="space_assembly_apps"
-        type="basic_test"
-        name="basic_test"
+        type="se3_cartesian_impedance_control"
+        name="se3_cartesian_impedance_control"
         output="screen" />
 
   <include if="$(arg start_foxglove_bridge)" file="$(find space_assembly_bringup)/launch/foxglove.launch">

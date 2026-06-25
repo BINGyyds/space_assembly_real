@@ -1,6 +1,6 @@
 # Space Assembly Real
 
-本仓库用于 Franka Panda 真机实验的 ROS1 开发环境和 SE(3) 阻抗控制验证。当前路线优先实现 1 kHz torque control：先用 `basic_test` hold 当前末端位姿，再继续扩展力控 benchmark，最后接入完整 experiment 流程。
+本仓库用于 Franka Panda 真机实验的 ROS1 开发环境和 SE(3) 阻抗控制验证。当前路线优先实现 1 kHz torque control：先用 `se3_cartesian_impedance_control` 示例 hold 当前末端位姿，再继续扩展 benchmark，最后接入完整 experiment 流程。
 
 当前仓库不再维护两阶段关节位置 benchmark。位置控制和小幅关节运动 baseline 继续使用 `libfranka` / `franka_ros` 官方示例完成。
 
@@ -11,7 +11,7 @@
 - 容器保留 host network、实时调度权限和锁内存配置，用于 Franka FCI 通信。
 - 使用 `catkin build` 编译容器内 ROS 工作区。
 - 提供 `space_assembly_control/Se3ImpedanceController` C++ `ros_control` 插件。
-- 提供 `basic_test` C++ 节点，用当前 `O_T_EE` 发布 SE(3) hold reference。
+- 提供 `se3_cartesian_impedance_control` C++ 示例节点，用当前 `O_T_EE` 发布 SE(3) hold reference。
 - 提供 `Se3Reference` 和 `Se3ControllerStatus` 两个 ROS 消息。
 
 当前版本不包含小幅 SE(3) step、力控 benchmark、estimator、Pinocchio、HQP 或完整 experiment 编排。
@@ -25,6 +25,8 @@ space_assembly_real/
 |       `-- Dockerfile
 |-- docker-compose.yml
 |-- .env.example
+|-- docs/
+|-- tools/
 |-- src/
 |   |-- space_assembly_apps/       # 非实时 C++ 测试节点
 |   |-- space_assembly_bringup/    # launch 文件和控制器参数
@@ -33,7 +35,13 @@ space_assembly_real/
 `-- README.md
 ```
 
-容器只挂载宿主机的 `./src` 到 `/home/developer/catkin_ws/src`。`build/`、`devel/`、`logs/` 和 `.catkin_tools/` 只存在于容器内部，不会写回宿主机仓库。
+容器挂载宿主机的 `./src` 到 `/home/developer/catkin_ws/src`，并挂载 `./tools` 到 `/home/developer/catkin_ws/tools`。`build/`、`devel/`、`logs/` 和 `.catkin_tools/` 只存在于容器内部，不会写回宿主机仓库。
+
+更多说明：
+
+- [Pipeline 规划](docs/pipeline.md)
+- [调试与排障](docs/debugging.md)
+- [Remote SSH 连接工控机进行容器开发](docs/remote_ssh_devcontainer.md)
 
 ## 环境配置
 
@@ -157,24 +165,24 @@ rosservice list | grep '^/franka_control/'
 
 这些检查通过后，说明 `franka_control`、`franka_hw`、`controller_manager` 和状态发布链路已经正常。
 
-## SE(3) Hold 测试
+## SE(3) Cartesian Impedance Control 示例
 
 无真机时可先检查 launch 和参数加载：
 
 ```bash
-roslaunch space_assembly_bringup basic_test.launch \
+roslaunch space_assembly_bringup se3_cartesian_impedance_control.launch \
   start_franka_control:=false \
   start_controller:=false \
-  start_basic_test:=false
+  start_se3_cartesian_impedance_control:=false
 ```
 
-真机 hold 测试入口：
+真机示例入口：
 
 ```bash
-roslaunch space_assembly_bringup basic_test.launch \
+roslaunch space_assembly_bringup se3_cartesian_impedance_control.launch \
   start_franka_control:=true \
   start_controller:=true \
-  start_basic_test:=true
+  start_se3_cartesian_impedance_control:=true
 ```
 
 该 launch 会：
@@ -182,7 +190,7 @@ roslaunch space_assembly_bringup basic_test.launch \
 - 启动官方 `franka_control.launch`。
 - 加载 `se3_impedance_controller` 参数。
 - 通过 `controller_manager/spawner` 启动 `space_assembly_control/Se3ImpedanceController`。
-- 启动 `basic_test` 节点，读取第一帧 `/franka_state_controller/franka_states`，将当前 `O_T_EE` 固定为 hold reference。
+- 启动 `se3_cartesian_impedance_control` 节点，读取第一帧 `/franka_state_controller/franka_states`，将当前 `O_T_EE` 固定为 hold reference。
 
 验证 topic 和 controller 状态：
 
@@ -199,10 +207,18 @@ rosservice call /controller_manager/list_controllers
 src/space_assembly_bringup/config/se3_impedance_controller.yaml
 ```
 
-`basic_test` 参数：
+`se3_cartesian_impedance_control` 参数：
 
 ```text
-src/space_assembly_bringup/config/basic_test.yaml
+src/space_assembly_bringup/config/se3_cartesian_impedance_control.yaml
+```
+
+容器内也可以使用轻量运行脚本：
+
+```bash
+tools/run_hardware.sh
+tools/run_controller.sh
+tools/run_se3_cartesian_impedance_control.sh
 ```
 
 ## Foxglove
@@ -219,13 +235,13 @@ roslaunch space_assembly_bringup foxglove.launch
 ws://<工控机IP>:8765
 ```
 
-也可以随 `basic_test` 一起启动：
+也可以随 `se3_cartesian_impedance_control` 一起启动：
 
 ```bash
-roslaunch space_assembly_bringup basic_test.launch \
+roslaunch space_assembly_bringup se3_cartesian_impedance_control.launch \
   start_franka_control:=true \
   start_controller:=true \
-  start_basic_test:=true \
+  start_se3_cartesian_impedance_control:=true \
   start_foxglove_bridge:=true
 ```
 
@@ -253,5 +269,5 @@ FOXGLOVE_PORT=8765
 - 真机测试前需要确认 FCI 已在 Franka Desk 中激活。
 - 工控机需要能访问 Franka Control 的 FCI IP。
 - 不要在同一镜像中额外安装 `/usr/local/lib/libfranka.so`，避免和 apt 版 `ros-noetic-libfranka` 混用。
-- 当前 `basic_test` 只做当前末端位姿 hold，不生成轨迹、不做小幅位姿 step。
+- 当前 `se3_cartesian_impedance_control` 只做当前末端位姿 hold，不生成轨迹、不做小幅位姿 step。
 - `space_assembly_control` 是当前唯一承载 1 kHz 实时控制逻辑的包。

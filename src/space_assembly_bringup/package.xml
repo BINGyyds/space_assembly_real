@@ -9,6 +9,7 @@
 
   <buildtool_depend>catkin</buildtool_depend>
 
+  <exec_depend>controller_manager</exec_depend>
   <exec_depend>foxglove_bridge</exec_depend>
   <exec_depend>franka_control</exec_depend>
   <exec_depend>space_assembly_apps</exec_depend>
