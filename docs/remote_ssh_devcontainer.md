@@ -19,7 +19,7 @@
 确认工控机可以被 SSH 访问：
 
 ```bash
-ssh <工控机用户名>@<工控机IP>
+ssh ming@192.168.0.118
 ```
 
 确认工控机已安装 Docker，并且当前用户可以直接运行 Docker：
@@ -88,8 +88,8 @@ Dev Containers
 
 ```sshconfig
 Host franka-ipc
-  HostName <工控机IP>
-  User <工控机用户名>
+  HostName 192.168.0.118
+  User ming
   Port 22
 ```
 
