@@ -1,6 +1,6 @@
-# Remote SSH 连接工控机进行容器开发
+# Remote SSH 连接工控机进行远程容器开发
 
-本文档说明如何在个人电脑上使用 VS Code 连接远程工控机，并进入工控机上的 Dev Container 进行开发、编译和真机调试。
+本文档说明如何在个人电脑上使用 VS Code 连接远程工控机，并进入工控机上的 Dev Container 进行代码开发、镜像构建、工作区编译和源码查看。
 
 推荐工作流：
 
@@ -9,10 +9,12 @@
   -> Remote SSH 连接工控机
     -> 打开工控机上的 space_assembly_real 仓库
       -> Dev Containers 进入工控机 Docker 容器
-        -> 在 /home/developer/catkin_ws 中编译和运行 ROS
+        -> 在 /home/developer/catkin_ws 中编辑、编译和检查 ROS 工作区
 ```
 
-这种方式下，个人电脑只负责显示和编辑；Docker、ROS、编译、Franka FCI 通信都发生在工控机上。
+这种方式下，个人电脑只负责显示、编辑和远程终端交互；Docker 镜像构建、容器启动和 ROS 工作区编译都发生在工控机上。
+
+Franka 控制脚本、controller 启停和现场可视化只属于工控机现场流程，不属于本文档的远程开发流程。
 
 ## 工控机准备
 
@@ -154,6 +156,24 @@ source devel/setup.bash
 
 这样 clangd 才能正确提供跳转、补全和索引。
 
+## 开发侧检查
+
+远程开发阶段可以做不连接 Franka 的静态检查，例如确认 launch 参数和 ROS package 是否可见：
+
+```bash
+cd /home/developer/catkin_ws
+source devel/setup.bash
+
+rospack find space_assembly_bringup
+rospack find space_assembly_control
+rospack plugins --attrib=plugin controller_interface | grep space_assembly_control
+
+roslaunch space_assembly_bringup se3_cartesian_impedance_control.launch \
+  start_franka_control:=false \
+  start_controller:=false \
+  start_se3_cartesian_impedance_control:=false
+```
+
 ## 路径关系
 
 工控机宿主机仓库：
@@ -184,68 +204,11 @@ source devel/setup.bash
 - `build/`、`devel/`、`logs/` 只存在于容器内部，不污染宿主机仓库。
 - README、`.devcontainer/`、`docker-compose.yml` 等其他仓库根目录文件，需要在 Remote SSH 的工控机宿主机窗口中编辑。
 
-## 运行真机测试
+## 现场运行边界
 
-每个新终端先加载工作区环境：
+Franka 相关运行脚本只在工控机现场终端或工控机容器中执行。这类命令会连接 FCI、加载控制器或启动可视化 bridge，需要现场操作者确认机器人状态、急停和安全空间。远程开发流程只负责把代码、镜像和工作区准备好。
 
-```bash
-cd /home/developer/catkin_ws
-source devel/setup.bash
-```
-
-无真机时先检查 launch 参数：
-
-```bash
-roslaunch space_assembly_bringup se3_cartesian_impedance_control.launch \
-  start_franka_control:=false \
-  start_controller:=false \
-  start_se3_cartesian_impedance_control:=false
-```
-
-真机 hold 测试：
-
-```bash
-roslaunch space_assembly_bringup se3_cartesian_impedance_control.launch \
-  start_franka_control:=true \
-  start_controller:=true \
-  start_se3_cartesian_impedance_control:=true
-```
-
-带 Foxglove bridge 的真机 hold 测试：
-
-```bash
-roslaunch space_assembly_bringup se3_cartesian_impedance_control.launch \
-  start_franka_control:=true \
-  start_controller:=true \
-  start_se3_cartesian_impedance_control:=true \
-  start_foxglove_bridge:=true
-```
-
-也可以使用容器内脚本：
-
-```bash
-tools/run_hardware.sh
-tools/run_controller.sh
-tools/run_se3_cartesian_impedance_control.sh
-tools/run_foxglove.sh
-```
-
-在个人电脑 Foxglove 中连接：
-
-```text
-ws://<工控机IP>:8765
-```
-
-推荐观察：
-
-```text
-/space_assembly/se3/reference
-/space_assembly/se3/status
-/franka_state_controller/franka_states
-/joint_states
-/tf
-/tf_static
-```
+现场运行入口见 [Pipeline 规划](pipeline.md) 和 [调试与排障](debugging.md)。
 
 ## 常见问题
 
@@ -277,11 +240,11 @@ python3 src/tools/merge_compile_commands.py
 Developer: Reload Window
 ```
 
-如果 Foxglove 连接不上，检查：
+如果现场 Foxglove 调试连接不上，在工控机侧检查：
 
 ```bash
 echo "$FOXGLOVE_ADDRESS"
 echo "$FOXGLOVE_PORT"
 ```
 
-并确认启动 bridge 时绑定到 `0.0.0.0`，个人电脑能访问工控机的 `8765` 端口。若工控机开启防火墙，需要放行该端口。
+并确认启动 bridge 时绑定到 `0.0.0.0`、端口为 `8765`。若工控机开启防火墙，需要放行该端口。

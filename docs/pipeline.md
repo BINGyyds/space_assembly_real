@@ -47,7 +47,7 @@ experiment
 
 ## 运行入口
 
-容器内可直接使用：
+以下脚本只在工控机现场终端或工控机容器中使用，用于连接 FCI、启动 controller 或打开现场可视化入口：
 
 ```bash
 tools/run_hardware.sh
@@ -57,3 +57,5 @@ tools/run_foxglove.sh
 ```
 
 这些脚本只负责加载 ROS/catkin 环境并转发到对应 launch。
+
+个人电脑通过 Remote SSH / Dev Container 只负责编辑代码、构建镜像、编译工作区和查看容器内源码，不作为 Franka 运行脚本入口。

@@ -41,7 +41,7 @@ space_assembly_real/
 
 - [Pipeline 规划](docs/pipeline.md)
 - [调试与排障](docs/debugging.md)
-- [Remote SSH 连接工控机进行容器开发](docs/remote_ssh_devcontainer.md)
+- [Remote SSH 连接工控机进行远程容器开发](docs/remote_ssh_devcontainer.md)
 
 ## 环境配置
 
@@ -87,7 +87,7 @@ docker exec -it space_assembly_real_dev bash
 
 推荐在 VS Code 中通过 Dev Containers 使用本仓库，而不是手动附加到已经运行的容器。这样 VS Code 会读取 `.devcontainer/devcontainer.json`，自动应用工作目录、扩展和 clangd 设置。
 
-如果需要从个人电脑连接远程工控机，并在工控机容器内开发和编译，参考 [Remote SSH 连接工控机进行容器开发](docs/remote_ssh_devcontainer.md)。
+如果需要从个人电脑连接远程工控机，并在工控机容器内开发和编译，参考 [Remote SSH 连接工控机进行远程容器开发](docs/remote_ssh_devcontainer.md)。远程开发工作流只用于代码编辑、镜像构建、容器内编译和查看工作区；Franka 控制脚本、controller 启停和现场可视化不在该工作流中执行。
 
 使用流程：
 
@@ -137,7 +137,7 @@ rosmsg show space_assembly_msgs/Se3ControllerStatus
 rospack plugins --attrib=plugin controller_interface | grep space_assembly_control
 ```
 
-## Franka 基础验证
+## Franka 基础验证（工控机现场运行）
 
 运行本仓库控制器前，先使用 apt 版 `libfranka` 示例确认底层 FCI 通信正常：
 
@@ -165,7 +165,7 @@ rosservice list | grep '^/franka_control/'
 
 这些检查通过后，说明 `franka_control`、`franka_hw`、`controller_manager` 和状态发布链路已经正常。
 
-## SE(3) Cartesian Impedance Control 示例
+## SE(3) Cartesian Impedance Control 示例（工控机现场运行）
 
 无真机时可先检查 launch 和参数加载：
 
@@ -213,7 +213,7 @@ src/space_assembly_bringup/config/se3_impedance_controller.yaml
 src/space_assembly_bringup/config/se3_cartesian_impedance_control.yaml
 ```
 
-容器内也可以使用轻量运行脚本：
+工控机现场容器内也可以使用轻量运行脚本：
 
 ```bash
 tools/run_hardware.sh
@@ -221,15 +221,15 @@ tools/run_controller.sh
 tools/run_se3_cartesian_impedance_control.sh
 ```
 
-## Foxglove
+## Foxglove（工控机现场运行）
 
-镜像中包含 `foxglove_bridge`，仓库提供了统一的 launch 入口。由于容器使用 `network_mode: host`，不需要额外配置端口映射。
+镜像中包含 `foxglove_bridge`，仓库提供了统一的 launch 入口。Foxglove 作为工控机现场调试工具使用；由于容器使用 `network_mode: host`，不需要额外配置端口映射。
 
 ```bash
 roslaunch space_assembly_bringup foxglove.launch
 ```
 
-在 Foxglove 中连接：
+现场 Foxglove 界面连接：
 
 ```text
 ws://<工控机IP>:8765

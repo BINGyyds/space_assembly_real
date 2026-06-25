@@ -2,6 +2,8 @@
 
 真机调试按阶段推进，先确认底层通信，再启动自定义控制器。
 
+本文件中的 Franka 通信、控制器启停、`tools/run_*` 和 Foxglove 操作只在工控机现场终端或工控机容器中执行。远程个人电脑工作流只用于代码编辑、镜像构建和容器内编译。
+
 ## 1. FCI Baseline
 
 先确认 libfranka 可以和 Franka Control 通信：
@@ -42,7 +44,7 @@ rosservice call /controller_manager/list_controllers
 rospack plugins --attrib=plugin controller_interface | grep space_assembly_control
 ```
 
-启动控制器层：
+在工控机现场容器中启动控制器层：
 
 ```bash
 tools/run_controller.sh
@@ -56,7 +58,7 @@ rosservice call /controller_manager/list_controllers
 
 ## 4. Reference 链路
 
-启动当前示例：
+在工控机现场容器中启动当前示例：
 
 ```bash
 tools/run_se3_cartesian_impedance_control.sh
@@ -100,13 +102,13 @@ torque_rate_saturated
 
 ## 6. Foxglove
 
-启动：
+在工控机现场启动：
 
 ```bash
 tools/run_foxglove.sh
 ```
 
-个人电脑连接：
+现场 Foxglove 界面连接：
 
 ```text
 ws://<工控机IP>:8765
