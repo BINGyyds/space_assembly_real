@@ -1,0 +1,94 @@
+#include "space_assembly_control/franka_model.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace space_assembly_control {
+namespace math {
+
+Vector7d arrayToVector7(const std::array<double, 7>& values)
+{
+    return Eigen::Map<const Vector7d>(values.data());
+}
+
+Matrix7d arrayToMatrix7(const std::array<double, 49>& values)
+{
+    return Eigen::Map<const Matrix7d>(values.data());
+}
+
+Matrix6x7d arrayToMatrix6x7(const std::array<double, 42>& values)
+{
+    return Eigen::Map<const Matrix6x7d>(values.data());
+}
+
+Eigen::Matrix4d arrayToMatrix4(const std::array<double, 16>& values)
+{
+    return Eigen::Map<const Eigen::Matrix<double, 4, 4, Eigen::ColMajor>>(values.data());
+}
+
+std::array<double, 7> vectorToArray7(const Vector7d& values)
+{
+    std::array<double, 7> output{};
+    for (std::size_t index = 0; index < output.size(); ++index) {
+        output[index] = values[static_cast<Eigen::Index>(index)];
+    }
+    return output;
+}
+
+ModelData buildModelData(const franka::RobotState& robot_state,
+                         franka_hw::FrankaModelHandle& model_handle)
+{
+    ModelData data;
+    data.q = arrayToVector7(robot_state.q);
+    data.dq = arrayToVector7(robot_state.dq);
+    data.tau_ext = arrayToVector7(robot_state.tau_ext_hat_filtered);
+    data.tau_commanded = arrayToVector7(robot_state.tau_J_d);
+    data.mass = arrayToMatrix7(model_handle.getMass());
+    data.coriolis = arrayToVector7(model_handle.getCoriolis());
+    data.body_jacobian = arrayToMatrix6x7(model_handle.getBodyJacobian(franka::Frame::kEndEffector));
+    data.transform = arrayToMatrix4(model_handle.getPose(franka::Frame::kEndEffector));
+    data.body_twist = data.body_jacobian * data.dq;
+    return data;
+}
+
+Vector7d saturateTorqueRate(const Vector7d& desired,
+                            const Vector7d& previous,
+                            double max_delta_torque)
+{
+    if (max_delta_torque <= 0.0) {
+        return desired;
+    }
+
+    Vector7d output = desired;
+    for (Eigen::Index index = 0; index < output.size(); ++index) {
+        const double delta = desired[index] - previous[index];
+        output[index] = previous[index] + std::max(-max_delta_torque, std::min(delta, max_delta_torque));
+    }
+    return output;
+}
+
+Vector7d clampAbs(const Vector7d& values, double limit)
+{
+    if (limit <= 0.0) {
+        return values;
+    }
+
+    Vector7d output = values;
+    for (Eigen::Index index = 0; index < output.size(); ++index) {
+        output[index] = std::max(-limit, std::min(limit, output[index]));
+    }
+    return output;
+}
+
+bool allFinite(const Vector7d& values)
+{
+    for (Eigen::Index index = 0; index < values.size(); ++index) {
+        if (!std::isfinite(values[index])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+}  // 命名空间 math
+}  // 命名空间 space_assembly_control

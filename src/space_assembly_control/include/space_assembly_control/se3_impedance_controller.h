@@ -15,7 +15,7 @@
 #include <space_assembly_msgs/Se3ControllerStatus.h>
 #include <space_assembly_msgs/Se3Reference.h>
 
-#include "space_assembly_control/se3_math.h"
+#include "space_assembly_control/franka_model.h"
 
 namespace space_assembly_control {
 

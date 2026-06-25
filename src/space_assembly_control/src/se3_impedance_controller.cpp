@@ -6,8 +6,13 @@
 
 #include <pluginlib/class_list_macros.h>
 #include <ros/console.h>
+#include <space_assembly_common/se3_lie.h>
+#include <space_assembly_common/transformations.h>
 
 namespace space_assembly_control {
+
+namespace lie = space_assembly_common::se3_lie;
+namespace transformations = space_assembly_common::transformations;
 
 namespace {
 
@@ -57,70 +62,6 @@ bool readTaskVector(ros::NodeHandle& node_handle,
 math::Matrix6d diagonalMatrix(const math::Vector6d& diagonal)
 {
     return diagonal.asDiagonal();
-}
-
-/**
- * @brief 将 ROS Twist 转为内部 6 维向量。
- * @param twist ROS Twist 消息字段。
- * @return 顺序为 [linear, angular] 的 6 维向量。
- */
-math::Vector6d vectorFromTwist(const geometry_msgs::Twist& twist)
-{
-    math::Vector6d output = math::Vector6d::Zero();
-    output << twist.linear.x, twist.linear.y, twist.linear.z,
-        twist.angular.x, twist.angular.y, twist.angular.z;
-    return output;
-}
-
-/**
- * @brief 将 ROS Accel 转为内部 6 维向量。
- * @param acceleration ROS Accel 消息字段。
- * @return 顺序为 [linear, angular] 的 6 维向量。
- */
-math::Vector6d vectorFromAccel(const geometry_msgs::Accel& acceleration)
-{
-    math::Vector6d output = math::Vector6d::Zero();
-    output << acceleration.linear.x, acceleration.linear.y, acceleration.linear.z,
-        acceleration.angular.x, acceleration.angular.y, acceleration.angular.z;
-    return output;
-}
-
-/**
- * @brief 将 ROS Wrench 转为内部 6 维向量。
- * @param wrench ROS Wrench 消息字段。
- * @return 顺序为 [force, torque] 的 6 维向量。
- */
-math::Vector6d vectorFromWrench(const geometry_msgs::Wrench& wrench)
-{
-    math::Vector6d output = math::Vector6d::Zero();
-    output << wrench.force.x, wrench.force.y, wrench.force.z,
-        wrench.torque.x, wrench.torque.y, wrench.torque.z;
-    return output;
-}
-
-/**
- * @brief 将 ROS Pose 转为 Eigen 齐次变换矩阵。
- * @param pose ROS Pose 消息字段。
- * @return Eigen 4x4 齐次变换矩阵。
- */
-Eigen::Matrix4d transformFromPose(const geometry_msgs::Pose& pose)
-{
-    Eigen::Quaterniond quaternion(pose.orientation.w,
-                                  pose.orientation.x,
-                                  pose.orientation.y,
-                                  pose.orientation.z);
-    if (quaternion.norm() < 1.0e-9) {
-        quaternion = Eigen::Quaterniond::Identity();
-    } else {
-        quaternion.normalize();
-    }
-
-    Eigen::Matrix4d transform = Eigen::Matrix4d::Identity();
-    transform.block<3, 3>(0, 0) = quaternion.toRotationMatrix();
-    transform(0, 3) = pose.position.x;
-    transform(1, 3) = pose.position.y;
-    transform(2, 3) = pose.position.z;
-    return transform;
 }
 
 /**
@@ -341,12 +282,15 @@ void Se3ImpedanceController::referenceCallback(const space_assembly_msgs::Se3Ref
     Reference reference;
     reference.valid = true;
     reference.stamp = message->header.stamp.isZero() ? ros::Time::now() : message->header.stamp;
-    reference.transform = transformFromPose(message->pose);
-    reference.body_twist = message->has_body_twist ? vectorFromTwist(message->body_twist) : math::Vector6d::Zero();
+    reference.transform = transformations::transformFromPose(message->pose);
+    reference.body_twist =
+        message->has_body_twist ? transformations::vectorFromTwist(message->body_twist) : math::Vector6d::Zero();
     reference.body_acceleration =
-        message->has_body_acceleration ? vectorFromAccel(message->body_acceleration) : math::Vector6d::Zero();
+        message->has_body_acceleration ? transformations::vectorFromAccel(message->body_acceleration)
+                                       : math::Vector6d::Zero();
     reference.external_wrench =
-        message->has_external_wrench ? vectorFromWrench(message->external_wrench) : math::Vector6d::Zero();
+        message->has_external_wrench ? transformations::vectorFromWrench(message->external_wrench)
+                                     : math::Vector6d::Zero();
     reference.has_q_nominal = message->has_q_nominal;
     reference.q_nominal = startup_joint_position_;
     if (reference.has_q_nominal) {
@@ -393,7 +337,7 @@ Se3ImpedanceController::DesiredState Se3ImpedanceController::selectDesiredState(
     desired.q_nominal = reference->has_q_nominal ? reference->q_nominal : startup_joint_position_;
     desired.detail = reference->detail.empty() ? "tracking_reference" : reference->detail;
 
-    const math::Vector6d error = math::logSe3(model_data.transform.inverse() * desired.transform);
+    const math::Vector6d error = lie::logSe3(model_data.transform.inverse() * desired.transform);
     if (max_position_error_ > 0.0 && error.head<3>().norm() > max_position_error_) {
         // 目标跳变过大时保持当前状态，不让控制器追逐危险 reference。
         desired = DesiredState{};
@@ -443,13 +387,13 @@ Se3ImpedanceController::TorqueResult Se3ImpedanceController::computeTorque(
     has_previous_body_jacobian_ = true;
 
     // 误差定义在当前末端 body 坐标下，符合 SE(3) 右误差形式。
-    result.error = math::logSe3(model_data.transform.inverse() * desired.transform);
-    const math::Matrix6d adjoint_error = math::adjoint(model_data.transform.inverse() * desired.transform);
+    result.error = lie::logSe3(model_data.transform.inverse() * desired.transform);
+    const math::Matrix6d adjoint_error = lie::adjoint(model_data.transform.inverse() * desired.transform);
     const math::Vector6d twist_error = adjoint_error * desired.body_twist - model_data.body_twist;
-    const math::Matrix6d dexp_inv = math::dexpInvSe3(result.error);
+    const math::Matrix6d dexp_inv = lie::dexpInvSe3(result.error);
     result.error_dot = dexp_inv * twist_error;
-    const math::Matrix6d dexp = math::dexpSe3(result.error);
-    const math::Matrix6d dexp_dot = math::dexpDotSe3(result.error, result.error_dot);
+    const math::Matrix6d dexp = lie::dexpSe3(result.error);
+    const math::Matrix6d dexp_dot = lie::dexpDotSe3(result.error, result.error_dot);
 
     // 将论文中的 SE(3) 阻抗方程写在误差切空间中，求出参考 twist 加速度。
     const math::Matrix6d inertia_error = dexp.transpose() * apparent_inertia_ * dexp;
@@ -461,7 +405,7 @@ Se3ImpedanceController::TorqueResult Se3ImpedanceController::computeTorque(
     const math::Vector6d twist_error_dot = dexp * error_ddot_reference + dexp_dot * result.error_dot;
     const math::Vector6d twist_reference_dot =
         adjoint_error * desired.body_acceleration - twist_error_dot +
-        math::littleAdjoint(twist_error) * model_data.body_twist;
+        lie::littleAdjoint(twist_error) * model_data.body_twist;
 
     // 操作空间惯量 Λ = (J M^-1 J^T)^-1，加入微小阻尼避免奇异点附近数值发散。
     const math::Matrix7d regularized_mass = 0.5 * (model_data.mass + model_data.mass.transpose());

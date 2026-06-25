@@ -5,6 +5,7 @@ find_package(catkin REQUIRED COMPONENTS
   franka_msgs
   geometry_msgs
   roscpp
+  space_assembly_common
   space_assembly_msgs
 )
 
@@ -15,6 +16,7 @@ catkin_package(
     franka_msgs
     geometry_msgs
     roscpp
+    space_assembly_common
     space_assembly_msgs
 )
 

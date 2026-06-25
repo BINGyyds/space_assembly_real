@@ -3,21 +3,11 @@
 #include <cmath>
 #include <sstream>
 
+#include <space_assembly_common/se3_lie.h>
+
 namespace space_assembly_sensor {
 
-/**
- * @brief 计算三维向量的反对称矩阵。
- * @param value 输入三维向量。
- * @return 反对称矩阵，满足 skew(a) * b = a x b。
- */
-Eigen::Matrix3d skew(const Eigen::Vector3d& value)
-{
-    Eigen::Matrix3d matrix;
-    matrix << 0.0, -value.z(), value.y(),
-        value.z(), 0.0, -value.x(),
-        -value.y(), value.x(), 0.0;
-    return matrix;
-}
+namespace lie = space_assembly_common::se3_lie;
 
 /**
  * @brief 将传感器原始 wrench 从 {S} 转换到末端控制坐标系 {E}。
@@ -84,7 +74,7 @@ FtSensorCalibrationResult solveFtSensorStaticCalibration(const std::vector<FtSen
 
         // 力矩平衡：tau_raw_E = r_com_E x (mass * g_E) + torque_bias_E。
         // 已由力方程得到 mass，未知量为 [r_com_E, torque_bias_E]。
-        torque_a.block<3, 3>(3 * i, 0) = -skew(gravity_force_ee);
+        torque_a.block<3, 3>(3 * i, 0) = -lie::skew(gravity_force_ee);
         torque_a.block<3, 3>(3 * i, 3) = Eigen::Matrix3d::Identity();
         torque_b.segment<3>(3 * i) = raw_wrench_ee.torque;
     }
@@ -135,4 +125,4 @@ FtSensorWrenchEe compensateFtSensorWrench(const FtSensorCalibrationConfig& confi
     return contact_wrench;
 }
 
-}  // namespace space_assembly_sensor
+}  // 命名空间 space_assembly_sensor

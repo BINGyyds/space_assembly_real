@@ -59,13 +59,6 @@ struct FtSensorWrenchEe
 };
 
 /**
- * @brief 计算三维向量的反对称矩阵。
- * @param value 输入三维向量。
- * @return 反对称矩阵，满足 skew(a) * b = a x b。
- */
-Eigen::Matrix3d skew(const Eigen::Vector3d& value);
-
-/**
  * @brief 将传感器原始 wrench 从 {S} 转换到 {E}。
  * @param config 固定的传感器安装几何参数。
  * @param force_sensor 传感器坐标系 {S} 下的原始力。
@@ -100,4 +93,4 @@ FtSensorWrenchEe compensateFtSensorWrench(const FtSensorCalibrationConfig& confi
                                           const Eigen::Vector3d& force_sensor,
                                           const Eigen::Vector3d& torque_sensor);
 
-}  // namespace space_assembly_sensor
+}  // 命名空间 space_assembly_sensor

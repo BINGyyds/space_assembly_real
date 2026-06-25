@@ -11,6 +11,7 @@ find_package(catkin REQUIRED COMPONENTS
   pluginlib
   realtime_tools
   roscpp
+  space_assembly_common
   space_assembly_msgs
 )
 
@@ -28,6 +29,7 @@ catkin_package(
     pluginlib
     realtime_tools
     roscpp
+    space_assembly_common
     space_assembly_msgs
   DEPENDS Franka
 )
@@ -39,7 +41,7 @@ include_directories(
 )
 
 add_library(${PROJECT_NAME}_controllers
-  src/se3_math.cpp
+  src/franka_model.cpp
   src/se3_impedance_controller.cpp
 )
 

@@ -1,56 +1,12 @@
 #include <algorithm>
 #include <string>
 
-#include <Eigen/Geometry>
 #include <franka_msgs/FrankaState.h>
 #include <ros/ros.h>
+#include <space_assembly_common/transformations.h>
 #include <space_assembly_msgs/Se3Reference.h>
 
-namespace {
-
-/**
- * @brief 将 FrankaState::O_T_EE 数组转换为 Eigen 齐次变换矩阵。
- * @param values Franka state 中按列主序存储的 4x4 末端位姿数组。
- * @return Eigen 4x4 齐次变换矩阵。
- */
-Eigen::Matrix4d transformFromFrankaArray(const franka_msgs::FrankaState::_O_T_EE_type& values)
-{
-    // FrankaState::O_T_EE 按列主序保存 4x4 齐次变换矩阵。
-    return Eigen::Map<const Eigen::Matrix<double, 4, 4, Eigen::ColMajor>>(values.data());
-}
-
-/**
- * @brief 将 Eigen 齐次变换转换为 ROS Pose。
- * @param transform Eigen 4x4 齐次变换矩阵。
- * @return 用于 Se3Reference 消息的 ROS Pose。
- */
-geometry_msgs::Pose poseFromTransform(const Eigen::Matrix4d& transform)
-{
-    // 将 Eigen 齐次变换转换成 ROS Pose，用于发布 Se3Reference。
-    geometry_msgs::Pose pose;
-    const Eigen::Matrix3d rotation = transform.block<3, 3>(0, 0);
-    Eigen::Quaterniond quaternion(rotation);
-    if (quaternion.norm() < 1e-9) {
-        quaternion = Eigen::Quaterniond::Identity();
-    } else {
-        quaternion.normalize();
-    }
-    if (quaternion.w() < 0.0) {
-        // 统一四元数符号，避免同一姿态在可视化中出现符号跳变。
-        quaternion.coeffs() *= -1.0;
-    }
-
-    pose.position.x = transform(0, 3);
-    pose.position.y = transform(1, 3);
-    pose.position.z = transform(2, 3);
-    pose.orientation.x = quaternion.x();
-    pose.orientation.y = quaternion.y();
-    pose.orientation.z = quaternion.z();
-    pose.orientation.w = quaternion.w();
-    return pose;
-}
-
-}  // 匿名命名空间
+namespace transformations = space_assembly_common::transformations;
 
 /**
  * @brief SE(3) 笛卡尔阻抗控制 hold 示例入口。
@@ -96,7 +52,7 @@ int main(int argc, char** argv)
     space_assembly_msgs::Se3Reference reference;
     reference.header.frame_id = frame_id;
     reference.frame_id = frame_id;
-    reference.pose = poseFromTransform(transformFromFrankaArray(state->O_T_EE));
+    reference.pose = transformations::poseFromTransform(transformations::transformFromFrankaArray(state->O_T_EE));
     reference.has_body_twist = false;
     reference.has_body_acceleration = false;
     reference.has_external_wrench = false;

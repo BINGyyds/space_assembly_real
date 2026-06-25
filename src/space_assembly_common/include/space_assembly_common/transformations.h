@@ -1,0 +1,74 @@
+#pragma once
+
+#include <Eigen/Core>
+#include <Eigen/Geometry>
+#include <franka_msgs/FrankaState.h>
+#include <geometry_msgs/Accel.h>
+#include <geometry_msgs/Pose.h>
+#include <geometry_msgs/Twist.h>
+#include <geometry_msgs/Wrench.h>
+#include <geometry_msgs/WrenchStamped.h>
+
+#include "space_assembly_common/se3_lie.h"
+
+namespace space_assembly_common {
+namespace transformations {
+
+/**
+ * @brief 将 FrankaState::O_T_EE 数组转换为 Eigen 齐次变换矩阵。
+ * @param values Franka state 中按列主序存储的 4x4 末端位姿数组。
+ * @return Eigen 4x4 齐次变换矩阵。
+ */
+Eigen::Matrix4d transformFromFrankaArray(const franka_msgs::FrankaState::_O_T_EE_type& values);
+
+/**
+ * @brief 将 Eigen 齐次变换转换为 ROS Pose。
+ * @param transform Eigen 4x4 齐次变换矩阵。
+ * @return ROS Pose，四元数已归一化。
+ */
+geometry_msgs::Pose poseFromTransform(const Eigen::Matrix4d& transform);
+
+/**
+ * @brief 将 ROS Pose 转为 Eigen 齐次变换矩阵。
+ * @param pose ROS Pose 消息字段。
+ * @return Eigen 4x4 齐次变换矩阵。
+ */
+Eigen::Matrix4d transformFromPose(const geometry_msgs::Pose& pose);
+
+/**
+ * @brief 将 ROS Twist 转为内部 6 维向量。
+ * @param twist ROS Twist 消息字段。
+ * @return 顺序为 [linear, angular] 的 6 维向量。
+ */
+se3_lie::Vector6d vectorFromTwist(const geometry_msgs::Twist& twist);
+
+/**
+ * @brief 将 ROS Accel 转为内部 6 维向量。
+ * @param acceleration ROS Accel 消息字段。
+ * @return 顺序为 [linear, angular] 的 6 维向量。
+ */
+se3_lie::Vector6d vectorFromAccel(const geometry_msgs::Accel& acceleration);
+
+/**
+ * @brief 将 ROS Wrench 转为内部 6 维向量。
+ * @param wrench ROS Wrench 消息字段。
+ * @return 顺序为 [force, torque] 的 6 维向量。
+ */
+se3_lie::Vector6d vectorFromWrench(const geometry_msgs::Wrench& wrench);
+
+/**
+ * @brief 从 WrenchStamped 中取出三维力。
+ * @param message 原始六维力消息。
+ * @return 消息 frame 下的三维力。
+ */
+Eigen::Vector3d forceFromWrenchStamped(const geometry_msgs::WrenchStamped& message);
+
+/**
+ * @brief 从 WrenchStamped 中取出三维力矩。
+ * @param message 原始六维力消息。
+ * @return 消息 frame 下的三维力矩。
+ */
+Eigen::Vector3d torqueFromWrenchStamped(const geometry_msgs::WrenchStamped& message);
+
+}  // 命名空间 transformations
+}  // 命名空间 space_assembly_common

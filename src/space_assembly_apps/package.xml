@@ -12,5 +12,6 @@
   <depend>franka_msgs</depend>
   <depend>geometry_msgs</depend>
   <depend>roscpp</depend>
+  <depend>space_assembly_common</depend>
   <depend>space_assembly_msgs</depend>
 </package>

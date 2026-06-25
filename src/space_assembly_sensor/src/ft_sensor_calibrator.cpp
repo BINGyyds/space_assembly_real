@@ -11,44 +11,17 @@
 #include <franka_msgs/FrankaState.h>
 #include <geometry_msgs/WrenchStamped.h>
 #include <ros/ros.h>
+#include <space_assembly_common/transformations.h>
 
 #include "space_assembly_sensor/ft_sensor_calibration.h"
 
 namespace {
 
+namespace transformations = space_assembly_common::transformations;
+
 using space_assembly_sensor::FtSensorCalibrationConfig;
 using space_assembly_sensor::FtSensorCalibrationResult;
 using space_assembly_sensor::FtSensorStaticSample;
-
-/**
- * @brief 将 FrankaState::O_T_EE 数组转换为 Eigen 齐次变换矩阵。
- * @param values Franka state 中按列主序存储的 4x4 末端位姿数组。
- * @return Eigen 4x4 齐次变换矩阵。
- */
-Eigen::Matrix4d transformFromFrankaArray(const franka_msgs::FrankaState::_O_T_EE_type& values)
-{
-    return Eigen::Map<const Eigen::Matrix<double, 4, 4, Eigen::ColMajor>>(values.data());
-}
-
-/**
- * @brief 从 WrenchStamped 中取出传感器坐标系下的力。
- * @param message 原始六维力消息。
- * @return 传感器坐标系 {S} 下的三维力。
- */
-Eigen::Vector3d forceFromMessage(const geometry_msgs::WrenchStamped& message)
-{
-    return Eigen::Vector3d(message.wrench.force.x, message.wrench.force.y, message.wrench.force.z);
-}
-
-/**
- * @brief 从 WrenchStamped 中取出传感器坐标系下的力矩。
- * @param message 原始六维力消息。
- * @return 传感器坐标系 {S} 下的三维力矩。
- */
-Eigen::Vector3d torqueFromMessage(const geometry_msgs::WrenchStamped& message)
-{
-    return Eigen::Vector3d(message.wrench.torque.x, message.wrench.torque.y, message.wrench.torque.z);
-}
 
 /**
  * @brief 将 Eigen 三维向量转换为 std::vector。
@@ -240,8 +213,8 @@ public:
             }
 
             if (has_new_wrench && has_state) {
-                force_sum += forceFromMessage(wrench_snapshot);
-                torque_sum += torqueFromMessage(wrench_snapshot);
+                force_sum += transformations::forceFromWrenchStamped(wrench_snapshot);
+                torque_sum += transformations::torqueFromWrenchStamped(wrench_snapshot);
                 ++collected;
             }
             rate.sleep();
@@ -255,7 +228,7 @@ public:
         *mean_torque_sensor = torque_sum / static_cast<double>(collected);
         sample->force_sensor = *mean_force_sensor;
         sample->torque_sensor = *mean_torque_sensor;
-        sample->rotation_base_ee = transformFromFrankaArray(state_snapshot.O_T_EE).block<3, 3>(0, 0);
+        sample->rotation_base_ee = transformations::transformFromFrankaArray(state_snapshot.O_T_EE).block<3, 3>(0, 0);
         return collected == sample_count;
     }
 
