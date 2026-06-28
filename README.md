@@ -9,6 +9,7 @@ Franka Panda 真机实验仓库，当前用于 ROS1 / Noetic 环境下的 SE(3) 
 - `catkin build` 工作区，宿主机只挂载 `src/` 和 `tools/`。
 - `space_assembly_control/Se3ImpedanceController` C++ `ros_control` 控制器插件。
 - `se3_cartesian_impedance_control` 示例节点：读取当前 `O_T_EE`，转换到 `attachment` TCP，并发布 hold reference。
+- `reset_home`：实验结束后使用 libfranka 低速回到固定 Home 关节位姿。
 - `space_assembly_sensor`：末端六维力传感器标定和接触 wrench 补偿。
 - Foxglove bridge 可视化入口。
 
@@ -140,6 +141,24 @@ rosservice call /controller_manager/list_controllers
 src/space_assembly_bringup/config/se3_impedance_controller.yaml
 src/space_assembly_bringup/config/se3_cartesian_impedance_control.yaml
 ```
+
+## Reset Home
+
+实验结束后先停止 SE(3) 控制器、示例节点和 `franka_control`，再运行：
+
+```bash
+tools/run_reset_home.sh
+```
+
+该入口直接使用 libfranka 连接 FCI。如果 `franka_control` 或其他 FCI 客户端仍在运行，机器人连接会被占用，reset 会失败。
+
+默认 Home 位姿和速度比例在这里配置：
+
+```text
+src/space_assembly_bringup/config/reset_home.yaml
+```
+
+`reset_home` 只负责回到固定 Home 关节位姿，不负责 Franka reflex/error recovery。
 
 ## 末端六维力传感器
 

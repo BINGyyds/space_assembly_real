@@ -100,7 +100,31 @@ torque_rate_saturated
 
 如果 `active_reference=false`，优先检查 reference 是否超时或未发布。
 
-## 6. 末端六维力传感器
+## 6. Reset Home
+
+实验结束后先停止当前控制链路：
+
+```text
+SE(3) 示例节点 -> se3_impedance_controller -> franka_control
+```
+
+然后运行：
+
+```bash
+tools/run_reset_home.sh
+```
+
+该脚本直接使用 libfranka 连接 FCI 并回到固定 Home 关节位姿。如果 `franka_control` 仍在运行，FCI 连接会被占用，reset 会失败。
+
+检查回 Home 后的关节角：
+
+```bash
+print_joint_poses "$ROBOT_IP"
+```
+
+如果机器人已经进入 reflex/error，需要先在 Franka Desk 或官方恢复流程中清错；`reset_home` 不负责错误恢复。
+
+## 7. 末端六维力传感器
 
 先确认传感器驱动已经发布 raw wrench：
 
@@ -125,7 +149,7 @@ rostopic echo -n1 /space_assembly/ft_sensor/contact_wrench
 
 如果无接触时补偿 wrench 随末端姿态明显漂移，优先检查传感器坐标系、力方向符号、`rotation_tcp_sensor` 和 `position_tcp_sensor`。
 
-## 7. Foxglove
+## 8. Foxglove
 
 在工控机现场启动：
 

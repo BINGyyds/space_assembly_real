@@ -10,6 +10,7 @@ find_package(catkin REQUIRED COMPONENTS
 )
 
 find_package(Eigen3 REQUIRED)
+find_package(Franka REQUIRED)
 
 catkin_package(
   CATKIN_DEPENDS
@@ -18,6 +19,7 @@ catkin_package(
     roscpp
     space_assembly_common
     space_assembly_msgs
+  DEPENDS Franka
 )
 
 include_directories(
@@ -29,14 +31,25 @@ add_executable(se3_cartesian_impedance_control
   src/se3_cartesian_impedance_control.cpp
 )
 
+add_executable(reset_home
+  src/reset_home.cpp
+)
+
 target_compile_features(se3_cartesian_impedance_control PRIVATE cxx_std_17)
+target_compile_features(reset_home PRIVATE cxx_std_17)
 
 add_dependencies(se3_cartesian_impedance_control ${catkin_EXPORTED_TARGETS})
+add_dependencies(reset_home ${catkin_EXPORTED_TARGETS})
 
 target_link_libraries(se3_cartesian_impedance_control
   ${catkin_LIBRARIES}
 )
 
-install(TARGETS se3_cartesian_impedance_control
+target_link_libraries(reset_home
+  ${catkin_LIBRARIES}
+  Franka::Franka
+)
+
+install(TARGETS se3_cartesian_impedance_control reset_home
   RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )
