@@ -2,7 +2,7 @@
 # 使用前需要把 CAD 给出的 R_E_S 和 p_E_S 改成真实安装值。
 
 ft_sensor_calibrator:
-  mode: multi_pose_static
+  mode: collect_static_sample
   raw_wrench_topic: /space_assembly/ft_sensor/raw
   state_topic: /franka_state_controller/franka_states
   output_topic: /space_assembly/ft_sensor/contact_wrench

@@ -14,5 +14,6 @@ if [[ -f /home/developer/catkin_ws/devel/setup.bash ]]; then
   source /home/developer/catkin_ws/devel/setup.bash
 fi
 
-# 启动六维力传感器标定节点，"$@" 会原样透传参数，例如 mode:=single_pose_bias。
-exec roslaunch space_assembly_bringup ft_sensor_calibration.launch "$@"
+# 采集当前静态姿态的一行 FT sensor 标定样本。
+# 样本同时包含 raw 六维力均值和 Franka 末端姿态，默认追加到 samples_csv_path。
+exec roslaunch space_assembly_bringup ft_sensor_calibration.launch mode:=collect_static_sample "$@"

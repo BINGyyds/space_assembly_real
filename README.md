@@ -172,8 +172,8 @@ src/space_assembly_bringup/config/ft_sensor_calibration.yaml
 先根据 CAD 填写 `rotation_ee_sensor` 和 `position_ee_sensor`，再运行：
 
 ```bash
-tools/run_ft_sensor_calibration.sh mode:=single_pose_bias
-tools/run_ft_sensor_calibration.sh mode:=multi_pose_static
+tools/run_ft_sensor_collect_sample.sh
+tools/run_ft_sensor_solve_calibration.sh
 tools/run_ft_sensor_compensation.sh
 ```
 

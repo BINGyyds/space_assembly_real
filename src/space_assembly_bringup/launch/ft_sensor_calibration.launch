@@ -7,7 +7,7 @@
   <arg name="start_franka_control" default="false" />
 
   <arg name="config" default="$(find space_assembly_bringup)/config/ft_sensor_calibration.yaml" />
-  <arg name="mode" default="multi_pose_static" />
+  <arg name="mode" default="collect_static_sample" />
 
   <include if="$(arg start_franka_control)" file="$(find space_assembly_bringup)/launch/hardware.launch">
     <arg name="robot_ip" value="$(arg robot_ip)" />

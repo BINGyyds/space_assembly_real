@@ -109,15 +109,16 @@ rostopic echo -n1 /space_assembly/ft_sensor/raw
 rostopic hz /space_assembly/ft_sensor/raw
 ```
 
-单姿态通电检查：
+Desk 分次标定时，每个姿态采一行静态样本：
 
 ```bash
-tools/run_ft_sensor_calibration.sh mode:=single_pose_bias
+tools/run_ft_sensor_collect_sample.sh
 ```
 
-正式多姿态标定前，先确认 `ft_sensor_calibration.yaml` 中的 CAD 外参已经填写。标定完成后启动补偿节点：
+采满 10-15 个姿态后离线求解，再启动补偿节点：
 
 ```bash
+tools/run_ft_sensor_solve_calibration.sh
 tools/run_ft_sensor_compensation.sh
 rostopic echo -n1 /space_assembly/ft_sensor/contact_wrench
 ```

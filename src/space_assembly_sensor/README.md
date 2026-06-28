@@ -16,5 +16,5 @@ HPS74B SDK 原始数据按手册视为 `kgf / kgf*m`。`ft_sensor_reader` 内部
 ## 节点
 
 - `ft_sensor_reader`：通过厂商 SDK 从 RS422 串口读取 HPS74B，并发布 `/space_assembly/ft_sensor/raw`。
-- `ft_sensor_calibrator`：采集静态多姿态样本，按固定 CAD 外参求解质量、质心和等效 wrench 零偏。
+- `ft_sensor_calibrator`：分次采集静态样本，并按固定 CAD 外参离线求解质量、质心和等效 wrench 零偏。
 - `ft_sensor_compensator`：订阅 raw wrench 和 Franka state，扣除零偏与工具重力项后发布净接触 wrench。

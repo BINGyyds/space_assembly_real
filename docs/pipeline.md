@@ -65,7 +65,8 @@ experiment
 tools/run_hardware.sh
 tools/run_controller.sh
 tools/run_se3_cartesian_impedance_control.sh
-tools/run_ft_sensor_calibration.sh
+tools/run_ft_sensor_collect_sample.sh
+tools/run_ft_sensor_solve_calibration.sh
 tools/run_ft_sensor_compensation.sh
 tools/run_foxglove.sh
 ```

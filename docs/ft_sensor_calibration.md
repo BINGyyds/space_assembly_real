@@ -52,9 +52,9 @@ geometry_msgs/WrenchStamped
 frame_id = panda_EE
 ```
 
-## 单姿态通电检查
+## 数据读取检查
 
-单姿态平均值只用于检查传感器是否在线、噪声是否合理、符号是否明显反向。它不能作为正式接触力补偿结果。
+先确认传感器在线、噪声合理、符号没有明显反向。这里不做正式标定，只看 raw topic。
 
 先授权串口并启动读取节点：
 
@@ -70,36 +70,48 @@ rostopic echo -n1 /space_assembly/ft_sensor/raw
 rostopic hz /space_assembly/ft_sensor/raw
 ```
 
-然后运行单姿态采样：
+## Desk 分次静态采样
+
+当前推荐使用 Franka Desk 摆姿态、每个姿态单独采样。Desk 摆姿态时不要同时运行会占用 FCI 控制权的 controller。
+
+开始新一轮标定前，先清空旧样本：
 
 ```bash
-tools/run_ft_sensor_calibration.sh mode:=single_pose_bias
+rm -f /tmp/space_assembly_ft_sensor_samples.csv
 ```
 
-默认输出：
+每个姿态重复以下流程：
+
+1. 用 Franka Desk 将机械臂移动到一个安全静态姿态。
+2. 退出 Desk 示教/引导控制。
+3. 启动 Franka state：
+   ```bash
+   tools/run_hardware.sh
+   ```
+4. 另一个终端采当前静态样本：
+   ```bash
+   tools/run_ft_sensor_collect_sample.sh
+   ```
+5. 采样完成后停止 `run_hardware.sh`，回到 Desk 摆下一个姿态。
+
+每一行静态样本都同时包含：
 
 ```text
-/tmp/space_assembly_ft_sensor_calibration.yaml
+当前姿态下的 raw 六维力均值
+当前 Franka O_T_EE 末端旋转矩阵
 ```
 
-## 多姿态静态标定
-
-1. 先启动 Franka state 和 `ft_sensor_reader`。
-2. 修改 `src/space_assembly_bringup/config/ft_sensor_calibration.yaml` 中的 CAD 外参。
-3. 选择 10-15 个安全静态姿态，重点改变末端姿态方向，避免接触环境。
-4. 每个姿态静止后按 Enter，节点会采集 100 个 raw wrench 样本取均值。
-
-运行：
+采集 10-15 个姿态后，离线求解标定结果：
 
 ```bash
-tools/run_ft_sensor_calibration.sh mode:=multi_pose_static
+tools/run_ft_sensor_solve_calibration.sh
 ```
 
-节点会生成：
+默认输入/输出：
 
 ```text
-/tmp/space_assembly_ft_sensor_calibration.yaml
 /tmp/space_assembly_ft_sensor_samples.csv
+/tmp/space_assembly_ft_sensor_calibration.yaml
 ```
 
 将生成 YAML 中的 `mass`、`center_of_mass_ee`、`force_bias_ee`、`torque_bias_ee` 复制回 bringup 配置后，再启动补偿节点。

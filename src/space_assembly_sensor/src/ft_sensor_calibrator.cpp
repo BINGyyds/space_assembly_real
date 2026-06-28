@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cstdint>
+#include <exception>
 #include <fstream>
 #include <iostream>
 #include <mutex>
@@ -67,6 +68,27 @@ std::string formatVector(const std::vector<double>& values)
     }
     stream << "]";
     return stream.str();
+}
+
+/**
+ * @brief 按逗号切分一行 CSV 数值。
+ * @param line CSV 数据行。
+ * @param values 输出数值数组。
+ * @return 全部字段解析成功返回 true。
+ */
+bool parseCsvNumbers(const std::string& line, std::vector<double>* values)
+{
+    values->clear();
+    std::stringstream line_stream(line);
+    std::string field;
+    while (std::getline(line_stream, field, ',')) {
+        try {
+            values->push_back(std::stod(field));
+        } catch (const std::exception&) {
+            return false;
+        }
+    }
+    return true;
 }
 
 /**
@@ -262,28 +284,150 @@ void writeSinglePoseResult(const std::string& output_path,
  * @param csv_path 输出 CSV 路径。
  * @param samples 多姿态静态采样结果。
  */
+void writeSamplesCsvHeader(std::ostream& stream)
+{
+    stream << "index,force_x,force_y,force_z,torque_x,torque_y,torque_z";
+    for (int row = 0; row < 3; ++row) {
+        for (int col = 0; col < 3; ++col) {
+            stream << ",R_base_ee_" << row << col;
+        }
+    }
+    stream << "\n";
+}
+
+/**
+ * @brief 写出单个静态样本 CSV 行。
+ * @param stream 输出流。
+ * @param index 样本序号。
+ * @param sample 静态样本。
+ */
+void writeSampleCsvRow(std::ostream& stream, std::size_t index, const FtSensorStaticSample& sample)
+{
+    stream << index << "," << sample.force_sensor.x() << "," << sample.force_sensor.y() << ","
+           << sample.force_sensor.z() << "," << sample.torque_sensor.x() << "," << sample.torque_sensor.y() << ","
+           << sample.torque_sensor.z();
+    for (int row = 0; row < 3; ++row) {
+        for (int col = 0; col < 3; ++col) {
+            stream << "," << sample.rotation_base_ee(row, col);
+        }
+    }
+    stream << "\n";
+}
+
+/**
+ * @brief 写出多姿态标定原始样本。
+ * @param csv_path 输出 CSV 路径。
+ * @param samples 多姿态静态采样结果。
+ */
 void writeSamplesCsv(const std::string& csv_path, const std::vector<FtSensorStaticSample>& samples)
 {
     std::ofstream file(csv_path);
-    file << "index,force_x,force_y,force_z,torque_x,torque_y,torque_z";
-    for (int row = 0; row < 3; ++row) {
-        for (int col = 0; col < 3; ++col) {
-            file << ",R_base_ee_" << row << col;
-        }
-    }
-    file << "\n";
-
+    writeSamplesCsvHeader(file);
     for (std::size_t i = 0; i < samples.size(); ++i) {
-        file << i << "," << samples[i].force_sensor.x() << "," << samples[i].force_sensor.y() << ","
-             << samples[i].force_sensor.z() << "," << samples[i].torque_sensor.x() << ","
-             << samples[i].torque_sensor.y() << "," << samples[i].torque_sensor.z();
+        writeSampleCsvRow(file, i, samples[i]);
+    }
+}
+
+/**
+ * @brief 读取当前 CSV 中已有样本数量。
+ * @param csv_path 样本 CSV 路径。
+ * @return 数据行数量，不包含表头。
+ */
+std::size_t countExistingSamples(const std::string& csv_path)
+{
+    std::ifstream file(csv_path);
+    if (!file.good()) {
+        return 0;
+    }
+
+    std::size_t count = 0;
+    std::string line;
+    bool header_skipped = false;
+    while (std::getline(file, line)) {
+        if (line.empty()) {
+            continue;
+        }
+        if (!header_skipped) {
+            header_skipped = true;
+            continue;
+        }
+        ++count;
+    }
+    return count;
+}
+
+/**
+ * @brief 判断 CSV 文件是否已经有内容。
+ * @param csv_path 样本 CSV 路径。
+ * @return 文件存在且非空时返回 true。
+ */
+bool csvHasContent(const std::string& csv_path)
+{
+    std::ifstream file(csv_path);
+    return file.good() && file.peek() != std::ifstream::traits_type::eof();
+}
+
+/**
+ * @brief 将当前静态姿态样本追加写入 CSV。
+ * @param csv_path 样本 CSV 路径。
+ * @param sample 当前静态样本。
+ */
+void appendSampleCsv(const std::string& csv_path, const FtSensorStaticSample& sample)
+{
+    const std::size_t existing_count = countExistingSamples(csv_path);
+    const bool create_header = !csvHasContent(csv_path);
+    std::ofstream file(csv_path, std::ios::app);
+    if (create_header) {
+        writeSamplesCsvHeader(file);
+    }
+    writeSampleCsvRow(file, existing_count, sample);
+}
+
+/**
+ * @brief 从 CSV 读取分次采集的静态样本。
+ * @param csv_path 样本 CSV 路径。
+ * @param samples 输出静态样本列表。
+ * @return 读取成功且至少读取到一个样本时返回 true。
+ */
+bool readSamplesCsv(const std::string& csv_path, std::vector<FtSensorStaticSample>* samples)
+{
+    samples->clear();
+    std::ifstream file(csv_path);
+    if (!file.good()) {
+        ROS_ERROR_STREAM("无法打开样本文件: " << csv_path);
+        return false;
+    }
+
+    std::string line;
+    bool header_skipped = false;
+    while (std::getline(file, line)) {
+        if (line.empty()) {
+            continue;
+        }
+        if (!header_skipped) {
+            header_skipped = true;
+            continue;
+        }
+
+        std::vector<double> values;
+        if (!parseCsvNumbers(line, &values) || values.size() != 16) {
+            ROS_ERROR_STREAM("样本 CSV 行格式错误: " << line);
+            return false;
+        }
+
+        FtSensorStaticSample sample;
+        sample.force_sensor = Eigen::Vector3d(values[1], values[2], values[3]);
+        sample.torque_sensor = Eigen::Vector3d(values[4], values[5], values[6]);
+        int value_index = 7;
         for (int row = 0; row < 3; ++row) {
             for (int col = 0; col < 3; ++col) {
-                file << "," << samples[i].rotation_base_ee(row, col);
+                sample.rotation_base_ee(row, col) = values[value_index++];
             }
         }
-        file << "\n";
+        samples->push_back(sample);
     }
+
+    return !samples->empty();
 }
 
 /**
@@ -350,7 +494,7 @@ int main(int argc, char** argv)
     double settle_time = 1.0;
     double wait_timeout = 30.0;
 
-    private_nh.param<std::string>("mode", mode, "multi_pose_static");
+    private_nh.param<std::string>("mode", mode, "collect_static_sample");
     private_nh.param<std::string>("raw_wrench_topic", raw_wrench_topic, "/space_assembly/ft_sensor/raw");
     private_nh.param<std::string>("state_topic", state_topic, "/franka_state_controller/franka_states");
     private_nh.param<std::string>("output_topic", output_topic, "/space_assembly/ft_sensor/contact_wrench");
@@ -378,6 +522,48 @@ int main(int argc, char** argv)
 
     ROS_INFO_STREAM("ft_sensor_calibrator: raw wrench topic = " << raw_wrench_topic);
     ROS_INFO_STREAM("ft_sensor_calibrator: Franka state topic = " << state_topic);
+
+    if (mode == "collect_static_sample") {
+        // 方案 B 使用：Desk 摆好姿态、FCI 恢复后，只采当前静态姿态的一行样本。
+        FtSensorStaticSample sample;
+        Eigen::Vector3d force_sensor;
+        Eigen::Vector3d torque_sensor;
+        if (!latest_messages.collectMeanSample(
+                sample_count, sample_rate, wait_timeout, &sample, &force_sensor, &torque_sensor)) {
+            ROS_FATAL("ft_sensor_calibrator: 当前静态姿态采样失败，请检查 raw wrench 和 Franka state topic。");
+            return 1;
+        }
+        appendSampleCsv(samples_csv_path, sample);
+        ROS_INFO_STREAM("ft_sensor_calibrator: sample appended to " << samples_csv_path);
+        ROS_INFO_STREAM("sample force_S = " << force_sensor.transpose() << ", torque_S = "
+                                            << torque_sensor.transpose());
+        return 0;
+    }
+
+    if (mode == "solve_static_calibration") {
+        // 方案 B 使用：从多次单姿态采样生成的 CSV 中离线求解标定参数。
+        std::vector<FtSensorStaticSample> samples;
+        if (!readSamplesCsv(samples_csv_path, &samples)) {
+            ROS_FATAL_STREAM("ft_sensor_calibrator: 无法读取有效样本: " << samples_csv_path);
+            return 1;
+        }
+
+        const FtSensorCalibrationResult result = space_assembly_sensor::solveFtSensorStaticCalibration(samples, config);
+        writeFtSensorCalibrationResult(
+            output_path, config, result, raw_wrench_topic, state_topic, output_topic, output_frame_id);
+
+        ROS_INFO_STREAM("ft_sensor_calibrator: loaded " << samples.size() << " samples from " << samples_csv_path);
+        ROS_INFO_STREAM("ft_sensor_calibrator: calibration written to " << output_path);
+        ROS_INFO_STREAM("ft_sensor_calibrator: mass = " << result.mass << " kg, center_of_mass_ee = "
+                                                        << result.center_of_mass_ee.transpose());
+        ROS_INFO_STREAM("ft_sensor_calibrator: force_rmse = " << result.force_rmse
+                                                              << ", torque_rmse = " << result.torque_rmse);
+        if (!result.valid) {
+            ROS_WARN_STREAM("ft_sensor_calibrator: " << result.detail);
+            return 2;
+        }
+        return 0;
+    }
 
     if (mode == "single_pose_bias") {
         // 只采一组静态平均值，不求质量和质心。
