@@ -1,0 +1,105 @@
+#include <array>
+#include <cstdint>
+#include <string>
+
+#include <geometry_msgs/WrenchStamped.h>
+#include <ros/ros.h>
+
+#include <space_assembly_sensor/kwcapture.h>
+
+namespace {
+
+constexpr int kSerialLinkMode = 0;
+constexpr int kDecodeMode28Bytes = 0;
+constexpr int kBaudRate = 460800;
+constexpr double g = 9.80665;
+
+/**
+ * @brief 将厂商 SDK 输出的 kgf / kgf*m 数据转换成 ROS 标准 SI wrench。
+ * @param raw SDK 输出的六维数据，顺序为 Fx、Fy、Fz、Mx、My、Mz。
+ * @param frame_id 发布消息使用的传感器坐标系名称。
+ * @param stamp ROS 时间戳。
+ * @return 单位为 N / N*m 的 WrenchStamped。
+ */
+geometry_msgs::WrenchStamped makeWrenchMessage(const std::array<float, 6> &raw,
+                                               const std::string &frame_id,
+                                               const ros::Time &stamp)
+{
+    geometry_msgs::WrenchStamped message;
+    message.header.stamp = stamp;
+    message.header.frame_id = frame_id;
+
+    message.wrench.force.x = static_cast<double>(raw[0]) * g;
+    message.wrench.force.y = static_cast<double>(raw[1]) * g;
+    message.wrench.force.z = static_cast<double>(raw[2]) * g;
+    message.wrench.torque.x = static_cast<double>(raw[3]) * g;
+    message.wrench.torque.y = static_cast<double>(raw[4]) * g;
+    message.wrench.torque.z = static_cast<double>(raw[5]) * g;
+    return message;
+}
+
+}  // 匿名命名空间
+
+int main(int argc, char **argv)
+{
+    ros::init(argc, argv, "ft_sensor_reader");
+    ros::NodeHandle node_handle;
+    ros::NodeHandle private_nh("~");
+
+    int device_index = 0;
+    std::string serial_port;
+    std::string raw_wrench_topic;
+    std::string frame_id;
+
+    private_nh.param("device_index", device_index, 0);
+    private_nh.param<std::string>("serial_port", serial_port, "/dev/ttyUSB0");
+    private_nh.param<std::string>("raw_wrench_topic", raw_wrench_topic, "/space_assembly/ft_sensor/raw");
+    private_nh.param<std::string>("frame_id", frame_id, "ft_sensor");
+
+    SensorConfig config;
+    config.linkMode = kSerialLinkMode;
+    config.decodeMode = kDecodeMode28Bytes;
+    config.serialPortName = serial_port.c_str();
+    config.baudRate = kBaudRate;
+
+    if (kwSetConfig(device_index, &config) != 0) {
+        ROS_FATAL_STREAM("ft_sensor_reader: failed to set SDK config, serial_port = " << serial_port);
+        return 1;
+    }
+
+    if (kwStartCapture(device_index) != 0) {
+        ROS_FATAL("ft_sensor_reader: failed to start SDK capture.");
+        kwResetConfig(device_index);
+        return 1;
+    }
+
+    ROS_INFO_STREAM("ft_sensor_reader: SDK version = " << kwGetSdkVersion());
+    ROS_INFO_STREAM("ft_sensor_reader: serial_port = " << serial_port);
+    ROS_INFO_STREAM("ft_sensor_reader: raw wrench topic = " << raw_wrench_topic);
+    ROS_INFO("ft_sensor_reader: SDK raw unit is treated as kgf / kgf*m, publishing N / N*m.");
+
+    ros::Publisher raw_wrench_publisher =
+        node_handle.advertise<geometry_msgs::WrenchStamped>(raw_wrench_topic, 10);
+
+    std::array<float, 6> raw{};
+    uint64_t frame_number = 0;
+    size_t total_bytes = 0;
+    ros::Rate idle_rate(1000.0);
+
+    while (ros::ok()) {
+        const int result = kwGetForceDataF(device_index, raw.data(), &frame_number, &total_bytes);
+        if (result == 0) {
+            raw_wrench_publisher.publish(makeWrenchMessage(raw, frame_id, ros::Time::now()));
+            ros::spinOnce();
+            continue;
+        }
+
+        ros::spinOnce();
+        idle_rate.sleep();
+    }
+
+    kwStopCapture(device_index);
+    kwResetConfig(device_index);
+    ROS_INFO("ft_sensor_reader: capture stopped.");
+    return 0;
+}

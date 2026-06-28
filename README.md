@@ -142,11 +142,25 @@ src/space_assembly_bringup/config/se3_cartesian_impedance_control.yaml
 
 ## 末端六维力传感器
 
-传感器驱动需要发布 raw wrench：
+HPS74B 通过 RS422 转串口接入，SDK 原始数据按 `kgf / kgf*m` 处理，读取节点发布为 `N / N*m`：
 
 ```text
 /space_assembly/ft_sensor/raw
 geometry_msgs/WrenchStamped
+```
+
+启动读取：
+
+```bash
+sudo chmod 666 /dev/ttyUSB0
+tools/run_ft_sensor_reader.sh
+```
+
+检查 raw 数据：
+
+```bash
+rostopic echo -n1 /space_assembly/ft_sensor/raw
+rostopic hz /space_assembly/ft_sensor/raw
 ```
 
 标定配置：

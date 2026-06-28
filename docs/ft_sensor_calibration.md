@@ -1,6 +1,6 @@
 # 末端六维力传感器标定
 
-本仓库将末端六维力传感器作为非实时链路接入。传感器 raw wrench 先发布为 ROS topic，标定与重力补偿在 `space_assembly_sensor` 中完成；`space_assembly_control` 里的 1 kHz 控制器暂不直接读取该传感器。
+本仓库将末端六维力传感器作为非实时链路接入。HPS74B 通过 RS422 转串口读取，raw wrench 先发布为 ROS topic，标定与重力补偿在 `space_assembly_sensor` 中完成；`space_assembly_control` 里的 1 kHz 控制器暂不直接读取该传感器。
 
 ## 参考方法
 
@@ -8,7 +8,8 @@
 
 本仓库第一版采用简化路线：
 
-- raw wrench 已经由传感器驱动发布为 `geometry_msgs/WrenchStamped`。
+- `ft_sensor_reader` 使用厂商 SDK 读取 HPS74B 数据，并发布为 `geometry_msgs/WrenchStamped`。
+- SDK 原始数据按手册视为 `kgf / kgf*m`，节点内部使用 `g = 9.80665` 转换为 `N / N*m`。
 - 传感器相对 Franka 末端 `{E}` 的安装变换由 CAD 给出并固定。
 - 标定只求解负载质量、质心、力零偏和力矩零偏。
 - 补偿后的接触 wrench 先发布到 topic，用于 Foxglove 和日志检查。
@@ -35,7 +36,7 @@ gravity_base         {O} 中的重力向量，默认 [0, 0, -9.80665]
 
 ## Topic 接口
 
-传感器驱动需要提供：
+读取节点输出：
 
 ```text
 /space_assembly/ft_sensor/raw
@@ -55,7 +56,21 @@ frame_id = panda_EE
 
 单姿态平均值只用于检查传感器是否在线、噪声是否合理、符号是否明显反向。它不能作为正式接触力补偿结果。
 
-工控机现场容器中运行：
+先授权串口并启动读取节点：
+
+```bash
+sudo chmod 666 /dev/ttyUSB0
+tools/run_ft_sensor_reader.sh
+```
+
+另一个终端检查 raw topic：
+
+```bash
+rostopic echo -n1 /space_assembly/ft_sensor/raw
+rostopic hz /space_assembly/ft_sensor/raw
+```
+
+然后运行单姿态采样：
 
 ```bash
 tools/run_ft_sensor_calibration.sh mode:=single_pose_bias
@@ -69,7 +84,7 @@ tools/run_ft_sensor_calibration.sh mode:=single_pose_bias
 
 ## 多姿态静态标定
 
-1. 先启动 Franka state 和传感器 raw wrench。
+1. 先启动 Franka state 和 `ft_sensor_reader`。
 2. 修改 `src/space_assembly_bringup/config/ft_sensor_calibration.yaml` 中的 CAD 外参。
 3. 选择 10-15 个安全静态姿态，重点改变末端姿态方向，避免接触环境。
 4. 每个姿态静止后按 Enter，节点会采集 100 个 raw wrench 样本取均值。

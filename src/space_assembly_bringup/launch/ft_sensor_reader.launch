@@ -1,0 +1,16 @@
+<launch>
+  <arg name="serial_port" default="/dev/ttyUSB0" />
+  <arg name="device_index" default="0" />
+  <arg name="raw_wrench_topic" default="/space_assembly/ft_sensor/raw" />
+  <arg name="frame_id" default="ft_sensor" />
+
+  <node pkg="space_assembly_sensor"
+        type="ft_sensor_reader"
+        name="ft_sensor_reader"
+        output="screen">
+    <param name="serial_port" value="$(arg serial_port)" />
+    <param name="device_index" value="$(arg device_index)" />
+    <param name="raw_wrench_topic" value="$(arg raw_wrench_topic)" />
+    <param name="frame_id" value="$(arg frame_id)" />
+  </node>
+</launch>
