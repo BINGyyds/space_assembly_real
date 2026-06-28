@@ -20,7 +20,7 @@ ft_sensor_calibrator:
                         0.0, 0.0, 1.0]
 
   # p_T_S：传感器测量原点相对 {T} 原点的位置，表达在 {T} 中，单位 m。
-  position_tcp_sensor: [0.0, 0.0, 0.0]
+  position_tcp_sensor: [0.0, 0.0, 0.0202]
 
   # Franka base/world 中的重力方向。
   gravity_base: [0.0, 0.0, -9.80665]

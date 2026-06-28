@@ -54,5 +54,9 @@ services:
       # 同步宿主机时间，便于真机日志排查。
       - /etc/localtime:/etc/localtime:ro
 
+    # HPS74B 六维力传感器通过 FTDI USB-RS422 转换器接入，宿主机识别为 /dev/ttyUSB0。
+    devices:
+      - /dev/ttyUSB0:/dev/ttyUSB0
+
     user: developer
     command: bash
