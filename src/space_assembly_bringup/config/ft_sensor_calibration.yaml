@@ -1,20 +1,26 @@
 # 末端六维力传感器标定与补偿默认参数。
-# 使用前需要把 CAD 给出的 R_E_S 和 p_E_S 改成真实安装值。
+# 使用前需要把 CAD 给出的 R_T_S 和 p_T_S 改成真实安装值，其中 {T}=attachment。
 
 ft_sensor_calibrator:
   mode: collect_static_sample
   raw_wrench_topic: /space_assembly/ft_sensor/raw
   state_topic: /franka_state_controller/franka_states
   output_topic: /space_assembly/ft_sensor/contact_wrench
-  output_frame_id: panda_EE
+  output_frame_id: attachment
 
-  # R_E_S：将传感器坐标系 {S} 中的向量转到 Franka 末端控制坐标系 {E}。
-  rotation_ee_sensor: [1.0, 0.0, 0.0,
-                       0.0, 1.0, 0.0,
-                       0.0, 0.0, 1.0]
+  tcp_frame_id: attachment
+  rotation_ee_tcp: [-0.70710678, -0.70710678, 0.0,
+                     0.70710678, -0.70710678, 0.0,
+                     0.0, 0.0, 1.0]
+  position_ee_tcp: [0.0, 0.0, 0.107]
 
-  # p_E_S：传感器测量原点相对 {E} 原点的位置，表达在 {E} 中，单位 m。
-  position_ee_sensor: [0.0, 0.0, 0.0]
+  # R_T_S：将传感器坐标系 {S} 中的向量转到 TCP 坐标系 {T}=attachment。
+  rotation_tcp_sensor: [1.0, 0.0, 0.0,
+                        0.0, 1.0, 0.0,
+                        0.0, 0.0, 1.0]
+
+  # p_T_S：传感器测量原点相对 {T} 原点的位置，表达在 {T} 中，单位 m。
+  position_tcp_sensor: [0.0, 0.0, 0.0]
 
   # Franka base/world 中的重力方向。
   gravity_base: [0.0, 0.0, -9.80665]
@@ -31,17 +37,23 @@ ft_sensor_compensator:
   raw_wrench_topic: /space_assembly/ft_sensor/raw
   state_topic: /franka_state_controller/franka_states
   output_topic: /space_assembly/ft_sensor/contact_wrench
-  output_frame_id: panda_EE
+  output_frame_id: attachment
   publish_rate: 100.0
 
-  rotation_ee_sensor: [1.0, 0.0, 0.0,
-                       0.0, 1.0, 0.0,
-                       0.0, 0.0, 1.0]
-  position_ee_sensor: [0.0, 0.0, 0.0]
+  tcp_frame_id: attachment
+  rotation_ee_tcp: [-0.70710678, -0.70710678, 0.0,
+                     0.70710678, -0.70710678, 0.0,
+                     0.0, 0.0, 1.0]
+  position_ee_tcp: [0.0, 0.0, 0.107]
+
+  rotation_tcp_sensor: [1.0, 0.0, 0.0,
+                        0.0, 1.0, 0.0,
+                        0.0, 0.0, 1.0]
+  position_tcp_sensor: [0.0, 0.0, 0.0]
   gravity_base: [0.0, 0.0, -9.80665]
 
   # 以下参数由 ft_sensor_calibrator 标定后更新。
   mass: 0.0
-  center_of_mass_ee: [0.0, 0.0, 0.0]
-  force_bias_ee: [0.0, 0.0, 0.0]
-  torque_bias_ee: [0.0, 0.0, 0.0]
+  center_of_mass_tcp: [0.0, 0.0, 0.0]
+  force_bias_tcp: [0.0, 0.0, 0.0]
+  torque_bias_tcp: [0.0, 0.0, 0.0]

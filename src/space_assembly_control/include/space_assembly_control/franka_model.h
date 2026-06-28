@@ -79,10 +79,19 @@ std::array<double, 7> vectorToArray7(const Vector7d& values);
  * @brief 从 Franka state/model handle 读取当前控制周期所需模型数据。
  * @param robot_state Franka 当前机器人状态。
  * @param model_handle Franka 模型接口 handle。
- * @return 整理后的关节、动力学、雅可比和末端位姿数据。
+ * @return 整理后的关节、动力学、O_T_EE body Jacobian 和末端位姿数据。
  */
 ModelData buildModelData(const franka::RobotState& robot_state,
                          franka_hw::FrankaModelHandle& model_handle);
+
+/**
+ * @brief 将 O_T_EE 模型数据转换到固定 TCP 坐标系。
+ * @param ee_model_data Franka kEndEffector/O_T_EE 下的模型数据。
+ * @param transform_ee_tcp O_T_EE 到 TCP 的固定变换 T_E_T。
+ * @return pose、body Jacobian 和 body twist 均表达在 TCP 下的模型数据。
+ */
+ModelData transformModelDataToTcp(const ModelData& ee_model_data,
+                                  const Eigen::Matrix4d& transform_ee_tcp);
 
 /**
  * @brief 限制相邻控制周期的力矩增量。

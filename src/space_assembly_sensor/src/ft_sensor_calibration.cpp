@@ -10,22 +10,22 @@ namespace space_assembly_sensor {
 namespace lie = space_assembly_common::se3_lie;
 
 /**
- * @brief 将传感器原始 wrench 从 {S} 转换到末端控制坐标系 {E}。
+ * @brief 将传感器原始 wrench 从 {S} 转换到 TCP 坐标系 {T}=attachment。
  * @param config 固定的传感器安装几何参数。
  * @param force_sensor 传感器坐标系 {S} 下的原始力。
  * @param torque_sensor 传感器坐标系 {S} 下的原始力矩。
- * @return 末端控制坐标系 {E} 下的 wrench。
+ * @return TCP 坐标系 {T} 下的 wrench。
  */
-FtSensorWrenchEe transformFtSensorWrenchToEe(const FtSensorCalibrationConfig& config,
-                                             const Eigen::Vector3d& force_sensor,
-                                             const Eigen::Vector3d& torque_sensor)
+FtSensorWrenchTcp transformFtSensorWrenchToTcp(const FtSensorCalibrationConfig& config,
+                                               const Eigen::Vector3d& force_sensor,
+                                               const Eigen::Vector3d& torque_sensor)
 {
-    FtSensorWrenchEe wrench;
-    wrench.force = config.rotation_ee_sensor * force_sensor;
+    FtSensorWrenchTcp wrench;
+    wrench.force = config.rotation_tcp_sensor * force_sensor;
 
     // 力矩需要同时做方向旋转和力作用点平移：
-    // tau_E = R_E_S * tau_S + p_E_S x f_E。
-    wrench.torque = config.rotation_ee_sensor * torque_sensor + config.position_ee_sensor.cross(wrench.force);
+    // tau_T = R_T_S * tau_S + p_T_S x f_T。
+    wrench.torque = config.rotation_tcp_sensor * torque_sensor + config.position_tcp_sensor.cross(wrench.force);
     return wrench;
 }
 
@@ -48,18 +48,18 @@ FtSensorCalibrationResult solveFtSensorStaticCalibration(const std::vector<FtSen
     Eigen::MatrixXd force_a(3 * sample_count, 4);
     Eigen::VectorXd force_b(3 * sample_count);
     for (int i = 0; i < sample_count; ++i) {
-        const Eigen::Vector3d gravity_ee = samples[i].rotation_base_ee.transpose() * config.gravity_base;
+        const Eigen::Vector3d gravity_tcp = samples[i].rotation_base_tcp.transpose() * config.gravity_base;
 
-        // 力平衡：f_raw_E = mass * g_E + force_bias_E。
+        // 力平衡：f_raw_T = mass * g_T + force_bias_T。
         // 未知量为 [mass, force_bias_x, force_bias_y, force_bias_z]。
-        force_a.block<3, 1>(3 * i, 0) = gravity_ee;
+        force_a.block<3, 1>(3 * i, 0) = gravity_tcp;
         force_a.block<3, 3>(3 * i, 1) = Eigen::Matrix3d::Identity();
-        force_b.segment<3>(3 * i) = config.rotation_ee_sensor * samples[i].force_sensor;
+        force_b.segment<3>(3 * i) = config.rotation_tcp_sensor * samples[i].force_sensor;
     }
 
     const Eigen::VectorXd force_solution = force_a.completeOrthogonalDecomposition().solve(force_b);
     result.mass = force_solution(0);
-    result.force_bias_ee = force_solution.segment<3>(1);
+    result.force_bias_tcp = force_solution.segment<3>(1);
 
     const Eigen::VectorXd force_residual = force_a * force_solution - force_b;
     result.force_rmse = std::sqrt(force_residual.squaredNorm() / static_cast<double>(sample_count));
@@ -67,21 +67,21 @@ FtSensorCalibrationResult solveFtSensorStaticCalibration(const std::vector<FtSen
     Eigen::MatrixXd torque_a(3 * sample_count, 6);
     Eigen::VectorXd torque_b(3 * sample_count);
     for (int i = 0; i < sample_count; ++i) {
-        const Eigen::Vector3d gravity_ee = samples[i].rotation_base_ee.transpose() * config.gravity_base;
-        const Eigen::Vector3d gravity_force_ee = result.mass * gravity_ee;
-        const FtSensorWrenchEe raw_wrench_ee =
-            transformFtSensorWrenchToEe(config, samples[i].force_sensor, samples[i].torque_sensor);
+        const Eigen::Vector3d gravity_tcp = samples[i].rotation_base_tcp.transpose() * config.gravity_base;
+        const Eigen::Vector3d gravity_force_tcp = result.mass * gravity_tcp;
+        const FtSensorWrenchTcp raw_wrench_tcp =
+            transformFtSensorWrenchToTcp(config, samples[i].force_sensor, samples[i].torque_sensor);
 
-        // 力矩平衡：tau_raw_E = r_com_E x (mass * g_E) + torque_bias_E。
-        // 已由力方程得到 mass，未知量为 [r_com_E, torque_bias_E]。
-        torque_a.block<3, 3>(3 * i, 0) = -lie::skew(gravity_force_ee);
+        // 力矩平衡：tau_raw_T = r_com_T x (mass * g_T) + torque_bias_T。
+        // 已由力方程得到 mass，未知量为 [r_com_T, torque_bias_T]。
+        torque_a.block<3, 3>(3 * i, 0) = -lie::skew(gravity_force_tcp);
         torque_a.block<3, 3>(3 * i, 3) = Eigen::Matrix3d::Identity();
-        torque_b.segment<3>(3 * i) = raw_wrench_ee.torque;
+        torque_b.segment<3>(3 * i) = raw_wrench_tcp.torque;
     }
 
     const Eigen::VectorXd torque_solution = torque_a.completeOrthogonalDecomposition().solve(torque_b);
-    result.center_of_mass_ee = torque_solution.segment<3>(0);
-    result.torque_bias_ee = torque_solution.segment<3>(3);
+    result.center_of_mass_tcp = torque_solution.segment<3>(0);
+    result.torque_bias_tcp = torque_solution.segment<3>(3);
 
     const Eigen::VectorXd torque_residual = torque_a * torque_solution - torque_b;
     result.torque_rmse = std::sqrt(torque_residual.squaredNorm() / static_cast<double>(sample_count));
@@ -102,26 +102,26 @@ FtSensorCalibrationResult solveFtSensorStaticCalibration(const std::vector<FtSen
  * @brief 运行时从 raw wrench 中扣除零偏和工具重力。
  * @param config 固定的传感器安装几何参数。
  * @param calibration 多姿态静态标定结果。
- * @param rotation_base_ee 当前末端坐标系 {E} 相对基坐标系的旋转矩阵。
+ * @param rotation_base_tcp 当前 TCP 坐标系 {T} 相对基坐标系的旋转矩阵。
  * @param force_sensor 传感器坐标系 {S} 下的原始力。
  * @param torque_sensor 传感器坐标系 {S} 下的原始力矩。
- * @return 表达在末端控制坐标系 {E} 中的净接触 wrench。
+ * @return 表达在 TCP 坐标系 {T} 中的净接触 wrench。
  */
-FtSensorWrenchEe compensateFtSensorWrench(const FtSensorCalibrationConfig& config,
-                                          const FtSensorCalibrationResult& calibration,
-                                          const Eigen::Matrix3d& rotation_base_ee,
-                                          const Eigen::Vector3d& force_sensor,
-                                          const Eigen::Vector3d& torque_sensor)
+FtSensorWrenchTcp compensateFtSensorWrench(const FtSensorCalibrationConfig& config,
+                                           const FtSensorCalibrationResult& calibration,
+                                           const Eigen::Matrix3d& rotation_base_tcp,
+                                           const Eigen::Vector3d& force_sensor,
+                                           const Eigen::Vector3d& torque_sensor)
 {
-    const FtSensorWrenchEe raw_wrench_ee = transformFtSensorWrenchToEe(config, force_sensor, torque_sensor);
-    const Eigen::Vector3d gravity_ee = rotation_base_ee.transpose() * config.gravity_base;
-    const Eigen::Vector3d gravity_force_ee = calibration.mass * gravity_ee;
-    const Eigen::Vector3d gravity_torque_ee = calibration.center_of_mass_ee.cross(gravity_force_ee);
+    const FtSensorWrenchTcp raw_wrench_tcp = transformFtSensorWrenchToTcp(config, force_sensor, torque_sensor);
+    const Eigen::Vector3d gravity_tcp = rotation_base_tcp.transpose() * config.gravity_base;
+    const Eigen::Vector3d gravity_force_tcp = calibration.mass * gravity_tcp;
+    const Eigen::Vector3d gravity_torque_tcp = calibration.center_of_mass_tcp.cross(gravity_force_tcp);
 
     // contact wrench 是真正希望后续力控 benchmark 使用的外部接触力估计。
-    FtSensorWrenchEe contact_wrench;
-    contact_wrench.force = raw_wrench_ee.force - calibration.force_bias_ee - gravity_force_ee;
-    contact_wrench.torque = raw_wrench_ee.torque - calibration.torque_bias_ee - gravity_torque_ee;
+    FtSensorWrenchTcp contact_wrench;
+    contact_wrench.force = raw_wrench_tcp.force - calibration.force_bias_tcp - gravity_force_tcp;
+    contact_wrench.torque = raw_wrench_tcp.torque - calibration.torque_bias_tcp - gravity_torque_tcp;
     return contact_wrench;
 }
 

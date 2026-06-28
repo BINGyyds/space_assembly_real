@@ -15,6 +15,12 @@ se3_impedance_controller:
   command_timeout: 0.25
   status_publish_rate: 50.0
 
+  tcp_frame_id: attachment
+  rotation_ee_tcp: [-0.70710678, -0.70710678, 0.0,
+                     0.70710678, -0.70710678, 0.0,
+                     0.0, 0.0, 1.0]
+  position_ee_tcp: [0.0, 0.0, 0.107]
+
   apparent_inertia: [2.0, 2.0, 2.0, 0.15, 0.15, 0.15]
   stiffness: [120.0, 120.0, 120.0, 8.0, 8.0, 8.0]
   damping_ratio: 1.0

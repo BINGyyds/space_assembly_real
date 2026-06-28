@@ -9,9 +9,11 @@ HPS74B SDK 原始数据按手册视为 `kgf / kgf*m`。`ft_sensor_reader` 内部
 ## 坐标系约定
 
 - `{S}`：六维力传感器坐标系，raw wrench 的 `header.frame_id` 应为该坐标系。
-- `{E}`：Franka `O_T_EE` 对应的末端控制坐标系，默认输出 frame 为 `panda_EE`。
-- `rotation_ee_sensor`：`R_E_S`，把 `{S}` 中的向量转到 `{E}`。
-- `position_ee_sensor`：`p_E_S`，传感器测量原点相对 `{E}` 原点的位置，表达在 `{E}`。
+- `{E}`：Franka `O_T_EE`，只作为硬件接口直接提供的末端坐标系。
+- `{T}`：`attachment`，当前正式 TCP frame，补偿后的 contact wrench 默认输出在该坐标系。
+- `rotation_ee_tcp` / `position_ee_tcp`：固定的 `T_E_T`，用于把 `O_T_EE` 转到 `attachment`。
+- `rotation_tcp_sensor`：`R_T_S`，把 `{S}` 中的向量转到 `{T}`。
+- `position_tcp_sensor`：`p_T_S`，传感器测量原点相对 `{T}` 原点的位置，表达在 `{T}`。
 
 ## 节点
 

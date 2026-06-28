@@ -3,8 +3,14 @@
 #include <algorithm>
 #include <cmath>
 
+#include <space_assembly_common/se3_lie.h>
+#include <space_assembly_common/tcp_frame.h>
+
 namespace space_assembly_control {
 namespace math {
+
+namespace lie = space_assembly_common::se3_lie;
+namespace tcp_frame = space_assembly_common::tcp_frame;
 
 Vector7d arrayToVector7(const std::array<double, 7>& values)
 {
@@ -49,6 +55,19 @@ ModelData buildModelData(const franka::RobotState& robot_state,
     data.transform = arrayToMatrix4(model_handle.getPose(franka::Frame::kEndEffector));
     data.body_twist = data.body_jacobian * data.dq;
     return data;
+}
+
+ModelData transformModelDataToTcp(const ModelData& ee_model_data,
+                                  const Eigen::Matrix4d& transform_ee_tcp)
+{
+    ModelData tcp_model_data = ee_model_data;
+    const Eigen::Matrix4d transform_tcp_ee = transform_ee_tcp.inverse();
+    const Matrix6d adjoint_tcp_ee = lie::adjoint(transform_tcp_ee);
+
+    tcp_model_data.transform = tcp_frame::transformBaseTcp(ee_model_data.transform, transform_ee_tcp);
+    tcp_model_data.body_jacobian = adjoint_tcp_ee * ee_model_data.body_jacobian;
+    tcp_model_data.body_twist = tcp_model_data.body_jacobian * tcp_model_data.dq;
+    return tcp_model_data;
 }
 
 Vector7d saturateTorqueRate(const Vector7d& desired,

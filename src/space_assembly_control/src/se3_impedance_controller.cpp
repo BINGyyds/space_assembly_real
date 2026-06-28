@@ -7,11 +7,13 @@
 #include <pluginlib/class_list_macros.h>
 #include <ros/console.h>
 #include <space_assembly_common/se3_lie.h>
+#include <space_assembly_common/tcp_frame.h>
 #include <space_assembly_common/transformations.h>
 
 namespace space_assembly_control {
 
 namespace lie = space_assembly_common::se3_lie;
+namespace tcp_frame = space_assembly_common::tcp_frame;
 namespace transformations = space_assembly_common::transformations;
 
 namespace {
@@ -126,6 +128,10 @@ bool Se3ImpedanceController::loadParameters(ros::NodeHandle& node_handle)
         ROS_ERROR_STREAM("Se3ImpedanceController: missing required parameter `arm_id`");
         return false;
     }
+    if (!tcp_frame::readTcpFrameParameters(node_handle, &tcp_frame_)) {
+        ROS_ERROR_STREAM("Se3ImpedanceController: failed to read TCP frame parameters");
+        return false;
+    }
 
     node_handle.param<std::string>("reference_topic", reference_topic_, reference_topic_);
     node_handle.param<std::string>("status_topic", status_topic_, status_topic_);
@@ -167,6 +173,7 @@ bool Se3ImpedanceController::loadParameters(ros::NodeHandle& node_handle)
     apparent_inertia_ = diagonalMatrix(apparent_inertia_diag);
     stiffness_ = diagonalMatrix(stiffness_diag);
     damping_ = diagonalMatrix(damping_diag);
+    ROS_INFO_STREAM("Se3ImpedanceController: TCP frame = " << tcp_frame_.frame_id);
     return true;
 }
 
@@ -211,7 +218,8 @@ void Se3ImpedanceController::starting(const ros::Time& time)
 {
     // 记录启动瞬间状态。没有有效 reference 时，控制器默认保持当前末端位姿和关节角。
     const franka::RobotState robot_state = state_handle_->getRobotState();
-    const math::ModelData model_data = math::buildModelData(robot_state, *model_handle_);
+    const math::ModelData model_data =
+        math::transformModelDataToTcp(math::buildModelData(robot_state, *model_handle_), tcp_frame_.transform_ee_tcp);
     startup_joint_position_ = model_data.q;
     startup_transform_ = model_data.transform;
     previous_body_jacobian_.setZero();
@@ -235,7 +243,8 @@ void Se3ImpedanceController::update(const ros::Time& time, const ros::Duration& 
 {
     // update() 是 1 kHz 实时路径，避免动态分配和阻塞式 ROS 操作。
     const franka::RobotState robot_state = state_handle_->getRobotState();
-    const math::ModelData model_data = math::buildModelData(robot_state, *model_handle_);
+    const math::ModelData model_data =
+        math::transformModelDataToTcp(math::buildModelData(robot_state, *model_handle_), tcp_frame_.transform_ee_tcp);
     const DesiredState desired = selectDesiredState(time, model_data);
     TorqueResult result = computeTorque(model_data, desired, period);
 
@@ -267,7 +276,8 @@ void Se3ImpedanceController::stopping(const ros::Time& /*time*/)
 {
     // 停止阶段不继续追踪 reference，只保留基础动力学补偿。
     const franka::RobotState robot_state = state_handle_->getRobotState();
-    const math::ModelData model_data = math::buildModelData(robot_state, *model_handle_);
+    const math::ModelData model_data =
+        math::transformModelDataToTcp(math::buildModelData(robot_state, *model_handle_), tcp_frame_.transform_ee_tcp);
     for (std::size_t index = 0; index < joint_handles_.size(); ++index) {
         joint_handles_[index].setCommand(model_data.coriolis[static_cast<Eigen::Index>(index)]);
     }

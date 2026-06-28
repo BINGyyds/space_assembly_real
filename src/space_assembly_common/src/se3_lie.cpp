@@ -135,6 +135,11 @@ Eigen::Matrix3d cDotXi(const Eigen::Vector3d& xi,
 
 }  // 匿名命名空间
 
+/**
+ * @brief 计算三维向量的反对称矩阵。
+ * @param vector 输入三维向量。
+ * @return 满足 skew(a) * b = a x b 的 3x3 矩阵。
+ */
 Eigen::Matrix3d skew(const Eigen::Vector3d& vector)
 {
     Eigen::Matrix3d matrix;
@@ -144,6 +149,11 @@ Eigen::Matrix3d skew(const Eigen::Vector3d& vector)
     return matrix;
 }
 
+/**
+ * @brief SO(3) 指数映射。
+ * @param tangent 旋转向量，方向为旋转轴，模长为旋转角。
+ * @return tangent 对应的旋转矩阵。
+ */
 Eigen::Matrix3d expSo3(const Eigen::Vector3d& tangent)
 {
     const double theta = tangent.norm();
@@ -159,6 +169,11 @@ Eigen::Matrix3d expSo3(const Eigen::Vector3d& tangent)
     return Eigen::Matrix3d::Identity() + alpha * tangent_hat + 0.5 * beta * tangent_hat * tangent_hat;
 }
 
+/**
+ * @brief SO(3) 对数映射。
+ * @param rotation 输入旋转矩阵。
+ * @return 对应的旋转向量，方向为旋转轴，模长为旋转角。
+ */
 Eigen::Vector3d logSo3(const Eigen::Matrix3d& rotation)
 {
     double acos_input = (rotation.trace() - 1.0) / 2.0;
@@ -188,6 +203,11 @@ Eigen::Vector3d logSo3(const Eigen::Matrix3d& rotation)
     return Eigen::Vector3d(xi_hat(2, 1), xi_hat(0, 2), xi_hat(1, 0));
 }
 
+/**
+ * @brief SO(3) 指数映射的右微分。
+ * @param tangent 当前 SO(3) 切空间旋转向量。
+ * @return SO(3) 右微分矩阵，用于把切空间速度映射到局部扰动。
+ */
 Eigen::Matrix3d dexpSo3(const Eigen::Vector3d& tangent)
 {
     const double theta = tangent.norm();
@@ -205,6 +225,11 @@ Eigen::Matrix3d dexpSo3(const Eigen::Vector3d& tangent)
            ((1.0 - alpha) / (theta * theta)) * tangent_hat_sq;
 }
 
+/**
+ * @brief SO(3) 指数映射右微分的逆。
+ * @param tangent 当前 SO(3) 切空间旋转向量。
+ * @return SO(3) 右微分逆矩阵。
+ */
 Eigen::Matrix3d dexpInvSo3(const Eigen::Vector3d& tangent)
 {
     const double theta = tangent.norm();
@@ -218,6 +243,11 @@ Eigen::Matrix3d dexpInvSo3(const Eigen::Vector3d& tangent)
     return Eigen::Matrix3d::Identity() - 0.5 * tangent_hat + factor * tangent_hat_sq;
 }
 
+/**
+ * @brief SE(3) 对数映射。
+ * @param transform 输入齐次变换矩阵。
+ * @return 6 维切向量，顺序为 [translation_error, rotation_error]。
+ */
 Vector6d logSe3(const Eigen::Matrix4d& transform)
 {
     Vector6d tangent = Vector6d::Zero();
@@ -228,6 +258,11 @@ Vector6d logSe3(const Eigen::Matrix4d& transform)
     return tangent;
 }
 
+/**
+ * @brief 计算 SE(3) 伴随矩阵。
+ * @param transform 齐次变换矩阵。
+ * @return 用于变换 [linear, angular] 顺序 twist 的 6x6 伴随矩阵。
+ */
 Matrix6d adjoint(const Eigen::Matrix4d& transform)
 {
     Matrix6d matrix = Matrix6d::Zero();
@@ -239,6 +274,11 @@ Matrix6d adjoint(const Eigen::Matrix4d& transform)
     return matrix;
 }
 
+/**
+ * @brief 计算 se(3) 小伴随矩阵。
+ * @param twist 6 维 twist，顺序为 [linear, angular]。
+ * @return twist 的 Lie bracket 线性表示矩阵。
+ */
 Matrix6d littleAdjoint(const Vector6d& twist)
 {
     Matrix6d matrix = Matrix6d::Zero();
@@ -248,6 +288,11 @@ Matrix6d littleAdjoint(const Vector6d& twist)
     return matrix;
 }
 
+/**
+ * @brief SE(3) 指数映射的右微分。
+ * @param tangent 6 维 SE(3) 切向量，顺序为 [translation, rotation]。
+ * @return SE(3) 右微分矩阵。
+ */
 Matrix6d dexpSe3(const Vector6d& tangent)
 {
     Matrix6d matrix = Matrix6d::Zero();
@@ -259,6 +304,11 @@ Matrix6d dexpSe3(const Vector6d& tangent)
     return matrix;
 }
 
+/**
+ * @brief SE(3) 指数映射右微分的逆。
+ * @param tangent 6 维 SE(3) 切向量，顺序为 [translation, rotation]。
+ * @return SE(3) 右微分逆矩阵。
+ */
 Matrix6d dexpInvSe3(const Vector6d& tangent)
 {
     Matrix6d matrix = Matrix6d::Zero();
@@ -270,6 +320,12 @@ Matrix6d dexpInvSe3(const Vector6d& tangent)
     return matrix;
 }
 
+/**
+ * @brief SE(3) 右微分对时间的导数。
+ * @param tangent 当前 6 维 SE(3) 切向量。
+ * @param tangent_dot tangent 的时间导数。
+ * @return SE(3) 右微分导数矩阵。
+ */
 Matrix6d dexpDotSe3(const Vector6d& tangent, const Vector6d& tangent_dot)
 {
     Matrix6d matrix = Matrix6d::Zero();

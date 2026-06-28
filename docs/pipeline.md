@@ -37,7 +37,7 @@ ft_sensor_compensation.launch
   -> /space_assembly/ft_sensor/contact_wrench
 ```
 
-`se3_cartesian_impedance_control` 的作用是读取第一帧 `/franka_state_controller/franka_states`，固定当前 `O_T_EE` 为目标位姿，并持续发布 hold reference。它不生成轨迹、不做 step、不承担 benchmark 语义。
+`se3_cartesian_impedance_control` 的作用是读取第一帧 `/franka_state_controller/franka_states`，将 `O_T_EE` 转换为 `attachment` TCP，固定当前 TCP 位姿为目标位姿，并持续发布 hold reference。它不生成轨迹、不做 step、不承担 benchmark 语义。
 
 末端六维力传感器当前只作为非实时观测和后续 benchmark 的准备链路。标定与补偿节点不放在 1 kHz 控制器里，补偿后的 contact wrench 先用于 Foxglove、日志和方向验证。
 

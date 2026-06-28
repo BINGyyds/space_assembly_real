@@ -16,6 +16,7 @@
 #include <space_assembly_msgs/Se3Reference.h>
 
 #include "space_assembly_control/franka_model.h"
+#include "space_assembly_common/tcp_frame.h"
 
 namespace space_assembly_control {
 
@@ -169,6 +170,7 @@ private:
                        const math::ModelData& model_data);
 
     std::string arm_id_;
+    space_assembly_common::tcp_frame::TcpFrameConfig tcp_frame_;
     std::string reference_topic_{"/space_assembly/se3/reference"};
     std::string status_topic_{"/space_assembly/se3/status"};
     double command_timeout_{0.25};

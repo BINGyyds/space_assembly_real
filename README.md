@@ -8,7 +8,7 @@ Franka Panda 真机实验仓库，当前用于 ROS1 / Noetic 环境下的 SE(3) 
 - apt 版 `libfranka 0.9.2` 和 `franka_ros 0.10.1`。
 - `catkin build` 工作区，宿主机只挂载 `src/` 和 `tools/`。
 - `space_assembly_control/Se3ImpedanceController` C++ `ros_control` 控制器插件。
-- `se3_cartesian_impedance_control` 示例节点：读取当前 `O_T_EE` 并发布 hold reference。
+- `se3_cartesian_impedance_control` 示例节点：读取当前 `O_T_EE`，转换到 `attachment` TCP，并发布 hold reference。
 - `space_assembly_sensor`：末端六维力传感器标定和接触 wrench 补偿。
 - Foxglove bridge 可视化入口。
 
@@ -22,6 +22,7 @@ space_assembly_real/
 |-- src/
 |   |-- space_assembly_apps/       # 非实时 C++ 示例节点
 |   |-- space_assembly_bringup/    # launch 与参数
+|   |-- space_assembly_common/     # SE(3)、坐标变换与 TCP frame 工具
 |   |-- space_assembly_control/    # 1 kHz ros_control 控制器
 |   |-- space_assembly_sensor/     # 传感器标定与补偿
 |   `-- space_assembly_msgs/       # 自定义 ROS 消息
@@ -169,7 +170,7 @@ rostopic hz /space_assembly/ft_sensor/raw
 src/space_assembly_bringup/config/ft_sensor_calibration.yaml
 ```
 
-先根据 CAD 填写 `rotation_ee_sensor` 和 `position_ee_sensor`，再运行：
+先根据 CAD 填写 `rotation_tcp_sensor` 和 `position_tcp_sensor`，再运行：
 
 ```bash
 tools/run_ft_sensor_collect_sample.sh
@@ -211,6 +212,8 @@ ws://<工控机IP>:8765
 /tf
 /tf_static
 ```
+
+`controller.launch` 会发布静态 TF：`panda_EE -> attachment`，其中 `attachment` 相对 `O_T_EE` 沿 z 平移 `0.107 m` 并绕 z 旋转约 `135 deg`。
 
 ## 文档
 

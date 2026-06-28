@@ -123,7 +123,7 @@ tools/run_ft_sensor_compensation.sh
 rostopic echo -n1 /space_assembly/ft_sensor/contact_wrench
 ```
 
-如果无接触时补偿 wrench 随末端姿态明显漂移，优先检查传感器坐标系、力方向符号、`rotation_ee_sensor` 和 `position_ee_sensor`。
+如果无接触时补偿 wrench 随末端姿态明显漂移，优先检查传感器坐标系、力方向符号、`rotation_tcp_sensor` 和 `position_tcp_sensor`。
 
 ## 7. Foxglove
 

@@ -75,6 +75,7 @@ RUN set -eux; \
       ros-noetic-ros-control \
       ros-noetic-ros-controllers \
       ros-noetic-foxglove-bridge \
+      ros-noetic-tf \
       ros-noetic-xacro \
       software-properties-common \
       sudo \

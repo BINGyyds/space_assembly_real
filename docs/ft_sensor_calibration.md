@@ -10,7 +10,7 @@
 
 - `ft_sensor_reader` 使用厂商 SDK 读取 HPS74B 数据，并发布为 `geometry_msgs/WrenchStamped`。
 - SDK 原始数据按手册视为 `kgf / kgf*m`，节点内部使用 `g = 9.80665` 转换为 `N / N*m`。
-- 传感器相对 Franka 末端 `{E}` 的安装变换由 CAD 给出并固定。
+- 传感器相对正式 TCP `{T}=attachment` 的安装变换由 CAD 给出并固定。
 - 标定只求解负载质量、质心、力零偏和力矩零偏。
 - 补偿后的接触 wrench 先发布到 topic，用于 Foxglove 和日志检查。
 
@@ -20,19 +20,22 @@
 
 ```text
 {S}  六维力传感器坐标系
-{E}  Franka O_T_EE 对应的末端控制坐标系，默认 frame_id 为 panda_EE
+{E}  Franka O_T_EE，对应 Franka 硬件接口直接提供的末端坐标系
+{T}  attachment，后续姿态采集、柔顺和 FT sensor 补偿统一使用的 TCP 坐标系
 {O}  Franka base/world 坐标系
 ```
 
 配置参数：
 
 ```text
-rotation_ee_sensor   R_E_S，将 {S} 中的向量转到 {E}
-position_ee_sensor   p_E_S，传感器测量原点相对 {E} 原点的位置，表达在 {E}
+rotation_ee_tcp      R_E_T，将 TCP {T} 中的向量转到 Franka O_T_EE {E}
+position_ee_tcp      p_E_T，TCP 原点相对 {E} 原点的位置，表达在 {E}
+rotation_tcp_sensor  R_T_S，将 {S} 中的向量转到 {T}
+position_tcp_sensor  p_T_S，传感器测量原点相对 {T} 原点的位置，表达在 {T}
 gravity_base         {O} 中的重力向量，默认 [0, 0, -9.80665]
 ```
 
-如果 CAD 给的是法兰系、TCP 系或其他工具系，需要先统一到 `{E}`，不要混用 `panda_link8`、`panda_EE` 和实际 TCP。
+默认 `T_E_T` 来自 MuJoCo 模型中的 `attachment`：相对 `O_T_EE` 沿 z 平移 `0.107 m`，并绕 z 旋转约 `135 deg`。如果 CAD 给的是传感器相对法兰或其他工具系的安装值，需要先统一到 `{T}=attachment`。
 
 ## Topic 接口
 
@@ -49,7 +52,7 @@ frame_id = 传感器坐标系 {S}
 ```text
 /space_assembly/ft_sensor/contact_wrench
 geometry_msgs/WrenchStamped
-frame_id = panda_EE
+frame_id = attachment
 ```
 
 ## 数据读取检查
@@ -98,7 +101,7 @@ rm -f /tmp/space_assembly_ft_sensor_samples.csv
 
 ```text
 当前姿态下的 raw 六维力均值
-当前 Franka O_T_EE 末端旋转矩阵
+当前 attachment TCP 旋转矩阵
 ```
 
 采集 10-15 个姿态后，离线求解标定结果：
@@ -114,7 +117,7 @@ tools/run_ft_sensor_solve_calibration.sh
 /tmp/space_assembly_ft_sensor_calibration.yaml
 ```
 
-将生成 YAML 中的 `mass`、`center_of_mass_ee`、`force_bias_ee`、`torque_bias_ee` 复制回 bringup 配置后，再启动补偿节点。
+将生成 YAML 中的 `mass`、`center_of_mass_tcp`、`force_bias_tcp`、`torque_bias_tcp` 复制回 bringup 配置后，再启动补偿节点。
 
 ## 补偿发布
 
@@ -125,14 +128,14 @@ tools/run_ft_sensor_compensation.sh
 补偿公式为：
 
 ```text
-wrench_contact_E = wrench_raw_E - wrench_bias_E - wrench_gravity_E
+wrench_contact_T = wrench_raw_T - wrench_bias_T - wrench_gravity_T
 ```
 
-其中重力 wrench 根据当前 `O_T_EE` 姿态、标定质量和 `{E}` 中的质心实时计算。
+其中重力 wrench 根据当前 `O_T_EE * T_EE_attachment`、标定质量和 `{T}` 中的质心实时计算。
 
 ## 验证
 
 - 无接触、多姿态下，`/space_assembly/ft_sensor/contact_wrench` 应接近零。
 - 手动沿传感器已知轴向轻推，Foxglove 中显示的力方向必须和坐标系定义一致。
-- 如果标定得到非正质量，优先检查 raw wrench 的符号、单位和 `R_E_S` 定义。
+- 如果标定得到非正质量，优先检查 raw wrench 的符号、单位和 `R_T_S` 定义。
 - 符号、frame、噪声和延迟确认前，不要把该 wrench 接入力控闭环。

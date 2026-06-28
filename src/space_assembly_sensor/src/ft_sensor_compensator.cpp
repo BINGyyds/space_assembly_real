@@ -8,6 +8,7 @@
 #include <franka_msgs/FrankaState.h>
 #include <geometry_msgs/WrenchStamped.h>
 #include <ros/ros.h>
+#include <space_assembly_common/tcp_frame.h>
 #include <space_assembly_common/transformations.h>
 
 #include "space_assembly_sensor/ft_sensor_calibration.h"
@@ -15,110 +16,16 @@
 namespace {
 
 namespace transformations = space_assembly_common::transformations;
+namespace tcp_frame = space_assembly_common::tcp_frame;
 
 using space_assembly_sensor::FtSensorCalibrationConfig;
 using space_assembly_sensor::FtSensorCalibrationResult;
 
 /**
- * @brief 将 Eigen 三维向量转换为 std::vector。
- * @param value 输入 Eigen 三维向量。
- * @return 三元素数组。
- */
-std::vector<double> eigenVectorToStd(const Eigen::Vector3d& value)
-{
-    return {value.x(), value.y(), value.z()};
-}
-
-/**
- * @brief 将 3x3 矩阵按行主序展开。
- * @param matrix 输入 3x3 矩阵。
- * @return 按 row-major 顺序排列的 9 个数。
- */
-std::vector<double> eigenMatrixToRowMajorStd(const Eigen::Matrix3d& matrix)
-{
-    std::vector<double> values;
-    values.reserve(9);
-    for (int row = 0; row < 3; ++row) {
-        for (int col = 0; col < 3; ++col) {
-            values.push_back(matrix(row, col));
-        }
-    }
-    return values;
-}
-
-/**
- * @brief 读取固定长度数组参数。
- * @param nh 参数所在 NodeHandle。
- * @param name 参数名。
- * @param default_value 参数不存在时使用的默认值，同时用于长度检查。
- * @param value 输出参数值。
- * @return 参数不存在或长度正确时返回 true，长度不匹配时返回 false。
- */
-bool readVectorParam(const ros::NodeHandle& nh,
-                     const std::string& name,
-                     const std::vector<double>& default_value,
-                     std::vector<double>* value)
-{
-    if (!nh.getParam(name, *value)) {
-        *value = default_value;
-        return true;
-    }
-    if (value->size() != default_value.size()) {
-        ROS_ERROR_STREAM("参数 " << nh.getNamespace() << "/" << name << " 长度应为 " << default_value.size());
-        return false;
-    }
-    return true;
-}
-
-/**
- * @brief 读取 3 维向量参数。
- * @param nh 参数所在 NodeHandle。
- * @param name 参数名。
- * @param default_value 参数不存在时使用的默认值。
- * @param value 输出 Eigen 三维向量。
- * @return 参数读取和长度检查成功返回 true。
- */
-bool readVector3Param(const ros::NodeHandle& nh,
-                      const std::string& name,
-                      const Eigen::Vector3d& default_value,
-                      Eigen::Vector3d* value)
-{
-    std::vector<double> values;
-    if (!readVectorParam(nh, name, eigenVectorToStd(default_value), &values)) {
-        return false;
-    }
-    *value = Eigen::Vector3d(values[0], values[1], values[2]);
-    return true;
-}
-
-/**
- * @brief 读取 3x3 矩阵参数。
- * @param nh 参数所在 NodeHandle。
- * @param name 参数名。
- * @param default_value 参数不存在时使用的默认矩阵。
- * @param value 输出 Eigen 3x3 矩阵。
- * @return 参数读取和长度检查成功返回 true。
- */
-bool readMatrix3Param(const ros::NodeHandle& nh,
-                      const std::string& name,
-                      const Eigen::Matrix3d& default_value,
-                      Eigen::Matrix3d* value)
-{
-    std::vector<double> values;
-    if (!readVectorParam(nh, name, eigenMatrixToRowMajorStd(default_value), &values)) {
-        return false;
-    }
-    *value << values[0], values[1], values[2],
-        values[3], values[4], values[5],
-        values[6], values[7], values[8];
-    return true;
-}
-
-/**
  * @brief FT sensor 运行时补偿节点。
  *
- * 节点订阅 raw wrench 和 Franka state，按当前末端姿态扣除零偏与工具重力，
- * 并发布表达在末端控制坐标系中的接触 wrench。
+ * 节点订阅 raw wrench 和 Franka state，按当前 attachment TCP 姿态扣除零偏与工具重力，
+ * 并发布表达在 attachment 坐标系中的接触 wrench。
  */
 class FtSensorCompensator
 {
@@ -131,9 +38,11 @@ public:
      */
     FtSensorCompensator(FtSensorCalibrationConfig config,
                         FtSensorCalibrationResult calibration,
+                        tcp_frame::TcpFrameConfig tcp_config,
                         std::string output_frame_id)
         : config_(std::move(config)),
           calibration_(std::move(calibration)),
+          tcp_config_(std::move(tcp_config)),
           output_frame_id_(std::move(output_frame_id))
     {
     }
@@ -151,7 +60,7 @@ public:
 
     /**
      * @brief 缓存最新 Franka state。
-     * @param message Franka 状态消息，用于获得当前 O_T_EE 姿态。
+     * @param message Franka 状态消息，用于获得当前 O_T_EE 并转换到 attachment。
      */
     void stateCallback(const franka_msgs::FrankaStateConstPtr& message)
     {
@@ -186,15 +95,16 @@ public:
             state_snapshot = latest_state_;
         }
 
-        const Eigen::Matrix3d rotation_base_ee =
-            transformations::transformFromFrankaArray(state_snapshot.O_T_EE).block<3, 3>(0, 0);
+        const Eigen::Matrix4d transform_base_ee = transformations::transformFromFrankaArray(state_snapshot.O_T_EE);
+        const Eigen::Matrix3d rotation_base_tcp =
+            tcp_frame::transformBaseTcp(transform_base_ee, tcp_config_.transform_ee_tcp).block<3, 3>(0, 0);
 
-        // 使用当前末端姿态计算工具重力项，再从 raw wrench 中扣除。
+        // 使用当前 TCP 姿态计算工具重力项，再从 raw wrench 中扣除。
         const Eigen::Vector3d raw_force_sensor = transformations::forceFromWrenchStamped(wrench_snapshot);
         const Eigen::Vector3d raw_torque_sensor = transformations::torqueFromWrenchStamped(wrench_snapshot);
         const auto contact = space_assembly_sensor::compensateFtSensorWrench(config_,
                                                                               calibration_,
-                                                                              rotation_base_ee,
+                                                                              rotation_base_tcp,
                                                                               raw_force_sensor,
                                                                               raw_torque_sensor);
 
@@ -213,6 +123,7 @@ public:
 private:
     FtSensorCalibrationConfig config_;
     FtSensorCalibrationResult calibration_;
+    tcp_frame::TcpFrameConfig tcp_config_;
     std::string output_frame_id_;
     ros::Publisher publisher_;
 
@@ -246,19 +157,21 @@ int main(int argc, char** argv)
     private_nh.param<std::string>("raw_wrench_topic", raw_wrench_topic, "/space_assembly/ft_sensor/raw");
     private_nh.param<std::string>("state_topic", state_topic, "/franka_state_controller/franka_states");
     private_nh.param<std::string>("output_topic", output_topic, "/space_assembly/ft_sensor/contact_wrench");
-    private_nh.param<std::string>("output_frame_id", output_frame_id, "panda_EE");
+    private_nh.param<std::string>("output_frame_id", output_frame_id, "attachment");
     private_nh.param("publish_rate", publish_rate, publish_rate);
 
     FtSensorCalibrationConfig config;
     FtSensorCalibrationResult calibration;
+    tcp_frame::TcpFrameConfig tcp_config;
 
     // 这些参数通常由 ft_sensor_calibrator 的输出复制回 bringup 配置。
-    if (!readMatrix3Param(private_nh, "rotation_ee_sensor", Eigen::Matrix3d::Identity(), &config.rotation_ee_sensor) ||
-        !readVector3Param(private_nh, "position_ee_sensor", Eigen::Vector3d::Zero(), &config.position_ee_sensor) ||
-        !readVector3Param(private_nh, "gravity_base", Eigen::Vector3d(0.0, 0.0, -9.80665), &config.gravity_base) ||
-        !readVector3Param(private_nh, "center_of_mass_ee", Eigen::Vector3d::Zero(), &calibration.center_of_mass_ee) ||
-        !readVector3Param(private_nh, "force_bias_ee", Eigen::Vector3d::Zero(), &calibration.force_bias_ee) ||
-        !readVector3Param(private_nh, "torque_bias_ee", Eigen::Vector3d::Zero(), &calibration.torque_bias_ee)) {
+    if (!tcp_frame::readTcpFrameParameters(private_nh, &tcp_config) ||
+        !transformations::readMatrix3Param(private_nh, "rotation_tcp_sensor", Eigen::Matrix3d::Identity(), &config.rotation_tcp_sensor) ||
+        !transformations::readVector3Param(private_nh, "position_tcp_sensor", Eigen::Vector3d::Zero(), &config.position_tcp_sensor) ||
+        !transformations::readVector3Param(private_nh, "gravity_base", Eigen::Vector3d(0.0, 0.0, -9.80665), &config.gravity_base) ||
+        !transformations::readVector3Param(private_nh, "center_of_mass_tcp", Eigen::Vector3d::Zero(), &calibration.center_of_mass_tcp) ||
+        !transformations::readVector3Param(private_nh, "force_bias_tcp", Eigen::Vector3d::Zero(), &calibration.force_bias_tcp) ||
+        !transformations::readVector3Param(private_nh, "torque_bias_tcp", Eigen::Vector3d::Zero(), &calibration.torque_bias_tcp)) {
         return 1;
     }
     private_nh.param("mass", calibration.mass, calibration.mass);
@@ -268,7 +181,7 @@ int main(int argc, char** argv)
                  "不会补偿工具重力。");
     }
 
-    FtSensorCompensator compensator(config, calibration, output_frame_id);
+    FtSensorCompensator compensator(config, calibration, tcp_config, output_frame_id);
     ros::Subscriber wrench_subscriber =
         nh.subscribe(raw_wrench_topic, 20, &FtSensorCompensator::wrenchCallback, &compensator);
     ros::Subscriber state_subscriber =
