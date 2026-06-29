@@ -15,12 +15,13 @@ ft_sensor_calibrator:
   position_ee_tcp: [0.0, 0.0, 0.107]
 
   # R_T_S：将传感器坐标系 {S} 中的向量转到 TCP 坐标系 {T}=attachment。
-  rotation_tcp_sensor: [1.0, 0.0, 0.0,
-                        0.0, 1.0, 0.0,
+  # 当前安装：{S} 相对 {T} 绕 {T} 的 z 轴旋转 180 deg。
+  rotation_tcp_sensor: [-1.0, 0.0, 0.0,
+                        0.0, -1.0, 0.0,
                         0.0, 0.0, 1.0]
 
   # p_T_S：传感器测量原点相对 {T} 原点的位置，表达在 {T} 中，单位 m。
-  position_tcp_sensor: [0.0, 0.0, 0.0202]
+  position_tcp_sensor: [0.0, 0.0, 0.0488]
 
   # Franka base/world 中的重力方向。
   gravity_base: [0.0, 0.0, -9.80665]
@@ -46,10 +47,10 @@ ft_sensor_compensator:
                      0.0, 0.0, 1.0]
   position_ee_tcp: [0.0, 0.0, 0.107]
 
-  rotation_tcp_sensor: [1.0, 0.0, 0.0,
-                        0.0, 1.0, 0.0,
+  rotation_tcp_sensor: [-1.0, 0.0, 0.0,
+                        0.0, -1.0, 0.0,
                         0.0, 0.0, 1.0]
-  position_tcp_sensor: [0.0, 0.0, 0.0]
+  position_tcp_sensor: [0.0, 0.0, 0.0488]
   gravity_base: [0.0, 0.0, -9.80665]
 
   # 以下参数由 ft_sensor_calibrator 标定后更新。
