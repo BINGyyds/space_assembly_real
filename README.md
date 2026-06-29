@@ -213,10 +213,10 @@ rostopic echo -n1 /space_assembly/ft_sensor/contact_wrench
 tools/run_foxglove.sh
 ```
 
-Foxglove 连接：
+工控机本机 Foxglove 连接：
 
 ```text
-ws://<工控机IP>:8765
+ws://localhost:8765
 ```
 
 推荐观察：

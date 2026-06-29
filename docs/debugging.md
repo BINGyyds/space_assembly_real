@@ -157,10 +157,10 @@ rostopic echo -n1 /space_assembly/ft_sensor/contact_wrench
 tools/run_foxglove.sh
 ```
 
-现场 Foxglove 界面连接：
+工控机本机 Foxglove 界面连接：
 
 ```text
-ws://<工控机IP>:8765
+ws://localhost:8765
 ```
 
 推荐观察：
@@ -176,4 +176,4 @@ ws://<工控机IP>:8765
 /tf_static
 ```
 
-如果连接不上，确认 `FOXGLOVE_ADDRESS=0.0.0.0`、端口为 `8765`，并检查工控机防火墙。
+如果本机连接不上，确认 `FOXGLOVE_ADDRESS=0.0.0.0`、端口为 `8765`，并检查 bridge 是否已经启动。

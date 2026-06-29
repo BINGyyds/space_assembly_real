@@ -2,8 +2,8 @@
   <!--
     Foxglove WebSocket bridge 入口。
 
-    默认绑定 0.0.0.0，配合 docker compose 的 host network 使用时，
-    Foxglove 客户端可通过 ws://<工控机IP>:8765 连接。
+    默认绑定 0.0.0.0，配合 docker compose 的 host network 使用。
+    当前现场调试默认在工控机本机打开 Foxglove，连接 ws://localhost:8765。
   -->
   <arg name="address" default="$(optenv FOXGLOVE_ADDRESS 0.0.0.0)" />
   <arg name="port" default="$(optenv FOXGLOVE_PORT 8765)" />
