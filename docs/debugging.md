@@ -147,6 +147,14 @@ tools/run_ft_sensor_contact_wrench_publisher.sh
 rostopic echo -n1 /space_assembly/ft_sensor/contact_wrench
 ```
 
+`tools/run_ft_sensor_contact_wrench_publisher.sh` 默认会同时启动 raw publisher。如果 raw publisher 已经单独运行，使用：
+
+```bash
+tools/run_ft_sensor_contact_wrench_publisher.sh start_raw_publisher:=false
+```
+
+补偿节点仍然需要 `/franka_state_controller/franka_states`，但它只订阅状态 topic，不占用 FCI 控制权。补偿后的 contact wrench 默认做一阶低通滤波，raw wrench 不滤波。
+
 如果无接触时补偿 wrench 随末端姿态明显漂移，优先检查传感器坐标系、力方向符号、`rotation_tcp_sensor` 和 `position_tcp_sensor`。
 
 ## 8. Foxglove

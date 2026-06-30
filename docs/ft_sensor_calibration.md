@@ -121,9 +121,19 @@ tools/run_ft_sensor_solve_calibration.sh
 
 ## 补偿发布
 
+补偿入口默认会同时启动 raw publisher，所以标定完成后通常只需要运行：
+
 ```bash
 tools/run_ft_sensor_contact_wrench_publisher.sh
 ```
+
+如果 raw publisher 已经在另一个终端运行：
+
+```bash
+tools/run_ft_sensor_contact_wrench_publisher.sh start_raw_publisher:=false
+```
+
+`ft_sensor_contact_wrench_publisher` 仍然需要订阅 `/franka_state_controller/franka_states` 来计算当前 `attachment` 姿态。实际实验时，需要先由 `tools/run_se3_cartesian_impedance_control.sh` 或硬件层提供 Franka state；补偿入口本身不启动 `franka_control`。
 
 补偿公式为：
 
@@ -132,6 +142,14 @@ wrench_contact_T = wrench_raw_T - wrench_bias_T - wrench_gravity_T
 ```
 
 其中重力 wrench 根据当前 `O_T_EE * T_EE_attachment`、标定质量和 `{T}` 中的质心实时计算。
+
+补偿后的 contact wrench 会做一阶低通滤波，参数在 `ft_sensor_calibration.yaml` 中配置：
+
+```yaml
+filter_alpha: 0.2
+```
+
+`filter_alpha=1.0` 表示不滤波。`/space_assembly/ft_sensor/raw` 始终保持原始发布，不做滤波。
 
 ## 验证
 

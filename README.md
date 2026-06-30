@@ -57,14 +57,18 @@ docker exec -it space_assembly_real_dev bash
 
 ## Dev Container
 
-VS Code 推荐流程：
+VS Code 在容器当中查看代码：
 
 ```text
 Ctrl+Shift+P
 Dev Containers: Rebuild and Reopen in Container
 ```
 
-进入容器后：
+远程容器开发见 [Remote SSH 连接工控机进行远程容器开发](docs/remote_ssh_devcontainer.md)。
+
+## 编译
+
+容器内执行：
 
 ```bash
 cd /home/developer/catkin_ws
@@ -73,35 +77,8 @@ python3 src/tools/merge_compile_commands.py
 source devel/setup.bash
 ```
 
-远程容器开发见 [Remote SSH 连接工控机进行远程容器开发](docs/remote_ssh_devcontainer.md)。
 
-## 编译与检查
-
-```bash
-cd /home/developer/catkin_ws
-catkin init
-catkin config --extend /opt/ros/noetic
-catkin build
-source devel/setup.bash
-```
-
-```bash
-rospack find space_assembly_bringup
-rospack find space_assembly_control
-rospack find space_assembly_sensor
-rosmsg show space_assembly_msgs/Se3Reference
-rosmsg show space_assembly_msgs/Se3ControllerStatus
-rospack plugins --attrib=plugin controller_interface | grep space_assembly_control
-```
-
-## Franka Baseline
-
-先确认 FCI 通信：
-
-```bash
-echo_robot_state "$ROBOT_IP"
-print_joint_poses "$ROBOT_IP"
-```
+## Franka Hardware
 
 启动官方 `franka_control`：
 
@@ -109,32 +86,18 @@ print_joint_poses "$ROBOT_IP"
 tools/run_hardware.sh
 ```
 
-另开终端检查：
-
-```bash
-rostopic echo -n1 /franka_state_controller/franka_states
-rostopic echo -n1 /joint_states
-rosservice call /controller_manager/list_controllers
-```
-
 ## SE(3) Cartesian Impedance Control
 
-逐级验证入口：
+关节空间力矩保持当前角度：
 
 ```bash
-tools/run_hardware.sh
 tools/run_joint_space_torque_hold.sh
-tools/run_se3_cartesian_impedance_control.sh
 ```
 
-每次只运行当前阶段需要的入口；`run_se3_cartesian_impedance_control.sh` 会包含 controller 层，不需要同时运行前两个脚本。
-
-常用检查：
+SE(3) 笛卡尔阻抗 hold 当前 `attachment` 位姿：
 
 ```bash
-rostopic echo -n1 /space_assembly/se3/reference
-rostopic echo -n1 /space_assembly/se3/status
-rosservice call /controller_manager/list_controllers
+tools/run_se3_cartesian_impedance_control.sh
 ```
 
 参数文件：
@@ -146,95 +109,44 @@ src/space_assembly_bringup/config/se3_cartesian_reference.yaml    # 非实时 SE
 
 ## Reset Home
 
-实验结束后先停止 SE(3) 控制器、示例节点和 `franka_control`，再运行：
+实验结束后先停止当前控制链路，再回到固定 Home 关节位姿：
 
 ```bash
 tools/run_reset_home.sh
 ```
 
-该入口直接使用 libfranka 连接 FCI。如果 `franka_control` 或其他 FCI 客户端仍在运行，机器人连接会被占用，reset 会失败。
-
-默认 Home 位姿和速度比例在这里配置：
-
-```text
-src/space_assembly_bringup/config/reset_home.yaml
-```
-
-`reset_home` 只负责回到固定 Home 关节位姿，不负责 Franka reflex/error recovery。
+该入口直接使用 libfranka 连接 FCI；运行前需要确保 `franka_control` 或其他 FCI 客户端已经停止。Home 位姿和速度比例见 `src/space_assembly_bringup/config/reset_home.yaml`。
 
 ## 末端六维力传感器
 
-HPS74B 通过 RS422 转串口接入，SDK 原始数据按 `kgf / kgf*m` 处理，读取节点发布为 `N / N*m`：
-
-```text
-/space_assembly/ft_sensor/raw
-geometry_msgs/WrenchStamped
-```
-
-启动读取：
+单独检查 HPS74B raw wrench：
 
 ```bash
 sudo chmod 666 /dev/ttyUSB0
 tools/run_ft_sensor_raw_publisher.sh
 ```
 
-检查 raw 数据：
+发布标定补偿后的 contact wrench。该入口默认会同时启动 raw publisher：
 
 ```bash
-rostopic echo -n1 /space_assembly/ft_sensor/raw
-rostopic hz /space_assembly/ft_sensor/raw
-```
-
-标定配置：
-
-```text
-src/space_assembly_bringup/config/ft_sensor_calibration.yaml
-```
-
-先根据 CAD 填写 `rotation_tcp_sensor` 和 `position_tcp_sensor`，再运行：
-
-```bash
-tools/run_ft_sensor_collect_sample.sh
-tools/run_ft_sensor_solve_calibration.sh
 tools/run_ft_sensor_contact_wrench_publisher.sh
 ```
 
-检查补偿后的接触 wrench：
+如果 raw publisher 已经单独运行：
 
 ```bash
-rostopic echo -n1 /space_assembly/ft_sensor/contact_wrench
+tools/run_ft_sensor_contact_wrench_publisher.sh start_raw_publisher:=false
 ```
 
-详细流程见 [末端六维力传感器标定](docs/ft_sensor_calibration.md)。
+发布 topic 为 `/space_assembly/ft_sensor/raw` 和 `/space_assembly/ft_sensor/contact_wrench`，消息类型均为 `geometry_msgs/WrenchStamped`。标定参数见 `src/space_assembly_bringup/config/ft_sensor_calibration.yaml`，采样与求解流程见 [末端六维力传感器标定](docs/ft_sensor_calibration.md)。
 
 ## Foxglove
 
-启动 bridge：
+启动 bridge 并在工控机本机 Foxglove 连接 `ws://localhost:8765`：
 
 ```bash
 tools/run_foxglove.sh
 ```
-
-工控机本机 Foxglove 连接：
-
-```text
-ws://localhost:8765
-```
-
-推荐观察：
-
-```text
-/space_assembly/se3/reference
-/space_assembly/se3/status
-/space_assembly/ft_sensor/raw
-/space_assembly/ft_sensor/contact_wrench
-/franka_state_controller/franka_states
-/joint_states
-/tf
-/tf_static
-```
-
-`se3_torque_controller.launch` 会发布静态 TF：`panda_EE -> attachment`，其中 `attachment` 相对 `O_T_EE` 沿 z 平移 `0.107 m` 并绕 z 旋转约 `135 deg`。
 
 ## 文档
 

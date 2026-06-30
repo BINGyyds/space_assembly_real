@@ -20,6 +20,7 @@ namespace tcp_frame = space_assembly_common::tcp_frame;
 
 using space_assembly_sensor::FtSensorCalibrationConfig;
 using space_assembly_sensor::FtSensorCalibrationResult;
+using space_assembly_sensor::FtSensorWrenchTcp;
 
 /**
  * @brief FT sensor 运行时补偿节点。
@@ -34,15 +35,19 @@ public:
      * @brief 构造补偿器。
      * @param config 固定的传感器安装几何参数。
      * @param calibration 多姿态静态标定结果。
+     * @param tcp_config Franka O_T_EE 到正式 TCP frame 的固定变换。
+     * @param filter_alpha 一阶低通滤波系数，1.0 表示不滤波。
      * @param output_frame_id 输出 WrenchStamped 使用的 frame_id。
      */
     FtSensorCompensator(FtSensorCalibrationConfig config,
                         FtSensorCalibrationResult calibration,
                         tcp_frame::TcpFrameConfig tcp_config,
+                        double filter_alpha,
                         std::string output_frame_id)
         : config_(std::move(config)),
           calibration_(std::move(calibration)),
           tcp_config_(std::move(tcp_config)),
+          filter_alpha_(std::max(0.0, std::min(1.0, filter_alpha))),
           output_frame_id_(std::move(output_frame_id))
     {
     }
@@ -107,25 +112,52 @@ public:
                                                                               rotation_base_tcp,
                                                                               raw_force_sensor,
                                                                               raw_torque_sensor);
+        const auto filtered_contact = filterContactWrench(contact);
 
         geometry_msgs::WrenchStamped output;
         output.header.stamp = ros::Time::now();
         output.header.frame_id = output_frame_id_;
-        output.wrench.force.x = contact.force.x();
-        output.wrench.force.y = contact.force.y();
-        output.wrench.force.z = contact.force.z();
-        output.wrench.torque.x = contact.torque.x();
-        output.wrench.torque.y = contact.torque.y();
-        output.wrench.torque.z = contact.torque.z();
+        output.wrench.force.x = filtered_contact.force.x();
+        output.wrench.force.y = filtered_contact.force.y();
+        output.wrench.force.z = filtered_contact.force.z();
+        output.wrench.torque.x = filtered_contact.torque.x();
+        output.wrench.torque.y = filtered_contact.torque.y();
+        output.wrench.torque.z = filtered_contact.torque.z();
         publisher_.publish(output);
     }
 
 private:
+    /**
+     * @brief 对补偿后的接触 wrench 执行一阶低通滤波。
+     * @param contact 当前周期补偿后的接触 wrench。
+     * @return 滤波后的接触 wrench。
+     */
+    FtSensorWrenchTcp filterContactWrench(const FtSensorWrenchTcp& contact)
+    {
+        if (!has_filtered_contact_ || filter_alpha_ >= 1.0) {
+            filtered_force_ = contact.force;
+            filtered_torque_ = contact.torque;
+            has_filtered_contact_ = true;
+        } else {
+            filtered_force_ = filter_alpha_ * contact.force + (1.0 - filter_alpha_) * filtered_force_;
+            filtered_torque_ = filter_alpha_ * contact.torque + (1.0 - filter_alpha_) * filtered_torque_;
+        }
+
+        FtSensorWrenchTcp filtered;
+        filtered.force = filtered_force_;
+        filtered.torque = filtered_torque_;
+        return filtered;
+    }
+
     FtSensorCalibrationConfig config_;
     FtSensorCalibrationResult calibration_;
     tcp_frame::TcpFrameConfig tcp_config_;
+    double filter_alpha_ = 0.2;
     std::string output_frame_id_;
     ros::Publisher publisher_;
+    Eigen::Vector3d filtered_force_ = Eigen::Vector3d::Zero();
+    Eigen::Vector3d filtered_torque_ = Eigen::Vector3d::Zero();
+    bool has_filtered_contact_ = false;
 
     std::mutex mutex_;
     geometry_msgs::WrenchStamped latest_wrench_;
@@ -153,12 +185,14 @@ int main(int argc, char** argv)
     std::string output_topic;
     std::string output_frame_id;
     double publish_rate = 100.0;
+    double filter_alpha = 0.2;
 
     private_nh.param<std::string>("raw_wrench_topic", raw_wrench_topic, "/space_assembly/ft_sensor/raw");
     private_nh.param<std::string>("state_topic", state_topic, "/franka_state_controller/franka_states");
     private_nh.param<std::string>("output_topic", output_topic, "/space_assembly/ft_sensor/contact_wrench");
     private_nh.param<std::string>("output_frame_id", output_frame_id, "attachment");
     private_nh.param("publish_rate", publish_rate, publish_rate);
+    private_nh.param("filter_alpha", filter_alpha, filter_alpha);
 
     FtSensorCalibrationConfig config;
     FtSensorCalibrationResult calibration;
@@ -166,12 +200,30 @@ int main(int argc, char** argv)
 
     // 这些参数通常由 ft_sensor_calibrator 的输出复制回 bringup 配置。
     if (!tcp_frame::readTcpFrameParameters(private_nh, &tcp_config) ||
-        !transformations::readMatrix3Param(private_nh, "rotation_tcp_sensor", Eigen::Matrix3d::Identity(), &config.rotation_tcp_sensor) ||
-        !transformations::readVector3Param(private_nh, "position_tcp_sensor", Eigen::Vector3d::Zero(), &config.position_tcp_sensor) ||
-        !transformations::readVector3Param(private_nh, "gravity_base", Eigen::Vector3d(0.0, 0.0, -9.80665), &config.gravity_base) ||
-        !transformations::readVector3Param(private_nh, "center_of_mass_tcp", Eigen::Vector3d::Zero(), &calibration.center_of_mass_tcp) ||
-        !transformations::readVector3Param(private_nh, "force_bias_tcp", Eigen::Vector3d::Zero(), &calibration.force_bias_tcp) ||
-        !transformations::readVector3Param(private_nh, "torque_bias_tcp", Eigen::Vector3d::Zero(), &calibration.torque_bias_tcp)) {
+        !transformations::readMatrix3Param(private_nh,
+                                           "rotation_tcp_sensor",
+                                           Eigen::Matrix3d::Identity(),
+                                           &config.rotation_tcp_sensor) ||
+        !transformations::readVector3Param(private_nh,
+                                           "position_tcp_sensor",
+                                           Eigen::Vector3d::Zero(),
+                                           &config.position_tcp_sensor) ||
+        !transformations::readVector3Param(private_nh,
+                                           "gravity_base",
+                                           Eigen::Vector3d(0.0, 0.0, -9.80665),
+                                           &config.gravity_base) ||
+        !transformations::readVector3Param(private_nh,
+                                           "center_of_mass_tcp",
+                                           Eigen::Vector3d::Zero(),
+                                           &calibration.center_of_mass_tcp) ||
+        !transformations::readVector3Param(private_nh,
+                                           "force_bias_tcp",
+                                           Eigen::Vector3d::Zero(),
+                                           &calibration.force_bias_tcp) ||
+        !transformations::readVector3Param(private_nh,
+                                           "torque_bias_tcp",
+                                           Eigen::Vector3d::Zero(),
+                                           &calibration.torque_bias_tcp)) {
         return 1;
     }
     private_nh.param("mass", calibration.mass, calibration.mass);
@@ -181,7 +233,7 @@ int main(int argc, char** argv)
                  "不会补偿工具重力。");
     }
 
-    FtSensorCompensator compensator(config, calibration, tcp_config, output_frame_id);
+    FtSensorCompensator compensator(config, calibration, tcp_config, filter_alpha, output_frame_id);
     ros::Subscriber wrench_subscriber =
         nh.subscribe(raw_wrench_topic, 20, &FtSensorCompensator::wrenchCallback, &compensator);
     ros::Subscriber state_subscriber =
@@ -195,6 +247,8 @@ int main(int argc, char** argv)
 
     ROS_INFO_STREAM("ft_sensor_contact_wrench_publisher: raw wrench topic = " << raw_wrench_topic);
     ROS_INFO_STREAM("ft_sensor_contact_wrench_publisher: output topic = " << output_topic);
+    ROS_INFO_STREAM("ft_sensor_contact_wrench_publisher: contact wrench filter_alpha = "
+                    << std::max(0.0, std::min(1.0, filter_alpha)));
     ros::spin();
     return 0;
 }
