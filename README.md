@@ -9,6 +9,7 @@ Franka Panda 真机实验仓库，当前用于 ROS1 / Noetic 环境下的 SE(3) 
 - `catkin build` 工作区，宿主机只挂载 `src/` 和 `tools/`。
 - `space_assembly_control/Se3ImpedanceController` C++ `ros_control` 控制器插件。
 - `se3_cartesian_impedance_control` 示例节点：读取当前 `O_T_EE`，转换到 `attachment` TCP，并发布 hold reference。
+- `space_assembly_planner`：最小 SE(3) 轨迹 reference 生成与发布。
 - `reset_home`：实验结束后使用 libfranka 低速回到固定 Home 关节位姿。
 - `space_assembly_sensor`：末端六维力传感器标定和接触 wrench 补偿。
 - Foxglove bridge 可视化入口。
@@ -25,6 +26,7 @@ space_assembly_real/
 |   |-- space_assembly_bringup/    # launch 与参数
 |   |-- space_assembly_common/     # SE(3)、坐标变换与 TCP frame 工具
 |   |-- space_assembly_control/    # 1 kHz ros_control 控制器
+|   |-- space_assembly_planner/    # 最小 SE(3) 轨迹规划与 reference 发布
 |   |-- space_assembly_sensor/     # 传感器标定与补偿
 |   `-- space_assembly_msgs/       # 自定义 ROS 消息
 `-- docker-compose.yml
@@ -100,11 +102,18 @@ SE(3) 笛卡尔阻抗 hold 当前 `attachment` 位姿：
 tools/run_se3_cartesian_impedance_control.sh
 ```
 
+SE(3) 五次轨迹跟踪：
+
+```bash
+tools/run_se3_trajectory_tracking.sh
+```
+
 参数文件：
 
 ```text
 src/space_assembly_bringup/config/se3_torque_controller.yaml      # 1 kHz 力矩控制器参数
 src/space_assembly_bringup/config/se3_cartesian_reference.yaml    # 非实时 SE(3) hold reference 发布参数
+src/space_assembly_bringup/config/se3_trajectory_reference.yaml   # 非实时 SE(3) 轨迹 reference 发布参数
 ```
 
 ## Reset Home

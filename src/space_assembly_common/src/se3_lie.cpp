@@ -259,6 +259,22 @@ Vector6d logSe3(const Eigen::Matrix4d& transform)
 }
 
 /**
+ * @brief SE(3) 指数映射。
+ * @param tangent 6 维切向量，顺序为 [translation, rotation]。
+ * @return tangent 对应的齐次变换矩阵。
+ */
+Eigen::Matrix4d expSe3(const Vector6d& tangent)
+{
+    const Eigen::Vector3d eta = tangent.head<3>();
+    const Eigen::Vector3d xi = tangent.tail<3>();
+
+    Eigen::Matrix4d transform = Eigen::Matrix4d::Identity();
+    transform.block<3, 3>(0, 0) = expSo3(xi);
+    transform.block<3, 1>(0, 3) = dexpSo3(xi) * eta;
+    return transform;
+}
+
+/**
  * @brief 计算 SE(3) 伴随矩阵。
  * @param transform 齐次变换矩阵。
  * @return 用于变换 [linear, angular] 顺序 twist 的 6x6 伴随矩阵。

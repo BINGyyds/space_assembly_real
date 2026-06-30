@@ -26,6 +26,11 @@ se3_cartesian_impedance_control.launch
   -> se3_cartesian_impedance_control 节点
   -> /space_assembly/se3/reference
 
+se3_trajectory_tracking.launch
+  -> se3_torque_controller.launch
+  -> se3_trajectory_reference_publisher 节点
+  -> /space_assembly/se3/reference
+
 ft_sensor_calibration.launch
   -> ft_sensor_calibrator 节点
   -> /space_assembly/ft_sensor/raw
@@ -39,6 +44,8 @@ ft_sensor_contact_wrench_publisher.launch
 ```
 
 `se3_cartesian_impedance_control` 的作用是读取第一帧 `/franka_state_controller/franka_states`，将 `O_T_EE` 转换为 `attachment` TCP，固定当前 TCP 位姿为目标位姿，并持续发布 hold reference。它不生成轨迹、不做 step、不承担 benchmark 语义。
+
+`se3_trajectory_tracking` 的作用是读取当前 `attachment` TCP 位姿，根据 `relative_delta_body` 生成一段五次时间律 SE(3) 轨迹，并持续发布同一个 `Se3Reference` 接口。轨迹结束后继续发布终点 reference，保持控制器处于 SE(3) reference 跟踪状态。
 
 末端六维力传感器当前只作为非实时观测和后续 benchmark 的准备链路。标定与补偿节点不放在 1 kHz 控制器里，补偿后的 contact wrench 先用于 Foxglove、日志和方向验证。raw wrench 保持原始数据，contact wrench 默认做一阶低通滤波。
 
@@ -66,6 +73,7 @@ experiment
 tools/run_hardware.sh
 tools/run_joint_space_torque_hold.sh
 tools/run_se3_cartesian_impedance_control.sh
+tools/run_se3_trajectory_tracking.sh
 tools/run_ft_sensor_collect_sample.sh
 tools/run_ft_sensor_solve_calibration.sh
 tools/run_ft_sensor_contact_wrench_publisher.sh

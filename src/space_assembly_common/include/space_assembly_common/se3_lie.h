@@ -56,6 +56,13 @@ Eigen::Matrix3d dexpInvSo3(const Eigen::Vector3d& tangent);
 Vector6d logSe3(const Eigen::Matrix4d& transform);
 
 /**
+ * @brief SE(3) 指数映射。
+ * @param tangent 6 维切向量，顺序为 [translation, rotation]。
+ * @return 对应的齐次变换矩阵。
+ */
+Eigen::Matrix4d expSe3(const Vector6d& tangent);
+
+/**
  * @brief 计算 SE(3) 伴随矩阵。
  * @param transform 齐次变换矩阵。
  * @return 用于在不同刚体坐标系之间变换 twist 的伴随矩阵。

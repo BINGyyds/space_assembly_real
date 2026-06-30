@@ -77,6 +77,18 @@ rostopic hz /space_assembly/se3/reference
 src/space_assembly_bringup/config/se3_cartesian_reference.yaml
 ```
 
+轨迹 reference 链路使用：
+
+```bash
+tools/run_se3_trajectory_tracking.sh
+```
+
+默认相对位姿增量来自：
+
+```text
+src/space_assembly_bringup/config/se3_trajectory_reference.yaml
+```
+
 ## 5. Controller Status
 
 检查控制器状态：
