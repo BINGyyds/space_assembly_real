@@ -54,7 +54,7 @@ ft_sensor_compensator:
   gravity_base: [0.0, 0.0, -9.80665]
 
   # 以下参数由 ft_sensor_calibrator 标定后更新。
-  mass: 0.0
-  center_of_mass_tcp: [0.0, 0.0, 0.0]
-  force_bias_tcp: [0.0, 0.0, 0.0]
-  torque_bias_tcp: [0.0, 0.0, 0.0]
+  mass: 0.190124
+  center_of_mass_tcp: [-0.000168132, 0.000488636, 0.0461118]
+  force_bias_tcp: [-0.524142, -0.59237, 0.917733]
+  torque_bias_tcp: [0.0281533, -0.0206967, 0.00697399]
