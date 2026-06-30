@@ -143,6 +143,13 @@ private:
     DesiredState selectDesiredState(const ros::Time& time, const math::ModelData& model_data);
 
     /**
+     * @brief 在没有有效 SE(3) reference 时执行关节空间力矩保持。
+     * @param model_data 当前机器人模型数据。
+     * @return 保持启动关节角所需的 7 维关节力矩。
+     */
+    TorqueResult computeJointSpaceHoldTorque(const math::ModelData& model_data);
+
+    /**
      * @brief 执行 SE(3) 阻抗控制律和 nullspace 项。
      * @param model_data 当前机器人模型数据。
      * @param desired 本周期目标状态。
@@ -184,6 +191,8 @@ private:
     double nullspace_stiffness_{1.0};
     double nullspace_damping_{0.5};
 
+    math::Vector7d joint_hold_stiffness_ = math::Vector7d::Zero();
+    math::Vector7d joint_hold_damping_ = math::Vector7d::Zero();
     math::Matrix6d apparent_inertia_ = math::Matrix6d::Identity();
     math::Matrix6d stiffness_ = math::Matrix6d::Identity();
     math::Matrix6d damping_ = math::Matrix6d::Identity();

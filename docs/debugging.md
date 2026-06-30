@@ -47,7 +47,7 @@ rospack plugins --attrib=plugin controller_interface | grep space_assembly_contr
 在工控机现场容器中启动控制器层：
 
 ```bash
-tools/run_controller.sh
+tools/run_joint_space_torque_hold.sh
 ```
 
 确认 `se3_impedance_controller` 处于 running：
@@ -74,7 +74,7 @@ rostopic hz /space_assembly/se3/reference
 默认发布频率来自：
 
 ```text
-src/space_assembly_bringup/config/se3_cartesian_impedance_control.yaml
+src/space_assembly_bringup/config/se3_cartesian_reference.yaml
 ```
 
 ## 5. Controller Status
@@ -143,7 +143,7 @@ tools/run_ft_sensor_collect_sample.sh
 
 ```bash
 tools/run_ft_sensor_solve_calibration.sh
-tools/run_ft_sensor_compensation.sh
+tools/run_ft_sensor_contact_wrench_publisher.sh
 rostopic echo -n1 /space_assembly/ft_sensor/contact_wrench
 ```
 

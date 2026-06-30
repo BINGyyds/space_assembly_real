@@ -16,13 +16,13 @@ experiment                       后续完整实验
 hardware.launch
   -> franka_control.launch
 
-controller.launch
+se3_torque_controller.launch
   -> hardware.launch
-  -> se3_impedance_controller 参数
+  -> se3_torque_controller.yaml
   -> controller_manager/spawner
 
 se3_cartesian_impedance_control.launch
-  -> controller.launch
+  -> se3_torque_controller.launch
   -> se3_cartesian_impedance_control 节点
   -> /space_assembly/se3/reference
 
@@ -32,8 +32,8 @@ ft_sensor_calibration.launch
   -> /franka_state_controller/franka_states
   -> 标定质量、质心和 wrench 零偏
 
-ft_sensor_compensation.launch
-  -> ft_sensor_compensator 节点
+ft_sensor_contact_wrench_publisher.launch
+  -> ft_sensor_contact_wrench_publisher 节点
   -> /space_assembly/ft_sensor/contact_wrench
 ```
 
@@ -63,11 +63,11 @@ experiment
 
 ```bash
 tools/run_hardware.sh
-tools/run_controller.sh
+tools/run_joint_space_torque_hold.sh
 tools/run_se3_cartesian_impedance_control.sh
 tools/run_ft_sensor_collect_sample.sh
 tools/run_ft_sensor_solve_calibration.sh
-tools/run_ft_sensor_compensation.sh
+tools/run_ft_sensor_contact_wrench_publisher.sh
 tools/run_foxglove.sh
 ```
 

@@ -42,7 +42,7 @@ geometry_msgs::WrenchStamped makeWrenchMessage(const std::array<float, 6> &raw,
 
 int main(int argc, char **argv)
 {
-    ros::init(argc, argv, "ft_sensor_reader");
+    ros::init(argc, argv, "ft_sensor_raw_publisher");
     ros::NodeHandle node_handle;
     ros::NodeHandle private_nh("~");
 
@@ -63,20 +63,20 @@ int main(int argc, char **argv)
     config.baudRate = kBaudRate;
 
     if (kwSetConfig(device_index, &config) != 0) {
-        ROS_FATAL_STREAM("ft_sensor_reader: failed to set SDK config, serial_port = " << serial_port);
+        ROS_FATAL_STREAM("ft_sensor_raw_publisher: failed to set SDK config, serial_port = " << serial_port);
         return 1;
     }
 
     if (kwStartCapture(device_index) != 0) {
-        ROS_FATAL("ft_sensor_reader: failed to start SDK capture.");
+        ROS_FATAL("ft_sensor_raw_publisher: failed to start SDK capture.");
         kwResetConfig(device_index);
         return 1;
     }
 
-    ROS_INFO_STREAM("ft_sensor_reader: SDK version = " << kwGetSdkVersion());
-    ROS_INFO_STREAM("ft_sensor_reader: serial_port = " << serial_port);
-    ROS_INFO_STREAM("ft_sensor_reader: raw wrench topic = " << raw_wrench_topic);
-    ROS_INFO("ft_sensor_reader: SDK raw unit is treated as kgf / kgf*m, publishing N / N*m.");
+    ROS_INFO_STREAM("ft_sensor_raw_publisher: SDK version = " << kwGetSdkVersion());
+    ROS_INFO_STREAM("ft_sensor_raw_publisher: serial_port = " << serial_port);
+    ROS_INFO_STREAM("ft_sensor_raw_publisher: raw wrench topic = " << raw_wrench_topic);
+    ROS_INFO("ft_sensor_raw_publisher: SDK raw unit is treated as kgf / kgf*m, publishing N / N*m.");
 
     ros::Publisher raw_wrench_publisher =
         node_handle.advertise<geometry_msgs::WrenchStamped>(raw_wrench_topic, 10);
@@ -100,6 +100,6 @@ int main(int argc, char **argv)
 
     kwStopCapture(device_index);
     kwResetConfig(device_index);
-    ROS_INFO("ft_sensor_reader: capture stopped.");
+    ROS_INFO("ft_sensor_raw_publisher: capture stopped.");
     return 0;
 }

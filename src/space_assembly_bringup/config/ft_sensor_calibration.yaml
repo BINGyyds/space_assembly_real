@@ -34,7 +34,7 @@ ft_sensor_calibrator:
   output_path: /tmp/space_assembly_ft_sensor_calibration.yaml
   samples_csv_path: /tmp/space_assembly_ft_sensor_samples.csv
 
-ft_sensor_compensator:
+ft_sensor_contact_wrench_publisher:
   raw_wrench_topic: /space_assembly/ft_sensor/raw
   state_topic: /franka_state_controller/franka_states
   output_topic: /space_assembly/ft_sensor/contact_wrench

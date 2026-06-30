@@ -5,8 +5,8 @@
   <arg name="frame_id" default="ft_sensor" />
 
   <node pkg="space_assembly_sensor"
-        type="ft_sensor_reader"
-        name="ft_sensor_reader"
+        type="ft_sensor_raw_publisher"
+        name="ft_sensor_raw_publisher"
         output="screen">
     <param name="serial_port" value="$(arg serial_port)" />
     <param name="device_index" value="$(arg device_index)" />

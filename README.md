@@ -119,13 +119,15 @@ rosservice call /controller_manager/list_controllers
 
 ## SE(3) Cartesian Impedance Control
 
-分层启动：
+逐级验证入口：
 
 ```bash
 tools/run_hardware.sh
-tools/run_controller.sh
+tools/run_joint_space_torque_hold.sh
 tools/run_se3_cartesian_impedance_control.sh
 ```
+
+每次只运行当前阶段需要的入口；`run_se3_cartesian_impedance_control.sh` 会包含 controller 层，不需要同时运行前两个脚本。
 
 常用检查：
 
@@ -138,8 +140,8 @@ rosservice call /controller_manager/list_controllers
 参数文件：
 
 ```text
-src/space_assembly_bringup/config/se3_impedance_controller.yaml
-src/space_assembly_bringup/config/se3_cartesian_impedance_control.yaml
+src/space_assembly_bringup/config/se3_torque_controller.yaml      # 1 kHz 力矩控制器参数
+src/space_assembly_bringup/config/se3_cartesian_reference.yaml    # 非实时 SE(3) hold reference 发布参数
 ```
 
 ## Reset Home
@@ -173,7 +175,7 @@ geometry_msgs/WrenchStamped
 
 ```bash
 sudo chmod 666 /dev/ttyUSB0
-tools/run_ft_sensor_reader.sh
+tools/run_ft_sensor_raw_publisher.sh
 ```
 
 检查 raw 数据：
@@ -194,7 +196,7 @@ src/space_assembly_bringup/config/ft_sensor_calibration.yaml
 ```bash
 tools/run_ft_sensor_collect_sample.sh
 tools/run_ft_sensor_solve_calibration.sh
-tools/run_ft_sensor_compensation.sh
+tools/run_ft_sensor_contact_wrench_publisher.sh
 ```
 
 检查补偿后的接触 wrench：
@@ -232,7 +234,7 @@ ws://localhost:8765
 /tf_static
 ```
 
-`controller.launch` 会发布静态 TF：`panda_EE -> attachment`，其中 `attachment` 相对 `O_T_EE` 沿 z 平移 `0.107 m` 并绕 z 旋转约 `135 deg`。
+`se3_torque_controller.launch` 会发布静态 TF：`panda_EE -> attachment`，其中 `attachment` 相对 `O_T_EE` 沿 z 平移 `0.107 m` 并绕 z 旋转约 `135 deg`。
 
 ## 文档
 

@@ -8,7 +8,7 @@
 
 本仓库第一版采用简化路线：
 
-- `ft_sensor_reader` 使用厂商 SDK 读取 HPS74B 数据，并发布为 `geometry_msgs/WrenchStamped`。
+- `ft_sensor_raw_publisher` 使用厂商 SDK 读取 HPS74B 数据，并发布为 `geometry_msgs/WrenchStamped`。
 - SDK 原始数据按手册视为 `kgf / kgf*m`，节点内部使用 `g = 9.80665` 转换为 `N / N*m`。
 - 传感器相对正式 TCP `{T}=attachment` 的安装变换由 CAD 给出并固定。
 - 标定只求解负载质量、质心、力零偏和力矩零偏。
@@ -63,7 +63,7 @@ frame_id = attachment
 
 ```bash
 sudo chmod 666 /dev/ttyUSB0
-tools/run_ft_sensor_reader.sh
+tools/run_ft_sensor_raw_publisher.sh
 ```
 
 另一个终端检查 raw topic：
@@ -122,7 +122,7 @@ tools/run_ft_sensor_solve_calibration.sh
 ## 补偿发布
 
 ```bash
-tools/run_ft_sensor_compensation.sh
+tools/run_ft_sensor_contact_wrench_publisher.sh
 ```
 
 补偿公式为：

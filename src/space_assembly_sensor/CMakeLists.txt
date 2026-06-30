@@ -64,39 +64,39 @@ target_link_libraries(ft_sensor_calibrator
   ${catkin_LIBRARIES}
 )
 
-add_executable(ft_sensor_compensator
-  src/ft_sensor_compensator.cpp
+add_executable(ft_sensor_contact_wrench_publisher
+  src/ft_sensor_contact_wrench_publisher.cpp
 )
 
-target_compile_features(ft_sensor_compensator PRIVATE cxx_std_17)
+target_compile_features(ft_sensor_contact_wrench_publisher PRIVATE cxx_std_17)
 
-add_dependencies(ft_sensor_compensator ${catkin_EXPORTED_TARGETS})
+add_dependencies(ft_sensor_contact_wrench_publisher ${catkin_EXPORTED_TARGETS})
 
-target_link_libraries(ft_sensor_compensator
+target_link_libraries(ft_sensor_contact_wrench_publisher
   ${PROJECT_NAME}
   ${catkin_LIBRARIES}
 )
 
-add_executable(ft_sensor_reader
-  src/ft_sensor_reader.cpp
+add_executable(ft_sensor_raw_publisher
+  src/ft_sensor_raw_publisher.cpp
 )
 
-target_compile_features(ft_sensor_reader PRIVATE cxx_std_17)
+target_compile_features(ft_sensor_raw_publisher PRIVATE cxx_std_17)
 
-add_dependencies(ft_sensor_reader ${catkin_EXPORTED_TARGETS})
+add_dependencies(ft_sensor_raw_publisher ${catkin_EXPORTED_TARGETS})
 
-target_link_libraries(ft_sensor_reader
+target_link_libraries(ft_sensor_raw_publisher
   kw_sdk
   ${catkin_LIBRARIES}
   pthread
 )
 
-set_target_properties(ft_sensor_reader PROPERTIES
+set_target_properties(ft_sensor_raw_publisher PROPERTIES
   BUILD_RPATH ${KW_SDK_LIB_DIR}
   INSTALL_RPATH ${KW_SDK_LIB_DIR}
 )
 
-install(TARGETS ${PROJECT_NAME} ft_sensor_calibrator ft_sensor_compensator ft_sensor_reader
+install(TARGETS ${PROJECT_NAME} ft_sensor_calibrator ft_sensor_contact_wrench_publisher ft_sensor_raw_publisher
   ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}

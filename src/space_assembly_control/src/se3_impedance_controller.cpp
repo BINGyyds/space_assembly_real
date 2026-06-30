@@ -57,6 +57,33 @@ bool readTaskVector(ros::NodeHandle& node_handle,
 }
 
 /**
+ * @brief 从 ROS 参数读取 7 维关节空间向量。
+ * @param node_handle 控制器参数命名空间。
+ * @param name 参数名。
+ * @param fallback 参数不存在时使用的默认数组。
+ * @param output 输出 Eigen 7 维向量。
+ * @return 参数存在且长度正确时返回 true。
+ */
+bool readJointVector(ros::NodeHandle& node_handle,
+                     const std::string& name,
+                     const std::vector<double>& fallback,
+                     math::Vector7d* output)
+{
+    std::vector<double> values;
+    if (!node_handle.getParam(name, values)) {
+        values = fallback;
+    }
+    if (values.size() != math::kJointDof) {
+        ROS_ERROR_STREAM("Se3ImpedanceController: parameter `" << name << "` must contain 7 values");
+        return false;
+    }
+    for (std::size_t index = 0; index < math::kJointDof; ++index) {
+        (*output)[static_cast<Eigen::Index>(index)] = values[index];
+    }
+    return true;
+}
+
+/**
  * @brief 将 6 维向量转为对角矩阵。
  * @param diagonal 对角线元素。
  * @return 对角矩阵。
@@ -157,6 +184,16 @@ bool Se3ImpedanceController::loadParameters(ros::NodeHandle& node_handle)
         !readTaskVector(node_handle, "stiffness", defaultTaskVector(120.0, 8.0), &stiffness_diag)) {
         return false;
     }
+    if (!readJointVector(node_handle,
+                         "joint_hold_stiffness",
+                         {80.0, 80.0, 80.0, 60.0, 30.0, 20.0, 10.0},
+                         &joint_hold_stiffness_) ||
+        !readJointVector(node_handle,
+                         "joint_hold_damping",
+                         {8.0, 8.0, 8.0, 6.0, 3.0, 2.0, 1.0},
+                         &joint_hold_damping_)) {
+        return false;
+    }
 
     double damping_ratio = 1.0;
     node_handle.param("damping_ratio", damping_ratio, damping_ratio);
@@ -216,7 +253,7 @@ bool Se3ImpedanceController::initHandles(hardware_interface::RobotHW* robot_hw,
  */
 void Se3ImpedanceController::starting(const ros::Time& time)
 {
-    // 记录启动瞬间状态。没有有效 reference 时，控制器默认保持当前末端位姿和关节角。
+    // 记录启动瞬间状态。没有有效 reference 时，控制器默认保持启动时的关节角。
     const franka::RobotState robot_state = state_handle_->getRobotState();
     const math::ModelData model_data =
         math::transformModelDataToTcp(math::buildModelData(robot_state, *model_handle_), tcp_frame_.transform_ee_tcp);
@@ -246,7 +283,16 @@ void Se3ImpedanceController::update(const ros::Time& time, const ros::Duration& 
     const math::ModelData model_data =
         math::transformModelDataToTcp(math::buildModelData(robot_state, *model_handle_), tcp_frame_.transform_ee_tcp);
     const DesiredState desired = selectDesiredState(time, model_data);
-    TorqueResult result = computeTorque(model_data, desired, period);
+    TorqueResult result;
+    if (desired.active_reference) {
+        result = computeTorque(model_data, desired, period);
+    } else {
+        // 没有有效 SE(3) reference 时只做关节空间保持，避免无目标状态下进入完整任务空间控制律。
+        previous_body_jacobian_.setZero();
+        filtered_body_jacobian_dot_.setZero();
+        has_previous_body_jacobian_ = false;
+        result = computeJointSpaceHoldTorque(model_data);
+    }
 
     if (!math::allFinite(result.torque)) {
         // 数值异常时回退到 coriolis 补偿，防止 NaN/Inf 写入硬件接口。
@@ -322,11 +368,11 @@ Se3ImpedanceController::DesiredState Se3ImpedanceController::selectDesiredState(
     const ros::Time& time,
     const math::ModelData& model_data)
 {
-    // 默认目标是当前状态；任何无效 reference 都会自然退回 hold/damping 模式。
+    // 默认目标是关节空间保持；只有有效 reference 才进入 SE(3) 阻抗控制。
     DesiredState desired;
-    desired.transform = model_data.transform;
-    desired.q_nominal = model_data.q;
-    desired.detail = "hold_current_state";
+    desired.transform = startup_transform_;
+    desired.q_nominal = startup_joint_position_;
+    desired.detail = "joint_space_torque_hold";
 
     const Reference* reference = reference_buffer_.readFromRT();
     if (reference == nullptr || !reference->valid) {
@@ -335,7 +381,6 @@ Se3ImpedanceController::DesiredState Se3ImpedanceController::selectDesiredState(
 
     const double age = std::max(0.0, (time - reference->stamp).toSec());
     if (command_timeout_ > 0.0 && age > command_timeout_) {
-        desired.detail = "reference_timeout";
         return desired;
     }
 
@@ -351,21 +396,38 @@ Se3ImpedanceController::DesiredState Se3ImpedanceController::selectDesiredState(
     if (max_position_error_ > 0.0 && error.head<3>().norm() > max_position_error_) {
         // 目标跳变过大时保持当前状态，不让控制器追逐危险 reference。
         desired = DesiredState{};
-        desired.transform = model_data.transform;
-        desired.q_nominal = model_data.q;
-        desired.detail = "position_error_limit";
+        desired.transform = startup_transform_;
+        desired.q_nominal = startup_joint_position_;
+        desired.detail = "joint_space_torque_hold";
         return desired;
     }
     if (max_orientation_error_ > 0.0 && error.tail<3>().norm() > max_orientation_error_) {
         // 姿态误差超限同样退回当前状态。
         desired = DesiredState{};
-        desired.transform = model_data.transform;
-        desired.q_nominal = model_data.q;
-        desired.detail = "orientation_error_limit";
+        desired.transform = startup_transform_;
+        desired.q_nominal = startup_joint_position_;
+        desired.detail = "joint_space_torque_hold";
         return desired;
     }
 
     return desired;
+}
+
+/**
+ * @brief 在没有有效 reference 时保持控制器启动瞬间的关节角。
+ * @param model_data 当前机器人模型数据。
+ * @return 关节空间 PD 保持力矩。
+ */
+Se3ImpedanceController::TorqueResult Se3ImpedanceController::computeJointSpaceHoldTorque(
+    const math::ModelData& model_data)
+{
+    TorqueResult result;
+    result.torque = model_data.coriolis -
+                    joint_hold_stiffness_.cwiseProduct(model_data.q - startup_joint_position_) -
+                    joint_hold_damping_.cwiseProduct(model_data.dq);
+    result.error.setZero();
+    result.error_dot.setZero();
+    return result;
 }
 
 /**

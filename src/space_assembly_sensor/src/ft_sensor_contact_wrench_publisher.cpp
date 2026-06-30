@@ -144,7 +144,7 @@ private:
  */
 int main(int argc, char** argv)
 {
-    ros::init(argc, argv, "ft_sensor_compensator");
+    ros::init(argc, argv, "ft_sensor_contact_wrench_publisher");
     ros::NodeHandle nh;
     ros::NodeHandle private_nh("~");
 
@@ -177,7 +177,7 @@ int main(int argc, char** argv)
     private_nh.param("mass", calibration.mass, calibration.mass);
     calibration.valid = calibration.mass > 0.0;
     if (!calibration.valid) {
-        ROS_WARN("ft_sensor_compensator: mass <= 0，当前只会做坐标变换和零偏扣除，"
+        ROS_WARN("ft_sensor_contact_wrench_publisher: mass <= 0，当前只会做坐标变换和零偏扣除，"
                  "不会补偿工具重力。");
     }
 
@@ -193,8 +193,8 @@ int main(int argc, char** argv)
                                       &FtSensorCompensator::timerCallback,
                                       &compensator);
 
-    ROS_INFO_STREAM("ft_sensor_compensator: raw wrench topic = " << raw_wrench_topic);
-    ROS_INFO_STREAM("ft_sensor_compensator: output topic = " << output_topic);
+    ROS_INFO_STREAM("ft_sensor_contact_wrench_publisher: raw wrench topic = " << raw_wrench_topic);
+    ROS_INFO_STREAM("ft_sensor_contact_wrench_publisher: output topic = " << output_topic);
     ros::spin();
     return 0;
 }

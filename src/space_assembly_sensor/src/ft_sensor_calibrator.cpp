@@ -364,7 +364,7 @@ void writeFtSensorCalibrationResult(const std::string& output_path,
     const Eigen::Matrix3d rotation_ee_tcp = tcp_config.transform_ee_tcp.block<3, 3>(0, 0);
     const Eigen::Vector3d position_ee_tcp = tcp_config.transform_ee_tcp.block<3, 1>(0, 3);
     file << "# 由 ft_sensor_calibrator 生成。确认 frame 和符号后，再复制到 bringup 配置中使用。\n";
-    file << "ft_sensor_compensator:\n";
+    file << "ft_sensor_contact_wrench_publisher:\n";
     file << "  raw_wrench_topic: " << raw_wrench_topic << "\n";
     file << "  state_topic: " << state_topic << "\n";
     file << "  output_topic: " << output_topic << "\n";

@@ -14,6 +14,6 @@ if [[ -f /home/developer/catkin_ws/devel/setup.bash ]]; then
   source /home/developer/catkin_ws/devel/setup.bash
 fi
 
-# 启动六维力传感器补偿节点，"$@" 会原样透传 launch 参数。
-# 默认输出 /space_assembly/ft_sensor/contact_wrench。
-exec roslaunch space_assembly_bringup ft_sensor_compensation.launch "$@"
+# 启动 HPS74B 六维力传感器读取节点，"$@" 会原样透传 launch 参数。
+# 默认从 /dev/ttyUSB0 读取，并发布 /space_assembly/ft_sensor/raw。
+exec roslaunch space_assembly_bringup ft_sensor_raw_publisher.launch "$@"
