@@ -14,6 +14,6 @@ if [[ -f /home/developer/catkin_ws/devel/setup.bash ]]; then
   source /home/developer/catkin_ws/devel/setup.bash
 fi
 
-# 启动硬件层和自研力矩控制器；无 SE(3) reference 时保持启动瞬间的关节角。
+# 启动硬件层和自研力矩控制器；无 SE(3) reference 时保持启动瞬间的 attachment 位姿。
 # "$@" 会原样透传 start_franka_control、start_controller 等 launch 参数。
 exec roslaunch space_assembly_bringup se3_torque_controller.launch "$@"

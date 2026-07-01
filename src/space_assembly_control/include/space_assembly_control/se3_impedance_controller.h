@@ -16,6 +16,7 @@
 #include <space_assembly_msgs/Se3Reference.h>
 
 #include "space_assembly_control/franka_model.h"
+#include "space_assembly_control/se3_impedance_algorithm.h"
 #include "space_assembly_common/tcp_frame.h"
 
 namespace space_assembly_control {
@@ -86,7 +87,7 @@ private:
     /**
      * @brief 当前控制周期实际采用的目标。
      *
-     * reference 过期或超限时会退回 hold 当前状态。
+     * reference 过期或超限时会退回启动瞬间的 attachment 位姿。
      */
     struct DesiredState
     {
@@ -99,18 +100,6 @@ private:
         math::Vector6d external_wrench = math::Vector6d::Zero();
         math::Vector7d q_nominal = math::Vector7d::Zero();
         std::string detail;
-    };
-
-    /**
-     * @brief 力矩计算结果及用于状态发布的 SE(3) 误差。
-     */
-    struct TorqueResult
-    {
-        EIGEN_MAKE_ALIGNED_OPERATOR_NEW
-
-        math::Vector7d torque = math::Vector7d::Zero();
-        math::Vector6d error = math::Vector6d::Zero();
-        math::Vector6d error_dot = math::Vector6d::Zero();
     };
 
     /**
@@ -143,24 +132,6 @@ private:
     DesiredState selectDesiredState(const ros::Time& time, const math::ModelData& model_data);
 
     /**
-     * @brief 在没有有效 SE(3) reference 时执行关节空间力矩保持。
-     * @param model_data 当前机器人模型数据。
-     * @return 保持启动关节角所需的 7 维关节力矩。
-     */
-    TorqueResult computeJointSpaceHoldTorque(const math::ModelData& model_data);
-
-    /**
-     * @brief 执行 SE(3) 阻抗控制律和 nullspace 项。
-     * @param model_data 当前机器人模型数据。
-     * @param desired 本周期目标状态。
-     * @param period 与上一周期的时间间隔。
-     * @return 7 维关节力矩以及用于状态发布的误差。
-     */
-    TorqueResult computeTorque(const math::ModelData& model_data,
-                               const DesiredState& desired,
-                               const ros::Duration& period);
-
-    /**
      * @brief 非实时节流发布控制状态。
      * @param time 当前控制周期时间戳。
      * @param desired 本周期目标状态。
@@ -171,7 +142,7 @@ private:
      */
     void publishStatus(const ros::Time& time,
                        const DesiredState& desired,
-                       const TorqueResult& result,
+                       const Se3ImpedanceOutput& result,
                        const math::Vector7d& commanded_torque,
                        bool torque_rate_saturated,
                        const math::ModelData& model_data);
@@ -186,22 +157,11 @@ private:
     double absolute_torque_limit_{60.0};
     double max_position_error_{0.05};
     double max_orientation_error_{0.35};
-    double operational_space_damping_{1.0e-5};
-    double body_jacobian_dot_filter_alpha_{0.2};
-    double nullspace_stiffness_{1.0};
-    double nullspace_damping_{0.5};
-
-    math::Vector7d joint_hold_stiffness_ = math::Vector7d::Zero();
-    math::Vector7d joint_hold_damping_ = math::Vector7d::Zero();
-    math::Matrix6d apparent_inertia_ = math::Matrix6d::Identity();
-    math::Matrix6d stiffness_ = math::Matrix6d::Identity();
-    math::Matrix6d damping_ = math::Matrix6d::Identity();
+    Se3ImpedanceParameters impedance_parameters_;
 
     math::Vector7d startup_joint_position_ = math::Vector7d::Zero();
     Eigen::Matrix4d startup_transform_ = Eigen::Matrix4d::Identity();
-    math::Matrix6x7d previous_body_jacobian_ = math::Matrix6x7d::Zero();
-    math::Matrix6x7d filtered_body_jacobian_dot_ = math::Matrix6x7d::Zero();
-    bool has_previous_body_jacobian_{false};
+    Se3ImpedanceAlgorithm impedance_algorithm_;
 
     std::vector<hardware_interface::JointHandle> joint_handles_;
     std::unique_ptr<franka_hw::FrankaModelHandle> model_handle_;

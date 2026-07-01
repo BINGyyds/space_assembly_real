@@ -93,7 +93,7 @@ tools/run_hardware.sh
 
 ## SE(3) Cartesian Impedance Control
 
-关节空间力矩保持当前角度：
+启动 SE(3) torque controller。没有外部 reference 时，控制器保持启动瞬间的 `attachment` 位姿：
 
 ```bash
 tools/run_joint_space_torque_hold.sh

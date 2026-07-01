@@ -42,6 +42,7 @@ include_directories(
 
 add_library(${PROJECT_NAME}_controllers
   src/franka_model.cpp
+  src/se3_impedance_algorithm.cpp
   src/se3_impedance_controller.cpp
 )
 

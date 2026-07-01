@@ -27,12 +27,9 @@ se3_impedance_controller:
   nullspace_stiffness: 1.0
   nullspace_damping: 0.5
 
-  operational_space_damping: 1.0e-5
+  operational_space_damping: 1.0e-4
   body_jacobian_dot_filter_alpha: 0.2
-  max_delta_torque: 1.0
+  max_delta_torque: 10.0
   absolute_torque_limit: 60.0
   max_position_error: 0.05
   max_orientation_error: 0.35
-
-  joint_hold_stiffness: [80.0, 80.0, 80.0, 60.0, 30.0, 20.0, 10.0]
-  joint_hold_damping: [8.0, 8.0, 8.0, 6.0, 3.0, 2.0, 1.0]

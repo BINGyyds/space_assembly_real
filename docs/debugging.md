@@ -44,7 +44,7 @@ rosservice call /controller_manager/list_controllers
 rospack plugins --attrib=plugin controller_interface | grep space_assembly_control
 ```
 
-在工控机现场容器中启动控制器层：
+在工控机现场容器中启动控制器层。没有外部 reference 时，它会保持启动瞬间的 `attachment` 位姿：
 
 ```bash
 tools/run_joint_space_torque_hold.sh

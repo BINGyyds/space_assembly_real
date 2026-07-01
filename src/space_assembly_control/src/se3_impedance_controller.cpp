@@ -57,33 +57,6 @@ bool readTaskVector(ros::NodeHandle& node_handle,
 }
 
 /**
- * @brief 从 ROS 参数读取 7 维关节空间向量。
- * @param node_handle 控制器参数命名空间。
- * @param name 参数名。
- * @param fallback 参数不存在时使用的默认数组。
- * @param output 输出 Eigen 7 维向量。
- * @return 参数存在且长度正确时返回 true。
- */
-bool readJointVector(ros::NodeHandle& node_handle,
-                     const std::string& name,
-                     const std::vector<double>& fallback,
-                     math::Vector7d* output)
-{
-    std::vector<double> values;
-    if (!node_handle.getParam(name, values)) {
-        values = fallback;
-    }
-    if (values.size() != math::kJointDof) {
-        ROS_ERROR_STREAM("Se3ImpedanceController: parameter `" << name << "` must contain 7 values");
-        return false;
-    }
-    for (std::size_t index = 0; index < math::kJointDof; ++index) {
-        (*output)[static_cast<Eigen::Index>(index)] = values[index];
-    }
-    return true;
-}
-
-/**
  * @brief 将 6 维向量转为对角矩阵。
  * @param diagonal 对角线元素。
  * @return 对角矩阵。
@@ -168,30 +141,27 @@ bool Se3ImpedanceController::loadParameters(ros::NodeHandle& node_handle)
     node_handle.param("absolute_torque_limit", absolute_torque_limit_, absolute_torque_limit_);
     node_handle.param("max_position_error", max_position_error_, max_position_error_);
     node_handle.param("max_orientation_error", max_orientation_error_, max_orientation_error_);
-    node_handle.param("operational_space_damping", operational_space_damping_, operational_space_damping_);
+    node_handle.param("operational_space_damping",
+                      impedance_parameters_.operational_space_damping,
+                      impedance_parameters_.operational_space_damping);
     node_handle.param("body_jacobian_dot_filter_alpha",
-                      body_jacobian_dot_filter_alpha_,
-                      body_jacobian_dot_filter_alpha_);
-    node_handle.param("nullspace_stiffness", nullspace_stiffness_, nullspace_stiffness_);
-    node_handle.param("nullspace_damping", nullspace_damping_, nullspace_damping_);
+                      impedance_parameters_.body_jacobian_dot_filter_alpha,
+                      impedance_parameters_.body_jacobian_dot_filter_alpha);
+    node_handle.param("nullspace_stiffness",
+                      impedance_parameters_.nullspace_stiffness,
+                      impedance_parameters_.nullspace_stiffness);
+    node_handle.param("nullspace_damping",
+                      impedance_parameters_.nullspace_damping,
+                      impedance_parameters_.nullspace_damping);
 
     status_publish_rate_ = std::max(1.0, status_publish_rate_);
-    body_jacobian_dot_filter_alpha_ = std::max(0.0, std::min(1.0, body_jacobian_dot_filter_alpha_));
+    impedance_parameters_.body_jacobian_dot_filter_alpha =
+        std::max(0.0, std::min(1.0, impedance_parameters_.body_jacobian_dot_filter_alpha));
 
     math::Vector6d apparent_inertia_diag = math::Vector6d::Zero();
     math::Vector6d stiffness_diag = math::Vector6d::Zero();
     if (!readTaskVector(node_handle, "apparent_inertia", defaultTaskVector(2.0, 0.15), &apparent_inertia_diag) ||
         !readTaskVector(node_handle, "stiffness", defaultTaskVector(120.0, 8.0), &stiffness_diag)) {
-        return false;
-    }
-    if (!readJointVector(node_handle,
-                         "joint_hold_stiffness",
-                         {80.0, 80.0, 80.0, 60.0, 30.0, 20.0, 10.0},
-                         &joint_hold_stiffness_) ||
-        !readJointVector(node_handle,
-                         "joint_hold_damping",
-                         {8.0, 8.0, 8.0, 6.0, 3.0, 2.0, 1.0},
-                         &joint_hold_damping_)) {
         return false;
     }
 
@@ -207,9 +177,9 @@ bool Se3ImpedanceController::loadParameters(ros::NodeHandle& node_handle)
     }
 
     // 当前版本使用对角任务空间参数，后续 benchmark 再扩展完整矩阵。
-    apparent_inertia_ = diagonalMatrix(apparent_inertia_diag);
-    stiffness_ = diagonalMatrix(stiffness_diag);
-    damping_ = diagonalMatrix(damping_diag);
+    impedance_parameters_.apparent_inertia = diagonalMatrix(apparent_inertia_diag);
+    impedance_parameters_.stiffness = diagonalMatrix(stiffness_diag);
+    impedance_parameters_.damping = diagonalMatrix(damping_diag);
     ROS_INFO_STREAM("Se3ImpedanceController: TCP frame = " << tcp_frame_.frame_id);
     return true;
 }
@@ -253,15 +223,13 @@ bool Se3ImpedanceController::initHandles(hardware_interface::RobotHW* robot_hw,
  */
 void Se3ImpedanceController::starting(const ros::Time& time)
 {
-    // 记录启动瞬间状态。没有有效 reference 时，控制器默认保持启动时的关节角。
+    // 记录启动瞬间状态。没有有效 reference 时，控制器默认保持启动时的 attachment 位姿。
     const franka::RobotState robot_state = state_handle_->getRobotState();
     const math::ModelData model_data =
         math::transformModelDataToTcp(math::buildModelData(robot_state, *model_handle_), tcp_frame_.transform_ee_tcp);
     startup_joint_position_ = model_data.q;
     startup_transform_ = model_data.transform;
-    previous_body_jacobian_.setZero();
-    filtered_body_jacobian_dot_.setZero();
-    has_previous_body_jacobian_ = false;
+    impedance_algorithm_.reset();
     last_status_publish_time_ = time;
     reference_buffer_.writeFromNonRT(Reference{});
 
@@ -283,15 +251,29 @@ void Se3ImpedanceController::update(const ros::Time& time, const ros::Duration& 
     const math::ModelData model_data =
         math::transformModelDataToTcp(math::buildModelData(robot_state, *model_handle_), tcp_frame_.transform_ee_tcp);
     const DesiredState desired = selectDesiredState(time, model_data);
-    TorqueResult result;
-    if (desired.active_reference) {
-        result = computeTorque(model_data, desired, period);
-    } else {
-        // 没有有效 SE(3) reference 时只做关节空间保持，避免无目标状态下进入完整任务空间控制律。
-        previous_body_jacobian_.setZero();
-        filtered_body_jacobian_dot_.setZero();
-        has_previous_body_jacobian_ = false;
-        result = computeJointSpaceHoldTorque(model_data);
+
+    Se3ImpedanceInput input;
+    input.q = model_data.q;
+    input.dq = model_data.dq;
+    input.coriolis = model_data.coriolis;
+    input.tau_commanded = model_data.tau_commanded;
+    input.mass = model_data.mass;
+    input.body_jacobian = model_data.body_jacobian;
+    input.transform = model_data.transform;
+    input.body_twist = model_data.body_twist;
+    input.desired_transform = desired.transform;
+    input.desired_body_twist = desired.body_twist;
+    input.desired_body_acceleration = desired.body_acceleration;
+    input.desired_external_wrench = desired.external_wrench;
+    input.q_nominal = desired.q_nominal;
+    input.parameters = impedance_parameters_;
+    input.dt = period.toSec();
+
+    Se3ImpedanceOutput result;
+    if (!impedance_algorithm_.update(input, result)) {
+        result.torque = model_data.coriolis;
+        result.error.setZero();
+        result.error_dot.setZero();
     }
 
     if (!math::allFinite(result.torque)) {
@@ -368,11 +350,11 @@ Se3ImpedanceController::DesiredState Se3ImpedanceController::selectDesiredState(
     const ros::Time& time,
     const math::ModelData& model_data)
 {
-    // 默认目标是关节空间保持；只有有效 reference 才进入 SE(3) 阻抗控制。
+    // 默认目标是启动瞬间的 attachment 位姿；有有效 reference 时切换到外部目标。
     DesiredState desired;
     desired.transform = startup_transform_;
     desired.q_nominal = startup_joint_position_;
-    desired.detail = "joint_space_torque_hold";
+    desired.detail = "se3_hold_startup_pose";
 
     const Reference* reference = reference_buffer_.readFromRT();
     if (reference == nullptr || !reference->valid) {
@@ -398,7 +380,7 @@ Se3ImpedanceController::DesiredState Se3ImpedanceController::selectDesiredState(
         desired = DesiredState{};
         desired.transform = startup_transform_;
         desired.q_nominal = startup_joint_position_;
-        desired.detail = "joint_space_torque_hold";
+        desired.detail = "se3_hold_startup_pose";
         return desired;
     }
     if (max_orientation_error_ > 0.0 && error.tail<3>().norm() > max_orientation_error_) {
@@ -406,102 +388,11 @@ Se3ImpedanceController::DesiredState Se3ImpedanceController::selectDesiredState(
         desired = DesiredState{};
         desired.transform = startup_transform_;
         desired.q_nominal = startup_joint_position_;
-        desired.detail = "joint_space_torque_hold";
+        desired.detail = "se3_hold_startup_pose";
         return desired;
     }
 
     return desired;
-}
-
-/**
- * @brief 在没有有效 reference 时保持控制器启动瞬间的关节角。
- * @param model_data 当前机器人模型数据。
- * @return 关节空间 PD 保持力矩。
- */
-Se3ImpedanceController::TorqueResult Se3ImpedanceController::computeJointSpaceHoldTorque(
-    const math::ModelData& model_data)
-{
-    TorqueResult result;
-    result.torque = model_data.coriolis -
-                    joint_hold_stiffness_.cwiseProduct(model_data.q - startup_joint_position_) -
-                    joint_hold_damping_.cwiseProduct(model_data.dq);
-    result.error.setZero();
-    result.error_dot.setZero();
-    return result;
-}
-
-/**
- * @brief 执行 SE(3) 阻抗控制律和 nullspace 力矩计算。
- * @param model_data 当前机器人模型数据。
- * @param desired 本周期目标状态。
- * @param period 与上一周期的时间间隔。
- * @return 7 维关节力矩以及用于状态发布的误差。
- */
-Se3ImpedanceController::TorqueResult Se3ImpedanceController::computeTorque(
-    const math::ModelData& model_data,
-    const DesiredState& desired,
-    const ros::Duration& period)
-{
-    TorqueResult result;
-    const math::Matrix6x7d& body_jacobian = model_data.body_jacobian;
-    math::Matrix6x7d body_jacobian_dot = math::Matrix6x7d::Zero();
-
-    // Franka model handle 不直接给 Jdot，这里用相邻周期 body Jacobian 差分估计。
-    if (has_previous_body_jacobian_ && period.toSec() > 1.0e-9) {
-        const math::Matrix6x7d raw_body_jacobian_dot = (body_jacobian - previous_body_jacobian_) / period.toSec();
-        filtered_body_jacobian_dot_ = body_jacobian_dot_filter_alpha_ * raw_body_jacobian_dot +
-                                      (1.0 - body_jacobian_dot_filter_alpha_) * filtered_body_jacobian_dot_;
-        body_jacobian_dot = filtered_body_jacobian_dot_;
-    } else {
-        filtered_body_jacobian_dot_.setZero();
-    }
-    previous_body_jacobian_ = body_jacobian;
-    has_previous_body_jacobian_ = true;
-
-    // 误差定义在当前末端 body 坐标下，符合 SE(3) 右误差形式。
-    result.error = lie::logSe3(model_data.transform.inverse() * desired.transform);
-    const math::Matrix6d adjoint_error = lie::adjoint(model_data.transform.inverse() * desired.transform);
-    const math::Vector6d twist_error = adjoint_error * desired.body_twist - model_data.body_twist;
-    const math::Matrix6d dexp_inv = lie::dexpInvSe3(result.error);
-    result.error_dot = dexp_inv * twist_error;
-    const math::Matrix6d dexp = lie::dexpSe3(result.error);
-    const math::Matrix6d dexp_dot = lie::dexpDotSe3(result.error, result.error_dot);
-
-    // 将论文中的 SE(3) 阻抗方程写在误差切空间中，求出参考 twist 加速度。
-    const math::Matrix6d inertia_error = dexp.transpose() * apparent_inertia_ * dexp;
-    const math::Matrix6d damping_error =
-        dexp.transpose() * damping_ * dexp + dexp.transpose() * apparent_inertia_ * dexp_dot;
-    const math::Vector6d generalized_force = dexp.transpose() * (-desired.external_wrench);
-    const math::Vector6d error_ddot_reference =
-        inertia_error.ldlt().solve(generalized_force - damping_error * result.error_dot - stiffness_ * result.error);
-    const math::Vector6d twist_error_dot = dexp * error_ddot_reference + dexp_dot * result.error_dot;
-    const math::Vector6d twist_reference_dot =
-        adjoint_error * desired.body_acceleration - twist_error_dot +
-        lie::littleAdjoint(twist_error) * model_data.body_twist;
-
-    // 操作空间惯量 Λ = (J M^-1 J^T)^-1，加入微小阻尼避免奇异点附近数值发散。
-    const math::Matrix7d regularized_mass = 0.5 * (model_data.mass + model_data.mass.transpose());
-    const math::Matrix7d mass_inverse = regularized_mass.ldlt().solve(math::Matrix7d::Identity());
-    const math::Matrix6d task_inertia_inverse = body_jacobian * mass_inverse * body_jacobian.transpose();
-    const math::Matrix6d task_inertia =
-        (task_inertia_inverse + operational_space_damping_ * math::Matrix6d::Identity())
-        .ldlt()
-        .solve(math::Matrix6d::Identity());
-    const math::Matrix7x6d dynamic_pseudo_inverse = mass_inverse * body_jacobian.transpose() * task_inertia;
-    const math::Vector6d jacobian_dot_q_dot = body_jacobian_dot * model_data.dq;
-
-    // 任务空间力矩负责末端 SE(3) 阻抗；Franka coriolis 项在这里显式补偿。
-    const math::Vector7d tau_task =
-        body_jacobian.transpose() * task_inertia * (twist_reference_dot - jacobian_dot_q_dot) +
-        model_data.coriolis - body_jacobian.transpose() * desired.external_wrench;
-
-    // nullspace 项用于把冗余自由度拉回 nominal joint，不影响主任务方向。
-    const math::Matrix7d null_projector =
-        math::Matrix7d::Identity() - body_jacobian.transpose() * dynamic_pseudo_inverse.transpose();
-    const math::Vector7d tau_null_base =
-        -nullspace_stiffness_ * (model_data.q - desired.q_nominal) - nullspace_damping_ * model_data.dq;
-    result.torque = tau_task + null_projector * tau_null_base;
-    return result;
 }
 
 /**
@@ -515,7 +406,7 @@ Se3ImpedanceController::TorqueResult Se3ImpedanceController::computeTorque(
  */
 void Se3ImpedanceController::publishStatus(const ros::Time& time,
                                            const DesiredState& desired,
-                                           const TorqueResult& result,
+                                           const Se3ImpedanceOutput& result,
                                            const math::Vector7d& commanded_torque,
                                            bool torque_rate_saturated,
                                            const math::ModelData& model_data)
