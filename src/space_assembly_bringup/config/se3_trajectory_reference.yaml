@@ -8,8 +8,8 @@ rotation_ee_tcp: [-0.70710678, -0.70710678, 0.0,
 position_ee_tcp: [0.0, 0.0, 0.107]
 
 # 起始 attachment body frame 下的相对 SE(3) 增量，顺序为 [x, y, z, rx, ry, rz]。
-# 第一版默认全零，真机小幅测试可先改为 [0.0, 0.0, 0.01, 0.0, 0.0, 0.0]。
-relative_delta_body: [0.1, 0.0, 0.0, 0.0, 0.0, 0.0]
+# 第一版默认全零，真机小幅测试先从 5 mm 小位移开始。
+relative_delta_body: [0.005, 0.0, 0.0, 0.0, 0.0, 0.0]
 duration: 5.0
 publish_rate: 100.0
 wait_timeout: 30.0

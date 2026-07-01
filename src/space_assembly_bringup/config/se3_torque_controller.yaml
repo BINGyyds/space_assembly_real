@@ -29,7 +29,7 @@ se3_impedance_controller:
 
   operational_space_damping: 1.0e-4
   body_jacobian_dot_filter_alpha: 0.2
-  max_delta_torque: 10.0
+  max_delta_torque: 1.0
   absolute_torque_limit: 60.0
   max_position_error: 0.05
   max_orientation_error: 0.35
