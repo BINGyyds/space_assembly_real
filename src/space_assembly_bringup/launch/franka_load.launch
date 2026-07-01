@@ -1,0 +1,12 @@
+<launch>
+  <arg name="config" default="$(find space_assembly_bringup)/config/franka_load.yaml" />
+  <arg name="start_controller" default="false" />
+
+  <rosparam file="$(arg config)" command="load" />
+  <param name="set_franka_load/start_controller" value="$(arg start_controller)" />
+
+  <node pkg="space_assembly_apps"
+        type="set_franka_load"
+        name="set_franka_load"
+        output="screen" />
+</launch>

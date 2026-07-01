@@ -88,6 +88,9 @@ source devel/setup.bash
 tools/run_hardware.sh
 ```
 
+负载参数见 `src/space_assembly_bringup/config/franka_load.yaml`。当前默认值来自法兰、HPS74B 传感器、接口和螺丝的质量与 z 向质心估计。
+正式 torque 控制入口会在启动控制器前自动设置 Franka 负载模型。
+
 ## SE(3) Cartesian Impedance Control
 
 关节空间力矩保持当前角度：

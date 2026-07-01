@@ -50,6 +50,8 @@ rospack plugins --attrib=plugin controller_interface | grep space_assembly_contr
 tools/run_joint_space_torque_hold.sh
 ```
 
+该入口会启动 `franka_control`，设置 Franka 末端负载模型，然后启动自研 torque controller。
+
 确认 `se3_impedance_controller` 处于 running：
 
 ```bash

@@ -1,0 +1,31 @@
+# Franka 末端负载模型参数。
+#
+# 当前第一版根据实测质量和沿末端 z 方向的质心估计得到：
+# - 法兰: 165 g, z = 10.1 mm
+# - HPS74B 六维力传感器: 332 g, z = 34.5 mm
+# - 接口: 41 g, z = 56.7 mm
+# - 法兰 + 传感器 + 接口 + 螺丝总质量: 609 g
+# - 螺丝等效质量: 609 - 165 - 332 - 41 = 71 g
+#
+# 不计螺丝时，z_com = 28.7 mm；螺丝在上半部分较多，第一版取 attachment 下 z_com = 25 mm。
+# Franka set_load 的 center_of_mass 使用 {E}=O_T_EE/load frame，单位为 m。
+# 当前 p_E_attachment = [0, 0, 0.107] m，且 {E} 与 attachment 的 z 轴同向，
+# 因此 p_E_com = [0, 0, 0.107 + 0.025] = [0, 0, 0.132] m。
+
+set_franka_load:
+  service_name: /franka_control/set_load
+  wait_timeout: 5.0
+
+  mass: 0.609
+  center_of_mass: [0.0, 0.0, 0.132]
+
+  # 低速 hold / 小幅 SE(3) 轨迹阶段只需要数量级合理的正定惯量。
+  # 顺序为行主序 3x3 矩阵，单位 kg*m^2。
+  inertia: [3.0e-4, 0.0,    0.0,
+            0.0,    3.0e-4, 0.0,
+            0.0,    0.0,    2.0e-4]
+
+  start_controller: true
+  controller_name: se3_impedance_controller
+  controller_manager_ns: /controller_manager
+  controller_switch_timeout: 5.0

@@ -14,6 +14,8 @@
   <arg name="tcp_frame_id" default="attachment" />
 
   <arg name="controller_config" default="$(find space_assembly_bringup)/config/se3_torque_controller.yaml" />
+  <arg name="set_franka_load" default="true" />
+  <arg name="franka_load_config" default="$(find space_assembly_bringup)/config/franka_load.yaml" />
   <arg name="se3_trajectory_reference_config"
        default="$(find space_assembly_bringup)/config/se3_trajectory_reference.yaml" />
 
@@ -35,6 +37,8 @@
     <arg name="tcp_parent_frame" value="$(arg tcp_parent_frame)" />
     <arg name="tcp_frame_id" value="$(arg tcp_frame_id)" />
     <arg name="controller_config" value="$(arg controller_config)" />
+    <arg name="set_franka_load" value="$(arg set_franka_load)" />
+    <arg name="franka_load_config" value="$(arg franka_load_config)" />
   </include>
 
   <rosparam if="$(arg start_trajectory_reference)"

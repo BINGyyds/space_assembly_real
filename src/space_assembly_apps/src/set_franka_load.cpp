@@ -1,0 +1,176 @@
+#include <string>
+#include <vector>
+
+#include <controller_manager_msgs/LoadController.h>
+#include <controller_manager_msgs/SwitchController.h>
+#include <franka_msgs/SetLoad.h>
+#include <ros/ros.h>
+
+namespace {
+
+/**
+ * @brief 从私有参数读取固定长度数组。
+ * @param nh ROS 私有命名空间。
+ * @param name 参数名。
+ * @param expected_size 期望元素数量。
+ * @param output 输出数组。
+ * @return 读取成功且长度正确返回 true。
+ */
+bool readVectorParam(const ros::NodeHandle& nh,
+                     const std::string& name,
+                     std::size_t expected_size,
+                     std::vector<double>* output)
+{
+    std::vector<double> values;
+    if (!nh.getParam(name, values)) {
+        ROS_FATAL_STREAM("set_franka_load: missing parameter `" << name << "`");
+        return false;
+    }
+    if (values.size() != expected_size) {
+        ROS_FATAL_STREAM("set_franka_load: parameter `" << name << "` must contain " << expected_size
+                                                        << " values, got " << values.size());
+        return false;
+    }
+    *output = values;
+    return true;
+}
+
+/**
+ * @brief 等待指定 ROS service 可用。
+ * @param service_name service 名称。
+ * @param wait_timeout 等待超时时间，单位为秒。
+ * @return service 可用返回 true。
+ */
+bool waitForService(const std::string& service_name, double wait_timeout)
+{
+    ROS_INFO_STREAM("set_franka_load: waiting for service `" << service_name << "`");
+    if (!ros::service::waitForService(service_name, ros::Duration(wait_timeout))) {
+        ROS_FATAL_STREAM("set_franka_load: service `" << service_name << "` is not available");
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+/**
+ * @brief 设置 Franka Control 中的末端负载模型。
+ *
+ * 节点读取质量、质心和惯量参数，调用 /franka_control/set_load 服务。
+ * 如果 start_controller=true，则设置成功后通过 controller_manager 加载并启动控制器。
+ * 该节点只在非实时启动路径中运行一次，完成后退出。
+ *
+ * @param argc 命令行参数数量。
+ * @param argv 命令行参数数组。
+ * @return 成功返回 0，参数错误或服务调用失败返回非零。
+ */
+int main(int argc, char** argv)
+{
+    ros::init(argc, argv, "set_franka_load");
+    ros::NodeHandle private_nh("~");
+
+    std::string service_name;
+    std::string controller_name;
+    std::string controller_manager_ns;
+    double wait_timeout = 5.0;
+    double controller_switch_timeout = 5.0;
+    double mass = 0.0;
+    bool start_controller = true;
+    std::vector<double> center_of_mass;
+    std::vector<double> inertia;
+
+    private_nh.param<std::string>("service_name", service_name, "/franka_control/set_load");
+    private_nh.param<std::string>("controller_name", controller_name, "se3_impedance_controller");
+    private_nh.param<std::string>("controller_manager_ns", controller_manager_ns, "/controller_manager");
+    private_nh.param("wait_timeout", wait_timeout, wait_timeout);
+    private_nh.param("controller_switch_timeout", controller_switch_timeout, controller_switch_timeout);
+    private_nh.param("mass", mass, mass);
+    private_nh.param("start_controller", start_controller, start_controller);
+
+    if (service_name.empty()) {
+        ROS_FATAL("set_franka_load: `service_name` is empty");
+        return 1;
+    }
+    if (start_controller && controller_name.empty()) {
+        ROS_FATAL("set_franka_load: `controller_name` is empty");
+        return 1;
+    }
+    if (start_controller && controller_manager_ns.empty()) {
+        ROS_FATAL("set_franka_load: `controller_manager_ns` is empty");
+        return 1;
+    }
+    if (mass <= 0.0) {
+        ROS_FATAL_STREAM("set_franka_load: `mass` must be positive, got " << mass);
+        return 1;
+    }
+    if (!readVectorParam(private_nh, "center_of_mass", 3, &center_of_mass) ||
+        !readVectorParam(private_nh, "inertia", 9, &inertia)) {
+        return 1;
+    }
+
+    if (!waitForService(service_name, wait_timeout)) {
+        return 1;
+    }
+
+    franka_msgs::SetLoad request;
+    request.request.mass = mass;
+    for (std::size_t index = 0; index < center_of_mass.size(); ++index) {
+        request.request.F_x_center_load[index] = center_of_mass[index];
+    }
+    for (std::size_t index = 0; index < inertia.size(); ++index) {
+        request.request.load_inertia[index] = inertia[index];
+    }
+
+    ros::ServiceClient client = private_nh.serviceClient<franka_msgs::SetLoad>(service_name);
+    ROS_INFO_STREAM("set_franka_load: mass = " << mass << " kg, center_of_mass = ["
+                                               << center_of_mass[0] << ", " << center_of_mass[1] << ", "
+                                               << center_of_mass[2] << "] m");
+
+    if (!client.call(request)) {
+        ROS_FATAL_STREAM("set_franka_load: failed to call `" << service_name << "`");
+        return 1;
+    }
+    if (!request.response.success) {
+        ROS_FATAL_STREAM("set_franka_load: service returned failure: " << request.response.error);
+        return 1;
+    }
+
+    ROS_INFO("set_franka_load: Franka load model updated");
+
+    if (!start_controller) {
+        return 0;
+    }
+
+    const std::string load_controller_service = controller_manager_ns + "/load_controller";
+    const std::string switch_controller_service = controller_manager_ns + "/switch_controller";
+    if (!waitForService(load_controller_service, wait_timeout) ||
+        !waitForService(switch_controller_service, wait_timeout)) {
+        return 1;
+    }
+
+    ros::ServiceClient load_controller_client =
+        private_nh.serviceClient<controller_manager_msgs::LoadController>(load_controller_service);
+    controller_manager_msgs::LoadController load_controller;
+    load_controller.request.name = controller_name;
+    ROS_INFO_STREAM("set_franka_load: loading controller `" << controller_name << "`");
+    if (!load_controller_client.call(load_controller) || !load_controller.response.ok) {
+        ROS_FATAL_STREAM("set_franka_load: failed to load controller `" << controller_name << "`");
+        return 1;
+    }
+
+    ros::ServiceClient switch_controller_client =
+        private_nh.serviceClient<controller_manager_msgs::SwitchController>(switch_controller_service);
+    controller_manager_msgs::SwitchController switch_controller;
+    switch_controller.request.start_controllers.push_back(controller_name);
+    switch_controller.request.strictness = controller_manager_msgs::SwitchController::Request::STRICT;
+    switch_controller.request.start_asap = false;
+    switch_controller.request.timeout = controller_switch_timeout;
+    ROS_INFO_STREAM("set_franka_load: starting controller `" << controller_name << "`");
+    if (!switch_controller_client.call(switch_controller) || !switch_controller.response.ok) {
+        ROS_FATAL_STREAM("set_franka_load: failed to start controller `" << controller_name << "`");
+        return 1;
+    }
+
+    ROS_INFO_STREAM("set_franka_load: controller `" << controller_name << "` is running");
+    return 0;
+}
