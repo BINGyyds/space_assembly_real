@@ -1,6 +1,6 @@
 topics:
   state: /franka_state_controller/franka_states
-  reference: /space_assembly/control/reference
+  trajectory: /space_assembly/control/trajectory
 
 frames:
   base_frame_id: $(arg arm_id)_link0
@@ -13,7 +13,6 @@ tcp:
   position_ee_tcp: [0.0, 0.0, 0.107]
 
 publisher:
-  publish_rate: 100.0
   wait_timeout: 30.0
   detail: se3_trajectory_tracking
 
@@ -22,5 +21,6 @@ trajectory:
   # 第一版默认全零，真机小幅测试先从 5 mm 小位移开始。
   relative_delta_body: [0.005, 0.0, 0.0, 0.0, 0.0, 0.0]
   duration: 5.0
+  trajectory_dt: 0.001
   max_translation_delta: 0.05
   max_rotation_delta: 0.35

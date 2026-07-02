@@ -3,7 +3,7 @@
 本仓库当前处于 SE(3) 笛卡尔阻抗控制基础能力验证阶段。命名上区分三类入口：
 
 ```text
-se3_cartesian_impedance_control  当前 reference 发布示例
+se3_cartesian_impedance_control  当前 trajectory 发布示例
 benchmark                        后续正式 benchmark
 experiment                       后续完整实验
 ```
@@ -24,12 +24,12 @@ se3_torque_controller.launch
 se3_cartesian_impedance_control.launch
   -> se3_torque_controller.launch
   -> se3_cartesian_impedance_control 节点
-  -> /space_assembly/control/reference
+  -> /space_assembly/control/trajectory
 
 se3_trajectory_tracking.launch
   -> se3_torque_controller.launch
   -> se3_trajectory_reference_publisher 节点
-  -> /space_assembly/control/reference
+  -> /space_assembly/control/trajectory
 
 ft_sensor_calibration.launch
   -> ft_sensor_calibrator 节点
@@ -43,9 +43,9 @@ ft_sensor_contact_wrench_publisher.launch
   -> /space_assembly/ft_sensor/contact_wrench
 ```
 
-`se3_cartesian_impedance_control` 的作用是读取第一帧 `/franka_state_controller/franka_states`，将 `O_T_EE` 转换为 `attachment` TCP，固定当前 TCP 位姿为目标位姿，并持续发布 hold reference。它不生成轨迹、不做 step、不承担 benchmark 语义。
+`se3_cartesian_impedance_control` 的作用是读取第一帧 `/franka_state_controller/franka_states`，将 `O_T_EE` 转换为 `attachment` TCP，固定当前 TCP 位姿为目标位姿，并一次性发布 hold trajectory。节点保持 latched publisher 存活，供 controller 接收整段轨迹。
 
-`se3_trajectory_tracking` 的作用是读取当前 `attachment` TCP 位姿，根据 `relative_delta_body` 生成一段五次时间律 SE(3) 轨迹，并持续发布同一个 `Se3Reference` 接口。轨迹结束后继续发布终点 reference，保持控制器处于 reference 跟踪状态。
+`se3_trajectory_tracking` 的作用是读取当前 `attachment` TCP 位姿，根据 `relative_delta_body` 生成一段五次时间律 SE(3) 轨迹，离散成 `ReferenceTrajectory` 点数组后一次性发布。controller 在 1 kHz 实时循环内按时间采样轨迹，轨迹结束后由 `hold_last_point` 保持终点。
 
 末端六维力传感器当前只作为非实时观测和后续 benchmark 的准备链路。标定与补偿节点不放在 1 kHz 控制器里，补偿后的 contact wrench 先用于 Foxglove、日志和方向验证。raw wrench 保持原始数据，contact wrench 默认做一阶低通滤波。
 

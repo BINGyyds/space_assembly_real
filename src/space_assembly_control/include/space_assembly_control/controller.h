@@ -5,6 +5,7 @@
 #include <vector>
 
 #include <controller_interface/multi_interface_controller.h>
+#include <Eigen/StdVector>
 #include <franka_hw/franka_model_interface.h>
 #include <franka_hw/franka_state_interface.h>
 #include <hardware_interface/joint_command_interface.h>
@@ -12,8 +13,8 @@
 #include <realtime_tools/realtime_publisher.h>
 #include <ros/node_handle.h>
 #include <ros/subscriber.h>
-#include <space_assembly_msgs/Se3ControllerStatus.h>
-#include <space_assembly_msgs/Se3Reference.h>
+#include <space_assembly_msgs/ControllerStatus.h>
+#include <space_assembly_msgs/ReferenceTrajectory.h>
 
 #include "space_assembly_common/tcp_frame.h"
 #include "space_assembly_control/classical_impedance_algorithm.h"
@@ -49,19 +50,33 @@ private:
         kSe3,
     };
 
-    struct Reference
+    struct TrajectoryPoint
+    {
+        EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+
+        ros::Duration time_from_start;
+        bool has_pose = false;
+        Eigen::Matrix4d transform = Eigen::Matrix4d::Identity();
+        bool has_body_twist = false;
+        math::Vector6d body_twist = math::Vector6d::Zero();
+        bool has_body_acceleration = false;
+        math::Vector6d body_acceleration = math::Vector6d::Zero();
+        bool has_external_wrench = false;
+        math::Vector6d external_wrench = math::Vector6d::Zero();
+        bool has_q_nominal = false;
+        math::Vector7d q_nominal = math::Vector7d::Zero();
+    };
+
+    using TrajectoryPointVector = std::vector<TrajectoryPoint, Eigen::aligned_allocator<TrajectoryPoint>>;
+
+    struct TrajectoryCommand
     {
         EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
         bool valid = false;
         ros::Time stamp;
-        Eigen::Matrix4d transform = Eigen::Matrix4d::Identity();
-        math::Vector6d body_twist = math::Vector6d::Zero();
-        math::Vector6d body_acceleration = math::Vector6d::Zero();
-        math::Vector6d external_wrench = math::Vector6d::Zero();
-        math::Vector7d q_nominal = math::Vector7d::Zero();
-        bool has_q_nominal = false;
-        std::string detail;
+        bool hold_last_point = false;
+        TrajectoryPointVector points;
     };
 
     struct DesiredState
@@ -74,13 +89,16 @@ private:
         math::Vector6d body_acceleration = math::Vector6d::Zero();
         math::Vector6d external_wrench = math::Vector6d::Zero();
         math::Vector7d q_nominal = math::Vector7d::Zero();
-        std::string detail;
+        const char* detail = "hold_joint_position";
     };
 
     bool loadParameters(ros::NodeHandle& node_handle);
     bool initHandles(hardware_interface::RobotHW* robot_hw,
                      const std::vector<std::string>& joint_names);
-    void referenceCallback(const space_assembly_msgs::Se3ReferenceConstPtr& message);
+    void trajectoryCallback(const space_assembly_msgs::ReferenceTrajectoryConstPtr& message);
+    bool sampleTrajectory(const TrajectoryCommand& trajectory,
+                          const ros::Time& time,
+                          TrajectoryPoint* sample) const;
     DesiredState selectDesiredState(const ros::Time& time, const math::ModelData& model_data);
     bool computeImpedanceCommand(const ImpedanceInput& input, ImpedanceOutput& output);
     math::Vector7d computeNoReferenceHoldTorque(const math::ModelData& model_data) const;
@@ -95,7 +113,7 @@ private:
     std::string arm_id_;
     ImpedanceType impedance_type_{ImpedanceType::kClassical};
     space_assembly_common::tcp_frame::TcpFrameConfig tcp_frame_;
-    std::string reference_topic_{"/space_assembly/control/reference"};
+    std::string trajectory_topic_{"/space_assembly/control/trajectory"};
     std::string status_topic_{"/space_assembly/control/status"};
     double command_timeout_{0.25};
     double status_publish_rate_{50.0};
@@ -118,9 +136,9 @@ private:
     std::vector<hardware_interface::JointHandle> joint_handles_;
     std::unique_ptr<franka_hw::FrankaModelHandle> model_handle_;
     std::unique_ptr<franka_hw::FrankaStateHandle> state_handle_;
-    realtime_tools::RealtimeBuffer<Reference> reference_buffer_;
-    ros::Subscriber reference_subscriber_;
-    std::unique_ptr<realtime_tools::RealtimePublisher<space_assembly_msgs::Se3ControllerStatus>> status_publisher_;
+    realtime_tools::RealtimeBuffer<TrajectoryCommand> trajectory_buffer_;
+    ros::Subscriber trajectory_subscriber_;
+    std::unique_ptr<realtime_tools::RealtimePublisher<space_assembly_msgs::ControllerStatus>> status_publisher_;
     ros::Time last_status_publish_time_;
 };
 

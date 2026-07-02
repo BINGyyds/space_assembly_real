@@ -58,7 +58,7 @@ tools/run_joint_space_torque_hold.sh
 rosservice call /controller_manager/list_controllers
 ```
 
-## 4. Reference 链路
+## 4. Trajectory 链路
 
 在工控机现场容器中启动当前示例：
 
@@ -66,20 +66,20 @@ rosservice call /controller_manager/list_controllers
 tools/run_se3_cartesian_impedance_control.sh
 ```
 
-检查 reference 是否持续发布：
+检查 trajectory 是否已经发布：
 
 ```bash
-rostopic echo -n1 /space_assembly/control/reference
-rostopic hz /space_assembly/control/reference
+rostopic echo -n1 /space_assembly/control/trajectory
+rostopic info /space_assembly/control/trajectory
 ```
 
-默认发布频率来自：
+默认 hold 时间来自：
 
 ```text
 src/space_assembly_bringup/config/cartesian_reference.yaml
 ```
 
-轨迹 reference 链路使用：
+轨迹 trajectory 链路使用：
 
 ```bash
 tools/run_se3_trajectory_tracking.sh
@@ -188,7 +188,7 @@ ws://localhost:8765
 推荐观察：
 
 ```text
-/space_assembly/control/reference
+/space_assembly/control/trajectory
 /space_assembly/control/status
 /space_assembly/ft_sensor/raw
 /space_assembly/ft_sensor/contact_wrench

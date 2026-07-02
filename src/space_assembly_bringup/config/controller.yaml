@@ -14,7 +14,7 @@ space_assembly_controller:
 
   controller:
     control_mode: impedance
-    reference_topic: /space_assembly/control/reference
+    trajectory_topic: /space_assembly/control/trajectory
     status_topic: /space_assembly/control/status
     command_timeout: 0.25
     status_publish_rate: 50.0

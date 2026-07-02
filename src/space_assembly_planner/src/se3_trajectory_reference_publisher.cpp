@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -10,7 +11,8 @@
 #include <space_assembly_common/se3_lie.h>
 #include <space_assembly_common/tcp_frame.h>
 #include <space_assembly_common/transformations.h>
-#include <space_assembly_msgs/Se3Reference.h>
+#include <space_assembly_msgs/ReferenceTrajectory.h>
+#include <space_assembly_msgs/ReferenceTrajectoryPoint.h>
 
 #include "space_assembly_planner/se3_quintic_trajectory.h"
 
@@ -75,7 +77,7 @@ void fillAccel(const lie::Vector6d& value, geometry_msgs::Accel* message)
  * @brief SE(3) 五次轨迹 reference 发布节点入口。
  *
  * 节点读取第一帧 Franka O_T_EE，经 T_EE_attachment 转换为 attachment 起点，
- * 根据 relative_delta_body 生成单段 SE(3) 轨迹，并持续发布 Se3Reference。
+ * 根据 relative_delta_body 生成单段 SE(3) 轨迹，并一次性发布整段 ReferenceTrajectory。
  *
  * @param argc 命令行参数数量。
  * @param argv 命令行参数数组。
@@ -88,11 +90,11 @@ int main(int argc, char** argv)
     ros::NodeHandle private_nh("~");
 
     std::string state_topic;
-    std::string reference_topic;
+    std::string trajectory_topic;
     std::string base_frame_id;
     std::string detail;
     double duration = 5.0;
-    double publish_rate = 100.0;
+    double trajectory_dt = 0.001;
     double wait_timeout = 30.0;
     double max_translation_delta = 0.05;
     double max_rotation_delta = 0.35;
@@ -104,17 +106,21 @@ int main(int argc, char** argv)
     ros::NodeHandle trajectory_nh(private_nh, "trajectory");
 
     topics_nh.param<std::string>("state", state_topic, "/franka_state_controller/franka_states");
-    topics_nh.param<std::string>("reference", reference_topic, "/space_assembly/control/reference");
+    topics_nh.param<std::string>("trajectory", trajectory_topic, "/space_assembly/control/trajectory");
     frames_nh.param<std::string>("base_frame_id", base_frame_id, "panda_link0");
     publisher_nh.param<std::string>("detail", detail, "se3_trajectory_tracking");
     trajectory_nh.param("duration", duration, duration);
-    publisher_nh.param("publish_rate", publish_rate, publish_rate);
+    trajectory_nh.param("trajectory_dt", trajectory_dt, trajectory_dt);
     publisher_nh.param("wait_timeout", wait_timeout, wait_timeout);
     trajectory_nh.param("max_translation_delta", max_translation_delta, max_translation_delta);
     trajectory_nh.param("max_rotation_delta", max_rotation_delta, max_rotation_delta);
 
     if (duration <= 0.0) {
         ROS_FATAL("se3_trajectory_reference_publisher: duration must be positive");
+        return 1;
+    }
+    if (trajectory_dt <= 0.0) {
+        ROS_FATAL("se3_trajectory_reference_publisher: trajectory_dt must be positive");
         return 1;
     }
 
@@ -139,7 +145,7 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    publish_rate = std::max(1.0, publish_rate);
+    trajectory_dt = std::max(1.0e-4, trajectory_dt);
     wait_timeout = std::max(0.1, wait_timeout);
 
     ROS_INFO_STREAM("se3_trajectory_reference_publisher: waiting for current Franka state on " << state_topic);
@@ -157,35 +163,48 @@ int main(int argc, char** argv)
     space_assembly_planner::Se3QuinticTrajectory trajectory(
         transform_base_tcp, relative_delta_body, duration);
 
-    space_assembly_msgs::Se3Reference reference;
-    reference.header.frame_id = base_frame_id;
-    reference.frame_id = tcp_config.frame_id;
-    reference.has_body_twist = true;
-    reference.has_body_acceleration = true;
-    reference.has_external_wrench = false;
-    reference.has_q_nominal = false;
-    reference.detail = detail;
+    space_assembly_msgs::ReferenceTrajectory trajectory_message;
+    trajectory_message.header.stamp = ros::Time::now();
+    trajectory_message.header.frame_id = base_frame_id;
+    trajectory_message.source = "se3_trajectory_reference_publisher";
+    trajectory_message.control_mode = "impedance";
+    trajectory_message.trajectory_id = "se3_quintic_relative_delta";
+    trajectory_message.hold_last_point = true;
+    trajectory_message.detail = detail;
 
-    ros::Publisher publisher = nh.advertise<space_assembly_msgs::Se3Reference>(reference_topic, 1, true);
-    ros::Rate rate(publish_rate);
-    const ros::Time start_time = ros::Time::now();
+    const std::size_t step_count = static_cast<std::size_t>(std::ceil(duration / trajectory_dt));
+    trajectory_message.points.reserve(step_count + 1);
+    for (std::size_t index = 0; index <= step_count; ++index) {
+        const double time_from_start =
+            (index == step_count) ? duration : std::min(duration, static_cast<double>(index) * trajectory_dt);
+        const auto sample = trajectory.sample(time_from_start);
 
-    ROS_INFO_STREAM("se3_trajectory_reference_publisher: publishing trajectory reference to "
-                    << reference_topic << " for " << duration << " s at " << publish_rate << " Hz");
-    while (ros::ok()) {
-        const ros::Time now = ros::Time::now();
-        const double elapsed = (now - start_time).toSec();
-        const auto sample = trajectory.sample(elapsed);
-
-        reference.header.stamp = now;
-        reference.pose = transformations::poseFromTransform(sample.transform);
-        fillTwist(sample.body_twist, &reference.body_twist);
-        fillAccel(sample.body_acceleration, &reference.body_acceleration);
-        publisher.publish(reference);
-
-        ros::spinOnce();
-        rate.sleep();
+        space_assembly_msgs::ReferenceTrajectoryPoint point;
+        point.time_from_start = ros::Duration(time_from_start);
+        point.frame_id = tcp_config.frame_id;
+        point.has_pose = true;
+        point.pose = transformations::poseFromTransform(sample.transform);
+        point.has_twist = false;
+        point.has_acceleration = false;
+        point.has_body_twist = true;
+        fillTwist(sample.body_twist, &point.body_twist);
+        point.has_body_acceleration = true;
+        fillAccel(sample.body_acceleration, &point.body_acceleration);
+        point.has_wrench = false;
+        point.has_joint_position = false;
+        point.has_joint_velocity = false;
+        point.detail = detail;
+        trajectory_message.points.push_back(point);
     }
+
+    ros::Publisher publisher = nh.advertise<space_assembly_msgs::ReferenceTrajectory>(trajectory_topic, 1, true);
+    publisher.publish(trajectory_message);
+
+    ROS_INFO_STREAM("se3_trajectory_reference_publisher: published trajectory to "
+                    << trajectory_topic << " with " << trajectory_message.points.size()
+                    << " points, duration=" << duration << " s, trajectory_dt=" << trajectory_dt
+                    << " s; keeping latched publisher alive");
+    ros::spin();
 
     return 0;
 }

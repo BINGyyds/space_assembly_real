@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 #include <pluginlib/class_list_macros.h>
+#include <Eigen/Geometry>
 #include <ros/console.h>
 #include <space_assembly_common/se3_lie.h>
 #include <space_assembly_common/tcp_frame.h>
@@ -51,6 +53,64 @@ bool isTorqueRateSaturated(const math::Vector7d& before, const math::Vector7d& a
     return (before - after).cwiseAbs().maxCoeff() > 1.0e-9;
 }
 
+Eigen::Matrix4d interpolateTransform(const Eigen::Matrix4d& start,
+                                     const Eigen::Matrix4d& end,
+                                     double alpha)
+{
+    const double clipped_alpha = std::max(0.0, std::min(1.0, alpha));
+
+    Eigen::Quaterniond q_start(start.block<3, 3>(0, 0));
+    Eigen::Quaterniond q_end(end.block<3, 3>(0, 0));
+    if (q_start.norm() < 1.0e-9) {
+        q_start = Eigen::Quaterniond::Identity();
+    } else {
+        q_start.normalize();
+    }
+    if (q_end.norm() < 1.0e-9) {
+        q_end = Eigen::Quaterniond::Identity();
+    } else {
+        q_end.normalize();
+    }
+    if (q_start.dot(q_end) < 0.0) {
+        q_end.coeffs() *= -1.0;
+    }
+
+    Eigen::Matrix4d output = Eigen::Matrix4d::Identity();
+    output.block<3, 3>(0, 0) = q_start.slerp(clipped_alpha, q_end).toRotationMatrix();
+    output.block<3, 1>(0, 3) =
+        (1.0 - clipped_alpha) * start.block<3, 1>(0, 3) +
+        clipped_alpha * end.block<3, 1>(0, 3);
+    return output;
+}
+
+template <typename VectorType>
+bool interpolateOptionalVector(bool has_start,
+                               const VectorType& start,
+                               bool has_end,
+                               const VectorType& end,
+                               double alpha,
+                               VectorType* output)
+{
+    if (has_start && has_end) {
+        *output = (1.0 - alpha) * start + alpha * end;
+        return true;
+    }
+    if (alpha < 0.5 && has_start) {
+        *output = start;
+        return true;
+    }
+    if (has_end) {
+        *output = end;
+        return true;
+    }
+    if (has_start) {
+        *output = start;
+        return true;
+    }
+    *output = VectorType::Zero();
+    return false;
+}
+
 }  // 匿名命名空间
 
 bool Controller::init(hardware_interface::RobotHW* robot_hw, ros::NodeHandle& node_handle)
@@ -70,19 +130,19 @@ bool Controller::init(hardware_interface::RobotHW* robot_hw, ros::NodeHandle& no
         return false;
     }
 
-    reference_buffer_.writeFromNonRT(Reference{});
-    reference_subscriber_ = node_handle.subscribe(reference_topic_,
-                                                  1,
-                                                  &Controller::referenceCallback,
-                                                  this,
-                                                  ros::TransportHints().reliable().tcpNoDelay());
+    trajectory_buffer_.writeFromNonRT(TrajectoryCommand{});
+    trajectory_subscriber_ = node_handle.subscribe(trajectory_topic_,
+                                                   1,
+                                                   &Controller::trajectoryCallback,
+                                                   this,
+                                                   ros::TransportHints().reliable().tcpNoDelay());
     status_publisher_ =
-        std::make_unique<realtime_tools::RealtimePublisher<space_assembly_msgs::Se3ControllerStatus>>(
+        std::make_unique<realtime_tools::RealtimePublisher<space_assembly_msgs::ControllerStatus>>(
             node_handle, status_topic_, 1);
 
     ROS_INFO_STREAM("Controller: control_mode=impedance, impedance_type=" << impedanceTypeName()
                                                                           << ", TCP frame=" << tcp_frame_.frame_id);
-    ROS_INFO_STREAM("Controller: listening on " << reference_topic_ << ", status on " << status_topic_);
+    ROS_INFO_STREAM("Controller: listening on " << trajectory_topic_ << ", status on " << status_topic_);
     return true;
 }
 
@@ -129,7 +189,7 @@ bool Controller::loadParameters(ros::NodeHandle& node_handle)
         return false;
     }
 
-    controller_nh.param<std::string>("reference_topic", reference_topic_, reference_topic_);
+    controller_nh.param<std::string>("trajectory_topic", trajectory_topic_, trajectory_topic_);
     controller_nh.param<std::string>("status_topic", status_topic_, status_topic_);
     controller_nh.param("command_timeout", command_timeout_, command_timeout_);
     controller_nh.param("status_publish_rate", status_publish_rate_, status_publish_rate_);
@@ -244,7 +304,6 @@ void Controller::starting(const ros::Time& time)
     classical_impedance_algorithm_.reset();
     se3_impedance_algorithm_.reset();
     last_status_publish_time_ = time;
-    reference_buffer_.writeFromNonRT(Reference{});
 
     for (std::size_t index = 0; index < joint_handles_.size(); ++index) {
         joint_handles_[index].setCommand(model_data.coriolis[static_cast<Eigen::Index>(index)]);
@@ -309,29 +368,164 @@ void Controller::stopping(const ros::Time& /*time*/)
     }
 }
 
-void Controller::referenceCallback(const space_assembly_msgs::Se3ReferenceConstPtr& message)
+void Controller::trajectoryCallback(const space_assembly_msgs::ReferenceTrajectoryConstPtr& message)
 {
-    Reference reference;
-    reference.valid = true;
-    reference.stamp = message->header.stamp.isZero() ? ros::Time::now() : message->header.stamp;
-    reference.transform = transformations::transformFromPose(message->pose);
-    reference.body_twist =
-        message->has_body_twist ? transformations::vectorFromTwist(message->body_twist) : math::Vector6d::Zero();
-    reference.body_acceleration =
-        message->has_body_acceleration ? transformations::vectorFromAccel(message->body_acceleration)
-                                       : math::Vector6d::Zero();
-    reference.external_wrench =
-        message->has_external_wrench ? transformations::vectorFromWrench(message->external_wrench)
-                                     : math::Vector6d::Zero();
-    reference.has_q_nominal = message->has_q_nominal;
-    reference.q_nominal = startup_joint_position_;
-    if (reference.has_q_nominal) {
-        for (std::size_t index = 0; index < math::kJointDof; ++index) {
-            reference.q_nominal[static_cast<Eigen::Index>(index)] = message->q_nominal[index];
+    TrajectoryCommand command;
+    command.valid = true;
+    command.stamp = message->header.stamp.isZero() ? ros::Time::now() : message->header.stamp;
+    command.hold_last_point = message->hold_last_point;
+    command.points.reserve(message->points.size());
+
+    double previous_time = -1.0e-9;
+    for (const auto& message_point : message->points) {
+        const double point_time = message_point.time_from_start.toSec();
+        if (point_time < -1.0e-9) {
+            ROS_WARN_STREAM("Controller: rejected trajectory `" << message->trajectory_id
+                                                                << "` because a point has negative time");
+            trajectory_buffer_.writeFromNonRT(TrajectoryCommand{});
+            return;
         }
+        if (point_time + 1.0e-9 < previous_time) {
+            ROS_WARN_STREAM("Controller: rejected trajectory `" << message->trajectory_id
+                                                                << "` because point times are not sorted");
+            trajectory_buffer_.writeFromNonRT(TrajectoryCommand{});
+            return;
+        }
+        previous_time = point_time;
+
+        TrajectoryPoint point;
+        point.time_from_start = ros::Duration(std::max(0.0, point_time));
+        point.has_pose = message_point.has_pose;
+        if (point.has_pose) {
+            point.transform = transformations::transformFromPose(message_point.pose);
+        }
+        point.has_body_twist = message_point.has_body_twist;
+        if (point.has_body_twist) {
+            point.body_twist = transformations::vectorFromTwist(message_point.body_twist);
+        }
+        point.has_body_acceleration = message_point.has_body_acceleration;
+        if (point.has_body_acceleration) {
+            point.body_acceleration = transformations::vectorFromAccel(message_point.body_acceleration);
+        }
+        point.has_external_wrench = message_point.has_wrench;
+        if (point.has_external_wrench) {
+            point.external_wrench = transformations::vectorFromWrench(message_point.wrench);
+        }
+        point.has_q_nominal = message_point.has_joint_position;
+        if (point.has_q_nominal) {
+            if (message_point.joint_position.position.size() < math::kJointDof) {
+                ROS_WARN_STREAM("Controller: rejected trajectory `" << message->trajectory_id
+                                                                    << "` because joint_position has "
+                                                                    << message_point.joint_position.position.size()
+                                                                    << " values");
+                trajectory_buffer_.writeFromNonRT(TrajectoryCommand{});
+                return;
+            }
+            for (std::size_t index = 0; index < math::kJointDof; ++index) {
+                point.q_nominal[static_cast<Eigen::Index>(index)] =
+                    message_point.joint_position.position[index];
+            }
+        }
+        command.points.push_back(point);
     }
-    reference.detail = message->detail;
-    reference_buffer_.writeFromNonRT(reference);
+
+    if (command.points.empty()) {
+        ROS_WARN_STREAM("Controller: rejected empty trajectory `" << message->trajectory_id << "`");
+        trajectory_buffer_.writeFromNonRT(TrajectoryCommand{});
+        return;
+    }
+
+    trajectory_buffer_.writeFromNonRT(command);
+    ROS_INFO_STREAM("Controller: received trajectory `" << message->trajectory_id << "` from `"
+                                                        << message->source << "` with "
+                                                        << command.points.size() << " points");
+}
+
+bool Controller::sampleTrajectory(const TrajectoryCommand& trajectory,
+                                  const ros::Time& time,
+                                  TrajectoryPoint* sample) const
+{
+    if (!trajectory.valid || trajectory.points.empty() || sample == nullptr) {
+        return false;
+    }
+
+    const double elapsed = std::max(0.0, (time - trajectory.stamp).toSec());
+    const auto& points = trajectory.points;
+    const double first_time = points.front().time_from_start.toSec();
+    const double last_time = points.back().time_from_start.toSec();
+
+    if (elapsed <= first_time) {
+        *sample = points.front();
+        return true;
+    }
+    if (elapsed >= last_time) {
+        const double age_after_end = elapsed - last_time;
+        if (!trajectory.hold_last_point &&
+            (command_timeout_ <= 0.0 || age_after_end > command_timeout_)) {
+            return false;
+        }
+        *sample = points.back();
+        return true;
+    }
+
+    const auto upper = std::lower_bound(points.begin(),
+                                        points.end(),
+                                        elapsed,
+                                        [](const TrajectoryPoint& point, double seconds) {
+                                            return point.time_from_start.toSec() < seconds;
+                                        });
+    if (upper == points.begin()) {
+        *sample = *upper;
+        return true;
+    }
+    if (upper == points.end()) {
+        *sample = points.back();
+        return true;
+    }
+
+    const auto lower = std::prev(upper);
+    const double lower_time = lower->time_from_start.toSec();
+    const double upper_time = upper->time_from_start.toSec();
+    const double alpha =
+        (upper_time - lower_time > 1.0e-9) ? (elapsed - lower_time) / (upper_time - lower_time) : 1.0;
+
+    sample->time_from_start = ros::Duration(elapsed);
+    sample->has_pose = lower->has_pose && upper->has_pose;
+    if (sample->has_pose) {
+        sample->transform = interpolateTransform(lower->transform, upper->transform, alpha);
+    } else if (alpha < 0.5 && lower->has_pose) {
+        sample->has_pose = true;
+        sample->transform = lower->transform;
+    } else if (upper->has_pose) {
+        sample->has_pose = true;
+        sample->transform = upper->transform;
+    }
+
+    sample->has_body_twist = interpolateOptionalVector(lower->has_body_twist,
+                                                       lower->body_twist,
+                                                       upper->has_body_twist,
+                                                       upper->body_twist,
+                                                       alpha,
+                                                       &sample->body_twist);
+    sample->has_body_acceleration = interpolateOptionalVector(lower->has_body_acceleration,
+                                                              lower->body_acceleration,
+                                                              upper->has_body_acceleration,
+                                                              upper->body_acceleration,
+                                                              alpha,
+                                                              &sample->body_acceleration);
+    sample->has_external_wrench = interpolateOptionalVector(lower->has_external_wrench,
+                                                           lower->external_wrench,
+                                                           upper->has_external_wrench,
+                                                           upper->external_wrench,
+                                                           alpha,
+                                                           &sample->external_wrench);
+    sample->has_q_nominal = interpolateOptionalVector(lower->has_q_nominal,
+                                                      lower->q_nominal,
+                                                      upper->has_q_nominal,
+                                                      upper->q_nominal,
+                                                      alpha,
+                                                      &sample->q_nominal);
+    return true;
 }
 
 Controller::DesiredState Controller::selectDesiredState(const ros::Time& time,
@@ -342,35 +536,37 @@ Controller::DesiredState Controller::selectDesiredState(const ros::Time& time,
     desired.q_nominal = startup_joint_position_;
     desired.detail = "hold_joint_position";
 
-    const Reference* reference = reference_buffer_.readFromRT();
-    if (reference == nullptr || !reference->valid) {
+    const TrajectoryCommand* trajectory = trajectory_buffer_.readFromRT();
+    TrajectoryPoint sample;
+    if (trajectory == nullptr || !sampleTrajectory(*trajectory, time, &sample)) {
         return desired;
     }
-
-    const double age = std::max(0.0, (time - reference->stamp).toSec());
-    if (command_timeout_ > 0.0 && age > command_timeout_) {
-        desired.detail = "hold_joint_position_reference_timeout";
+    if (!sample.has_pose) {
+        desired.detail = "hold_joint_position_trajectory_missing_pose";
         return desired;
     }
 
     desired.active_reference = true;
-    desired.transform = reference->transform;
-    desired.body_twist = reference->body_twist;
-    desired.body_acceleration = reference->body_acceleration;
-    desired.external_wrench = reference->external_wrench;
-    desired.q_nominal = reference->has_q_nominal ? reference->q_nominal : startup_joint_position_;
-    desired.detail = reference->detail.empty() ? "tracking_reference" : reference->detail;
+    desired.transform = sample.transform;
+    desired.body_twist = sample.has_body_twist ? sample.body_twist : math::Vector6d::Zero();
+    desired.body_acceleration =
+        sample.has_body_acceleration ? sample.body_acceleration : math::Vector6d::Zero();
+    desired.external_wrench =
+        sample.has_external_wrench ? sample.external_wrench : math::Vector6d::Zero();
+    desired.q_nominal = sample.has_q_nominal ? sample.q_nominal : startup_joint_position_;
+    desired.detail = "tracking_trajectory";
 
     const math::Vector6d error = lie::logSe3(model_data.transform.inverse() * desired.transform);
     if ((max_position_error_ > 0.0 && error.head<3>().norm() > max_position_error_) ||
         (max_orientation_error_ > 0.0 && error.tail<3>().norm() > max_orientation_error_)) {
-        return DesiredState{false,
-                            startup_transform_,
-                            math::Vector6d::Zero(),
-                            math::Vector6d::Zero(),
-                            math::Vector6d::Zero(),
-                            startup_joint_position_,
-                            "hold_joint_position_reference_error_limit"};
+        desired.active_reference = false;
+        desired.transform = startup_transform_;
+        desired.body_twist = math::Vector6d::Zero();
+        desired.body_acceleration = math::Vector6d::Zero();
+        desired.external_wrench = math::Vector6d::Zero();
+        desired.q_nominal = startup_joint_position_;
+        desired.detail = "hold_joint_position_trajectory_error_limit";
+        return desired;
     }
 
     return desired;

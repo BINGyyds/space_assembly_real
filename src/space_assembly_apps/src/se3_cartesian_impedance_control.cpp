@@ -6,7 +6,8 @@
 #include <ros/ros.h>
 #include <space_assembly_common/tcp_frame.h>
 #include <space_assembly_common/transformations.h>
-#include <space_assembly_msgs/Se3Reference.h>
+#include <space_assembly_msgs/ReferenceTrajectory.h>
+#include <space_assembly_msgs/ReferenceTrajectoryPoint.h>
 
 namespace tcp_frame = space_assembly_common::tcp_frame;
 namespace transformations = space_assembly_common::transformations;
@@ -15,7 +16,7 @@ namespace transformations = space_assembly_common::transformations;
  * @brief SE(3) 笛卡尔阻抗控制 hold 示例入口。
  *
  * 节点读取第一帧 Franka O_T_EE，经 T_EE_attachment 转换后，
- * 持续发布固定 attachment TCP 位姿作为 Se3Reference。
+ * 一次性发布固定 attachment TCP 位姿的整段 ReferenceTrajectory。
  *
  * @param argc 命令行参数数量。
  * @param argv 命令行参数数组。
@@ -28,10 +29,10 @@ int main(int argc, char** argv)
     ros::NodeHandle private_nh("~");
 
     std::string state_topic;
-    std::string reference_topic;
+    std::string trajectory_topic;
     std::string base_frame_id;
     std::string detail;
-    double publish_rate = 100.0;
+    double hold_duration = 5.0;
     double wait_timeout = 30.0;
 
     ros::NodeHandle topics_nh(private_nh, "topics");
@@ -40,10 +41,10 @@ int main(int argc, char** argv)
     ros::NodeHandle publisher_nh(private_nh, "publisher");
 
     topics_nh.param<std::string>("state", state_topic, "/franka_state_controller/franka_states");
-    topics_nh.param<std::string>("reference", reference_topic, "/space_assembly/control/reference");
+    topics_nh.param<std::string>("trajectory", trajectory_topic, "/space_assembly/control/trajectory");
     frames_nh.param<std::string>("base_frame_id", base_frame_id, "panda_link0");
     publisher_nh.param<std::string>("detail", detail, "se3_cartesian_impedance_control_hold_current_pose");
-    publisher_nh.param("publish_rate", publish_rate, publish_rate);
+    publisher_nh.param("hold_duration", hold_duration, hold_duration);
     publisher_nh.param("wait_timeout", wait_timeout, wait_timeout);
 
     tcp_frame::TcpFrameConfig tcp_config;
@@ -52,10 +53,10 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    publish_rate = std::max(1.0, publish_rate);
+    hold_duration = std::max(1.0e-3, hold_duration);
     wait_timeout = std::max(0.1, wait_timeout);
 
-    // 示例节点只读取第一帧当前 TCP 位姿，之后固定该位姿作为 hold reference。
+    // 示例节点只读取第一帧当前 TCP 位姿，之后固定该位姿作为 hold trajectory。
     ROS_INFO_STREAM("se3_cartesian_impedance_control: waiting for current Franka state on " << state_topic);
     const auto state =
         ros::topic::waitForMessage<franka_msgs::FrankaState>(state_topic, nh, ros::Duration(wait_timeout));
@@ -68,29 +69,43 @@ int main(int argc, char** argv)
     const Eigen::Matrix4d transform_base_tcp =
         tcp_frame::transformBaseTcp(transform_base_ee, tcp_config.transform_ee_tcp);
 
-    space_assembly_msgs::Se3Reference reference;
-    reference.header.frame_id = base_frame_id;
-    reference.frame_id = tcp_config.frame_id;
-    reference.pose = transformations::poseFromTransform(transform_base_tcp);
-    reference.has_body_twist = false;
-    reference.has_body_acceleration = false;
-    reference.has_external_wrench = false;
-    reference.has_q_nominal = false;
-    reference.detail = detail;
+    const geometry_msgs::Pose hold_pose = transformations::poseFromTransform(transform_base_tcp);
+    auto makePoint = [&](double time_from_start) {
+        space_assembly_msgs::ReferenceTrajectoryPoint point;
+        point.time_from_start = ros::Duration(time_from_start);
+        point.frame_id = tcp_config.frame_id;
+        point.has_pose = true;
+        point.pose = hold_pose;
+        point.has_twist = false;
+        point.has_acceleration = false;
+        point.has_body_twist = false;
+        point.has_body_acceleration = false;
+        point.has_wrench = false;
+        point.has_joint_position = false;
+        point.has_joint_velocity = false;
+        point.detail = detail;
+        return point;
+    };
 
-    // reference 使用 latched publisher，晚启动的控制器也能收到最近一次目标。
-    ros::Publisher publisher = nh.advertise<space_assembly_msgs::Se3Reference>(reference_topic, 1, true);
-    ros::Rate rate(publish_rate);
+    space_assembly_msgs::ReferenceTrajectory trajectory;
+    trajectory.header.stamp = ros::Time::now();
+    trajectory.header.frame_id = base_frame_id;
+    trajectory.source = "se3_cartesian_impedance_control";
+    trajectory.control_mode = "impedance";
+    trajectory.trajectory_id = "hold_current_pose";
+    trajectory.hold_last_point = true;
+    trajectory.detail = detail;
+    trajectory.points.push_back(makePoint(0.0));
+    trajectory.points.push_back(makePoint(hold_duration));
 
-    ROS_INFO_STREAM("se3_cartesian_impedance_control: publishing hold reference to "
-                    << reference_topic << " at " << publish_rate << " Hz");
-    while (ros::ok()) {
-        // 只刷新时间戳，不改变目标位姿；实时闭环仍由控制器内部执行。
-        reference.header.stamp = ros::Time::now();
-        publisher.publish(reference);
-        ros::spinOnce();
-        rate.sleep();
-    }
+    // trajectory 使用 latched publisher，晚启动的控制器也能收到最近一次目标。
+    ros::Publisher publisher = nh.advertise<space_assembly_msgs::ReferenceTrajectory>(trajectory_topic, 1, true);
+    publisher.publish(trajectory);
+
+    ROS_INFO_STREAM("se3_cartesian_impedance_control: published hold trajectory to "
+                    << trajectory_topic << " with hold_duration=" << hold_duration
+                    << " s; keeping latched publisher alive");
+    ros::spin();
 
     return 0;
 }
