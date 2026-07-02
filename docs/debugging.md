@@ -44,15 +44,15 @@ rosservice call /controller_manager/list_controllers
 rospack plugins --attrib=plugin controller_interface | grep space_assembly_control
 ```
 
-在工控机现场容器中启动控制器层。没有外部 reference 时，它会保持启动瞬间的 `attachment` 位姿：
+在工控机现场容器中启动控制器层。没有外部 reference 时，它会使用关节空间 hold 保持启动关节角；收到有效 reference 后才进入笛卡尔阻抗：
 
 ```bash
 tools/run_joint_space_torque_hold.sh
 ```
 
-该入口会启动 `franka_control`，设置 Franka 末端负载模型，然后启动自研 torque controller。
+该入口会启动 `franka_control`，设置 Franka 末端负载模型，然后启动自研 torque controller。默认参数为 `controller.control_mode=impedance`、`algorithm.impedance.type=classical`。
 
-确认 `se3_impedance_controller` 处于 running：
+确认 `space_assembly_controller` 处于 running：
 
 ```bash
 rosservice call /controller_manager/list_controllers
@@ -69,14 +69,14 @@ tools/run_se3_cartesian_impedance_control.sh
 检查 reference 是否持续发布：
 
 ```bash
-rostopic echo -n1 /space_assembly/se3/reference
-rostopic hz /space_assembly/se3/reference
+rostopic echo -n1 /space_assembly/control/reference
+rostopic hz /space_assembly/control/reference
 ```
 
 默认发布频率来自：
 
 ```text
-src/space_assembly_bringup/config/se3_cartesian_reference.yaml
+src/space_assembly_bringup/config/cartesian_reference.yaml
 ```
 
 轨迹 reference 链路使用：
@@ -88,7 +88,7 @@ tools/run_se3_trajectory_tracking.sh
 默认相对位姿增量来自：
 
 ```text
-src/space_assembly_bringup/config/se3_trajectory_reference.yaml
+src/space_assembly_bringup/config/trajectory_reference.yaml
 ```
 
 ## 5. Controller Status
@@ -96,8 +96,8 @@ src/space_assembly_bringup/config/se3_trajectory_reference.yaml
 检查控制器状态：
 
 ```bash
-rostopic echo -n1 /space_assembly/se3/status
-rostopic hz /space_assembly/se3/status
+rostopic echo -n1 /space_assembly/control/status
+rostopic hz /space_assembly/control/status
 ```
 
 重点看：
@@ -119,7 +119,7 @@ torque_rate_saturated
 实验结束后先停止当前控制链路：
 
 ```text
-SE(3) 示例节点 -> se3_impedance_controller -> franka_control
+reference 发布节点 -> space_assembly_controller -> franka_control
 ```
 
 然后运行：
@@ -188,8 +188,8 @@ ws://localhost:8765
 推荐观察：
 
 ```text
-/space_assembly/se3/reference
-/space_assembly/se3/status
+/space_assembly/control/reference
+/space_assembly/control/status
 /space_assembly/ft_sensor/raw
 /space_assembly/ft_sensor/contact_wrench
 /franka_state_controller/franka_states

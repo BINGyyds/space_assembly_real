@@ -20,6 +20,6 @@
         type="ft_sensor_contact_wrench_publisher"
         name="ft_sensor_contact_wrench_publisher"
         output="screen">
-    <param name="raw_wrench_topic" value="$(arg raw_wrench_topic)" />
+    <param name="topics/raw_wrench" value="$(arg raw_wrench_topic)" />
   </node>
 </launch>

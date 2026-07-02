@@ -187,46 +187,54 @@ int main(int argc, char** argv)
     double publish_rate = 100.0;
     double filter_alpha = 0.2;
 
-    private_nh.param<std::string>("raw_wrench_topic", raw_wrench_topic, "/space_assembly/ft_sensor/raw");
-    private_nh.param<std::string>("state_topic", state_topic, "/franka_state_controller/franka_states");
-    private_nh.param<std::string>("output_topic", output_topic, "/space_assembly/ft_sensor/contact_wrench");
-    private_nh.param<std::string>("output_frame_id", output_frame_id, "attachment");
-    private_nh.param("publish_rate", publish_rate, publish_rate);
-    private_nh.param("filter_alpha", filter_alpha, filter_alpha);
+    ros::NodeHandle topics_nh(private_nh, "topics");
+    ros::NodeHandle frames_nh(private_nh, "frames");
+    ros::NodeHandle tcp_nh(frames_nh, "tcp");
+    ros::NodeHandle sensor_nh(frames_nh, "sensor");
+    ros::NodeHandle gravity_nh(private_nh, "gravity");
+    ros::NodeHandle publisher_nh(private_nh, "publisher");
+    ros::NodeHandle calibration_nh(private_nh, "calibration");
+
+    topics_nh.param<std::string>("raw_wrench", raw_wrench_topic, "/space_assembly/ft_sensor/raw");
+    topics_nh.param<std::string>("state", state_topic, "/franka_state_controller/franka_states");
+    topics_nh.param<std::string>("output", output_topic, "/space_assembly/ft_sensor/contact_wrench");
+    frames_nh.param<std::string>("output_frame_id", output_frame_id, "attachment");
+    publisher_nh.param("publish_rate", publish_rate, publish_rate);
+    publisher_nh.param("filter_alpha", filter_alpha, filter_alpha);
 
     FtSensorCalibrationConfig config;
     FtSensorCalibrationResult calibration;
     tcp_frame::TcpFrameConfig tcp_config;
 
     // 这些参数通常由 ft_sensor_calibrator 的输出复制回 bringup 配置。
-    if (!tcp_frame::readTcpFrameParameters(private_nh, &tcp_config) ||
-        !transformations::readMatrix3Param(private_nh,
+    if (!tcp_frame::readTcpFrameParameters(tcp_nh, &tcp_config) ||
+        !transformations::readMatrix3Param(sensor_nh,
                                            "rotation_tcp_sensor",
                                            Eigen::Matrix3d::Identity(),
                                            &config.rotation_tcp_sensor) ||
-        !transformations::readVector3Param(private_nh,
+        !transformations::readVector3Param(sensor_nh,
                                            "position_tcp_sensor",
                                            Eigen::Vector3d::Zero(),
                                            &config.position_tcp_sensor) ||
-        !transformations::readVector3Param(private_nh,
-                                           "gravity_base",
+        !transformations::readVector3Param(gravity_nh,
+                                           "base",
                                            Eigen::Vector3d(0.0, 0.0, -9.80665),
                                            &config.gravity_base) ||
-        !transformations::readVector3Param(private_nh,
+        !transformations::readVector3Param(calibration_nh,
                                            "center_of_mass_tcp",
                                            Eigen::Vector3d::Zero(),
                                            &calibration.center_of_mass_tcp) ||
-        !transformations::readVector3Param(private_nh,
+        !transformations::readVector3Param(calibration_nh,
                                            "force_bias_tcp",
                                            Eigen::Vector3d::Zero(),
                                            &calibration.force_bias_tcp) ||
-        !transformations::readVector3Param(private_nh,
+        !transformations::readVector3Param(calibration_nh,
                                            "torque_bias_tcp",
                                            Eigen::Vector3d::Zero(),
                                            &calibration.torque_bias_tcp)) {
         return 1;
     }
-    private_nh.param("mass", calibration.mass, calibration.mass);
+    calibration_nh.param("mass", calibration.mass, calibration.mass);
     calibration.valid = calibration.mass > 0.0;
     if (!calibration.valid) {
         ROS_WARN("ft_sensor_contact_wrench_publisher: mass <= 0，当前只会做坐标变换和零偏扣除，"

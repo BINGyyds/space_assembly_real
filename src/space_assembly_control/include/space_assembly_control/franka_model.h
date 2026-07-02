@@ -35,8 +35,10 @@ struct ModelData
     Vector7d tau_ext = Vector7d::Zero();
     Vector7d tau_commanded = Vector7d::Zero();
     Matrix7d mass = Matrix7d::Identity();
+    Matrix6x7d jacobian = Matrix6x7d::Zero();
     Matrix6x7d body_jacobian = Matrix6x7d::Zero();
     Eigen::Matrix4d transform = Eigen::Matrix4d::Identity();
+    Vector6d twist = Vector6d::Zero();
     Vector6d body_twist = Vector6d::Zero();
 };
 

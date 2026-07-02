@@ -34,8 +34,9 @@ int main(int argc, char** argv)
     std::array<double, kJointCount> home_joint_position{};
 
     private_nh.param<std::string>("robot_ip", robot_ip, "");
-    private_nh.param("speed_factor", speed_factor, speed_factor);
-    private_nh.getParam("home_joint_position", home_joint_values);
+    ros::NodeHandle motion_nh(private_nh, "motion");
+    motion_nh.param("speed_factor", speed_factor, speed_factor);
+    motion_nh.getParam("home_joint_position", home_joint_values);
 
     if (robot_ip.empty()) {
         ROS_FATAL("reset_home: `robot_ip` is empty");

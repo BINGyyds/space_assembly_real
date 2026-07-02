@@ -23,6 +23,6 @@
         type="ft_sensor_calibrator"
         name="ft_sensor_calibrator"
         output="screen">
-    <param name="mode" value="$(arg mode)" />
+    <param name="operation/mode" value="$(arg mode)" />
   </node>
 </launch>

@@ -13,19 +13,22 @@
 # 因此 p_E_com = [0, 0, 0.107 + 0.025] = [0, 0, 0.132] m。
 
 set_franka_load:
-  service_name: /franka_control/set_load
-  wait_timeout: 5.0
+  service:
+    name: /franka_control/set_load
+    wait_timeout: 5.0
 
-  mass: 0.609
-  center_of_mass: [0.0, 0.0, 0.132]
+  load:
+    mass: 0.609
+    center_of_mass: [0.0, 0.0, 0.132]
 
-  # 低速 hold / 小幅 SE(3) 轨迹阶段只需要数量级合理的正定惯量。
-  # 顺序为行主序 3x3 矩阵，单位 kg*m^2。
-  inertia: [3.0e-4, 0.0,    0.0,
-            0.0,    3.0e-4, 0.0,
-            0.0,    0.0,    2.0e-4]
+    # 低速 hold / 小幅 SE(3) 轨迹阶段只需要数量级合理的正定惯量。
+    # 顺序为行主序 3x3 矩阵，单位 kg*m^2。
+    inertia: [3.0e-4, 0.0,    0.0,
+              0.0,    3.0e-4, 0.0,
+              0.0,    0.0,    2.0e-4]
 
-  start_controller: true
-  controller_name: se3_impedance_controller
-  controller_manager_ns: /controller_manager
-  controller_switch_timeout: 5.0
+  controller:
+    start: true
+    name: space_assembly_controller
+    manager_ns: /controller_manager
+    switch_timeout: 5.0

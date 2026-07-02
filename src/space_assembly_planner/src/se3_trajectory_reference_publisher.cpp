@@ -97,15 +97,21 @@ int main(int argc, char** argv)
     double max_translation_delta = 0.05;
     double max_rotation_delta = 0.35;
 
-    private_nh.param<std::string>("state_topic", state_topic, "/franka_state_controller/franka_states");
-    private_nh.param<std::string>("reference_topic", reference_topic, "/space_assembly/se3/reference");
-    private_nh.param<std::string>("base_frame_id", base_frame_id, "panda_link0");
-    private_nh.param<std::string>("detail", detail, "se3_trajectory_tracking");
-    private_nh.param("duration", duration, duration);
-    private_nh.param("publish_rate", publish_rate, publish_rate);
-    private_nh.param("wait_timeout", wait_timeout, wait_timeout);
-    private_nh.param("max_translation_delta", max_translation_delta, max_translation_delta);
-    private_nh.param("max_rotation_delta", max_rotation_delta, max_rotation_delta);
+    ros::NodeHandle topics_nh(private_nh, "topics");
+    ros::NodeHandle frames_nh(private_nh, "frames");
+    ros::NodeHandle tcp_nh(private_nh, "tcp");
+    ros::NodeHandle publisher_nh(private_nh, "publisher");
+    ros::NodeHandle trajectory_nh(private_nh, "trajectory");
+
+    topics_nh.param<std::string>("state", state_topic, "/franka_state_controller/franka_states");
+    topics_nh.param<std::string>("reference", reference_topic, "/space_assembly/control/reference");
+    frames_nh.param<std::string>("base_frame_id", base_frame_id, "panda_link0");
+    publisher_nh.param<std::string>("detail", detail, "se3_trajectory_tracking");
+    trajectory_nh.param("duration", duration, duration);
+    publisher_nh.param("publish_rate", publish_rate, publish_rate);
+    publisher_nh.param("wait_timeout", wait_timeout, wait_timeout);
+    trajectory_nh.param("max_translation_delta", max_translation_delta, max_translation_delta);
+    trajectory_nh.param("max_rotation_delta", max_rotation_delta, max_rotation_delta);
 
     if (duration <= 0.0) {
         ROS_FATAL("se3_trajectory_reference_publisher: duration must be positive");
@@ -113,13 +119,13 @@ int main(int argc, char** argv)
     }
 
     tcp_frame::TcpFrameConfig tcp_config;
-    if (!tcp_frame::readTcpFrameParameters(private_nh, &tcp_config)) {
+    if (!tcp_frame::readTcpFrameParameters(tcp_nh, &tcp_config)) {
         ROS_FATAL("se3_trajectory_reference_publisher: failed to read TCP frame parameters");
         return 1;
     }
 
     lie::Vector6d relative_delta_body = lie::Vector6d::Zero();
-    if (!readVector6Param(private_nh, "relative_delta_body", &relative_delta_body)) {
+    if (!readVector6Param(trajectory_nh, "relative_delta_body", &relative_delta_body)) {
         ROS_FATAL("se3_trajectory_reference_publisher: failed to read relative_delta_body");
         return 1;
     }

@@ -28,11 +28,11 @@
 配置参数：
 
 ```text
-rotation_ee_tcp      R_E_T，将 TCP {T} 中的向量转到 Franka O_T_EE {E}
-position_ee_tcp      p_E_T，TCP 原点相对 {E} 原点的位置，表达在 {E}
-rotation_tcp_sensor  R_T_S，将 {S} 中的向量转到 {T}
-position_tcp_sensor  p_T_S，传感器测量原点相对 {T} 原点的位置，表达在 {T}
-gravity_base         {O} 中的重力向量，默认 [0, 0, -9.80665]
+frames.tcp.rotation_ee_tcp          R_E_T，将 TCP {T} 中的向量转到 Franka O_T_EE {E}
+frames.tcp.position_ee_tcp          p_E_T，TCP 原点相对 {E} 原点的位置，表达在 {E}
+frames.sensor.rotation_tcp_sensor   R_T_S，将 {S} 中的向量转到 {T}
+frames.sensor.position_tcp_sensor   p_T_S，传感器测量原点相对 {T} 原点的位置，表达在 {T}
+gravity.base                        {O} 中的重力向量，默认 [0, 0, -9.80665]
 ```
 
 默认 `T_E_T` 来自 MuJoCo 模型中的 `attachment`：相对 `O_T_EE` 沿 z 平移 `0.107 m`，并绕 z 旋转约 `135 deg`。如果 CAD 给的是传感器相对法兰或其他工具系的安装值，需要先统一到 `{T}=attachment`。
@@ -117,7 +117,7 @@ tools/run_ft_sensor_solve_calibration.sh
 /tmp/space_assembly_ft_sensor_calibration.yaml
 ```
 
-将生成 YAML 中的 `mass`、`center_of_mass_tcp`、`force_bias_tcp`、`torque_bias_tcp` 复制回 bringup 配置后，再启动补偿节点。
+将生成 YAML 中 `ft_sensor_contact_wrench_publisher.calibration` 下的 `mass`、`center_of_mass_tcp`、`force_bias_tcp`、`torque_bias_tcp` 复制回 bringup 配置后，再启动补偿节点。
 
 ## 补偿发布
 
@@ -146,7 +146,9 @@ wrench_contact_T = wrench_raw_T - wrench_bias_T - wrench_gravity_T
 补偿后的 contact wrench 会做一阶低通滤波，参数在 `ft_sensor_calibration.yaml` 中配置：
 
 ```yaml
-filter_alpha: 0.2
+ft_sensor_contact_wrench_publisher:
+  publisher:
+    filter_alpha: 0.2
 ```
 
 `filter_alpha=1.0` 表示不滤波。`/space_assembly/ft_sensor/raw` 始终保持原始发布，不做滤波。

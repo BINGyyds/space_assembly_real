@@ -51,8 +51,10 @@ ModelData buildModelData(const franka::RobotState& robot_state,
     data.tau_commanded = arrayToVector7(robot_state.tau_J_d);
     data.mass = arrayToMatrix7(model_handle.getMass());
     data.coriolis = arrayToVector7(model_handle.getCoriolis());
+    data.jacobian = arrayToMatrix6x7(model_handle.getZeroJacobian(franka::Frame::kEndEffector));
     data.body_jacobian = arrayToMatrix6x7(model_handle.getBodyJacobian(franka::Frame::kEndEffector));
     data.transform = arrayToMatrix4(model_handle.getPose(franka::Frame::kEndEffector));
+    data.twist = data.jacobian * data.dq;
     data.body_twist = data.body_jacobian * data.dq;
     return data;
 }
@@ -63,9 +65,17 @@ ModelData transformModelDataToTcp(const ModelData& ee_model_data,
     ModelData tcp_model_data = ee_model_data;
     const Eigen::Matrix4d transform_tcp_ee = transform_ee_tcp.inverse();
     const Matrix6d adjoint_tcp_ee = lie::adjoint(transform_tcp_ee);
+    const Eigen::Vector3d position_base_ee = ee_model_data.transform.block<3, 1>(0, 3);
 
     tcp_model_data.transform = tcp_frame::transformBaseTcp(ee_model_data.transform, transform_ee_tcp);
+    const Eigen::Vector3d position_base_tcp = tcp_model_data.transform.block<3, 1>(0, 3);
+    const Eigen::Vector3d offset_base = position_base_tcp - position_base_ee;
+    tcp_model_data.jacobian = ee_model_data.jacobian;
+    tcp_model_data.jacobian.topRows<3>() =
+        ee_model_data.jacobian.topRows<3>() -
+        lie::skew(offset_base) * ee_model_data.jacobian.bottomRows<3>();
     tcp_model_data.body_jacobian = adjoint_tcp_ee * ee_model_data.body_jacobian;
+    tcp_model_data.twist = tcp_model_data.jacobian * tcp_model_data.dq;
     tcp_model_data.body_twist = tcp_model_data.body_jacobian * tcp_model_data.dq;
     return tcp_model_data;
 }

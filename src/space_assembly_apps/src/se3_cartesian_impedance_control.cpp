@@ -34,15 +34,20 @@ int main(int argc, char** argv)
     double publish_rate = 100.0;
     double wait_timeout = 30.0;
 
-    private_nh.param<std::string>("state_topic", state_topic, "/franka_state_controller/franka_states");
-    private_nh.param<std::string>("reference_topic", reference_topic, "/space_assembly/se3/reference");
-    private_nh.param<std::string>("base_frame_id", base_frame_id, "panda_link0");
-    private_nh.param<std::string>("detail", detail, "se3_cartesian_impedance_control_hold_current_pose");
-    private_nh.param("publish_rate", publish_rate, publish_rate);
-    private_nh.param("wait_timeout", wait_timeout, wait_timeout);
+    ros::NodeHandle topics_nh(private_nh, "topics");
+    ros::NodeHandle frames_nh(private_nh, "frames");
+    ros::NodeHandle tcp_nh(private_nh, "tcp");
+    ros::NodeHandle publisher_nh(private_nh, "publisher");
+
+    topics_nh.param<std::string>("state", state_topic, "/franka_state_controller/franka_states");
+    topics_nh.param<std::string>("reference", reference_topic, "/space_assembly/control/reference");
+    frames_nh.param<std::string>("base_frame_id", base_frame_id, "panda_link0");
+    publisher_nh.param<std::string>("detail", detail, "se3_cartesian_impedance_control_hold_current_pose");
+    publisher_nh.param("publish_rate", publish_rate, publish_rate);
+    publisher_nh.param("wait_timeout", wait_timeout, wait_timeout);
 
     tcp_frame::TcpFrameConfig tcp_config;
-    if (!tcp_frame::readTcpFrameParameters(private_nh, &tcp_config)) {
+    if (!tcp_frame::readTcpFrameParameters(tcp_nh, &tcp_config)) {
         ROS_FATAL("se3_cartesian_impedance_control: failed to read TCP frame parameters");
         return 1;
     }

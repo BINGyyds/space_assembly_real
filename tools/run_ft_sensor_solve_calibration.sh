@@ -14,5 +14,5 @@ if [[ -f /home/developer/catkin_ws/devel/setup.bash ]]; then
   source /home/developer/catkin_ws/devel/setup.bash
 fi
 
-# 从 samples_csv_path 读取多次静态样本，离线求解零偏、负载质量和质心。
+# 从 outputs/samples_csv_path 读取多次静态样本，离线求解零偏、负载质量和质心。
 exec roslaunch space_assembly_bringup ft_sensor_calibration.launch mode:=solve_static_calibration "$@"

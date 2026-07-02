@@ -1,0 +1,18 @@
+topics:
+  state: /franka_state_controller/franka_states
+  reference: /space_assembly/control/reference
+
+frames:
+  base_frame_id: $(arg arm_id)_link0
+
+tcp:
+  tcp_frame_id: attachment
+  rotation_ee_tcp: [-0.70710678, -0.70710678, 0.0,
+                     0.70710678, -0.70710678, 0.0,
+                     0.0, 0.0, 1.0]
+  position_ee_tcp: [0.0, 0.0, 0.107]
+
+publisher:
+  publish_rate: 100.0
+  wait_timeout: 30.0
+  detail: se3_cartesian_impedance_control_hold_current_pose

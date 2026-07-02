@@ -41,9 +41,10 @@ include_directories(
 )
 
 add_library(${PROJECT_NAME}_controllers
+  src/classical_impedance_algorithm.cpp
+  src/controller.cpp
   src/franka_model.cpp
   src/se3_impedance_algorithm.cpp
-  src/se3_impedance_controller.cpp
 )
 
 target_compile_features(${PROJECT_NAME}_controllers PRIVATE cxx_std_17)

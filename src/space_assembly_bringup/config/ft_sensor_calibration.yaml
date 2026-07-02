@@ -2,60 +2,76 @@
 # 使用前需要把 CAD 给出的 R_T_S 和 p_T_S 改成真实安装值，其中 {T}=attachment。
 
 ft_sensor_calibrator:
-  mode: collect_static_sample
-  raw_wrench_topic: /space_assembly/ft_sensor/raw
-  state_topic: /franka_state_controller/franka_states
-  output_topic: /space_assembly/ft_sensor/contact_wrench
-  output_frame_id: attachment
+  operation:
+    mode: collect_static_sample
 
-  tcp_frame_id: attachment
-  rotation_ee_tcp: [-0.70710678, -0.70710678, 0.0,
-                     0.70710678, -0.70710678, 0.0,
-                     0.0, 0.0, 1.0]
-  position_ee_tcp: [0.0, 0.0, 0.107]
+  topics:
+    raw_wrench: /space_assembly/ft_sensor/raw
+    state: /franka_state_controller/franka_states
+    output: /space_assembly/ft_sensor/contact_wrench
 
-  # R_T_S：将传感器坐标系 {S} 中的向量转到 TCP 坐标系 {T}=attachment。
-  # 当前安装：{S} 相对 {T} 绕 {T} 的 z 轴旋转 180 deg。
-  rotation_tcp_sensor: [-1.0, 0.0, 0.0,
-                        0.0, -1.0, 0.0,
-                        0.0, 0.0, 1.0]
+  frames:
+    output_frame_id: attachment
+    tcp:
+      tcp_frame_id: attachment
+      rotation_ee_tcp: [-0.70710678, -0.70710678, 0.0,
+                         0.70710678, -0.70710678, 0.0,
+                         0.0, 0.0, 1.0]
+      position_ee_tcp: [0.0, 0.0, 0.107]
+    sensor:
+      # R_T_S：将传感器坐标系 {S} 中的向量转到 TCP 坐标系 {T}=attachment。
+      # 当前安装：{S} 相对 {T} 绕 {T} 的 z 轴旋转 180 deg。
+      rotation_tcp_sensor: [-1.0, 0.0, 0.0,
+                             0.0, -1.0, 0.0,
+                             0.0, 0.0, 1.0]
 
-  # p_T_S：传感器测量原点相对 {T} 原点的位置，表达在 {T} 中，单位 m。
-  position_tcp_sensor: [0.0, 0.0, 0.0488]
+      # p_T_S：传感器测量原点相对 {T} 原点的位置，表达在 {T} 中，单位 m。
+      position_tcp_sensor: [0.0, 0.0, 0.0488]
 
-  # Franka base/world 中的重力方向。
-  gravity_base: [0.0, 0.0, -9.80665]
+  gravity:
+    base: [0.0, 0.0, -9.80665]
 
-  pose_count: 15
-  sample_count: 100
-  sample_rate: 100.0
-  settle_time: 1.0
-  wait_timeout: 30.0
-  output_path: /tmp/space_assembly_ft_sensor_calibration.yaml
-  samples_csv_path: /tmp/space_assembly_ft_sensor_samples.csv
+  sampling:
+    pose_count: 15
+    sample_count: 100
+    sample_rate: 100.0
+    settle_time: 1.0
+    wait_timeout: 30.0
+
+  outputs:
+    calibration_path: /tmp/space_assembly_ft_sensor_calibration.yaml
+    samples_csv_path: /tmp/space_assembly_ft_sensor_samples.csv
 
 ft_sensor_contact_wrench_publisher:
-  raw_wrench_topic: /space_assembly/ft_sensor/raw
-  state_topic: /franka_state_controller/franka_states
-  output_topic: /space_assembly/ft_sensor/contact_wrench
-  output_frame_id: attachment
-  publish_rate: 100.0
-  filter_alpha: 0.2
+  topics:
+    raw_wrench: /space_assembly/ft_sensor/raw
+    state: /franka_state_controller/franka_states
+    output: /space_assembly/ft_sensor/contact_wrench
 
-  tcp_frame_id: attachment
-  rotation_ee_tcp: [-0.70710678, -0.70710678, 0.0,
-                     0.70710678, -0.70710678, 0.0,
-                     0.0, 0.0, 1.0]
-  position_ee_tcp: [0.0, 0.0, 0.107]
+  frames:
+    output_frame_id: attachment
+    tcp:
+      tcp_frame_id: attachment
+      rotation_ee_tcp: [-0.70710678, -0.70710678, 0.0,
+                         0.70710678, -0.70710678, 0.0,
+                         0.0, 0.0, 1.0]
+      position_ee_tcp: [0.0, 0.0, 0.107]
+    sensor:
+      rotation_tcp_sensor: [-1.0, 0.0, 0.0,
+                             0.0, -1.0, 0.0,
+                             0.0, 0.0, 1.0]
+      position_tcp_sensor: [0.0, 0.0, 0.0488]
 
-  rotation_tcp_sensor: [-1.0, 0.0, 0.0,
-                        0.0, -1.0, 0.0,
-                        0.0, 0.0, 1.0]
-  position_tcp_sensor: [0.0, 0.0, 0.0488]
-  gravity_base: [0.0, 0.0, -9.80665]
+  gravity:
+    base: [0.0, 0.0, -9.80665]
+
+  publisher:
+    publish_rate: 100.0
+    filter_alpha: 0.2
 
   # 以下参数由 ft_sensor_calibrator 标定后更新。
-  mass: 0.190124
-  center_of_mass_tcp: [-0.000168132, 0.000488636, 0.0461118]
-  force_bias_tcp: [-0.524142, -0.59237, 0.917733]
-  torque_bias_tcp: [0.0281533, -0.0206967, 0.00697399]
+  calibration:
+    mass: 0.190124
+    center_of_mass_tcp: [-0.000168132, 0.000488636, 0.0461118]
+    force_bias_tcp: [-0.524142, -0.59237, 0.917733]
+    torque_bias_tcp: [0.0281533, -0.0206967, 0.00697399]

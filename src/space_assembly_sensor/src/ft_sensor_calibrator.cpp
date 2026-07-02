@@ -365,23 +365,29 @@ void writeFtSensorCalibrationResult(const std::string& output_path,
     const Eigen::Vector3d position_ee_tcp = tcp_config.transform_ee_tcp.block<3, 1>(0, 3);
     file << "# 由 ft_sensor_calibrator 生成。确认 frame 和符号后，再复制到 bringup 配置中使用。\n";
     file << "ft_sensor_contact_wrench_publisher:\n";
-    file << "  raw_wrench_topic: " << raw_wrench_topic << "\n";
-    file << "  state_topic: " << state_topic << "\n";
-    file << "  output_topic: " << output_topic << "\n";
-    file << "  output_frame_id: " << output_frame_id << "\n";
-    file << "  tcp_frame_id: " << tcp_config.frame_id << "\n";
-    file << "  rotation_ee_tcp: " << formatVector(transformations::matrixToRowMajorStd(rotation_ee_tcp)) << "\n";
-    file << "  position_ee_tcp: " << formatVector(transformations::vectorToStd(position_ee_tcp)) << "\n";
-    file << "  rotation_tcp_sensor: " << formatVector(transformations::matrixToRowMajorStd(config.rotation_tcp_sensor)) << "\n";
-    file << "  position_tcp_sensor: " << formatVector(transformations::vectorToStd(config.position_tcp_sensor)) << "\n";
-    file << "  gravity_base: " << formatVector(transformations::vectorToStd(config.gravity_base)) << "\n";
-    file << "  mass: " << result.mass << "\n";
-    file << "  center_of_mass_tcp: " << formatVector(transformations::vectorToStd(result.center_of_mass_tcp)) << "\n";
-    file << "  force_bias_tcp: " << formatVector(transformations::vectorToStd(result.force_bias_tcp)) << "\n";
-    file << "  torque_bias_tcp: " << formatVector(transformations::vectorToStd(result.torque_bias_tcp)) << "\n";
-    file << "  ft_sensor_calibration_detail: " << result.detail << "\n";
-    file << "  force_rmse: " << result.force_rmse << "\n";
-    file << "  torque_rmse: " << result.torque_rmse << "\n";
+    file << "  topics:\n";
+    file << "    raw_wrench: " << raw_wrench_topic << "\n";
+    file << "    state: " << state_topic << "\n";
+    file << "    output: " << output_topic << "\n";
+    file << "  frames:\n";
+    file << "    output_frame_id: " << output_frame_id << "\n";
+    file << "    tcp:\n";
+    file << "      tcp_frame_id: " << tcp_config.frame_id << "\n";
+    file << "      rotation_ee_tcp: " << formatVector(transformations::matrixToRowMajorStd(rotation_ee_tcp)) << "\n";
+    file << "      position_ee_tcp: " << formatVector(transformations::vectorToStd(position_ee_tcp)) << "\n";
+    file << "    sensor:\n";
+    file << "      rotation_tcp_sensor: " << formatVector(transformations::matrixToRowMajorStd(config.rotation_tcp_sensor)) << "\n";
+    file << "      position_tcp_sensor: " << formatVector(transformations::vectorToStd(config.position_tcp_sensor)) << "\n";
+    file << "  gravity:\n";
+    file << "    base: " << formatVector(transformations::vectorToStd(config.gravity_base)) << "\n";
+    file << "  calibration:\n";
+    file << "    mass: " << result.mass << "\n";
+    file << "    center_of_mass_tcp: " << formatVector(transformations::vectorToStd(result.center_of_mass_tcp)) << "\n";
+    file << "    force_bias_tcp: " << formatVector(transformations::vectorToStd(result.force_bias_tcp)) << "\n";
+    file << "    torque_bias_tcp: " << formatVector(transformations::vectorToStd(result.torque_bias_tcp)) << "\n";
+    file << "    detail: " << result.detail << "\n";
+    file << "    force_rmse: " << result.force_rmse << "\n";
+    file << "    torque_rmse: " << result.torque_rmse << "\n";
 }
 
 }  // 匿名命名空间
@@ -411,25 +417,43 @@ int main(int argc, char** argv)
     double settle_time = 1.0;
     double wait_timeout = 30.0;
 
-    private_nh.param<std::string>("mode", mode, "collect_static_sample");
-    private_nh.param<std::string>("raw_wrench_topic", raw_wrench_topic, "/space_assembly/ft_sensor/raw");
-    private_nh.param<std::string>("state_topic", state_topic, "/franka_state_controller/franka_states");
-    private_nh.param<std::string>("output_topic", output_topic, "/space_assembly/ft_sensor/contact_wrench");
-    private_nh.param<std::string>("output_frame_id", output_frame_id, "attachment");
-    private_nh.param<std::string>("output_path", output_path, "/tmp/space_assembly_ft_sensor_calibration.yaml");
-    private_nh.param<std::string>("samples_csv_path", samples_csv_path, "/tmp/space_assembly_ft_sensor_samples.csv");
-    private_nh.param("pose_count", pose_count, pose_count);
-    private_nh.param("sample_count", sample_count, sample_count);
-    private_nh.param("sample_rate", sample_rate, sample_rate);
-    private_nh.param("settle_time", settle_time, settle_time);
-    private_nh.param("wait_timeout", wait_timeout, wait_timeout);
+    ros::NodeHandle operation_nh(private_nh, "operation");
+    ros::NodeHandle topics_nh(private_nh, "topics");
+    ros::NodeHandle frames_nh(private_nh, "frames");
+    ros::NodeHandle tcp_nh(frames_nh, "tcp");
+    ros::NodeHandle sensor_nh(frames_nh, "sensor");
+    ros::NodeHandle gravity_nh(private_nh, "gravity");
+    ros::NodeHandle sampling_nh(private_nh, "sampling");
+    ros::NodeHandle outputs_nh(private_nh, "outputs");
+
+    operation_nh.param<std::string>("mode", mode, "collect_static_sample");
+    topics_nh.param<std::string>("raw_wrench", raw_wrench_topic, "/space_assembly/ft_sensor/raw");
+    topics_nh.param<std::string>("state", state_topic, "/franka_state_controller/franka_states");
+    topics_nh.param<std::string>("output", output_topic, "/space_assembly/ft_sensor/contact_wrench");
+    frames_nh.param<std::string>("output_frame_id", output_frame_id, "attachment");
+    outputs_nh.param<std::string>("calibration_path", output_path, "/tmp/space_assembly_ft_sensor_calibration.yaml");
+    outputs_nh.param<std::string>("samples_csv_path", samples_csv_path, "/tmp/space_assembly_ft_sensor_samples.csv");
+    sampling_nh.param("pose_count", pose_count, pose_count);
+    sampling_nh.param("sample_count", sample_count, sample_count);
+    sampling_nh.param("sample_rate", sample_rate, sample_rate);
+    sampling_nh.param("settle_time", settle_time, settle_time);
+    sampling_nh.param("wait_timeout", wait_timeout, wait_timeout);
 
     FtSensorCalibrationConfig config;
     tcp_frame::TcpFrameConfig tcp_config;
-    if (!tcp_frame::readTcpFrameParameters(private_nh, &tcp_config) ||
-        !transformations::readMatrix3Param(private_nh, "rotation_tcp_sensor", Eigen::Matrix3d::Identity(), &config.rotation_tcp_sensor) ||
-        !transformations::readVector3Param(private_nh, "position_tcp_sensor", Eigen::Vector3d::Zero(), &config.position_tcp_sensor) ||
-        !transformations::readVector3Param(private_nh, "gravity_base", Eigen::Vector3d(0.0, 0.0, -9.80665), &config.gravity_base)) {
+    if (!tcp_frame::readTcpFrameParameters(tcp_nh, &tcp_config) ||
+        !transformations::readMatrix3Param(sensor_nh,
+                                           "rotation_tcp_sensor",
+                                           Eigen::Matrix3d::Identity(),
+                                           &config.rotation_tcp_sensor) ||
+        !transformations::readVector3Param(sensor_nh,
+                                           "position_tcp_sensor",
+                                           Eigen::Vector3d::Zero(),
+                                           &config.position_tcp_sensor) ||
+        !transformations::readVector3Param(gravity_nh,
+                                           "base",
+                                           Eigen::Vector3d(0.0, 0.0, -9.80665),
+                                           &config.gravity_base)) {
         return 1;
     }
 

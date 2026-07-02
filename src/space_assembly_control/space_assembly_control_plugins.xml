@@ -1,10 +1,10 @@
 <library path="lib/libspace_assembly_control_controllers">
   <class
-      name="space_assembly_control/Se3ImpedanceController"
-      type="space_assembly_control::Se3ImpedanceController"
+      name="space_assembly_control/Controller"
+      type="space_assembly_control::Controller"
       base_class_type="controller_interface::ControllerBase">
     <description>
-      Minimal Coriolis-only torque controller for Franka Panda diagnostics.
+      Generic Franka torque controller for classical and SE(3) impedance control.
     </description>
   </class>
 </library>

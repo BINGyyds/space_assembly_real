@@ -13,11 +13,11 @@ void Se3ImpedanceAlgorithm::reset()
     state_.has_previous_body_jacobian = false;
 }
 
-bool Se3ImpedanceAlgorithm::update(const Se3ImpedanceInput& input, Se3ImpedanceOutput& output)
+bool Se3ImpedanceAlgorithm::update(const ImpedanceInput& input, ImpedanceOutput& output)
 {
-    output = Se3ImpedanceOutput{};
+    output = ImpedanceOutput{};
 
-    const math::Matrix6x7d& body_jacobian = input.body_jacobian;
+    const math::Matrix6x7d& body_jacobian = input.model.body_jacobian;
     math::Matrix6x7d body_jacobian_dot = math::Matrix6x7d::Zero();
 
     // 1. 估计 body Jacobian 的时间导数，用于后续操作空间动力学补偿。
@@ -35,12 +35,12 @@ bool Se3ImpedanceAlgorithm::update(const Se3ImpedanceInput& input, Se3ImpedanceO
     state_.has_previous_body_jacobian = true;
 
     // 2. 计算当前 TCP 到期望 TCP 的 SE(3) body error。
-    const Eigen::Matrix4d error_transform = input.transform.inverse() * input.desired_transform;
+    const Eigen::Matrix4d error_transform = input.model.transform.inverse() * input.desired_transform;
     output.error = lie::logSe3(error_transform);
 
     // 3. 计算误差速度。期望 twist 先通过 Adjoint 转到当前误差表达下，再与当前 twist 相减。
     const math::Matrix6d adjoint_error = lie::adjoint(error_transform);
-    const math::Vector6d twist_error = adjoint_error * input.desired_body_twist - input.body_twist;
+    const math::Vector6d twist_error = adjoint_error * input.desired_body_twist - input.model.body_twist;
     const math::Matrix6d dexp_inv = lie::dexpInvSe3(output.error);
     output.error_dot = dexp_inv * twist_error;
 
@@ -66,10 +66,10 @@ bool Se3ImpedanceAlgorithm::update(const Se3ImpedanceInput& input, Se3ImpedanceO
     const math::Vector6d twist_error_dot = dexp * error_ddot_reference + dexp_dot * output.error_dot;
     const math::Vector6d twist_reference_dot =
         adjoint_error * input.desired_body_acceleration - twist_error_dot +
-        lie::littleAdjoint(twist_error) * input.body_twist;
+        lie::littleAdjoint(twist_error) * input.model.body_twist;
 
     // 8. 计算操作空间惯量和动态伪逆。
-    const math::Matrix7d regularized_mass = 0.5 * (input.mass + input.mass.transpose());
+    const math::Matrix7d regularized_mass = 0.5 * (input.model.mass + input.model.mass.transpose());
     const math::Matrix7d mass_inverse = regularized_mass.ldlt().solve(math::Matrix7d::Identity());
     const math::Matrix6d task_inertia_inverse =
         body_jacobian * mass_inverse * body_jacobian.transpose();
@@ -79,19 +79,19 @@ bool Se3ImpedanceAlgorithm::update(const Se3ImpedanceInput& input, Se3ImpedanceO
         .solve(math::Matrix6d::Identity());
     const math::Matrix7x6d dynamic_pseudo_inverse =
         mass_inverse * body_jacobian.transpose() * task_inertia;
-    output.jacobian_dot_q_dot = body_jacobian_dot * input.dq;
+    output.jacobian_dot_q_dot = body_jacobian_dot * input.model.dq;
 
     // 9. 计算任务空间力矩。Franka coriolis 在这里显式叠加，外部期望 wrench 按 J^T 映射扣除。
     output.tau_task =
         body_jacobian.transpose() * task_inertia * (twist_reference_dot - output.jacobian_dot_q_dot) +
-        input.coriolis - body_jacobian.transpose() * input.desired_external_wrench;
+        input.model.coriolis - body_jacobian.transpose() * input.desired_external_wrench;
 
     // 10. 计算零空间力矩，用于把冗余自由度拉回 nominal joint。
     const math::Matrix7d null_projector =
         math::Matrix7d::Identity() - body_jacobian.transpose() * dynamic_pseudo_inverse.transpose();
     const math::Vector7d tau_null_base =
-        -input.parameters.nullspace_stiffness * (input.q - input.q_nominal) -
-        input.parameters.nullspace_damping * input.dq;
+        -input.parameters.nullspace_stiffness * (input.model.q - input.q_nominal) -
+        input.parameters.nullspace_damping * input.model.dq;
     output.tau_null = null_projector * tau_null_base;
 
     // 11. 合成最终关节力矩。
@@ -99,4 +99,4 @@ bool Se3ImpedanceAlgorithm::update(const Se3ImpedanceInput& input, Se3ImpedanceO
     return true;
 }
 
-}  // namespace space_assembly_control
+}  // 命名空间 space_assembly_control

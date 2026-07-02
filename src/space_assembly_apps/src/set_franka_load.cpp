@@ -79,13 +79,17 @@ int main(int argc, char** argv)
     std::vector<double> center_of_mass;
     std::vector<double> inertia;
 
-    private_nh.param<std::string>("service_name", service_name, "/franka_control/set_load");
-    private_nh.param<std::string>("controller_name", controller_name, "se3_impedance_controller");
-    private_nh.param<std::string>("controller_manager_ns", controller_manager_ns, "/controller_manager");
-    private_nh.param("wait_timeout", wait_timeout, wait_timeout);
-    private_nh.param("controller_switch_timeout", controller_switch_timeout, controller_switch_timeout);
-    private_nh.param("mass", mass, mass);
-    private_nh.param("start_controller", start_controller, start_controller);
+    ros::NodeHandle service_nh(private_nh, "service");
+    ros::NodeHandle load_nh(private_nh, "load");
+    ros::NodeHandle controller_nh(private_nh, "controller");
+
+    service_nh.param<std::string>("name", service_name, "/franka_control/set_load");
+    controller_nh.param<std::string>("name", controller_name, "space_assembly_controller");
+    controller_nh.param<std::string>("manager_ns", controller_manager_ns, "/controller_manager");
+    service_nh.param("wait_timeout", wait_timeout, wait_timeout);
+    controller_nh.param("switch_timeout", controller_switch_timeout, controller_switch_timeout);
+    load_nh.param("mass", mass, mass);
+    controller_nh.param("start", start_controller, start_controller);
 
     if (service_name.empty()) {
         ROS_FATAL("set_franka_load: `service_name` is empty");
@@ -103,8 +107,8 @@ int main(int argc, char** argv)
         ROS_FATAL_STREAM("set_franka_load: `mass` must be positive, got " << mass);
         return 1;
     }
-    if (!readVectorParam(private_nh, "center_of_mass", 3, &center_of_mass) ||
-        !readVectorParam(private_nh, "inertia", 9, &inertia)) {
+    if (!readVectorParam(load_nh, "center_of_mass", 3, &center_of_mass) ||
+        !readVectorParam(load_nh, "inertia", 9, &inertia)) {
         return 1;
     }
 

@@ -7,7 +7,7 @@ Franka Panda 真机实验仓库，当前用于 ROS1 / Noetic 环境下的 SE(3) 
 - Ubuntu 20.04 / ROS Noetic Docker 开发环境。
 - apt 版 `libfranka 0.9.2` 和 `franka_ros 0.10.1`。
 - `catkin build` 工作区，宿主机只挂载 `src/` 和 `tools/`。
-- `space_assembly_control/Se3ImpedanceController` C++ `ros_control` 控制器插件。
+- `space_assembly_control/Controller` C++ `ros_control` 控制器插件，默认 classical impedance，可通过参数切到 SE(3) impedance。
 - `se3_cartesian_impedance_control` 示例节点：读取当前 `O_T_EE`，转换到 `attachment` TCP，并发布 hold reference。
 - `space_assembly_planner`：最小 SE(3) 轨迹 reference 生成与发布。
 - `reset_home`：实验结束后使用 libfranka 低速回到固定 Home 关节位姿。
@@ -91,21 +91,21 @@ tools/run_hardware.sh
 负载参数见 `src/space_assembly_bringup/config/franka_load.yaml`。当前默认值来自法兰、HPS74B 传感器、接口和螺丝的质量与 z 向质心估计。
 正式 torque 控制入口会在启动控制器前自动设置 Franka 负载模型。
 
-## SE(3) Cartesian Impedance Control
+## Cartesian Impedance Control
 
-启动 SE(3) torque controller。没有外部 reference 时，控制器保持启动瞬间的 `attachment` 位姿：
+启动 torque controller。没有外部 reference 时，控制器使用关节空间 hold 保持启动关节角；收到有效 reference 后才进入笛卡尔阻抗，默认 `algorithm.impedance.type=classical`：
 
 ```bash
 tools/run_joint_space_torque_hold.sh
 ```
 
-SE(3) 笛卡尔阻抗 hold 当前 `attachment` 位姿：
+发布 hold 当前 `attachment` 位姿的 reference：
 
 ```bash
 tools/run_se3_cartesian_impedance_control.sh
 ```
 
-SE(3) 五次轨迹跟踪：
+发布 SE(3) 五次轨迹 reference：
 
 ```bash
 tools/run_se3_trajectory_tracking.sh
@@ -114,9 +114,9 @@ tools/run_se3_trajectory_tracking.sh
 参数文件：
 
 ```text
-src/space_assembly_bringup/config/se3_torque_controller.yaml      # 1 kHz 力矩控制器参数
-src/space_assembly_bringup/config/se3_cartesian_reference.yaml    # 非实时 SE(3) hold reference 发布参数
-src/space_assembly_bringup/config/se3_trajectory_reference.yaml   # 非实时 SE(3) 轨迹 reference 发布参数
+src/space_assembly_bringup/config/controller.yaml                 # 1 kHz 力矩控制器参数
+src/space_assembly_bringup/config/cartesian_reference.yaml        # 非实时 Cartesian hold reference 发布参数
+src/space_assembly_bringup/config/trajectory_reference.yaml       # 非实时轨迹 reference 发布参数
 ```
 
 ## Reset Home
