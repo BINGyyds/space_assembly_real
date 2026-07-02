@@ -4,7 +4,7 @@
       type="space_assembly_control::Se3ImpedanceController"
       base_class_type="controller_interface::ControllerBase">
     <description>
-      SE(3) impedance torque controller for Franka Panda hold and force-control experiments.
+      Minimal Coriolis-only torque controller for Franka Panda diagnostics.
     </description>
   </class>
 </library>
