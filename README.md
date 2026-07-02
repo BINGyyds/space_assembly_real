@@ -70,7 +70,18 @@ Dev Containers: Rebuild and Reopen in Container
 
 ## 编译
 
-容器内执行：
+第一次配置工作区或从非 Release 编译切换到 Release 时执行：
+
+```bash
+cd /home/developer/catkin_ws
+catkin config --cmake-args -DCMAKE_BUILD_TYPE=Release
+catkin clean -y
+catkin build
+python3 src/tools/merge_compile_commands.py
+source devel/setup.bash
+```
+
+之后同一个容器工作区会记住 `catkin config`。日常新开终端后通常只需要：
 
 ```bash
 cd /home/developer/catkin_ws
@@ -79,6 +90,7 @@ python3 src/tools/merge_compile_commands.py
 source devel/setup.bash
 ```
 
+Franka 1 kHz torque control 必须使用 Release 编译。只执行默认 `catkin build` 时，Cartesian impedance 中的 Eigen、LDLT 和 pseudo-inverse 计算可能以未优化方式运行，导致控制周期超时并触发 `communication_constraints_violation`。如需调试可以显式选择 Debug，但不要用于真机 torque control。
 
 ## Franka Hardware
 

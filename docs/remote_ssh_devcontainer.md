@@ -139,7 +139,18 @@ VS Code 会读取仓库中的 `.devcontainer/devcontainer.json`，并使用工�
 
 ## 容器内编译
 
-进入 Dev Container 后，在 VS Code 终端中执行：
+第一次配置工作区或从非 Release 编译切换到 Release 时，在 VS Code 终端中执行：
+
+```bash
+cd /home/developer/catkin_ws
+catkin config --cmake-args -DCMAKE_BUILD_TYPE=Release
+catkin clean -y
+catkin build
+python3 src/tools/merge_compile_commands.py
+source devel/setup.bash
+```
+
+之后同一个容器工作区会记住 `catkin config`。日常新开终端后通常只需要：
 
 ```bash
 cd /home/developer/catkin_ws
@@ -147,6 +158,8 @@ catkin build
 python3 src/tools/merge_compile_commands.py
 source devel/setup.bash
 ```
+
+Release 编译是 Franka 1 kHz torque control 的真机默认要求。未优化编译可能让 Cartesian impedance 的 Eigen、LDLT 和 pseudo-inverse 计算超过实时周期，触发 `communication_constraints_violation`。
 
 `catkin build` 用于编译 ROS 工作区。`merge_compile_commands.py` 会把各 package 的编译数据库合并到：
 
