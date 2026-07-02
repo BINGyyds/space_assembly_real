@@ -1,10 +1,19 @@
+# Topic 配置说明：
+# - state: Franka state 输入 topic，用于读取当前 EE 位姿并作为轨迹起点。
+# - trajectory: 整段 ReferenceTrajectory 输出 topic，controller 在 1 kHz 实时循环中按时间采样。
 topics:
   state: /franka_state_controller/franka_states
   trajectory: /space_assembly/control/trajectory
 
+# Frame 配置说明：
+# - base_frame_id: Franka 基座/world frame 名称，通常为 panda_link0。
 frames:
   base_frame_id: $(arg arm_id)_link0
 
+# TCP 外参配置说明：
+# - tcp_frame_id: 轨迹控制点 frame 名称，当前为 attachment。
+# - rotation_ee_tcp: 从 TCP/attachment 向量转到 Franka EE frame 的 3x3 旋转矩阵，行主序。
+# - position_ee_tcp: TCP/attachment 原点相对 Franka EE 原点的位置，表达在 EE frame 中，单位 m。
 tcp:
   tcp_frame_id: attachment
   rotation_ee_tcp: [-0.70710678, -0.70710678, 0.0,
@@ -12,14 +21,24 @@ tcp:
                      0.0, 0.0, 1.0]
   position_ee_tcp: [0.0, 0.0, 0.107]
 
+# 发布器配置说明：
+# - wait_timeout: 等待 Franka state 的超时时间，单位 s。
+# - detail: 写入 ReferenceTrajectory.detail 的短文本，便于在 status/log 中区分来源。
 publisher:
   wait_timeout: 30.0
   detail: se3_trajectory_tracking
 
+# 轨迹配置说明：
+# - relative_delta_body: 起始 attachment body frame 下的相对 SE(3) 增量，顺序 [x, y, z, rx, ry, rz]。
+#   x/y/z 为平移增量，单位 m；rx/ry/rz 为旋转向量增量，单位 rad，方向为旋转轴，模长为旋转角。
+#   例如 [0, 0, 0, 0, 0, 1.0] 表示绕起始 attachment z 轴旋转 1 rad，约 57.3 deg。
+# - duration: 轨迹持续时间，单位 s。
+# - trajectory_dt: 轨迹离散采样周期，单位 s；0.001 表示 1 kHz 参考点。
+# - max_translation_delta: 平移增量安全上限，单位 m；relative_delta_body 前三维范数超过该值会拒绝发布。
+# - max_rotation_delta: 旋转增量安全上限，单位 rad；relative_delta_body 后三维范数超过该值会拒绝发布。
+# 真机小幅测试建议先从 0.005~0.01 m 或 0.05~0.1 rad 开始。
 trajectory:
-  # 起始 attachment body frame 下的相对 SE(3) 增量，顺序为 [x, y, z, rx, ry, rz]。
-  # 第一版默认全零，真机小幅测试先从 5 mm 小位移开始。
-  relative_delta_body: [0.005, 0.0, 0.0, 0.0, 0.0, 0.0]
+  relative_delta_body: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
   duration: 5.0
   trajectory_dt: 0.001
   max_translation_delta: 0.05

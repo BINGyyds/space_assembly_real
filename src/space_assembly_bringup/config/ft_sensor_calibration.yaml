@@ -1,15 +1,32 @@
-# 末端六维力传感器标定与补偿默认参数。
-# 使用前需要把 CAD 给出的 R_T_S 和 p_T_S 改成真实安装值，其中 {T}=attachment。
-
+# 力传感器静态标定配置说明：
+# - operation.mode: 标定程序模式，可选 collect_static_sample、solve_static_calibration、single_pose_bias。
+# - topics: raw wrench、Franka state 和补偿后 contact wrench 的 ROS topic。
+# - frames: TCP、传感器和输出 wrench frame 的外参；当前 {T}=attachment。
+# - gravity.base: Franka base/world frame 中的重力加速度，单位 m/s^2。
+# - sampling: 多姿态静态采样参数，时间单位为 s，频率单位为 Hz。
+# - outputs: 标定结果 YAML 和样本 CSV 输出路径。
+# 使用前需要确认 CAD/实测得到的 R_T_S 和 p_T_S 与真实安装一致。
 ft_sensor_calibrator:
+  # 标定操作配置说明：
+  # - mode: collect_static_sample 追加当前静态姿态样本；solve_static_calibration 读取 CSV 并求解参数。
   operation:
     mode: collect_static_sample
 
+  # Topic 配置说明：
+  # - raw_wrench: 传感器原始 wrench topic，单位应为 N 和 N*m。
+  # - state: Franka state topic，用于读取当前 O_T_EE。
+  # - output: 补偿后的净接触 wrench topic。
   topics:
     raw_wrench: /space_assembly/ft_sensor/raw
     state: /franka_state_controller/franka_states
     output: /space_assembly/ft_sensor/contact_wrench
 
+  # Frame 配置说明：
+  # - output_frame_id: 输出 contact wrench 的 frame，当前为 attachment。
+  # - tcp.rotation_ee_tcp / position_ee_tcp: Franka EE 到 attachment TCP 的固定外参，位置单位 m。
+  # - sensor.rotation_tcp_sensor: 将传感器 frame {S} 中的向量转到 TCP frame {T} 的 3x3 旋转矩阵，行主序。
+  # - sensor.position_tcp_sensor: 传感器测量原点相对 {T} 原点的位置，表达在 {T} 中，单位 m。
+  # 当前安装中，{S} 相对 {T} 绕 {T} 的 z 轴旋转 180 deg。
   frames:
     output_frame_id: attachment
     tcp:
@@ -19,18 +36,22 @@ ft_sensor_calibrator:
                          0.0, 0.0, 1.0]
       position_ee_tcp: [0.0, 0.0, 0.107]
     sensor:
-      # R_T_S：将传感器坐标系 {S} 中的向量转到 TCP 坐标系 {T}=attachment。
-      # 当前安装：{S} 相对 {T} 绕 {T} 的 z 轴旋转 180 deg。
       rotation_tcp_sensor: [-1.0, 0.0, 0.0,
                              0.0, -1.0, 0.0,
                              0.0, 0.0, 1.0]
-
-      # p_T_S：传感器测量原点相对 {T} 原点的位置，表达在 {T} 中，单位 m。
       position_tcp_sensor: [0.0, 0.0, 0.0488]
 
+  # 重力配置说明：
+  # - base: Franka base/world frame 中的重力加速度向量，单位 m/s^2。
   gravity:
     base: [0.0, 0.0, -9.80665]
 
+  # 采样配置说明：
+  # - pose_count: collect_static_sample 批量采样时的目标姿态数。
+  # - sample_count: 每个静态姿态下用于求均值的 raw wrench 样本数。
+  # - sample_rate: 采样频率，单位 Hz。
+  # - settle_time: 每个姿态确认后等待机械臂和线缆稳定的时间，单位 s。
+  # - wait_timeout: 等待 topic 数据的超时时间，单位 s。
   sampling:
     pose_count: 15
     sample_count: 100
@@ -38,16 +59,34 @@ ft_sensor_calibrator:
     settle_time: 1.0
     wait_timeout: 30.0
 
+  # 输出配置说明：
+  # - calibration_path: 求解出的 mass、center_of_mass_tcp 和 bias YAML 输出路径。
+  # - samples_csv_path: 静态样本 CSV 路径；solve_static_calibration 会读取该文件。
   outputs:
     calibration_path: /tmp/space_assembly_ft_sensor_calibration.yaml
     samples_csv_path: /tmp/space_assembly_ft_sensor_samples.csv
 
+# 力传感器补偿发布配置说明：
+# - topics: raw wrench、Franka state 和补偿后 contact wrench 的 ROS topic。
+# - frames: 与标定阶段一致的 TCP 和传感器外参；frame 不一致会直接导致补偿方向错误。
+# - gravity.base: Franka base/world frame 中的重力加速度，单位 m/s^2。
+# - publisher: 输出频率和一阶低通滤波系数。
+# - calibration: 标定得到的负载质量、质心和等效 wrench 零偏。
 ft_sensor_contact_wrench_publisher:
+  # Topic 配置说明：
+  # - raw_wrench: 传感器原始 wrench topic，单位应为 N 和 N*m。
+  # - state: Franka state topic，用于实时计算工具重力在传感器/TCP frame 下的分量。
+  # - output: 补偿后的净接触 wrench topic。
   topics:
     raw_wrench: /space_assembly/ft_sensor/raw
     state: /franka_state_controller/franka_states
     output: /space_assembly/ft_sensor/contact_wrench
 
+  # Frame 配置说明：
+  # - output_frame_id: 输出 contact wrench 的 frame，当前为 attachment。
+  # - tcp.rotation_ee_tcp / position_ee_tcp: Franka EE 到 attachment TCP 的固定外参，位置单位 m。
+  # - sensor.rotation_tcp_sensor: 将传感器 frame {S} 中的向量转到 TCP frame {T} 的 3x3 旋转矩阵，行主序。
+  # - sensor.position_tcp_sensor: 传感器测量原点相对 {T} 原点的位置，表达在 {T} 中，单位 m。
   frames:
     output_frame_id: attachment
     tcp:
@@ -62,13 +101,23 @@ ft_sensor_contact_wrench_publisher:
                              0.0, 0.0, 1.0]
       position_tcp_sensor: [0.0, 0.0, 0.0488]
 
+  # 重力配置说明：
+  # - base: Franka base/world frame 中的重力加速度向量，单位 m/s^2。
   gravity:
     base: [0.0, 0.0, -9.80665]
 
+  # 发布器配置说明：
+  # - publish_rate: contact wrench 发布频率，单位 Hz。
+  # - filter_alpha: 一阶低通滤波系数，0 表示几乎不更新，1 表示不过滤。
   publisher:
     publish_rate: 100.0
     filter_alpha: 0.2
 
+  # 标定参数配置说明：
+  # - mass: attachment 后端负载质量，单位 kg；mass <= 0 时不会做重力补偿。
+  # - center_of_mass_tcp: 负载质心相对 TCP/attachment 原点的位置，表达在 TCP frame 中，单位 m。
+  # - force_bias_tcp: raw force 转到 TCP frame 后的等效零偏，单位 N。
+  # - torque_bias_tcp: raw torque 转到 TCP frame 后的等效零偏，单位 N*m。
   # 以下参数由 ft_sensor_calibrator 标定后更新。
   calibration:
     mass: 0.190124

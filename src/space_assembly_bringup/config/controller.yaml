@@ -1,6 +1,18 @@
+# Franka 1 kHz torque controller 配置说明：
+# - type: ros_control 插件类型，当前为 space_assembly_control/Controller。
+# - hardware: Franka arm_id 和 7 个关节名称。
+# - controller: reference topic、status topic、无 reference 时的关节 hold 增益。
+# - tcp: Franka EE 到 attachment TCP 的固定外参。
+# - safety: 控制器侧力矩限幅和 reference 偏差保护；不是 Franka 内部 collision/reflex 阈值。
+# - algorithm: 笛卡尔阻抗算法类型和增益参数。
+# 参数调试建议：先调 stiffness / damping，再调 max_delta_torque，最后调 nullspace、error_clip 和 collision threshold。
+# Franka 内部 collision/reflex 阈值见 franka_load.yaml 的 set_franka_load.collision_behavior。
 space_assembly_controller:
   type: space_assembly_control/Controller
 
+  # 硬件接口配置说明：
+  # - arm_id: Franka ROS 名称前缀，通常为 panda。
+  # - joint_names: 7 个关节名称，顺序必须与 Franka state/model 接口一致。
   hardware:
     arm_id: $(arg arm_id)
     joint_names:
@@ -12,6 +24,12 @@ space_assembly_controller:
       - $(arg arm_id)_joint6
       - $(arg arm_id)_joint7
 
+  # 控制器通用配置说明：
+  # - control_mode: 当前仅实现 impedance。
+  # - trajectory_topic: 整段 ReferenceTrajectory 输入 topic；收到有效轨迹后进入笛卡尔阻抗。
+  # - status_topic / status_publish_rate: 低频调试状态输出，不参与控制律。
+  # - command_timeout: hold_last_point=false 时，轨迹结束后允许继续使用最后一点的时间。
+  # - no_reference_joint_stiffness / damping: 没有有效 trajectory 时的关节空间 hold 增益。
   controller:
     control_mode: impedance
     trajectory_topic: /space_assembly/control/trajectory
@@ -21,6 +39,11 @@ space_assembly_controller:
     no_reference_joint_stiffness: 20.0
     no_reference_joint_damping: 5.0
 
+  # TCP frame 配置说明：
+  # - tcp_frame_id: 末端控制点 frame 名称。
+  # - rotation_ee_tcp: 从 TCP/attachment 向量转到 Franka EE frame 的 3x3 旋转矩阵，行主序。
+  # - position_ee_tcp: TCP/attachment 原点相对 Franka EE 原点的位置，表达在 EE frame 中，单位 m。
+  # - 控制器会把 Franka EE pose/Jacobian 转换到该 TCP 后再计算阻抗。
   tcp:
     tcp_frame_id: attachment
     rotation_ee_tcp: [-0.70710678, -0.70710678, 0.0,
@@ -28,19 +51,34 @@ space_assembly_controller:
                        0.0, 0.0, 1.0]
     position_ee_tcp: [0.0, 0.0, 0.107]
 
+  # 控制器侧安全限幅说明：
+  # - max_delta_torque: 每 1 ms 最大力矩变化量，单位 N*m；过小会软/滞后，过大更容易冲击。
+  # - absolute_torque_limit: 控制器输出力矩绝对值限幅，单位 N*m。
+  # - max_position_error: trajectory 和当前 TCP 平移偏差上限，单位 m；超过后退回 joint hold。
+  # - max_orientation_error: trajectory 和当前 TCP 姿态偏差上限，单位 rad；超过后退回 joint hold。
+  # - 这些不是 Franka 内部 cartesian_reflex 阈值；后者见 franka_load.yaml。
   safety:
-    max_delta_torque: 1.0
+    max_delta_torque: 10.0
     absolute_torque_limit: 60.0
     max_position_error: 0.05
     max_orientation_error: 0.35
 
+  # 阻抗算法配置说明：
+  # - type: classical 使用解耦笛卡尔阻抗；se3 使用李群 SE(3) 阻抗。
+  # - apparent_inertia: 仅 se3 阻抗使用，顺序 [x, y, z, rx, ry, rz]；平移近似 kg，旋转近似 kg*m^2。
+  # - stiffness: 末端刚度，顺序 [x, y, z, rx, ry, rz]；平移近似 N/m，旋转近似 N*m/rad。
+  # - damping: 末端阻尼，顺序 [x, y, z, rx, ry, rz]；刚度提高后通常也要提高阻尼。
+  # - nullspace_stiffness / damping: 冗余关节回 nominal 姿态的零空间增益。
+  # - pseudoinverse_damping: Jacobian 伪逆阻尼，过小在奇异附近更敏感。
+  # - translational_error_clip: 平移误差进入控制律前的裁剪上限，单位 m，不等同于安全停止阈值。
+  # - rotational_error_clip: 姿态误差进入控制律前的裁剪上限，单位 rad，不等同于安全停止阈值。
   algorithm:
     impedance:
-      type: classical
+      type: se3
       parameters:
         apparent_inertia: [2.0, 2.0, 2.0, 0.15, 0.15, 0.15]
-        stiffness: [120.0, 120.0, 120.0, 8.0, 8.0, 8.0]
-        damping: [35.0, 35.0, 35.0, 6.0, 6.0, 6.0]
+        stiffness: [300.0, 300.0, 300.0, 10.0, 10.0, 10.0]
+        damping: [50.0, 50.0, 50.0, 6.0, 6.0, 6.0]
         nullspace_stiffness: 1.0
         nullspace_damping: 0.5
         pseudoinverse_damping: 1.0e-4

@@ -4,6 +4,7 @@
 #include <controller_manager_msgs/LoadController.h>
 #include <controller_manager_msgs/SwitchController.h>
 #include <franka_msgs/SetLoad.h>
+#include <franka_msgs/SetFullCollisionBehavior.h>
 #include <ros/ros.h>
 
 namespace {
@@ -48,6 +49,80 @@ bool waitForService(const std::string& service_name, double wait_timeout)
         ROS_FATAL_STREAM("set_franka_load: service `" << service_name << "` is not available");
         return false;
     }
+    return true;
+}
+
+template <typename ArrayType>
+void fillArray(ArrayType* values, double value)
+{
+    for (auto& item : *values) {
+        item = value;
+    }
+}
+
+bool configureCollisionBehavior(ros::NodeHandle& private_nh)
+{
+    ros::NodeHandle collision_nh(private_nh, "collision_behavior");
+
+    bool configure = false;
+    std::string service_name = "/franka_control/set_full_collision_behavior";
+    double wait_timeout = 5.0;
+    double torque_threshold = 50.0;
+    double force_threshold = 50.0;
+
+    collision_nh.param("configure", configure, configure);
+    if (!configure) {
+        return true;
+    }
+
+    collision_nh.param<std::string>("service", service_name, service_name);
+    collision_nh.param("wait_timeout", wait_timeout, wait_timeout);
+    collision_nh.param("torque_threshold", torque_threshold, torque_threshold);
+    collision_nh.param("force_threshold", force_threshold, force_threshold);
+
+    if (service_name.empty()) {
+        ROS_FATAL("set_franka_load: collision_behavior/service is empty");
+        return false;
+    }
+    if (torque_threshold <= 0.0 || force_threshold <= 0.0) {
+        ROS_FATAL_STREAM("set_franka_load: collision thresholds must be positive, torque="
+                         << torque_threshold << ", force=" << force_threshold);
+        return false;
+    }
+    if (torque_threshold >= 70.0 || force_threshold >= 70.0) {
+        ROS_WARN_STREAM("set_franka_load: high collision thresholds requested, torque="
+                        << torque_threshold << ", force=" << force_threshold
+                        << "; this weakens Franka contact protection");
+    }
+
+    if (!waitForService(service_name, wait_timeout)) {
+        return false;
+    }
+
+    franka_msgs::SetFullCollisionBehavior request;
+    fillArray(&request.request.lower_torque_thresholds_acceleration, torque_threshold);
+    fillArray(&request.request.upper_torque_thresholds_acceleration, torque_threshold);
+    fillArray(&request.request.lower_torque_thresholds_nominal, torque_threshold);
+    fillArray(&request.request.upper_torque_thresholds_nominal, torque_threshold);
+    fillArray(&request.request.lower_force_thresholds_acceleration, force_threshold);
+    fillArray(&request.request.upper_force_thresholds_acceleration, force_threshold);
+    fillArray(&request.request.lower_force_thresholds_nominal, force_threshold);
+    fillArray(&request.request.upper_force_thresholds_nominal, force_threshold);
+
+    ros::ServiceClient client = private_nh.serviceClient<franka_msgs::SetFullCollisionBehavior>(service_name);
+    ROS_INFO_STREAM("set_franka_load: setting collision thresholds, torque="
+                    << torque_threshold << " Nm, force=" << force_threshold << " N");
+    if (!client.call(request)) {
+        ROS_FATAL_STREAM("set_franka_load: failed to call `" << service_name << "`");
+        return false;
+    }
+    if (!request.response.success) {
+        ROS_FATAL_STREAM("set_franka_load: collision behavior service returned failure: "
+                         << request.response.error);
+        return false;
+    }
+
+    ROS_INFO("set_franka_load: Franka collision behavior updated");
     return true;
 }
 
@@ -140,6 +215,10 @@ int main(int argc, char** argv)
     }
 
     ROS_INFO("set_franka_load: Franka load model updated");
+
+    if (!configureCollisionBehavior(private_nh)) {
+        return 1;
+    }
 
     if (!start_controller) {
         return 0;

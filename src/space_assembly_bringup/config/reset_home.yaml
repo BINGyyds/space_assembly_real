@@ -1,8 +1,9 @@
-# Franka 实验结束后的 Home reset 默认参数。
-# 官方 libfranka examples 使用的初始关节配置:
-# [0, -pi/4, 0, -3pi/4, 0, pi/2, pi/4]
-# 运行前需要停止 franka_control 或其他 FCI 客户端。
-
+# Franka home reset 配置说明：
+# - motion.speed_factor: libfranka MotionGenerator 速度系数，取值 (0, 1]；真机复位建议先用 0.10。
+# - motion.home_joint_position: 目标关节角，顺序为 panda_joint1~panda_joint7，单位 rad。
+# - 当前 home_joint_position 为 Franka/libfranka examples 官方初始关节配置：
+#   [0, -pi/4, 0, -3pi/4, 0, pi/2, pi/4]。
+# - 运行 reset_home 前需要停止 franka_control 或其他 FCI 客户端。
 reset_home:
   motion:
     speed_factor: 0.10

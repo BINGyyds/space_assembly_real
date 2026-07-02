@@ -1,32 +1,53 @@
-# Franka 末端负载模型参数。
-#
-# 当前第一版根据实测质量和沿末端 z 方向的质心估计得到：
-# - 法兰: 165 g, z = 10.1 mm
-# - HPS74B 六维力传感器: 332 g, z = 34.5 mm
-# - 接口: 41 g, z = 56.7 mm
-# - 法兰 + 传感器 + 接口 + 螺丝总质量: 609 g
-# - 螺丝等效质量: 609 - 165 - 332 - 41 = 71 g
-#
-# 不计螺丝时，z_com = 28.7 mm；螺丝在上半部分较多，第一版取 attachment 下 z_com = 25 mm。
-# Franka set_load 的 center_of_mass 使用 {E}=O_T_EE/load frame，单位为 m。
-# 当前 p_E_attachment = [0, 0, 0.107] m，且 {E} 与 attachment 的 z 轴同向，
+# Franka 负载和碰撞阈值配置说明：
+# - service: Franka set_load 服务名称和等待时间。
+# - load.mass: Franka 末端负载质量，单位 kg。
+# - load.center_of_mass: 负载质心相对 {E}=O_T_EE/load frame 原点的位置，表达在 {E} 中，单位 m。
+# - load.inertia: 负载绕质心的 3x3 惯量矩阵，行主序，单位 kg*m^2。
+# - collision_behavior: Franka 内部碰撞/接触 reflex 阈值，启动 torque controller 前设置。
+# - controller: 设置负载和碰撞阈值后是否自动加载并启动 space_assembly_controller。
+# 当前质量估计：法兰 165 g、HPS74B 传感器 332 g、接口 41 g、螺丝等效 71 g，总计 609 g。
+# 当前质心估计：attachment 下 z_com = 25 mm，p_E_attachment = [0, 0, 0.107] m，
 # 因此 p_E_com = [0, 0, 0.107 + 0.025] = [0, 0, 0.132] m。
-
 set_franka_load:
+  # set_load 服务配置说明：
+  # - name: franka_control 暴露的 set_load 服务。
+  # - wait_timeout: 等待服务可用的超时时间，单位 s。
   service:
     name: /franka_control/set_load
     wait_timeout: 5.0
 
+  # 负载模型配置说明：
+  # - mass: 末端负载质量，单位 kg。
+  # - center_of_mass: 负载质心位置，表达在 {E}=O_T_EE/load frame 中，单位 m。
+  # - inertia: 负载绕质心的 3x3 惯量矩阵，行主序，单位 kg*m^2。
+  # 低速 hold / 小幅 SE(3) 轨迹阶段只需要数量级合理的正定惯量。
   load:
     mass: 0.609
     center_of_mass: [0.0, 0.0, 0.132]
-
-    # 低速 hold / 小幅 SE(3) 轨迹阶段只需要数量级合理的正定惯量。
-    # 顺序为行主序 3x3 矩阵，单位 kg*m^2。
     inertia: [3.0e-4, 0.0,    0.0,
               0.0,    3.0e-4, 0.0,
               0.0,    0.0,    2.0e-4]
 
+  # 碰撞阈值配置说明：
+  # - configure: true 时调用 set_full_collision_behavior；false 时保留 Desk/默认阈值。
+  # - service: franka_control 暴露的 set_full_collision_behavior 服务。
+  # - wait_timeout: 等待服务可用的超时时间，单位 s。
+  # - torque_threshold: 7 个关节碰撞/接触力矩阈值统一设置，单位 N*m。
+  # - force_threshold: 6 维笛卡尔碰撞/接触力阈值统一设置，单位 N。
+  # 默认 Franka 阈值较低，调高 Cartesian impedance 刚度后可能在无明显危险动作时触发 cartesian_reflex。
+  # 注意：阈值越高，接触保护越弱。先用 40~50 N/Nm 调试，再谨慎接近师兄仓库使用的 80 N/Nm。
+  collision_behavior:
+    configure: true
+    service: /franka_control/set_full_collision_behavior
+    wait_timeout: 5.0
+    torque_threshold: 50.0
+    force_threshold: 50.0
+
+  # 控制器启动配置说明：
+  # - start: true 时设置负载/碰撞阈值后自动加载并启动 controller。
+  # - name: controller_manager 中要加载的控制器名称。
+  # - manager_ns: controller_manager 命名空间。
+  # - switch_timeout: load/switch controller 服务调用超时时间，单位 s。
   controller:
     start: true
     name: space_assembly_controller
