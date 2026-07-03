@@ -16,4 +16,4 @@ fi
 
 # 启动硬件层和 torque controller；没有 reference 时保持启动关节角。
 # "$@" 会原样透传 start_franka_control、start_controller 等 launch 参数。
-exec roslaunch space_assembly_bringup se3_torque_controller.launch "$@"
+exec roslaunch space_assembly_bringup torque_controller.launch "$@"

@@ -133,7 +133,7 @@ tools/run_ft_sensor_contact_wrench_publisher.sh
 tools/run_ft_sensor_contact_wrench_publisher.sh start_raw_publisher:=false
 ```
 
-`ft_sensor_contact_wrench_publisher` 仍然需要订阅 `/franka_state_controller/franka_states` 来计算当前 `attachment` 姿态。实际实验时，需要先由 `tools/run_se3_cartesian_impedance_control.sh` 或硬件层提供 Franka state；补偿入口本身不启动 `franka_control`。
+`ft_sensor_contact_wrench_publisher` 仍然需要订阅 `/franka_state_controller/franka_states` 来计算当前 `attachment` 姿态。实际实验时，需要先由 `tools/run_cartesian_impedance_control.sh` 或硬件层提供 Franka state；补偿入口本身不启动 `franka_control`。
 
 补偿公式为：
 

@@ -2,7 +2,7 @@
 <package format="2">
   <name>space_assembly_common</name>
   <version>0.1.0</version>
-  <description>Common C++ SE(3), transform, and ROS/Eigen conversion utilities for Space Assembly.</description>
+  <description>Common C++ 刚体位姿, transform, and ROS/Eigen conversion utilities for Space Assembly.</description>
 
   <maintainer email="developer@todo.todo">developer</maintainer>
   <license>BSD-3-Clause</license>

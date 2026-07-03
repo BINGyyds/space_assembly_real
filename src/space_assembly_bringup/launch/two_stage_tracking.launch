@@ -7,7 +7,8 @@
 
   <arg name="start_franka_control" default="true" />
   <arg name="start_controller" default="true" />
-  <arg name="start_se3_cartesian_impedance_control" default="true" />
+  <arg name="start_planner" default="true" />
+  <arg name="planner_auto_start" default="true" />
   <arg name="start_foxglove_bridge" default="false" />
   <arg name="publish_attachment_tf" default="true" />
   <arg name="tcp_parent_frame" default="$(arg arm_id)_EE" />
@@ -16,8 +17,7 @@
   <arg name="controller_config" default="$(find space_assembly_bringup)/config/controller.yaml" />
   <arg name="set_franka_load" default="true" />
   <arg name="franka_load_config" default="$(find space_assembly_bringup)/config/franka_load.yaml" />
-  <arg name="se3_cartesian_reference_config"
-       default="$(find space_assembly_bringup)/config/cartesian_reference.yaml" />
+  <arg name="planner_config" default="$(find space_assembly_bringup)/config/planner.yaml" />
 
   <arg name="foxglove_bridge_address" default="$(optenv FOXGLOVE_ADDRESS 0.0.0.0)" />
   <arg name="foxglove_bridge_port" default="$(optenv FOXGLOVE_PORT 8765)" />
@@ -25,7 +25,7 @@
   <arg name="foxglove_service_whitelist" default="[]" />
   <arg name="foxglove_service_type_retrieval_timeout_ms" default="250" />
 
-  <include file="$(find space_assembly_bringup)/launch/se3_torque_controller.launch">
+  <include file="$(find space_assembly_bringup)/launch/torque_controller.launch">
     <arg name="robot_ip" value="$(arg robot_ip)" />
     <arg name="robot" value="$(arg robot)" />
     <arg name="arm_id" value="$(arg arm_id)" />
@@ -41,17 +41,19 @@
     <arg name="franka_load_config" value="$(arg franka_load_config)" />
   </include>
 
-  <rosparam if="$(arg start_se3_cartesian_impedance_control)"
-            file="$(arg se3_cartesian_reference_config)"
+  <rosparam if="$(arg start_planner)"
+            file="$(arg planner_config)"
             command="load"
-            ns="se3_cartesian_impedance_control"
+            ns="planner"
             subst_value="true" />
 
-  <node if="$(arg start_se3_cartesian_impedance_control)"
-        pkg="space_assembly_apps"
-        type="se3_cartesian_impedance_control"
-        name="se3_cartesian_impedance_control"
-        output="screen" />
+  <node if="$(arg start_planner)"
+        pkg="space_assembly_planner"
+        type="planner"
+        name="planner"
+        output="screen">
+    <param name="default_command/auto_start" value="$(arg planner_auto_start)" />
+  </node>
 
   <include if="$(arg start_foxglove_bridge)" file="$(find space_assembly_bringup)/launch/foxglove.launch">
     <arg name="address" value="$(arg foxglove_bridge_address)" />

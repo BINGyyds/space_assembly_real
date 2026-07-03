@@ -7,18 +7,18 @@
 #include <Eigen/Geometry>
 #include <franka/robot_state.h>
 #include <franka_hw/franka_model_interface.h>
-#include <space_assembly_common/se3_lie.h>
+#include <space_assembly_common/lie_group.h>
 
 namespace space_assembly_control {
 namespace math {
 
 constexpr std::size_t kJointDof = 7;
-constexpr std::size_t kTaskDof = space_assembly_common::se3_lie::kTaskDof;
+constexpr std::size_t kTaskDof = space_assembly_common::lie_group::kTaskDof;
 
 using Vector7d = Eigen::Matrix<double, 7, 1>;
-using Vector6d = space_assembly_common::se3_lie::Vector6d;
+using Vector6d = space_assembly_common::lie_group::Vector6d;
 using Matrix7d = Eigen::Matrix<double, 7, 7>;
-using Matrix6d = space_assembly_common::se3_lie::Matrix6d;
+using Matrix6d = space_assembly_common::lie_group::Matrix6d;
 using Matrix6x7d = Eigen::Matrix<double, 6, 7>;
 using Matrix7x6d = Eigen::Matrix<double, 7, 6>;
 

@@ -64,8 +64,8 @@ space_assembly_controller:
     max_orientation_error: 0.35
 
   # 阻抗算法配置说明：
-  # - type: classical 使用解耦笛卡尔阻抗；se3 使用李群 SE(3) 阻抗。
-  # - apparent_inertia: 仅 se3 阻抗使用，顺序 [x, y, z, rx, ry, rz]；平移近似 kg，旋转近似 kg*m^2。
+  # - type: classical 使用解耦笛卡尔阻抗；se3 表示李群阻抗实现。
+  # - apparent_inertia: 仅李群阻抗使用，顺序 [x, y, z, rx, ry, rz]；平移近似 kg，旋转近似 kg*m^2。
   # - stiffness: 末端刚度，顺序 [x, y, z, rx, ry, rz]；平移近似 N/m，旋转近似 N*m/rad。
   # - damping: 末端阻尼，顺序 [x, y, z, rx, ry, rz]；刚度提高后通常也要提高阻尼。
   # - nullspace_stiffness / damping: 冗余关节回 nominal 姿态的零空间增益。

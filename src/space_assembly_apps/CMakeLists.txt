@@ -29,8 +29,8 @@ include_directories(
   ${EIGEN3_INCLUDE_DIRS}
 )
 
-add_executable(se3_cartesian_impedance_control
-  src/se3_cartesian_impedance_control.cpp
+add_executable(cartesian_impedance_control
+  src/cartesian_impedance_control.cpp
 )
 
 add_executable(reset_home
@@ -41,15 +41,15 @@ add_executable(set_franka_load
   src/set_franka_load.cpp
 )
 
-target_compile_features(se3_cartesian_impedance_control PRIVATE cxx_std_17)
+target_compile_features(cartesian_impedance_control PRIVATE cxx_std_17)
 target_compile_features(reset_home PRIVATE cxx_std_17)
 target_compile_features(set_franka_load PRIVATE cxx_std_17)
 
-add_dependencies(se3_cartesian_impedance_control ${catkin_EXPORTED_TARGETS})
+add_dependencies(cartesian_impedance_control ${catkin_EXPORTED_TARGETS})
 add_dependencies(reset_home ${catkin_EXPORTED_TARGETS})
 add_dependencies(set_franka_load ${catkin_EXPORTED_TARGETS})
 
-target_link_libraries(se3_cartesian_impedance_control
+target_link_libraries(cartesian_impedance_control
   ${catkin_LIBRARIES}
 )
 
@@ -62,6 +62,6 @@ target_link_libraries(set_franka_load
   ${catkin_LIBRARIES}
 )
 
-install(TARGETS se3_cartesian_impedance_control reset_home set_franka_load
+install(TARGETS cartesian_impedance_control reset_home set_franka_load
   RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )

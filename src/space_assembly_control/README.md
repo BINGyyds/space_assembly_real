@@ -8,4 +8,4 @@
 
 该控制器基于 `franka_hw`、`hardware_interface` 和 `pluginlib` 实现，在
 `franka_ros` 的控制循环中输出关节力矩命令。控制器层负责 ROS/hardware 集成、
-reference 选择和限幅；阻抗算法层当前提供 `classical` 和 `se3` 两种实现。
+reference 选择和限幅；阻抗算法层当前提供 classical 和李群两种实现。

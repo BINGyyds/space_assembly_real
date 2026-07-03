@@ -28,4 +28,4 @@ tcp:
 publisher:
   hold_duration: 5.0
   wait_timeout: 30.0
-  detail: se3_cartesian_impedance_control_hold_current_pose
+  detail: cartesian_impedance_control_hold_current_pose

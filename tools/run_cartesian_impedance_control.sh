@@ -8,11 +8,11 @@ if [[ -f /opt/ros/noetic/setup.bash ]]; then
   source /opt/ros/noetic/setup.bash
 fi
 
-# 加载当前 catkin 工作区，保证自研 planner、控制器和 bringup 包可见。
+# 加载当前 catkin 工作区，保证笛卡尔控制器和示例节点可见。
 if [[ -f /home/developer/catkin_ws/devel/setup.bash ]]; then
   # shellcheck disable=SC1091
   source /home/developer/catkin_ws/devel/setup.bash
 fi
 
-# 启动最小 SE(3) 轨迹规划与跟踪入口，"$@" 会原样透传 launch 参数。
-exec roslaunch space_assembly_bringup se3_trajectory_tracking.launch "$@"
+# 启动当前笛卡尔阻抗控制示例，"$@" 会原样透传 launch 参数。
+exec roslaunch space_assembly_bringup cartesian_impedance_control.launch "$@"

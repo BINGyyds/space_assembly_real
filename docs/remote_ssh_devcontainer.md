@@ -181,10 +181,10 @@ rospack find space_assembly_bringup
 rospack find space_assembly_control
 rospack plugins --attrib=plugin controller_interface | grep space_assembly_control
 
-roslaunch space_assembly_bringup se3_cartesian_impedance_control.launch \
+roslaunch space_assembly_bringup cartesian_impedance_control.launch \
   start_franka_control:=false \
   start_controller:=false \
-  start_se3_cartesian_impedance_control:=false
+  start_cartesian_impedance_control:=false
 ```
 
 ## 路径关系

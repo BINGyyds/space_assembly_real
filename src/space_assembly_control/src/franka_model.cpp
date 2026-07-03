@@ -3,13 +3,13 @@
 #include <algorithm>
 #include <cmath>
 
-#include <space_assembly_common/se3_lie.h>
+#include <space_assembly_common/lie_group.h>
 #include <space_assembly_common/tcp_frame.h>
 
 namespace space_assembly_control {
 namespace math {
 
-namespace lie = space_assembly_common::se3_lie;
+namespace lie = space_assembly_common::lie_group;
 namespace tcp_frame = space_assembly_common::tcp_frame;
 
 Vector7d arrayToVector7(const std::array<double, 7>& values)

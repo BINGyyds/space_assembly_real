@@ -31,40 +31,40 @@ include_directories(
 )
 
 add_library(${PROJECT_NAME}
-  src/se3_quintic_trajectory.cpp
+  src/cartesian_quintic_trajectory.cpp
 )
 
-add_executable(se3_trajectory_reference_publisher
-  src/se3_trajectory_reference_publisher.cpp
+add_executable(trajectory_reference_publisher
+  src/trajectory_reference_publisher.cpp
 )
 
-add_executable(se3_planner
-  src/se3_planner.cpp
+add_executable(planner
+  src/planner.cpp
 )
 
 target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_17)
-target_compile_features(se3_trajectory_reference_publisher PRIVATE cxx_std_17)
-target_compile_features(se3_planner PRIVATE cxx_std_17)
+target_compile_features(trajectory_reference_publisher PRIVATE cxx_std_17)
+target_compile_features(planner PRIVATE cxx_std_17)
 
 add_dependencies(${PROJECT_NAME} ${catkin_EXPORTED_TARGETS})
-add_dependencies(se3_trajectory_reference_publisher ${catkin_EXPORTED_TARGETS})
-add_dependencies(se3_planner ${catkin_EXPORTED_TARGETS})
+add_dependencies(trajectory_reference_publisher ${catkin_EXPORTED_TARGETS})
+add_dependencies(planner ${catkin_EXPORTED_TARGETS})
 
 target_link_libraries(${PROJECT_NAME}
   ${catkin_LIBRARIES}
 )
 
-target_link_libraries(se3_trajectory_reference_publisher
+target_link_libraries(trajectory_reference_publisher
   ${PROJECT_NAME}
   ${catkin_LIBRARIES}
 )
 
-target_link_libraries(se3_planner
+target_link_libraries(planner
   ${PROJECT_NAME}
   ${catkin_LIBRARIES}
 )
 
-install(TARGETS ${PROJECT_NAME} se3_trajectory_reference_publisher se3_planner
+install(TARGETS ${PROJECT_NAME} trajectory_reference_publisher planner
   ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}

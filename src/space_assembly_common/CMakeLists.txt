@@ -27,7 +27,7 @@ include_directories(
 )
 
 add_library(${PROJECT_NAME}
-  src/se3_lie.cpp
+  src/lie_group.cpp
   src/tcp_frame.cpp
   src/transformations.cpp
 )

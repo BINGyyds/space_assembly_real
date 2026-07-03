@@ -14,5 +14,5 @@ if [[ -f /home/developer/catkin_ws/devel/setup.bash ]]; then
   source /home/developer/catkin_ws/devel/setup.bash
 fi
 
-# 启动两段式 SE(3) 规划与跟踪入口，"$@" 会原样透传 launch 参数。
-exec roslaunch space_assembly_bringup se3_two_stage_tracking.launch "$@"
+# 启动两段式笛卡尔规划与跟踪入口，"$@" 会原样透传 launch 参数。
+exec roslaunch space_assembly_bringup two_stage_tracking.launch "$@"

@@ -3,11 +3,11 @@
 #include <cmath>
 #include <sstream>
 
-#include <space_assembly_common/se3_lie.h>
+#include <space_assembly_common/lie_group.h>
 
 namespace space_assembly_sensor {
 
-namespace lie = space_assembly_common::se3_lie;
+namespace lie = space_assembly_common::lie_group;
 
 /**
  * @brief 将传感器原始 wrench 从 {S} 转换到 TCP 坐标系 {T}=attachment。

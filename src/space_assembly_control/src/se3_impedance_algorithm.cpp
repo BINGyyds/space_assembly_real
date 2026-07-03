@@ -1,10 +1,10 @@
 #include "space_assembly_control/se3_impedance_algorithm.h"
 
-#include <space_assembly_common/se3_lie.h>
+#include <space_assembly_common/lie_group.h>
 
 namespace space_assembly_control {
 
-namespace lie = space_assembly_common::se3_lie;
+namespace lie = space_assembly_common::lie_group;
 
 void Se3ImpedanceAlgorithm::reset()
 {
@@ -36,17 +36,17 @@ bool Se3ImpedanceAlgorithm::update(const ImpedanceInput& input, ImpedanceOutput&
 
     // 2. 计算当前 TCP 到期望 TCP 的 SE(3) body error。
     const Eigen::Matrix4d error_transform = input.model.transform.inverse() * input.desired_transform;
-    output.error = lie::logSe3(error_transform);
+    output.error = lie::logTransform(error_transform);
 
     // 3. 计算误差速度。期望 twist 先通过 Adjoint 转到当前误差表达下，再与当前 twist 相减。
     const math::Matrix6d adjoint_error = lie::adjoint(error_transform);
     const math::Vector6d twist_error = adjoint_error * input.desired_body_twist - input.model.body_twist;
-    const math::Matrix6d dexp_inv = lie::dexpInvSe3(output.error);
+    const math::Matrix6d dexp_inv = lie::dexpInvTransform(output.error);
     output.error_dot = dexp_inv * twist_error;
 
     // 4. 计算 dexp 相关项，用于把 SE(3) 李代数误差动力学映射回 twist 动力学。
-    const math::Matrix6d dexp = lie::dexpSe3(output.error);
-    const math::Matrix6d dexp_dot = lie::dexpDotSe3(output.error, output.error_dot);
+    const math::Matrix6d dexp = lie::dexpTransform(output.error);
+    const math::Matrix6d dexp_dot = lie::dexpDotTransform(output.error, output.error_dot);
 
     // 5. 在误差切空间中构造阻抗方程的惯量项、阻尼项和外力项。
     const math::Matrix6d inertia_error =

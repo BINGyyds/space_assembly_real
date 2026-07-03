@@ -7,13 +7,13 @@
 #include <pluginlib/class_list_macros.h>
 #include <Eigen/Geometry>
 #include <ros/console.h>
-#include <space_assembly_common/se3_lie.h>
+#include <space_assembly_common/lie_group.h>
 #include <space_assembly_common/tcp_frame.h>
 #include <space_assembly_common/transformations.h>
 
 namespace space_assembly_control {
 
-namespace lie = space_assembly_common::se3_lie;
+namespace lie = space_assembly_common::lie_group;
 namespace tcp_frame = space_assembly_common::tcp_frame;
 namespace transformations = space_assembly_common::transformations;
 
@@ -556,7 +556,7 @@ Controller::DesiredState Controller::selectDesiredState(const ros::Time& time,
     desired.q_nominal = sample.has_q_nominal ? sample.q_nominal : startup_joint_position_;
     desired.detail = "tracking_trajectory";
 
-    const math::Vector6d error = lie::logSe3(model_data.transform.inverse() * desired.transform);
+    const math::Vector6d error = lie::logTransform(model_data.transform.inverse() * desired.transform);
     if ((max_position_error_ > 0.0 && error.head<3>().norm() > max_position_error_) ||
         (max_orientation_error_ > 0.0 && error.tail<3>().norm() > max_orientation_error_)) {
         desired.active_reference = false;

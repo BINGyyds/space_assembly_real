@@ -13,7 +13,7 @@
 #include <geometry_msgs/WrenchStamped.h>
 #include <ros/node_handle.h>
 
-#include "space_assembly_common/se3_lie.h"
+#include "space_assembly_common/lie_group.h"
 
 namespace space_assembly_common {
 namespace transformations {
@@ -44,21 +44,21 @@ Eigen::Matrix4d transformFromPose(const geometry_msgs::Pose& pose);
  * @param twist ROS Twist 消息字段。
  * @return 顺序为 [linear, angular] 的 6 维向量。
  */
-se3_lie::Vector6d vectorFromTwist(const geometry_msgs::Twist& twist);
+lie_group::Vector6d vectorFromTwist(const geometry_msgs::Twist& twist);
 
 /**
  * @brief 将 ROS Accel 转为内部 6 维向量。
  * @param acceleration ROS Accel 消息字段。
  * @return 顺序为 [linear, angular] 的 6 维向量。
  */
-se3_lie::Vector6d vectorFromAccel(const geometry_msgs::Accel& acceleration);
+lie_group::Vector6d vectorFromAccel(const geometry_msgs::Accel& acceleration);
 
 /**
  * @brief 将 ROS Wrench 转为内部 6 维向量。
  * @param wrench ROS Wrench 消息字段。
  * @return 顺序为 [force, torque] 的 6 维向量。
  */
-se3_lie::Vector6d vectorFromWrench(const geometry_msgs::Wrench& wrench);
+lie_group::Vector6d vectorFromWrench(const geometry_msgs::Wrench& wrench);
 
 /**
  * @brief 从 WrenchStamped 中取出三维力。

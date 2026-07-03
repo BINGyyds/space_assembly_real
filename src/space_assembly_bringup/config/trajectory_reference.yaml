@@ -26,10 +26,10 @@ tcp:
 # - detail: 写入 ReferenceTrajectory.detail 的短文本，便于在 status/log 中区分来源。
 publisher:
   wait_timeout: 30.0
-  detail: se3_trajectory_tracking
+  detail: trajectory_tracking
 
 # 轨迹配置说明：
-# - relative_delta_body: 起始 attachment body frame 下的相对 SE(3) 增量，顺序 [x, y, z, rx, ry, rz]。
+# - relative_delta_body: 起始 attachment body frame 下的相对笛卡尔增量，顺序 [x, y, z, rx, ry, rz]。
 #   x/y/z 为平移增量，单位 m；rx/ry/rz 为旋转向量增量，单位 rad，方向为旋转轴，模长为旋转角。
 #   例如 [0, 0, 0, 0, 0, 1.0] 表示绕起始 attachment z 轴旋转 1 rad，约 57.3 deg。
 # - duration: 轨迹持续时间，单位 s。

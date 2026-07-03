@@ -74,9 +74,9 @@ Eigen::Matrix4d transformFromPose(const geometry_msgs::Pose& pose)
  * @param twist ROS Twist 消息字段。
  * @return 顺序为 [linear_x, linear_y, linear_z, angular_x, angular_y, angular_z] 的向量。
  */
-se3_lie::Vector6d vectorFromTwist(const geometry_msgs::Twist& twist)
+lie_group::Vector6d vectorFromTwist(const geometry_msgs::Twist& twist)
 {
-    se3_lie::Vector6d output = se3_lie::Vector6d::Zero();
+    lie_group::Vector6d output = lie_group::Vector6d::Zero();
     output << twist.linear.x, twist.linear.y, twist.linear.z,
         twist.angular.x, twist.angular.y, twist.angular.z;
     return output;
@@ -87,9 +87,9 @@ se3_lie::Vector6d vectorFromTwist(const geometry_msgs::Twist& twist)
  * @param acceleration ROS Accel 消息字段。
  * @return 顺序为 [linear_x, linear_y, linear_z, angular_x, angular_y, angular_z] 的向量。
  */
-se3_lie::Vector6d vectorFromAccel(const geometry_msgs::Accel& acceleration)
+lie_group::Vector6d vectorFromAccel(const geometry_msgs::Accel& acceleration)
 {
-    se3_lie::Vector6d output = se3_lie::Vector6d::Zero();
+    lie_group::Vector6d output = lie_group::Vector6d::Zero();
     output << acceleration.linear.x, acceleration.linear.y, acceleration.linear.z,
         acceleration.angular.x, acceleration.angular.y, acceleration.angular.z;
     return output;
@@ -100,9 +100,9 @@ se3_lie::Vector6d vectorFromAccel(const geometry_msgs::Accel& acceleration)
  * @param wrench ROS Wrench 消息字段。
  * @return 顺序为 [force_x, force_y, force_z, torque_x, torque_y, torque_z] 的向量。
  */
-se3_lie::Vector6d vectorFromWrench(const geometry_msgs::Wrench& wrench)
+lie_group::Vector6d vectorFromWrench(const geometry_msgs::Wrench& wrench)
 {
-    se3_lie::Vector6d output = se3_lie::Vector6d::Zero();
+    lie_group::Vector6d output = lie_group::Vector6d::Zero();
     output << wrench.force.x, wrench.force.y, wrench.force.z,
         wrench.torque.x, wrench.torque.y, wrench.torque.z;
     return output;

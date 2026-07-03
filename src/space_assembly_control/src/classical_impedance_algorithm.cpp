@@ -3,11 +3,11 @@
 #include <algorithm>
 #include <cmath>
 
-#include <space_assembly_common/se3_lie.h>
+#include <space_assembly_common/lie_group.h>
 
 namespace space_assembly_control {
 
-namespace lie = space_assembly_common::se3_lie;
+namespace lie = space_assembly_common::lie_group;
 
 namespace {
 
@@ -59,7 +59,7 @@ bool ClassicalImpedanceAlgorithm::update(const ImpedanceInput& input, ImpedanceO
     output.error.head<3>() =
         clampSymmetric(position - desired_position, input.parameters.translational_error_clip);
     output.error.tail<3>() =
-        clampSymmetric(lie::logSo3(rotation * desired_rotation.transpose()),
+        clampSymmetric(lie::logRotation(rotation * desired_rotation.transpose()),
                        input.parameters.rotational_error_clip);
 
     const math::Vector6d desired_twist =

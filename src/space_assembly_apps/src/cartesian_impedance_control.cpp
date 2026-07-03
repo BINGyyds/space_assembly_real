@@ -13,7 +13,7 @@ namespace tcp_frame = space_assembly_common::tcp_frame;
 namespace transformations = space_assembly_common::transformations;
 
 /**
- * @brief SE(3) 笛卡尔阻抗控制 hold 示例入口。
+ * @brief 笛卡尔阻抗控制 hold 示例入口。
  *
  * 节点读取第一帧 Franka O_T_EE，经 T_EE_attachment 转换后，
  * 一次性发布固定 attachment TCP 位姿的整段 ReferenceTrajectory。
@@ -24,7 +24,7 @@ namespace transformations = space_assembly_common::transformations;
  */
 int main(int argc, char** argv)
 {
-    ros::init(argc, argv, "se3_cartesian_impedance_control");
+    ros::init(argc, argv, "cartesian_impedance_control");
     ros::NodeHandle nh;
     ros::NodeHandle private_nh("~");
 
@@ -43,13 +43,13 @@ int main(int argc, char** argv)
     topics_nh.param<std::string>("state", state_topic, "/franka_state_controller/franka_states");
     topics_nh.param<std::string>("trajectory", trajectory_topic, "/space_assembly/control/trajectory");
     frames_nh.param<std::string>("base_frame_id", base_frame_id, "panda_link0");
-    publisher_nh.param<std::string>("detail", detail, "se3_cartesian_impedance_control_hold_current_pose");
+    publisher_nh.param<std::string>("detail", detail, "cartesian_impedance_control_hold_current_pose");
     publisher_nh.param("hold_duration", hold_duration, hold_duration);
     publisher_nh.param("wait_timeout", wait_timeout, wait_timeout);
 
     tcp_frame::TcpFrameConfig tcp_config;
     if (!tcp_frame::readTcpFrameParameters(tcp_nh, &tcp_config)) {
-        ROS_FATAL("se3_cartesian_impedance_control: failed to read TCP frame parameters");
+        ROS_FATAL("cartesian_impedance_control: failed to read TCP frame parameters");
         return 1;
     }
 
@@ -57,11 +57,11 @@ int main(int argc, char** argv)
     wait_timeout = std::max(0.1, wait_timeout);
 
     // 示例节点只读取第一帧当前 TCP 位姿，之后固定该位姿作为 hold trajectory。
-    ROS_INFO_STREAM("se3_cartesian_impedance_control: waiting for current Franka state on " << state_topic);
+    ROS_INFO_STREAM("cartesian_impedance_control: waiting for current Franka state on " << state_topic);
     const auto state =
         ros::topic::waitForMessage<franka_msgs::FrankaState>(state_topic, nh, ros::Duration(wait_timeout));
     if (!state) {
-        ROS_FATAL_STREAM("se3_cartesian_impedance_control: timed out waiting for " << state_topic);
+        ROS_FATAL_STREAM("cartesian_impedance_control: timed out waiting for " << state_topic);
         return 1;
     }
 
@@ -90,7 +90,7 @@ int main(int argc, char** argv)
     space_assembly_msgs::ReferenceTrajectory trajectory;
     trajectory.header.stamp = ros::Time::now();
     trajectory.header.frame_id = base_frame_id;
-    trajectory.source = "se3_cartesian_impedance_control";
+    trajectory.source = "cartesian_impedance_control";
     trajectory.control_mode = "impedance";
     trajectory.trajectory_id = "hold_current_pose";
     trajectory.hold_last_point = true;
@@ -102,7 +102,7 @@ int main(int argc, char** argv)
     ros::Publisher publisher = nh.advertise<space_assembly_msgs::ReferenceTrajectory>(trajectory_topic, 1, true);
     publisher.publish(trajectory);
 
-    ROS_INFO_STREAM("se3_cartesian_impedance_control: published hold trajectory to "
+    ROS_INFO_STREAM("cartesian_impedance_control: published hold trajectory to "
                     << trajectory_topic << " with hold_duration=" << hold_duration
                     << " s; keeping latched publisher alive");
     ros::spin();

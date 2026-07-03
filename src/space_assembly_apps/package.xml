@@ -2,7 +2,7 @@
 <package format="2">
   <name>space_assembly_apps</name>
   <version>0.1.0</version>
-  <description>C++ runtime nodes for Space Assembly real-robot SE(3) control tests.</description>
+  <description>C++ runtime nodes for Space Assembly real-robot Cartesian control tests.</description>
 
   <maintainer email="developer@todo.todo">developer</maintainer>
   <license>BSD-3-Clause</license>

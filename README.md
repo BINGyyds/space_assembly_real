@@ -1,15 +1,15 @@
 # Space Assembly Real
 
-Franka Panda 真机实验仓库，当前用于 ROS1 / Noetic 环境下的 SE(3) 笛卡尔阻抗控制、末端六维力传感器标定和现场可视化。
+Franka Panda 真机实验仓库，当前用于 ROS1 / Noetic 环境下的笛卡尔阻抗控制、末端六维力传感器标定和现场可视化。
 
 ## 当前能力
 
 - Ubuntu 20.04 / ROS Noetic Docker 开发环境。
 - apt 版 `libfranka 0.9.2` 和 `franka_ros 0.10.1`。
 - `catkin build` 工作区，宿主机只挂载 `src/` 和 `tools/`。
-- `space_assembly_control/Controller` C++ `ros_control` 控制器插件，默认使用 SE(3) impedance。
-- `se3_cartesian_impedance_control` 示例节点：读取当前 `O_T_EE`，转换到 `attachment` TCP，并发布 hold trajectory。
-- `space_assembly_planner`：SE(3) trajectory 生成、planner command 入口和整段 trajectory 发布。
+- `space_assembly_control/Controller` C++ `ros_control` 控制器插件，默认使用笛卡尔阻抗。
+- `cartesian_impedance_control` 示例节点：读取当前 `O_T_EE`，转换到 `attachment` TCP，并发布 hold trajectory。
+- `space_assembly_planner`：笛卡尔轨迹生成、planner command 入口和整段 trajectory 发布。
 - `reset_home`：实验结束后使用 libfranka 低速回到固定 Home 关节位姿。
 - `space_assembly_sensor`：末端六维力传感器标定和接触 wrench 补偿。
 - Foxglove bridge 可视化入口。
@@ -24,9 +24,9 @@ space_assembly_real/
 |-- src/
 |   |-- space_assembly_apps/       # 非实时 C++ 示例节点
 |   |-- space_assembly_bringup/    # launch 与参数
-|   |-- space_assembly_common/     # SE(3)、坐标变换与 TCP frame 工具
+|   |-- space_assembly_common/     # 李群、坐标变换与 TCP frame 工具
 |   |-- space_assembly_control/    # 1 kHz ros_control 控制器
-|   |-- space_assembly_planner/    # 最小 SE(3) 轨迹规划与 reference 发布
+|   |-- space_assembly_planner/    # 最小笛卡尔轨迹规划与 reference 发布
 |   |-- space_assembly_sensor/     # 传感器标定与补偿
 |   `-- space_assembly_msgs/       # 自定义 ROS 消息
 `-- docker-compose.yml
@@ -105,7 +105,7 @@ tools/run_hardware.sh
 
 ## Cartesian Impedance Control
 
-启动 torque controller。没有外部 trajectory 时，控制器使用关节空间 hold 保持启动关节角；收到有效 trajectory 后进入笛卡尔阻抗，默认 `algorithm.impedance.type=se3`：
+启动 torque controller。没有外部 trajectory 时，控制器使用关节空间 hold 保持启动关节角；收到有效 trajectory 后进入笛卡尔阻抗，默认使用李群阻抗实现：
 
 ```bash
 tools/run_joint_space_torque_hold.sh
@@ -114,19 +114,19 @@ tools/run_joint_space_torque_hold.sh
 发布 hold 当前 `attachment` 位姿的 trajectory：
 
 ```bash
-tools/run_se3_cartesian_impedance_control.sh
+tools/run_cartesian_impedance_control.sh
 ```
 
-发布 SE(3) 五次 trajectory：
+发布笛卡尔五次 trajectory：
 
 ```bash
-tools/run_se3_trajectory_tracking.sh
+tools/run_trajectory_tracking.sh
 ```
 
-发布两段式 SE(3) trajectory，流程为先接近 approach pose，再到 final/docking pose：
+发布两段式笛卡尔轨迹，流程为先接近 approach pose，再到 final/docking pose：
 
 ```bash
-tools/run_se3_two_stage_tracking.sh
+tools/run_two_stage_tracking.sh
 ```
 
 参数文件：
@@ -135,7 +135,7 @@ tools/run_se3_two_stage_tracking.sh
 src/space_assembly_bringup/config/controller.yaml                 # 1 kHz 力矩控制器参数
 src/space_assembly_bringup/config/cartesian_reference.yaml        # 非实时 Cartesian hold trajectory 发布参数
 src/space_assembly_bringup/config/trajectory_reference.yaml       # 非实时轨迹 trajectory 发布参数
-src/space_assembly_bringup/config/se3_planner.yaml                # 两段式 SE(3) planner 参数
+src/space_assembly_bringup/config/planner.yaml                        # 两段式笛卡尔 planner 参数
 ```
 
 ## Reset Home

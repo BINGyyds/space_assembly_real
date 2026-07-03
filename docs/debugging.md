@@ -50,7 +50,7 @@ rospack plugins --attrib=plugin controller_interface | grep space_assembly_contr
 tools/run_joint_space_torque_hold.sh
 ```
 
-该入口会启动 `franka_control`，设置 Franka 末端负载模型，然后启动自研 torque controller。默认参数为 `controller.control_mode=impedance`、`algorithm.impedance.type=se3`。
+该入口会启动 `franka_control`，设置 Franka 末端负载模型，然后启动自研 torque controller。默认控制模式为 impedance，阻抗算法使用李群实现。
 
 确认 `space_assembly_controller` 处于 running：
 
@@ -63,7 +63,7 @@ rosservice call /controller_manager/list_controllers
 在工控机现场容器中启动当前示例：
 
 ```bash
-tools/run_se3_cartesian_impedance_control.sh
+tools/run_cartesian_impedance_control.sh
 ```
 
 检查 trajectory 是否已经发布：
@@ -82,7 +82,7 @@ src/space_assembly_bringup/config/cartesian_reference.yaml
 轨迹 trajectory 链路使用：
 
 ```bash
-tools/run_se3_trajectory_tracking.sh
+tools/run_trajectory_tracking.sh
 ```
 
 默认相对位姿增量来自：
@@ -94,13 +94,13 @@ src/space_assembly_bringup/config/trajectory_reference.yaml
 两段式 trajectory 链路使用：
 
 ```bash
-tools/run_se3_two_stage_tracking.sh
+tools/run_two_stage_tracking.sh
 ```
 
 默认 planner command 和两段式参数来自：
 
 ```text
-src/space_assembly_bringup/config/se3_planner.yaml
+src/space_assembly_bringup/config/planner.yaml
 ```
 
 检查 planner 状态：

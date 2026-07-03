@@ -20,7 +20,7 @@ set_franka_load:
   # - mass: 末端负载质量，单位 kg。
   # - center_of_mass: 负载质心位置，表达在 {E}=O_T_EE/load frame 中，单位 m。
   # - inertia: 负载绕质心的 3x3 惯量矩阵，行主序，单位 kg*m^2。
-  # 低速 hold / 小幅 SE(3) 轨迹阶段只需要数量级合理的正定惯量。
+  # 低速 hold / 小幅 笛卡尔轨迹阶段只需要数量级合理的正定惯量。
   load:
     mass: 0.609
     center_of_mass: [0.0, 0.0, 0.132]
