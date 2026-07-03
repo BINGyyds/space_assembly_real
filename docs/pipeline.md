@@ -84,7 +84,6 @@ experiment
 
 ```bash
 tools/run_hardware.sh
-tools/run_joint_space_torque_hold.sh
 tools/run_cartesian_impedance_control.sh
 tools/run_trajectory_tracking.sh
 tools/run_two_stage_tracking.sh

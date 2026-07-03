@@ -143,7 +143,9 @@ VS Code 会读取仓库中的 `.devcontainer/devcontainer.json`，并使用工�
 
 ```bash
 cd /home/developer/catkin_ws
-catkin config --cmake-args -DCMAKE_BUILD_TYPE=Release
+catkin config --cmake-args \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 catkin clean -y
 catkin build
 python3 src/tools/merge_compile_commands.py
@@ -159,7 +161,7 @@ python3 src/tools/merge_compile_commands.py
 source devel/setup.bash
 ```
 
-Release 编译是 Franka 1 kHz torque control 的真机默认要求。未优化编译可能让 Cartesian impedance 的 Eigen、LDLT 和 pseudo-inverse 计算超过实时周期，触发 `communication_constraints_violation`。
+Release 编译是 Franka 1 kHz torque control 的真机默认要求。`CMAKE_EXPORT_COMPILE_COMMANDS=ON` 会让各 package build 目录生成 clangd 所需的 `compile_commands.json`。未优化编译可能让 Cartesian impedance 的 Eigen、LDLT 和 pseudo-inverse 计算超过实时周期，触发 `communication_constraints_violation`。
 
 `catkin build` 用于编译 ROS 工作区。`merge_compile_commands.py` 会把各 package 的编译数据库合并到：
 

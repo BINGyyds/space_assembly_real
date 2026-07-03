@@ -74,7 +74,9 @@ Dev Containers: Rebuild and Reopen in Container
 
 ```bash
 cd /home/developer/catkin_ws
-catkin config --cmake-args -DCMAKE_BUILD_TYPE=Release
+catkin config --cmake-args \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 catkin clean -y
 catkin build
 python3 src/tools/merge_compile_commands.py
@@ -90,7 +92,7 @@ python3 src/tools/merge_compile_commands.py
 source devel/setup.bash
 ```
 
-Franka 1 kHz torque control 必须使用 Release 编译。只执行默认 `catkin build` 时，Cartesian impedance 中的 Eigen、LDLT 和 pseudo-inverse 计算可能以未优化方式运行，导致控制周期超时并触发 `communication_constraints_violation`。如需调试可以显式选择 Debug，但不要用于真机 torque control。
+Franka 1 kHz torque control 必须使用 Release 编译。`CMAKE_EXPORT_COMPILE_COMMANDS=ON` 用于让 catkin 在各 package build 目录生成 clangd 所需的 `compile_commands.json`。只执行默认 `catkin build` 时，Cartesian impedance 中的 Eigen、LDLT 和 pseudo-inverse 计算可能以未优化方式运行，导致控制周期超时并触发 `communication_constraints_violation`。如需调试可以显式选择 Debug，但不要用于真机 torque control。
 
 ## Franka Hardware
 
@@ -105,13 +107,7 @@ tools/run_hardware.sh
 
 ## Cartesian Impedance Control
 
-启动 torque controller。没有外部 trajectory 时，控制器使用关节空间 hold 保持启动关节角；收到有效 trajectory 后进入笛卡尔阻抗，默认使用李群阻抗实现：
-
-```bash
-tools/run_joint_space_torque_hold.sh
-```
-
-发布 hold 当前 `attachment` 位姿的 trajectory：
+启动当前 Cartesian hold 示例。该入口会启动 `franka_control`、设置 Franka 末端负载模型、启动自研 torque controller，并发布 hold 当前 `attachment` 位姿的 trajectory：
 
 ```bash
 tools/run_cartesian_impedance_control.sh

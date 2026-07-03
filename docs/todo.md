@@ -3,4 +3,4 @@
 3. [ ] 真机验证两段式 trajectory：先零增量，再 5-10 mm 小位移，确认 controller status 和 Foxglove 数据。
 4. [ ] 控制器调参：基于 hold、单段 trajectory、两段 trajectory 分别记录误差、力矩和限幅状态。
 5. [ ] 完成 benchmark：加入目标估计误差场景，评估无法完成对接时的接触力、位姿误差和停止条件。
-6. [ ] 进一步开展 experiment：采集离线接触构型边界点云数据，构建流形，再做在线实验。
+6. [ ] 进一步开展 experiment：采集离线构性空间接触边界边界点云数据，构建流形，再做在线实验。

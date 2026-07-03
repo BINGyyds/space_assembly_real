@@ -44,13 +44,13 @@ rosservice call /controller_manager/list_controllers
 rospack plugins --attrib=plugin controller_interface | grep space_assembly_control
 ```
 
-在工控机现场容器中启动控制器层。没有外部 reference 时，它会使用关节空间 hold 保持启动关节角；收到有效 reference 后才进入笛卡尔阻抗：
+在工控机现场容器中启动当前 Cartesian hold 示例：
 
 ```bash
-tools/run_joint_space_torque_hold.sh
+tools/run_cartesian_impedance_control.sh
 ```
 
-该入口会启动 `franka_control`，设置 Franka 末端负载模型，然后启动自研 torque controller。默认控制模式为 impedance，阻抗算法使用李群实现。
+该入口会启动 `franka_control`，设置 Franka 末端负载模型，启动自研 torque controller，并发布当前 `attachment` 位姿的 hold trajectory。默认控制模式为 impedance，阻抗算法使用李群实现。
 
 确认 `space_assembly_controller` 处于 running：
 
@@ -59,12 +59,6 @@ rosservice call /controller_manager/list_controllers
 ```
 
 ## 4. Trajectory 链路
-
-在工控机现场容器中启动当前示例：
-
-```bash
-tools/run_cartesian_impedance_control.sh
-```
 
 检查 trajectory 是否已经发布：
 
