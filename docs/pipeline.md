@@ -87,8 +87,7 @@ tools/run_hardware.sh
 tools/run_cartesian_impedance_control.sh
 tools/run_trajectory_tracking.sh
 tools/run_two_stage_tracking.sh
-tools/run_ft_sensor_collect_sample.sh
-tools/run_ft_sensor_solve_calibration.sh
+tools/run_ft_sensor_auto_sampling.sh
 tools/run_ft_sensor_contact_wrench_publisher.sh
 tools/run_foxglove.sh
 ```

@@ -162,6 +162,14 @@ tools/run_ft_sensor_raw_publisher.sh
 tools/run_ft_sensor_raw_publisher.sh serial_port:=/dev/ttyUSB1
 ```
 
+自动多姿态采样使用官方位置轨迹控制器逐点移动，写出标定 CSV 后自动求解标定结果：
+
+```bash
+tools/run_ft_sensor_auto_sampling.sh
+```
+
+自动采样目标见 `src/space_assembly_bringup/config/ft_sensor_auto_sampling.yaml`。第一次真机验证时，先把目标列表缩成 1-2 个小位姿。
+
 发布标定补偿后的 contact wrench。该入口默认会同时启动 raw publisher：
 
 ```bash

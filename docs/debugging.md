@@ -160,16 +160,15 @@ rostopic echo -n1 /space_assembly/ft_sensor/raw
 rostopic hz /space_assembly/ft_sensor/raw
 ```
 
-Desk 分次标定时，每个姿态采一行静态样本：
+自动多姿态标定时，按 YAML 中的 `attachment` 目标列表逐点运动、采样并求解标定结果：
 
 ```bash
-tools/run_ft_sensor_collect_sample.sh
+tools/run_ft_sensor_auto_sampling.sh
 ```
 
-采满 10-15 个姿态后离线求解，再启动补偿节点：
+采样和求解完成后，启动补偿节点：
 
 ```bash
-tools/run_ft_sensor_solve_calibration.sh
 tools/run_ft_sensor_contact_wrench_publisher.sh
 rostopic echo -n1 /space_assembly/ft_sensor/contact_wrench
 ```

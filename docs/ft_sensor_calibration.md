@@ -80,42 +80,44 @@ rostopic echo -n1 /space_assembly/ft_sensor/raw
 rostopic hz /space_assembly/ft_sensor/raw
 ```
 
-## Desk 分次静态采样
+## 自动多姿态静态采样
 
-当前推荐使用 Franka Desk 摆姿态、每个姿态单独采样。Desk 摆姿态时不要同时运行会占用 FCI 控制权的 controller。
+当前推荐使用自动采样入口：节点按配置中的 `attachment` 相对目标列表逐点运动，到位静止后采集 raw wrench 均值并写入 CSV。运动链路使用官方 `position_joint_trajectory_controller`，不启动自研 torque controller。
 
-开始新一轮标定前，先清空旧样本：
+启动自动采样。该入口会先采样写入 CSV，采样成功后自动读取 CSV 求解标定结果：
 
 ```bash
-rm -f /tmp/space_assembly_ft_sensor_samples.csv
+tools/run_ft_sensor_auto_sampling.sh
 ```
 
-每个姿态重复以下流程：
-
-1. 用 Franka Desk 将机械臂移动到一个安全静态姿态。
-2. 退出 Desk 示教/引导控制。
-3. 启动 Franka state：
-   ```bash
-   tools/run_hardware.sh
-   ```
-4. 另一个终端采当前静态样本：
-   ```bash
-   tools/run_ft_sensor_collect_sample.sh
-   ```
-5. 采样完成后停止 `run_hardware.sh`，回到 Desk 摆下一个姿态。
-
-每一行静态样本都同时包含：
+第一次真机验证时，先把 `src/space_assembly_bringup/config/ft_sensor_auto_sampling.yaml` 中的目标列表缩成 1-2 个小位姿。目标写法为：
 
 ```text
-当前姿态下的 raw 六维力均值
-当前 attachment TCP 旋转矩阵
+[x, y, z, rx, ry, rz]
 ```
 
-采集 10-15 个姿态后，离线求解标定结果：
+单位为 `m` 和 `rad`，增量表达在启动时 `attachment` body frame 中。节点内部会执行：
 
-```bash
-tools/run_ft_sensor_solve_calibration.sh
+```text
+T_O_attachment_target = T_O_attachment_start * Exp(delta_body)
+T_O_EE_target = T_O_attachment_target * inverse(T_EE_attachment)
 ```
+
+然后用 `space_assembly_model::RobotModel` 基于 `franka_description` 无手爪 URDF 求解 `panda_link7` IK，并向 `/position_joint_trajectory_controller/command` 下发 7 维关节轨迹。
+
+每个目标点会写入一行静态样本：
+
+```text
+index, raw 六维力均值, 当前 attachment TCP 旋转矩阵
+```
+
+默认输出：
+
+```text
+/tmp/space_assembly_ft_sensor_samples.csv
+```
+
+自动采样默认 `overwrite_samples: true`，每次启动会重新写 CSV 表头并覆盖旧样本。如果需要追加到已有 CSV，再在 `ft_sensor_auto_sampling.yaml` 中改为 `false`。
 
 默认输入/输出：
 

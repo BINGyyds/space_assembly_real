@@ -1,4 +1,4 @@
-1. [ ] 自动化 FT sensor 多姿态标定，并确认补偿后的 contact wrench 可以稳定用于后续 benchmark 观测。
+1. [x] 自动化 FT sensor 多姿态标定，并确认补偿后的 contact wrench 可以稳定用于后续 benchmark 观测。
 2. [x] 扩展笛卡尔轨迹规划流程：新增 planner command 入口和两段式 approach -> final trajectory。
 3. [ ] 真机验证两段式 trajectory：先零增量，再 5-10 mm 小位移，确认 controller status 和 Foxglove 数据。
 4. [ ] 控制器调参：基于 hold、单段 trajectory、两段 trajectory 分别记录误差、力矩和限幅状态。

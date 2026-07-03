@@ -7,8 +7,8 @@ ENV DEBIAN_FRONTEND=noninteractive
 ENV TZ=Asia/Shanghai
 
 # 默认 Franka Control FCI IP，可在 docker-compose/.env 中覆盖。
-ENV ROBOT_IP=172.16.0.2
-ENV FRANKA_ROBOT_IP=172.16.0.2
+ENV ROBOT_IP=172.16.1.2
+ENV FRANKA_ROBOT_IP=172.16.1.2
 
 # USER_ID / GROUP_ID 用于对齐宿主机用户，避免挂载目录生成 root 文件。
 # APT_RETRIES / APT_TIMEOUT 用于提高工控机网络不稳定时的构建成功率。

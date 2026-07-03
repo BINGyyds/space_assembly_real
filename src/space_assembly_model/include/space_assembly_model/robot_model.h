@@ -25,7 +25,7 @@ struct RobotModelConfig {
         "panda_joint5", "panda_joint6", "panda_joint7",
     };
     std::string base_frame = "panda_link0";
-    std::string end_effector_frame = "panda_EE";
+    std::string end_effector_frame = "panda_link7";
 };
 
 /**
@@ -57,7 +57,7 @@ public:
      * @param urdf_xml URDF XML 字符串。
      * @param arm_id Franka arm 前缀，通常为 panda。
      * @param base_frame 固定基座 frame，URDF 模型通常为 panda_link0。
-     * @param end_effector_frame IK/FK 使用的末端 frame，URDF 模型通常为 panda_EE。
+     * @param end_effector_frame IK/FK 使用的末端 frame，无手爪 URDF 模型通常为 panda_link7。
      */
     RobotModel(const std::string &urdf_xml, const std::string &arm_id, const std::string &base_frame,
                const std::string &end_effector_frame);
