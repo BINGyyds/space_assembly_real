@@ -8,6 +8,7 @@ find_package(catkin REQUIRED COMPONENTS
   geometry_msgs
   roscpp
   space_assembly_common
+  space_assembly_model
 )
 
 find_package(Eigen3 REQUIRED)
@@ -24,6 +25,7 @@ catkin_package(
     geometry_msgs
     roscpp
     space_assembly_common
+    space_assembly_model
 )
 
 include_directories(

@@ -59,11 +59,18 @@ frame_id = attachment
 
 先确认传感器在线、噪声合理、符号没有明显反向。这里不做正式标定，只看 raw topic。
 
-先授权串口并启动读取节点：
+容器启动不要求提前插入 USB-RS422。需要读取传感器时，先确认串口存在，再授权并启动读取节点：
 
 ```bash
+ls /dev/ttyUSB*
 sudo chmod 666 /dev/ttyUSB0
 tools/run_ft_sensor_raw_publisher.sh
+```
+
+如果设备不是 `/dev/ttyUSB0`，通过 launch 参数覆盖：
+
+```bash
+tools/run_ft_sensor_raw_publisher.sh serial_port:=/dev/ttyUSB1
 ```
 
 另一个终端检查 raw topic：

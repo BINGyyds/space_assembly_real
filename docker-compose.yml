@@ -53,10 +53,12 @@ services:
       - ./tools:/home/developer/catkin_ws/tools:rw
       # 同步宿主机时间，便于真机日志排查。
       - /etc/localtime:/etc/localtime:ro
+      # 挂载宿主机设备目录，允许 USB-RS422 在容器运行后再插入。
+      - /dev:/dev
 
-    # HPS74B 六维力传感器通过 FTDI USB-RS422 转换器接入，宿主机识别为 /dev/ttyUSB0。
-    devices:
-      - /dev/ttyUSB0:/dev/ttyUSB0
+    # 允许访问 USB serial 设备；未插入 /dev/ttyUSB* 时容器仍可启动。
+    device_cgroup_rules:
+      - 'c 188:* rmw'
 
     user: developer
     command: bash

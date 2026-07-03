@@ -1,8 +1,13 @@
 <launch>
   <arg name="robot" default="panda" />
   <arg name="arm_id" default="$(arg robot)" />
+  <arg name="xacro_args" default="" />
   <arg name="start_planner" default="true" />
   <arg name="planner_config" default="$(find space_assembly_bringup)/config/planner.yaml" />
+
+  <param if="$(arg start_planner)"
+         name="pinocchio_robot_description"
+         command="$(find xacro)/xacro $(find franka_description)/robots/$(arg robot)/$(arg robot).urdf.xacro hand:=false arm_id:=$(arg arm_id) gazebo:=true $(arg xacro_args)" />
 
   <rosparam if="$(arg start_planner)"
             file="$(arg planner_config)"

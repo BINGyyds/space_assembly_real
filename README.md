@@ -10,6 +10,7 @@ Franka Panda 真机实验仓库，当前用于 ROS1 / Noetic 环境下的笛卡�
 - `space_assembly_control/Controller` C++ `ros_control` 控制器插件，默认使用笛卡尔阻抗。
 - `cartesian_impedance_control` 示例节点：读取当前 `O_T_EE`，转换到 `attachment` TCP，并发布 hold trajectory。
 - `space_assembly_planner`：笛卡尔轨迹生成、planner command 入口和整段 trajectory 发布。
+- `space_assembly_model`：基于 `franka_description` URDF 的 Pinocchio 固定基 Panda 模型、FK/IK 和关节映射工具。
 - `reset_home`：实验结束后使用 libfranka 低速回到固定 Home 关节位姿。
 - `space_assembly_sensor`：末端六维力传感器标定和接触 wrench 补偿。
 - Foxglove bridge 可视化入口。
@@ -26,6 +27,7 @@ space_assembly_real/
 |   |-- space_assembly_bringup/    # launch 与参数
 |   |-- space_assembly_common/     # 李群、坐标变换与 TCP frame 工具
 |   |-- space_assembly_control/    # 1 kHz ros_control 控制器
+|   |-- space_assembly_model/      # Pinocchio 机器人模型与 IK 工具
 |   |-- space_assembly_planner/    # 最小笛卡尔轨迹规划与 reference 发布
 |   |-- space_assembly_sensor/     # 传感器标定与补偿
 |   `-- space_assembly_msgs/       # 自定义 ROS 消息
@@ -149,8 +151,15 @@ tools/run_reset_home.sh
 单独检查 HPS74B raw wrench：
 
 ```bash
+ls /dev/ttyUSB*
 sudo chmod 666 /dev/ttyUSB0
 tools/run_ft_sensor_raw_publisher.sh
+```
+
+容器启动不要求提前插入 USB-RS422；只有运行 raw publisher 时才需要存在 `/dev/ttyUSB*`。如果设备不是 `/dev/ttyUSB0`，可以覆盖串口：
+
+```bash
+tools/run_ft_sensor_raw_publisher.sh serial_port:=/dev/ttyUSB1
 ```
 
 发布标定补偿后的 contact wrench。该入口默认会同时启动 raw publisher：

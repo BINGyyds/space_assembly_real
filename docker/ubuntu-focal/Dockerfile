@@ -70,6 +70,7 @@ RUN set -eux; \
       ros-noetic-joint-state-publisher \
       ros-noetic-joint-trajectory-controller \
       ros-noetic-libfranka=${ROS_LIBFRANKA_VERSION} \
+      ros-noetic-pinocchio \
       ros-noetic-realtime-tools \
       ros-noetic-robot-state-publisher \
       ros-noetic-ros-control \

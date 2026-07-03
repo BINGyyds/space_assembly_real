@@ -12,11 +12,14 @@
   <exec_depend>controller_manager</exec_depend>
   <exec_depend>foxglove_bridge</exec_depend>
   <exec_depend>franka_control</exec_depend>
+  <exec_depend>franka_description</exec_depend>
   <exec_depend>franka_msgs</exec_depend>
   <exec_depend>space_assembly_apps</exec_depend>
   <exec_depend>space_assembly_control</exec_depend>
+  <exec_depend>space_assembly_model</exec_depend>
   <exec_depend>space_assembly_planner</exec_depend>
   <exec_depend>space_assembly_sensor</exec_depend>
   <exec_depend>space_assembly_msgs</exec_depend>
   <exec_depend>tf</exec_depend>
+  <exec_depend>xacro</exec_depend>
 </package>

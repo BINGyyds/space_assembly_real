@@ -41,6 +41,10 @@
     <arg name="franka_load_config" value="$(arg franka_load_config)" />
   </include>
 
+  <param if="$(arg start_planner)"
+         name="pinocchio_robot_description"
+         command="$(find xacro)/xacro $(find franka_description)/robots/$(arg robot)/$(arg robot).urdf.xacro hand:=false arm_id:=$(arg arm_id) gazebo:=true $(arg xacro_args)" />
+
   <rosparam if="$(arg start_planner)"
             file="$(arg planner_config)"
             command="load"
