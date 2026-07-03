@@ -3,6 +3,7 @@
 # - hardware: Franka arm_id 和 7 个关节名称。
 # - controller: reference topic、status topic、无 reference 时的关节 hold 增益。
 # - tcp: Franka EE 到 attachment TCP 的固定外参。
+# - external_wrench_feedback: 可选 FT sensor contact wrench 反馈，默认关闭。
 # - safety: 控制器侧力矩限幅和 reference 偏差保护；不是 Franka 内部 collision/reflex 阈值。
 # - algorithm: 笛卡尔阻抗算法类型和增益参数。
 # 参数调试建议：先调 stiffness / damping，再调 max_delta_torque，最后调 nullspace、error_clip 和 collision threshold。
@@ -51,6 +52,19 @@ space_assembly_controller:
                        0.0, 0.0, 1.0]
     position_ee_tcp: [0.0, 0.0, 0.107]
 
+  # 末端六维力反馈配置说明：
+  # - enabled: 默认关闭；打开后订阅补偿后的 contact wrench，并作为外力项进入阻抗算法。
+  # - topic: 输入类型为 geometry_msgs/WrenchStamped，frame_id 应与 tcp_frame_id 一致。
+  # - timeout: 超过该时间未收到新 wrench 时，本周期不使用力反馈。
+  # - scale: 六维力/力矩缩放，顺序 [Fx, Fy, Fz, Mx, My, Mz]。
+  # - max_abs: 进入控制算法前的绝对值限幅，顺序 [N, N, N, N*m, N*m, N*m]。
+  external_wrench_feedback:
+    enabled: false
+    topic: /space_assembly/ft_sensor/contact_wrench
+    timeout: 0.05
+    scale: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+    max_abs: [50.0, 50.0, 50.0, 5.0, 5.0, 5.0]
+
   # 控制器侧安全限幅说明：
   # - max_delta_torque: 每 1 ms 最大力矩变化量，单位 N*m；过小会软/滞后，过大更容易冲击。
   # - absolute_torque_limit: 控制器输出力矩绝对值限幅，单位 N*m。
@@ -74,7 +88,7 @@ space_assembly_controller:
   # - rotational_error_clip: 姿态误差进入控制律前的裁剪上限，单位 rad，不等同于安全停止阈值。
   algorithm:
     impedance:
-      type: se3
+      type: classical
       parameters:
         apparent_inertia: [2.0, 2.0, 2.0, 0.15, 0.15, 0.15]
         stiffness: [300.0, 300.0, 300.0, 10.0, 10.0, 10.0]

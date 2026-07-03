@@ -60,7 +60,7 @@ ft_sensor_contact_wrench_publisher.launch
 
 `two_stage_tracking` 的作用是启动常驻 `planner`，由 planner command 触发两段式轨迹生成。当前默认命令为相对当前 TCP 的小位姿增量，planner 会先构造 approach pose，再构造 final/docking pose，并输出同一个 `ReferenceTrajectory` 接口。
 
-末端六维力传感器当前只作为非实时观测和后续 benchmark 的准备链路。标定与补偿节点不放在 1 kHz 控制器里，补偿后的 contact wrench 先用于 Foxglove、日志和方向验证。raw wrench 保持原始数据，contact wrench 默认做一阶低通滤波。
+末端六维力传感器的读取、标定和补偿仍由 `space_assembly_sensor` 非实时节点完成，不放在 1 kHz 控制器里。补偿后的 contact wrench 默认先用于 Foxglove、日志和方向验证；确认稳定后，可以通过 `external_wrench_feedback:=true` 显式接入阻抗控制器。raw wrench 保持原始数据，contact wrench 默认做一阶低通滤波。
 
 ## 后续阶段
 

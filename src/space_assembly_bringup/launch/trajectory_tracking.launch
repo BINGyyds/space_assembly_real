@@ -16,6 +16,13 @@
   <arg name="controller_config" default="$(find space_assembly_bringup)/config/controller.yaml" />
   <arg name="set_franka_load" default="true" />
   <arg name="franka_load_config" default="$(find space_assembly_bringup)/config/franka_load.yaml" />
+  <arg name="external_wrench_feedback" default="false" />
+  <arg name="start_contact_wrench_publisher" default="false" />
+  <arg name="contact_wrench_config" default="$(find space_assembly_bringup)/config/ft_sensor_calibration.yaml" />
+  <arg name="serial_port" default="/dev/ttyUSB0" />
+  <arg name="device_index" default="0" />
+  <arg name="raw_wrench_topic" default="/space_assembly/ft_sensor/raw" />
+  <arg name="raw_frame_id" default="ft_sensor" />
   <arg name="trajectory_reference_config"
        default="$(find space_assembly_bringup)/config/trajectory_reference.yaml" />
 
@@ -39,6 +46,13 @@
     <arg name="controller_config" value="$(arg controller_config)" />
     <arg name="set_franka_load" value="$(arg set_franka_load)" />
     <arg name="franka_load_config" value="$(arg franka_load_config)" />
+    <arg name="external_wrench_feedback" value="$(arg external_wrench_feedback)" />
+    <arg name="start_contact_wrench_publisher" value="$(arg start_contact_wrench_publisher)" />
+    <arg name="contact_wrench_config" value="$(arg contact_wrench_config)" />
+    <arg name="serial_port" value="$(arg serial_port)" />
+    <arg name="device_index" value="$(arg device_index)" />
+    <arg name="raw_wrench_topic" value="$(arg raw_wrench_topic)" />
+    <arg name="raw_frame_id" value="$(arg raw_frame_id)" />
   </include>
 
   <rosparam if="$(arg start_trajectory_reference)"

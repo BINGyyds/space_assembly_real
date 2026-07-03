@@ -8,6 +8,7 @@
 #include <Eigen/StdVector>
 #include <franka_hw/franka_model_interface.h>
 #include <franka_hw/franka_state_interface.h>
+#include <geometry_msgs/WrenchStamped.h>
 #include <hardware_interface/joint_command_interface.h>
 #include <realtime_tools/realtime_buffer.h>
 #include <realtime_tools/realtime_publisher.h>
@@ -92,14 +93,33 @@ private:
         const char* detail = "hold_joint_position";
     };
 
+    struct ExternalWrenchSample
+    {
+        EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+
+        bool valid = false;
+        ros::Time stamp;
+        math::Vector6d wrench = math::Vector6d::Zero();
+    };
+
+    struct ExternalWrenchFeedback
+    {
+        EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+
+        bool active = false;
+        math::Vector6d wrench = math::Vector6d::Zero();
+    };
+
     bool loadParameters(ros::NodeHandle& node_handle);
     bool initHandles(hardware_interface::RobotHW* robot_hw,
                      const std::vector<std::string>& joint_names);
     void trajectoryCallback(const space_assembly_msgs::ReferenceTrajectoryConstPtr& message);
+    void externalWrenchCallback(const geometry_msgs::WrenchStampedConstPtr& message);
     bool sampleTrajectory(const TrajectoryCommand& trajectory,
                           const ros::Time& time,
                           TrajectoryPoint* sample) const;
     DesiredState selectDesiredState(const ros::Time& time, const math::ModelData& model_data);
+    ExternalWrenchFeedback selectExternalWrenchFeedback(const ros::Time& time);
     bool computeImpedanceCommand(const ImpedanceInput& input, ImpedanceOutput& output);
     math::Vector7d computeNoReferenceHoldTorque(const math::ModelData& model_data) const;
     const char* impedanceTypeName() const;
@@ -108,7 +128,9 @@ private:
                        const ImpedanceOutput& output,
                        const math::Vector7d& commanded_torque,
                        bool torque_rate_saturated,
-                       const math::ModelData& model_data);
+                       const math::ModelData& model_data,
+                       const math::Vector6d& effective_external_wrench,
+                       bool external_wrench_feedback_active);
 
     std::string arm_id_;
     ImpedanceType impedance_type_{ImpedanceType::kClassical};
@@ -124,6 +146,11 @@ private:
     double no_reference_joint_stiffness_{20.0};
     double no_reference_joint_damping_{5.0};
     ImpedanceParameters impedance_parameters_;
+    bool external_wrench_feedback_enabled_{false};
+    std::string external_wrench_topic_{"/space_assembly/ft_sensor/contact_wrench"};
+    double external_wrench_timeout_{0.05};
+    math::Vector6d external_wrench_scale_ = math::Vector6d::Ones();
+    math::Vector6d external_wrench_max_abs_ = math::Vector6d::Zero();
 
     math::Vector7d startup_joint_position_ = math::Vector7d::Zero();
     math::Vector7d no_reference_hold_joint_position_ = math::Vector7d::Zero();
@@ -137,7 +164,9 @@ private:
     std::unique_ptr<franka_hw::FrankaModelHandle> model_handle_;
     std::unique_ptr<franka_hw::FrankaStateHandle> state_handle_;
     realtime_tools::RealtimeBuffer<TrajectoryCommand> trajectory_buffer_;
+    realtime_tools::RealtimeBuffer<ExternalWrenchSample> external_wrench_buffer_;
     ros::Subscriber trajectory_subscriber_;
+    ros::Subscriber external_wrench_subscriber_;
     std::unique_ptr<realtime_tools::RealtimePublisher<space_assembly_msgs::ControllerStatus>> status_publisher_;
     ros::Time last_status_publish_time_;
 };

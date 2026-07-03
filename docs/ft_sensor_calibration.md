@@ -1,6 +1,6 @@
 # 末端六维力传感器标定
 
-本仓库将末端六维力传感器作为非实时链路接入。HPS74B 通过 RS422 转串口读取，raw wrench 先发布为 ROS topic，标定与重力补偿在 `space_assembly_sensor` 中完成；`space_assembly_control` 里的 1 kHz 控制器暂不直接读取该传感器。
+本仓库将末端六维力传感器作为独立传感器链路接入。HPS74B 通过 RS422 转串口读取，raw wrench 先发布为 ROS topic，标定与重力补偿在 `space_assembly_sensor` 中完成；确认坐标、符号和噪声后，可以显式打开 `space_assembly_control` 中的六维力反馈。
 
 ## 参考方法
 
@@ -12,7 +12,7 @@
 - SDK 原始数据按手册视为 `kgf / kgf*m`，节点内部使用 `g = 9.80665` 转换为 `N / N*m`。
 - 传感器相对正式 TCP `{T}=attachment` 的安装变换由 CAD 给出并固定。
 - 标定只求解负载质量、质心、力零偏和力矩零偏。
-- 补偿后的接触 wrench 先发布到 topic，用于 Foxglove 和日志检查。
+- 补偿后的接触 wrench 先发布到 topic，用于 Foxglove 和日志检查；需要力反馈时再显式接入控制器。
 
 ## 坐标系
 
@@ -162,9 +162,32 @@ ft_sensor_contact_wrench_publisher:
 
 `filter_alpha=1.0` 表示不滤波。`/space_assembly/ft_sensor/raw` 始终保持原始发布，不做滤波。
 
+## 接入力反馈
+
+确认补偿后的 contact wrench 在无接触时接近零、手动推力方向正确后，可以在控制入口中打开六维力反馈：
+
+```bash
+tools/run_cartesian_impedance_control.sh \
+  external_wrench_feedback:=true \
+  start_contact_wrench_publisher:=true
+```
+
+控制器订阅 `/space_assembly/ft_sensor/contact_wrench`，并把该 wrench 与 trajectory/reference 中自带的 wrench 相加后送入阻抗算法。默认配置在 `controller.yaml` 中：
+
+```yaml
+external_wrench_feedback:
+  enabled: false
+  topic: /space_assembly/ft_sensor/contact_wrench
+  timeout: 0.05
+  scale: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+  max_abs: [50.0, 50.0, 50.0, 5.0, 5.0, 5.0]
+```
+
+`/space_assembly/control/status` 中的 `external_wrench_feedback_active` 表示当前周期是否使用了这一路反馈，`external_wrench` 表示实际进入控制算法的六维 wrench。
+
 ## 验证
 
 - 无接触、多姿态下，`/space_assembly/ft_sensor/contact_wrench` 应接近零。
 - 手动沿传感器已知轴向轻推，Foxglove 中显示的力方向必须和坐标系定义一致。
 - 如果标定得到非正质量，优先检查 raw wrench 的符号、单位和 `R_T_S` 定义。
-- 符号、frame、噪声和延迟确认前，不要把该 wrench 接入力控闭环。
+- 符号、frame、噪声和延迟确认前，保持 `external_wrench_feedback:=false`。

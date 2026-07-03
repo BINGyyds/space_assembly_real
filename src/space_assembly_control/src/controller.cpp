@@ -53,6 +53,18 @@ bool isTorqueRateSaturated(const math::Vector7d& before, const math::Vector7d& a
     return (before - after).cwiseAbs().maxCoeff() > 1.0e-9;
 }
 
+math::Vector6d clampTaskVectorAbs(const math::Vector6d& values, const math::Vector6d& limits)
+{
+    math::Vector6d output = values;
+    for (Eigen::Index index = 0; index < output.size(); ++index) {
+        const double limit = limits[index];
+        if (std::isfinite(limit) && limit > 0.0) {
+            output[index] = std::max(-limit, std::min(limit, output[index]));
+        }
+    }
+    return output;
+}
+
 Eigen::Matrix4d interpolateTransform(const Eigen::Matrix4d& start,
                                      const Eigen::Matrix4d& end,
                                      double alpha)
@@ -113,8 +125,13 @@ bool interpolateOptionalVector(bool has_start,
 
 }  // 匿名命名空间
 
+// ============================================================================
+// ROS-control 生命周期
+// ============================================================================
+
 bool Controller::init(hardware_interface::RobotHW* robot_hw, ros::NodeHandle& node_handle)
 {
+    // 读取配置并获取 Franka hardware handle。
     if (!loadParameters(node_handle)) {
         return false;
     }
@@ -130,12 +147,21 @@ bool Controller::init(hardware_interface::RobotHW* robot_hw, ros::NodeHandle& no
         return false;
     }
 
+    // 初始化非实时输入和低频状态发布接口。
     trajectory_buffer_.writeFromNonRT(TrajectoryCommand{});
     trajectory_subscriber_ = node_handle.subscribe(trajectory_topic_,
                                                    1,
                                                    &Controller::trajectoryCallback,
                                                    this,
                                                    ros::TransportHints().reliable().tcpNoDelay());
+    external_wrench_buffer_.writeFromNonRT(ExternalWrenchSample{});
+    if (external_wrench_feedback_enabled_) {
+        external_wrench_subscriber_ = node_handle.subscribe(external_wrench_topic_,
+                                                            1,
+                                                            &Controller::externalWrenchCallback,
+                                                            this,
+                                                            ros::TransportHints().reliable().tcpNoDelay());
+    }
     status_publisher_ =
         std::make_unique<realtime_tools::RealtimePublisher<space_assembly_msgs::ControllerStatus>>(
             node_handle, status_topic_, 1);
@@ -143,8 +169,118 @@ bool Controller::init(hardware_interface::RobotHW* robot_hw, ros::NodeHandle& no
     ROS_INFO_STREAM("Controller: control_mode=impedance, impedance_type=" << impedanceTypeName()
                                                                           << ", TCP frame=" << tcp_frame_.frame_id);
     ROS_INFO_STREAM("Controller: listening on " << trajectory_topic_ << ", status on " << status_topic_);
+    if (external_wrench_feedback_enabled_) {
+        ROS_INFO_STREAM("Controller: external wrench feedback enabled on " << external_wrench_topic_);
+    }
     return true;
 }
+
+void Controller::starting(const ros::Time& time)
+{
+    // 以启动瞬间状态初始化 fallback 和算法内部历史量。
+    const franka::RobotState robot_state = state_handle_->getRobotState();
+    const math::ModelData model_data =
+        math::transformModelDataToTcp(math::buildModelData(robot_state, *model_handle_), tcp_frame_.transform_ee_tcp);
+
+    startup_joint_position_ = model_data.q;
+    no_reference_hold_joint_position_ = startup_joint_position_;
+    startup_transform_ = model_data.transform;
+    no_reference_hold_initialized_ = true;
+    had_active_reference_last_cycle_ = false;
+    classical_impedance_algorithm_.reset();
+    se3_impedance_algorithm_.reset();
+    last_status_publish_time_ = time;
+
+    // 启动瞬间先下发 Coriolis，避免未初始化力矩跳变。
+    for (std::size_t index = 0; index < joint_handles_.size(); ++index) {
+        joint_handles_[index].setCommand(model_data.coriolis[static_cast<Eigen::Index>(index)]);
+    }
+}
+
+void Controller::update(const ros::Time& time, const ros::Duration& period)
+{
+    // 读取当前机器人动力学状态。
+    const franka::RobotState robot_state = state_handle_->getRobotState();
+    const math::ModelData model_data =
+        math::transformModelDataToTcp(math::buildModelData(robot_state, *model_handle_), tcp_frame_.transform_ee_tcp);
+
+    // 选择当前控制目标，并叠加可选六维力反馈。
+    DesiredState desired = selectDesiredState(time, model_data);
+    const ExternalWrenchFeedback external_wrench_feedback = selectExternalWrenchFeedback(time);
+    if (desired.active_reference && external_wrench_feedback.active) {
+        desired.external_wrench += external_wrench_feedback.wrench;
+    }
+
+    // 组装阻抗算法输入并计算期望力矩。
+    ImpedanceOutput output;
+    if (desired.active_reference) {
+        ImpedanceInput input;
+        input.model = model_data;
+        input.desired_transform = desired.transform;
+        input.desired_body_twist = desired.body_twist;
+        input.desired_body_acceleration = desired.body_acceleration;
+        input.desired_external_wrench = desired.external_wrench;
+        input.q_nominal = desired.q_nominal;
+        input.parameters = impedance_parameters_;
+        input.dt = period.toSec();
+
+        if (!computeImpedanceCommand(input, output) || !math::allFinite(output.torque)) {
+            output = ImpedanceOutput{};
+            output.torque = computeNoReferenceHoldTorque(model_data);
+            desired.active_reference = false;
+            desired.detail = "hold_joint_position_invalid_impedance_output";
+        }
+    } else {
+        // 无有效 reference 时回退到关节空间 hold，避免控制器空跑。
+        if (!no_reference_hold_initialized_) {
+            no_reference_hold_joint_position_ = startup_joint_position_;
+            no_reference_hold_initialized_ = true;
+        } else if (had_active_reference_last_cycle_) {
+            no_reference_hold_joint_position_ = model_data.q;
+        }
+        output.torque = computeNoReferenceHoldTorque(model_data);
+    }
+    had_active_reference_last_cycle_ = desired.active_reference;
+    const math::Vector6d effective_external_wrench =
+        desired.active_reference ? desired.external_wrench : math::Vector6d::Zero();
+    const bool external_wrench_feedback_active =
+        desired.active_reference && external_wrench_feedback.active;
+
+    // 力矩限幅并下发给 Franka。
+    const math::Vector7d limited_torque = math::clampAbs(output.torque, absolute_torque_limit_);
+    const math::Vector7d commanded_torque =
+        math::saturateTorqueRate(limited_torque, model_data.tau_commanded, max_delta_torque_);
+    const bool torque_rate_saturated = isTorqueRateSaturated(limited_torque, commanded_torque);
+
+    for (std::size_t index = 0; index < joint_handles_.size(); ++index) {
+        joint_handles_[index].setCommand(commanded_torque[static_cast<Eigen::Index>(index)]);
+    }
+
+    // 低频状态发布。
+    publishStatus(time,
+                  desired,
+                  output,
+                  commanded_torque,
+                  torque_rate_saturated,
+                  model_data,
+                  effective_external_wrench,
+                  external_wrench_feedback_active);
+}
+
+void Controller::stopping(const ros::Time& /*time*/)
+{
+    // 停止时回到模型 Coriolis 补偿，避免保留最后一帧控制力矩。
+    const franka::RobotState robot_state = state_handle_->getRobotState();
+    const math::ModelData model_data =
+        math::transformModelDataToTcp(math::buildModelData(robot_state, *model_handle_), tcp_frame_.transform_ee_tcp);
+    for (std::size_t index = 0; index < joint_handles_.size(); ++index) {
+        joint_handles_[index].setCommand(model_data.coriolis[static_cast<Eigen::Index>(index)]);
+    }
+}
+
+// ============================================================================
+// 参数与硬件接口
+// ============================================================================
 
 bool Controller::loadParameters(ros::NodeHandle& node_handle)
 {
@@ -154,7 +290,9 @@ bool Controller::loadParameters(ros::NodeHandle& node_handle)
     ros::NodeHandle safety_nh(node_handle, "safety");
     ros::NodeHandle impedance_nh(node_handle, "algorithm/impedance");
     ros::NodeHandle impedance_parameters_nh(impedance_nh, "parameters");
+    ros::NodeHandle external_wrench_nh(node_handle, "external_wrench_feedback");
 
+    // 基础硬件和算法类型配置。
     if (!hardware_nh.getParam("arm_id", arm_id_) || arm_id_.empty()) {
         ROS_ERROR_STREAM("Controller: missing required parameter `hardware/arm_id`");
         return false;
@@ -184,6 +322,7 @@ bool Controller::loadParameters(ros::NodeHandle& node_handle)
         return false;
     }
 
+    // TCP、topic、超时和安全限制。
     if (!tcp_frame::readTcpFrameParameters(tcp_nh, &tcp_frame_)) {
         ROS_ERROR_STREAM("Controller: failed to read `tcp` frame parameters");
         return false;
@@ -199,10 +338,19 @@ bool Controller::loadParameters(ros::NodeHandle& node_handle)
     controller_nh.param("no_reference_joint_damping",
                         no_reference_joint_damping_,
                         no_reference_joint_damping_);
+    external_wrench_nh.param("enabled",
+                             external_wrench_feedback_enabled_,
+                             external_wrench_feedback_enabled_);
+    external_wrench_nh.param<std::string>("topic",
+                                          external_wrench_topic_,
+                                          external_wrench_topic_);
+    external_wrench_nh.param("timeout", external_wrench_timeout_, external_wrench_timeout_);
     safety_nh.param("max_delta_torque", max_delta_torque_, max_delta_torque_);
     safety_nh.param("absolute_torque_limit", absolute_torque_limit_, absolute_torque_limit_);
     safety_nh.param("max_position_error", max_position_error_, max_position_error_);
     safety_nh.param("max_orientation_error", max_orientation_error_, max_orientation_error_);
+
+    // 阻抗算法参数和六维力反馈参数。
     impedance_parameters_nh.param("nullspace_stiffness",
                                   impedance_parameters_.nullspace_stiffness,
                                   impedance_parameters_.nullspace_stiffness);
@@ -240,10 +388,16 @@ bool Controller::loadParameters(ros::NodeHandle& node_handle)
                         defaultTaskVector(2.0, 0.15),
                         &apparent_inertia_diag) ||
         !readTaskVector(impedance_parameters_nh, "stiffness", defaultTaskVector(120.0, 8.0), &stiffness_diag) ||
-        !readTaskVector(impedance_parameters_nh, "damping", defaultTaskVector(35.0, 6.0), &damping_diag)) {
+        !readTaskVector(impedance_parameters_nh, "damping", defaultTaskVector(35.0, 6.0), &damping_diag) ||
+        !readTaskVector(external_wrench_nh, "scale", defaultTaskVector(1.0, 1.0), &external_wrench_scale_) ||
+        !readTaskVector(external_wrench_nh,
+                        "max_abs",
+                        defaultTaskVector(50.0, 5.0),
+                        &external_wrench_max_abs_)) {
         return false;
     }
 
+    // 参数合法性检查。
     for (Eigen::Index index = 0; index < apparent_inertia_diag.size(); ++index) {
         if (apparent_inertia_diag[index] <= 0.0 || stiffness_diag[index] < 0.0 || damping_diag[index] < 0.0) {
             ROS_ERROR_STREAM("Controller: apparent_inertia must be positive; stiffness/damping must be non-negative");
@@ -253,6 +407,20 @@ bool Controller::loadParameters(ros::NodeHandle& node_handle)
     if (no_reference_joint_stiffness_ < 0.0 || no_reference_joint_damping_ < 0.0) {
         ROS_ERROR_STREAM("Controller: no_reference_joint_stiffness/damping must be non-negative");
         return false;
+    }
+    if (external_wrench_feedback_enabled_ && external_wrench_topic_.empty()) {
+        ROS_ERROR_STREAM("Controller: external_wrench_feedback/topic must not be empty when feedback is enabled");
+        return false;
+    }
+    if (external_wrench_timeout_ < 0.0) {
+        ROS_ERROR_STREAM("Controller: external_wrench_feedback/timeout must be non-negative");
+        return false;
+    }
+    for (Eigen::Index index = 0; index < external_wrench_max_abs_.size(); ++index) {
+        if (external_wrench_max_abs_[index] < 0.0) {
+            ROS_ERROR_STREAM("Controller: external_wrench_feedback/max_abs values must be non-negative");
+            return false;
+        }
     }
 
     impedance_parameters_.apparent_inertia = diagonalMatrix(apparent_inertia_diag);
@@ -290,83 +458,9 @@ bool Controller::initHandles(hardware_interface::RobotHW* robot_hw,
     return true;
 }
 
-void Controller::starting(const ros::Time& time)
-{
-    const franka::RobotState robot_state = state_handle_->getRobotState();
-    const math::ModelData model_data =
-        math::transformModelDataToTcp(math::buildModelData(robot_state, *model_handle_), tcp_frame_.transform_ee_tcp);
-
-    startup_joint_position_ = model_data.q;
-    no_reference_hold_joint_position_ = startup_joint_position_;
-    startup_transform_ = model_data.transform;
-    no_reference_hold_initialized_ = true;
-    had_active_reference_last_cycle_ = false;
-    classical_impedance_algorithm_.reset();
-    se3_impedance_algorithm_.reset();
-    last_status_publish_time_ = time;
-
-    for (std::size_t index = 0; index < joint_handles_.size(); ++index) {
-        joint_handles_[index].setCommand(model_data.coriolis[static_cast<Eigen::Index>(index)]);
-    }
-}
-
-void Controller::update(const ros::Time& time, const ros::Duration& period)
-{
-    const franka::RobotState robot_state = state_handle_->getRobotState();
-    const math::ModelData model_data =
-        math::transformModelDataToTcp(math::buildModelData(robot_state, *model_handle_), tcp_frame_.transform_ee_tcp);
-    DesiredState desired = selectDesiredState(time, model_data);
-
-    ImpedanceOutput output;
-    if (desired.active_reference) {
-        ImpedanceInput input;
-        input.model = model_data;
-        input.desired_transform = desired.transform;
-        input.desired_body_twist = desired.body_twist;
-        input.desired_body_acceleration = desired.body_acceleration;
-        input.desired_external_wrench = desired.external_wrench;
-        input.q_nominal = desired.q_nominal;
-        input.parameters = impedance_parameters_;
-        input.dt = period.toSec();
-
-        if (!computeImpedanceCommand(input, output) || !math::allFinite(output.torque)) {
-            output = ImpedanceOutput{};
-            output.torque = computeNoReferenceHoldTorque(model_data);
-            desired.active_reference = false;
-            desired.detail = "hold_joint_position_invalid_impedance_output";
-        }
-    } else {
-        if (!no_reference_hold_initialized_) {
-            no_reference_hold_joint_position_ = startup_joint_position_;
-            no_reference_hold_initialized_ = true;
-        } else if (had_active_reference_last_cycle_) {
-            no_reference_hold_joint_position_ = model_data.q;
-        }
-        output.torque = computeNoReferenceHoldTorque(model_data);
-    }
-    had_active_reference_last_cycle_ = desired.active_reference;
-
-    const math::Vector7d limited_torque = math::clampAbs(output.torque, absolute_torque_limit_);
-    const math::Vector7d commanded_torque =
-        math::saturateTorqueRate(limited_torque, model_data.tau_commanded, max_delta_torque_);
-    const bool torque_rate_saturated = isTorqueRateSaturated(limited_torque, commanded_torque);
-
-    for (std::size_t index = 0; index < joint_handles_.size(); ++index) {
-        joint_handles_[index].setCommand(commanded_torque[static_cast<Eigen::Index>(index)]);
-    }
-
-    publishStatus(time, desired, output, commanded_torque, torque_rate_saturated, model_data);
-}
-
-void Controller::stopping(const ros::Time& /*time*/)
-{
-    const franka::RobotState robot_state = state_handle_->getRobotState();
-    const math::ModelData model_data =
-        math::transformModelDataToTcp(math::buildModelData(robot_state, *model_handle_), tcp_frame_.transform_ee_tcp);
-    for (std::size_t index = 0; index < joint_handles_.size(); ++index) {
-        joint_handles_[index].setCommand(model_data.coriolis[static_cast<Eigen::Index>(index)]);
-    }
-}
+// ============================================================================
+// 非实时输入回调
+// ============================================================================
 
 void Controller::trajectoryCallback(const space_assembly_msgs::ReferenceTrajectoryConstPtr& message)
 {
@@ -440,6 +534,38 @@ void Controller::trajectoryCallback(const space_assembly_msgs::ReferenceTrajecto
                                                         << message->source << "` with "
                                                         << command.points.size() << " points");
 }
+
+void Controller::externalWrenchCallback(const geometry_msgs::WrenchStampedConstPtr& message)
+{
+    if (message == nullptr) {
+        return;
+    }
+
+    if (!message->header.frame_id.empty() && message->header.frame_id != tcp_frame_.frame_id) {
+        ROS_WARN_THROTTLE(1.0,
+                          "Controller: ignored external wrench in frame `%s`; expected `%s`",
+                          message->header.frame_id.c_str(),
+                          tcp_frame_.frame_id.c_str());
+        return;
+    }
+
+    ExternalWrenchSample sample;
+    sample.valid = true;
+    sample.stamp = message->header.stamp.isZero() ? ros::Time::now() : message->header.stamp;
+    sample.wrench = transformations::vectorFromWrench(message->wrench).cwiseProduct(external_wrench_scale_);
+    sample.wrench = clampTaskVectorAbs(sample.wrench, external_wrench_max_abs_);
+
+    if (!sample.wrench.allFinite()) {
+        ROS_WARN_THROTTLE(1.0, "Controller: ignored non-finite external wrench feedback");
+        return;
+    }
+
+    external_wrench_buffer_.writeFromNonRT(sample);
+}
+
+// ============================================================================
+// 实时 reference 和 wrench 选择
+// ============================================================================
 
 bool Controller::sampleTrajectory(const TrajectoryCommand& trajectory,
                                   const ros::Time& time,
@@ -572,6 +698,32 @@ Controller::DesiredState Controller::selectDesiredState(const ros::Time& time,
     return desired;
 }
 
+Controller::ExternalWrenchFeedback Controller::selectExternalWrenchFeedback(const ros::Time& time)
+{
+    ExternalWrenchFeedback feedback;
+    if (!external_wrench_feedback_enabled_) {
+        return feedback;
+    }
+
+    const ExternalWrenchSample* sample = external_wrench_buffer_.readFromRT();
+    if (sample == nullptr || !sample->valid) {
+        return feedback;
+    }
+
+    if (external_wrench_timeout_ > 0.0 && !sample->stamp.isZero() &&
+        (time - sample->stamp).toSec() > external_wrench_timeout_) {
+        return feedback;
+    }
+
+    feedback.active = true;
+    feedback.wrench = sample->wrench;
+    return feedback;
+}
+
+// ============================================================================
+// 力矩计算、fallback 和状态发布
+// ============================================================================
+
 bool Controller::computeImpedanceCommand(const ImpedanceInput& input, ImpedanceOutput& output)
 {
     switch (impedance_type_) {
@@ -608,7 +760,9 @@ void Controller::publishStatus(const ros::Time& time,
                                const ImpedanceOutput& output,
                                const math::Vector7d& commanded_torque,
                                bool torque_rate_saturated,
-                               const math::ModelData& model_data)
+                               const math::ModelData& model_data,
+                               const math::Vector6d& effective_external_wrench,
+                               bool external_wrench_feedback_active)
 {
     if (!status_publisher_) {
         return;
@@ -628,11 +782,14 @@ void Controller::publishStatus(const ros::Time& time,
     for (std::size_t index = 0; index < math::kTaskDof; ++index) {
         message.error[index] = output.error[static_cast<Eigen::Index>(index)];
         message.error_dot[index] = output.error_dot[static_cast<Eigen::Index>(index)];
+        message.external_wrench[index] =
+            effective_external_wrench[static_cast<Eigen::Index>(index)];
     }
     for (std::size_t index = 0; index < math::kJointDof; ++index) {
         message.commanded_torque[index] = commanded_torque[static_cast<Eigen::Index>(index)];
         message.measured_external_torque[index] = model_data.tau_ext[static_cast<Eigen::Index>(index)];
     }
+    message.external_wrench_feedback_active = external_wrench_feedback_active;
     message.torque_rate_saturated = torque_rate_saturated;
     status_publisher_->unlockAndPublish();
     last_status_publish_time_ = time;

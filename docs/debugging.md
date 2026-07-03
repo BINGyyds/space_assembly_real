@@ -183,6 +183,22 @@ tools/run_ft_sensor_contact_wrench_publisher.sh start_raw_publisher:=false
 
 如果无接触时补偿 wrench 随末端姿态明显漂移，优先检查传感器坐标系、力方向符号、`rotation_tcp_sensor` 和 `position_tcp_sensor`。
 
+确认补偿结果稳定后，再显式打开控制器力反馈：
+
+```bash
+tools/run_cartesian_impedance_control.sh \
+  external_wrench_feedback:=true \
+  start_contact_wrench_publisher:=true
+```
+
+检查控制器是否正在使用 contact wrench：
+
+```bash
+rostopic echo -n1 /space_assembly/control/status
+```
+
+重点看 `external_wrench_feedback_active` 和 `external_wrench`。如果 `external_wrench_feedback_active=false`，优先检查 contact wrench topic 是否存在、frame_id 是否为 `attachment`、以及 `controller.yaml` 中的 `external_wrench_feedback/timeout`。
+
 ## 8. Foxglove
 
 在工控机现场启动：
