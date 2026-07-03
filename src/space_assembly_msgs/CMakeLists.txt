@@ -11,6 +11,8 @@ find_package(catkin REQUIRED COMPONENTS
 add_message_files(
   FILES
   ControllerStatus.msg
+  PlannerCommand.msg
+  PlannerStatus.msg
   ReferenceTrajectory.msg
   ReferenceTrajectoryPoint.msg
 )

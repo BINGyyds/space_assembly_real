@@ -1,0 +1,39 @@
+# SE(3) planner 配置说明：
+# - planner 只做非实时 trajectory 生成，不直接控制机械臂。
+# - 输出为 ReferenceTrajectory，1 kHz controller 在实时循环中按时间采样。
+# - 默认目标为当前 attachment TCP 下的相对增量；真机测试先从毫米级开始。
+
+topics:
+  state: /franka_state_controller/franka_states
+  command: /space_assembly/planner/command
+  trajectory: /space_assembly/control/trajectory
+  status: /space_assembly/planner/status
+
+frames:
+  base_frame_id: $(arg arm_id)_link0
+
+tcp:
+  tcp_frame_id: attachment
+  rotation_ee_tcp: [-0.70710678, -0.70710678, 0.0,
+                     0.70710678, -0.70710678, 0.0,
+                     0.0, 0.0, 1.0]
+  position_ee_tcp: [0.0, 0.0, 0.107]
+
+planner:
+  trajectory_dt: 0.001
+  approach_distance: 0.02
+  first_duration: 5.0
+  second_duration: 5.0
+  hold_duration: 5.0
+  hold_last_point: true
+  max_translation_delta: 0.05
+  max_rotation_delta: 0.35
+  status_publish_rate: 2.0
+
+default_command:
+  auto_start: false
+  wait_timeout: 30.0
+  command_id: se3_two_stage_default
+  target_type: relative_to_current_tcp
+  relative_delta_body: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+  detail: se3_two_stage_default_command

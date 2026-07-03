@@ -38,11 +38,17 @@ add_executable(se3_trajectory_reference_publisher
   src/se3_trajectory_reference_publisher.cpp
 )
 
+add_executable(se3_planner
+  src/se3_planner.cpp
+)
+
 target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_17)
 target_compile_features(se3_trajectory_reference_publisher PRIVATE cxx_std_17)
+target_compile_features(se3_planner PRIVATE cxx_std_17)
 
 add_dependencies(${PROJECT_NAME} ${catkin_EXPORTED_TARGETS})
 add_dependencies(se3_trajectory_reference_publisher ${catkin_EXPORTED_TARGETS})
+add_dependencies(se3_planner ${catkin_EXPORTED_TARGETS})
 
 target_link_libraries(${PROJECT_NAME}
   ${catkin_LIBRARIES}
@@ -53,7 +59,12 @@ target_link_libraries(se3_trajectory_reference_publisher
   ${catkin_LIBRARIES}
 )
 
-install(TARGETS ${PROJECT_NAME} se3_trajectory_reference_publisher
+target_link_libraries(se3_planner
+  ${PROJECT_NAME}
+  ${catkin_LIBRARIES}
+)
+
+install(TARGETS ${PROJECT_NAME} se3_trajectory_reference_publisher se3_planner
   ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}

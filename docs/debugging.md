@@ -50,7 +50,7 @@ rospack plugins --attrib=plugin controller_interface | grep space_assembly_contr
 tools/run_joint_space_torque_hold.sh
 ```
 
-该入口会启动 `franka_control`，设置 Franka 末端负载模型，然后启动自研 torque controller。默认参数为 `controller.control_mode=impedance`、`algorithm.impedance.type=classical`。
+该入口会启动 `franka_control`，设置 Franka 末端负载模型，然后启动自研 torque controller。默认参数为 `controller.control_mode=impedance`、`algorithm.impedance.type=se3`。
 
 确认 `space_assembly_controller` 处于 running：
 
@@ -89,6 +89,25 @@ tools/run_se3_trajectory_tracking.sh
 
 ```text
 src/space_assembly_bringup/config/trajectory_reference.yaml
+```
+
+两段式 trajectory 链路使用：
+
+```bash
+tools/run_se3_two_stage_tracking.sh
+```
+
+默认 planner command 和两段式参数来自：
+
+```text
+src/space_assembly_bringup/config/se3_planner.yaml
+```
+
+检查 planner 状态：
+
+```bash
+rostopic echo -n1 /space_assembly/planner/status
+rostopic info /space_assembly/planner/command
 ```
 
 ## 5. Controller Status
@@ -190,6 +209,7 @@ ws://localhost:8765
 ```text
 /space_assembly/control/trajectory
 /space_assembly/control/status
+/space_assembly/planner/status
 /space_assembly/ft_sensor/raw
 /space_assembly/ft_sensor/contact_wrench
 /franka_state_controller/franka_states

@@ -1,0 +1,18 @@
+<launch>
+  <arg name="robot" default="panda" />
+  <arg name="arm_id" default="$(arg robot)" />
+  <arg name="start_planner" default="true" />
+  <arg name="planner_config" default="$(find space_assembly_bringup)/config/se3_planner.yaml" />
+
+  <rosparam if="$(arg start_planner)"
+            file="$(arg planner_config)"
+            command="load"
+            ns="se3_planner"
+            subst_value="true" />
+
+  <node if="$(arg start_planner)"
+        pkg="space_assembly_planner"
+        type="se3_planner"
+        name="se3_planner"
+        output="screen" />
+</launch>
