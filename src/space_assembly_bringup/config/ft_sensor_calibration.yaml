@@ -120,7 +120,7 @@ ft_sensor_contact_wrench_publisher:
   # - torque_bias_tcp: raw torque 转到 TCP frame 后的等效零偏，单位 N*m。
   # 以下参数由 ft_sensor_calibrator 标定后更新。
   calibration:
-    mass: 0.190124
-    center_of_mass_tcp: [-0.000168132, 0.000488636, 0.0461118]
-    force_bias_tcp: [-0.524142, -0.59237, 0.917733]
-    torque_bias_tcp: [0.0281533, -0.0206967, 0.00697399]
+    mass: 0.184227275
+    center_of_mass_tcp: [0.0, 0.0, 0.0461319336]
+    force_bias_tcp: [0.760384833, -1.02036425, 1.24905744]
+    torque_bias_tcp: [0.0442778993, 0.0284940364, 0.00120937]
