@@ -28,6 +28,8 @@ include_directories(
 
 add_library(${PROJECT_NAME}
   src/lie_group.cpp
+  src/math_utils.cpp
+  src/ros_params.cpp
   src/tcp_frame.cpp
   src/transformations.cpp
 )

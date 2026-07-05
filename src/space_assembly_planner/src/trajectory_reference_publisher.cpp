@@ -9,6 +9,7 @@
 #include <geometry_msgs/Twist.h>
 #include <ros/ros.h>
 #include <space_assembly_common/lie_group.h>
+#include <space_assembly_common/ros_params.h>
 #include <space_assembly_common/tcp_frame.h>
 #include <space_assembly_common/transformations.h>
 #include <space_assembly_msgs/ReferenceTrajectory.h>
@@ -19,35 +20,16 @@
 namespace {
 
 namespace lie = space_assembly_common::lie_group;
+namespace ros_params = space_assembly_common::ros_params;
 namespace tcp_frame = space_assembly_common::tcp_frame;
 namespace transformations = space_assembly_common::transformations;
-
-/**
- * @brief 从 ROS 参数读取 6 维笛卡尔增量。
- * @param node_handle 参数所在 NodeHandle。
- * @param name 参数名。
- * @param output 输出 6 维向量，顺序为 [x, y, z, rx, ry, rz]。
- * @return 参数读取成功且长度正确时返回 true。
- */
-bool readVector6Param(const ros::NodeHandle& node_handle, const std::string& name, lie::Vector6d* output)
-{
-    std::vector<double> values;
-    if (!transformations::readVectorParam(node_handle, name, std::vector<double>(6, 0.0), &values)) {
-        return false;
-    }
-    for (std::size_t index = 0; index < values.size(); ++index) {
-        (*output)[static_cast<Eigen::Index>(index)] = values[index];
-    }
-    return true;
-}
 
 /**
  * @brief 将 6 维 body twist 写入 ROS Twist。
  * @param value 6 维向量，顺序为 [linear, angular]。
  * @param message 输出 ROS Twist。
  */
-void fillTwist(const lie::Vector6d& value, geometry_msgs::Twist* message)
-{
+void fillTwist(const lie::Vector6d &value, geometry_msgs::Twist *message) {
     message->linear.x = value[0];
     message->linear.y = value[1];
     message->linear.z = value[2];
@@ -61,8 +43,7 @@ void fillTwist(const lie::Vector6d& value, geometry_msgs::Twist* message)
  * @param value 6 维向量，顺序为 [linear, angular]。
  * @param message 输出 ROS Accel。
  */
-void fillAccel(const lie::Vector6d& value, geometry_msgs::Accel* message)
-{
+void fillAccel(const lie::Vector6d &value, geometry_msgs::Accel *message) {
     message->linear.x = value[0];
     message->linear.y = value[1];
     message->linear.z = value[2];
@@ -71,7 +52,7 @@ void fillAccel(const lie::Vector6d& value, geometry_msgs::Accel* message)
     message->angular.z = value[5];
 }
 
-}  // 匿名命名空间
+} // namespace
 
 /**
  * @brief 笛卡尔五次轨迹 reference 发布节点入口。
@@ -83,8 +64,7 @@ void fillAccel(const lie::Vector6d& value, geometry_msgs::Accel* message)
  * @param argv 命令行参数数组。
  * @return 节点正常退出返回 0，参数错误或等待 Franka state 超时返回非零。
  */
-int main(int argc, char** argv)
-{
+int main(int argc, char **argv) {
     ros::init(argc, argv, "trajectory_reference_publisher");
     ros::NodeHandle nh;
     ros::NodeHandle private_nh("~");
@@ -131,7 +111,8 @@ int main(int argc, char** argv)
     }
 
     lie::Vector6d relative_delta_body = lie::Vector6d::Zero();
-    if (!readVector6Param(trajectory_nh, "relative_delta_body", &relative_delta_body)) {
+    if (!ros_params::readVector6Param(trajectory_nh, "relative_delta_body", lie::Vector6d::Zero(),
+                                      &relative_delta_body)) {
         ROS_FATAL("trajectory_reference_publisher: failed to read relative_delta_body");
         return 1;
     }
@@ -160,8 +141,7 @@ int main(int argc, char** argv)
     const Eigen::Matrix4d transform_base_tcp =
         tcp_frame::transformBaseTcp(transform_base_ee, tcp_config.transform_ee_tcp);
 
-    space_assembly_planner::CartesianQuinticTrajectory trajectory(
-        transform_base_tcp, relative_delta_body, duration);
+    space_assembly_planner::CartesianQuinticTrajectory trajectory(transform_base_tcp, relative_delta_body, duration);
 
     space_assembly_msgs::ReferenceTrajectory trajectory_message;
     trajectory_message.header.stamp = ros::Time::now();
@@ -201,9 +181,8 @@ int main(int argc, char** argv)
     publisher.publish(trajectory_message);
 
     ROS_INFO_STREAM("trajectory_reference_publisher: published trajectory to "
-                    << trajectory_topic << " with " << trajectory_message.points.size()
-                    << " points, duration=" << duration << " s, trajectory_dt=" << trajectory_dt
-                    << " s; keeping latched publisher alive");
+                    << trajectory_topic << " with " << trajectory_message.points.size() << " points, duration="
+                    << duration << " s, trajectory_dt=" << trajectory_dt << " s; keeping latched publisher alive");
     ros::spin();
 
     return 0;

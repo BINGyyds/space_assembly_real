@@ -11,9 +11,8 @@ namespace lie = space_assembly_common::lie_group;
 
 void ClassicalImpedanceAlgorithm::reset() {}
 
-bool ClassicalImpedanceAlgorithm::update(const ImpedanceInput& input, ImpedanceOutput& output)
-{
-    output = ImpedanceOutput{};
+bool ClassicalImpedanceAlgorithm::update(const ClassicalImpedanceInput &input, ClassicalImpedanceOutput &output) {
+    output = ClassicalImpedanceOutput{};
 
     // 1. 读取当前 TCP 位姿、目标 TCP 位姿和空间速度。
     const Eigen::Vector3d position = input.model.transform.block<3, 1>(0, 3);
@@ -21,25 +20,20 @@ bool ClassicalImpedanceAlgorithm::update(const ImpedanceInput& input, ImpedanceO
     const Eigen::Vector3d target_position = input.desired_transform.block<3, 1>(0, 3);
     const Eigen::Matrix3d target_rotation = input.desired_transform.block<3, 3>(0, 0);
     const math::Vector6d current_twist = input.model.twist;
-    const math::Vector6d target_twist =
-        lie::adjoint(input.desired_transform) * input.desired_body_twist;
+    const math::Vector6d target_twist = lie::adjoint(input.desired_transform) * input.desired_body_twist;
 
     // 2. 计算 desired-current 方向的笛卡尔位姿误差和速度误差。
     // 位置误差，表达在 base/world frame。
     output.error.head<3>() = target_position - position;
-    if (std::isfinite(input.parameters.translational_error_clip) &&
-        input.parameters.translational_error_clip > 0.0) {
-        const Eigen::Vector3d limit =
-            Eigen::Vector3d::Constant(input.parameters.translational_error_clip);
+    if (std::isfinite(input.parameters.translational_error_clip) && input.parameters.translational_error_clip > 0.0) {
+        const Eigen::Vector3d limit = Eigen::Vector3d::Constant(input.parameters.translational_error_clip);
         output.error.head<3>() = output.error.head<3>().cwiseMax(-limit).cwiseMin(limit);
     }
 
     // 姿态误差 so(3)，表达为从当前姿态转到目标姿态的旋转向量。
     output.error.tail<3>() = lie::logRotation(target_rotation * rotation.transpose());
-    if (std::isfinite(input.parameters.rotational_error_clip) &&
-        input.parameters.rotational_error_clip > 0.0) {
-        const Eigen::Vector3d limit =
-            Eigen::Vector3d::Constant(input.parameters.rotational_error_clip);
+    if (std::isfinite(input.parameters.rotational_error_clip) && input.parameters.rotational_error_clip > 0.0) {
+        const Eigen::Vector3d limit = Eigen::Vector3d::Constant(input.parameters.rotational_error_clip);
         output.error.tail<3>() = output.error.tail<3>().cwiseMax(-limit).cwiseMin(limit);
     }
 
@@ -47,10 +41,9 @@ bool ClassicalImpedanceAlgorithm::update(const ImpedanceInput& input, ImpedanceO
     output.error_dot = target_twist - current_twist;
 
     // 3. 在任务空间中由刚度、阻尼和外部 wrench feedforward 生成笛卡尔 wrench。
-    const math::Vector6d task_wrench =
-        input.parameters.stiffness * output.error +
-        input.parameters.damping * output.error_dot +
-        input.parameters.wrench_feedforward_scale * input.desired_external_wrench;
+    const math::Vector6d task_wrench = input.parameters.stiffness * output.error +
+                                       input.parameters.damping * output.error_dot +
+                                       input.parameters.wrench_feedforward_scale * input.desired_external_wrench;
 
     // 4. 通过 J^T 将任务 wrench 映射到关节力矩。
     output.tau_task = input.model.jacobian.transpose() * task_wrench;
@@ -65,8 +58,7 @@ bool ClassicalImpedanceAlgorithm::update(const ImpedanceInput& input, ImpedanceO
         std::max(0.0, input.parameters.pseudoinverse_damping) * math::Matrix6d::Identity();
     // 质量加权伪逆 J# = M^-1 J^T Lambda。
     const math::Matrix7x6d pseudo_inverse =
-        mass_inverse * input.model.jacobian.transpose() *
-        lambda_inverse.ldlt().solve(math::Matrix6d::Identity());
+        mass_inverse * input.model.jacobian.transpose() * lambda_inverse.ldlt().solve(math::Matrix6d::Identity());
     // 力矩空间零空间投影，用于让姿态项不影响一阶任务力矩。
     const math::Matrix7d null_projector =
         math::Matrix7d::Identity() - input.model.jacobian.transpose() * pseudo_inverse.transpose();
@@ -76,8 +68,7 @@ bool ClassicalImpedanceAlgorithm::update(const ImpedanceInput& input, ImpedanceO
     const math::Vector7d posture_error = input.q_nominal - input.model.q;
     const math::Vector7d velocity_error = -input.model.dq;
     const math::Vector7d tau_null_base =
-        input.parameters.nullspace_stiffness * posture_error +
-        input.parameters.nullspace_damping * velocity_error;
+        input.parameters.nullspace_stiffness * posture_error + input.parameters.nullspace_damping * velocity_error;
     output.tau_null = null_projector * tau_null_base;
 
     // 7. 叠加 Franka 模型 Coriolis 补偿，输出最终 torque command。
@@ -85,4 +76,4 @@ bool ClassicalImpedanceAlgorithm::update(const ImpedanceInput& input, ImpedanceO
     return true;
 }
 
-}  // 命名空间 space_assembly_control
+} // namespace space_assembly_control

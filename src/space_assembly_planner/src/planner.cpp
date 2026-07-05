@@ -12,6 +12,7 @@
 #include <geometry_msgs/Twist.h>
 #include <ros/ros.h>
 #include <space_assembly_common/lie_group.h>
+#include <space_assembly_common/ros_params.h>
 #include <space_assembly_common/tcp_frame.h>
 #include <space_assembly_common/transformations.h>
 #include <space_assembly_msgs/PlannerCommand.h>
@@ -24,35 +25,16 @@
 namespace {
 
 namespace lie = space_assembly_common::lie_group;
+namespace ros_params = space_assembly_common::ros_params;
 namespace tcp_frame = space_assembly_common::tcp_frame;
 namespace transformations = space_assembly_common::transformations;
-
-/**
- * @brief 从 ROS 参数读取 6 维向量。
- * @param node_handle 参数所在 NodeHandle。
- * @param name 参数名。
- * @param output 输出向量，顺序为 [x, y, z, rx, ry, rz]。
- * @return 读取成功且长度正确时返回 true。
- */
-bool readVector6Param(const ros::NodeHandle& node_handle, const std::string& name, lie::Vector6d* output)
-{
-    std::vector<double> values;
-    if (!transformations::readVectorParam(node_handle, name, std::vector<double>(6, 0.0), &values)) {
-        return false;
-    }
-    for (std::size_t index = 0; index < values.size(); ++index) {
-        (*output)[static_cast<Eigen::Index>(index)] = values[index];
-    }
-    return true;
-}
 
 /**
  * @brief 将 6 维 body twist 写入 ROS Twist。
  * @param value 6 维向量，顺序为 [linear, angular]。
  * @param message 输出 ROS Twist。
  */
-void fillTwist(const lie::Vector6d& value, geometry_msgs::Twist* message)
-{
+void fillTwist(const lie::Vector6d &value, geometry_msgs::Twist *message) {
     message->linear.x = value[0];
     message->linear.y = value[1];
     message->linear.z = value[2];
@@ -66,8 +48,7 @@ void fillTwist(const lie::Vector6d& value, geometry_msgs::Twist* message)
  * @param value 6 维向量，顺序为 [linear, angular]。
  * @param message 输出 ROS Accel。
  */
-void fillAccel(const lie::Vector6d& value, geometry_msgs::Accel* message)
-{
+void fillAccel(const lie::Vector6d &value, geometry_msgs::Accel *message) {
     message->linear.x = value[0];
     message->linear.y = value[1];
     message->linear.z = value[2];
@@ -81,8 +62,7 @@ void fillAccel(const lie::Vector6d& value, geometry_msgs::Accel* message)
  * @param name 类型名称。
  * @return PlannerCommand 中定义的 target_type 常量。
  */
-std::uint8_t parseTargetType(const std::string& name)
-{
+std::uint8_t parseTargetType(const std::string &name) {
     if (name == "absolute") {
         return space_assembly_msgs::PlannerCommand::TARGET_TYPE_ABSOLUTE;
     }
@@ -92,7 +72,7 @@ std::uint8_t parseTargetType(const std::string& name)
     return space_assembly_msgs::PlannerCommand::TARGET_TYPE_RELATIVE_TO_CURRENT_TCP;
 }
 
-}  // 匿名命名空间
+} // namespace
 
 /**
  * @brief 常驻笛卡尔 planner 节点。
@@ -100,8 +80,7 @@ std::uint8_t parseTargetType(const std::string& name)
  * 节点只负责非实时规划：接收 PlannerCommand，读取当前 attachment TCP 位姿，
  * 生成两段式五次笛卡尔 ReferenceTrajectory，并发布给 1 kHz 控制器。
  */
-class PlannerNode
-{
+class PlannerNode {
 public:
     /**
      * @brief 构造 planner 节点并建立 ROS 通信。
@@ -109,27 +88,21 @@ public:
      * @param private_nh 私有 NodeHandle。
      */
     PlannerNode(ros::NodeHandle nh, ros::NodeHandle private_nh)
-        : nh_(std::move(nh)),
-          private_nh_(std::move(private_nh))
-    {
+        : nh_(std::move(nh)), private_nh_(std::move(private_nh)) {
         loadParameters();
 
         command_subscriber_ = nh_.subscribe(command_topic_, 10, &PlannerNode::commandCallback, this);
         state_subscriber_ = nh_.subscribe(state_topic_, 1, &PlannerNode::stateCallback, this);
-        trajectory_publisher_ =
-            nh_.advertise<space_assembly_msgs::ReferenceTrajectory>(trajectory_topic_, 1, true);
+        trajectory_publisher_ = nh_.advertise<space_assembly_msgs::ReferenceTrajectory>(trajectory_topic_, 1, true);
         status_publisher_ = nh_.advertise<space_assembly_msgs::PlannerStatus>(status_topic_, 10);
 
         if (status_publish_rate_ > 0.0) {
-            status_timer_ = nh_.createTimer(ros::Duration(1.0 / status_publish_rate_),
-                                            &PlannerNode::statusTimerCallback,
-                                            this);
+            status_timer_ =
+                nh_.createTimer(ros::Duration(1.0 / status_publish_rate_), &PlannerNode::statusTimerCallback, this);
         }
         if (auto_start_) {
             auto_start_deadline_ = ros::Time::now() + ros::Duration(auto_start_wait_timeout_);
-            auto_start_timer_ = nh_.createTimer(ros::Duration(0.1),
-                                                &PlannerNode::autoStartTimerCallback,
-                                                this);
+            auto_start_timer_ = nh_.createTimer(ros::Duration(0.1), &PlannerNode::autoStartTimerCallback, this);
         }
 
         publishStatus("idle", 0.0, "planner_ready");
@@ -141,8 +114,7 @@ private:
     /**
      * @brief 从参数服务器读取 planner 配置。
      */
-    void loadParameters()
-    {
+    void loadParameters() {
         ros::NodeHandle topics_nh(private_nh_, "topics");
         ros::NodeHandle frames_nh(private_nh_, "frames");
         ros::NodeHandle tcp_nh(private_nh_, "tcp");
@@ -174,7 +146,8 @@ private:
         default_command_nh.param<std::string>("command_id", default_command_id_, "two_stage_default");
         default_command_nh.param<std::string>("target_type", default_target_type_, "relative_to_current_tcp");
         default_command_nh.param<std::string>("detail", default_command_detail_, "two_stage_default_command");
-        if (!readVector6Param(default_command_nh, "relative_delta_body", &default_relative_delta_body_)) {
+        if (!ros_params::readVector6Param(default_command_nh, "relative_delta_body", lie::Vector6d::Zero(),
+                                          &default_relative_delta_body_)) {
             throw std::runtime_error("planner failed to read default_command/relative_delta_body");
         }
 
@@ -191,8 +164,7 @@ private:
      * @brief 缓存最新 Franka state。
      * @param message Franka state 消息。
      */
-    void stateCallback(const franka_msgs::FrankaStateConstPtr& message)
-    {
+    void stateCallback(const franka_msgs::FrankaStateConstPtr &message) {
         latest_state_ = *message;
         has_state_ = true;
     }
@@ -201,17 +173,13 @@ private:
      * @brief 接收外部规划命令。
      * @param message PlannerCommand 消息。
      */
-    void commandCallback(const space_assembly_msgs::PlannerCommandConstPtr& message)
-    {
-        handleCommand(*message);
-    }
+    void commandCallback(const space_assembly_msgs::PlannerCommandConstPtr &message) { handleCommand(*message); }
 
     /**
      * @brief 自动启动默认规划命令。
      * @param event ROS 定时器事件。
      */
-    void autoStartTimerCallback(const ros::TimerEvent&)
-    {
+    void autoStartTimerCallback(const ros::TimerEvent &) {
         if (auto_command_sent_) {
             return;
         }
@@ -240,8 +208,7 @@ private:
      * @brief 发布 planner 心跳状态。
      * @param event ROS 定时器事件。
      */
-    void statusTimerCallback(const ros::TimerEvent&)
-    {
+    void statusTimerCallback(const ros::TimerEvent &) {
         publishStatus(current_status_state_, current_status_progress_, current_status_detail_);
     }
 
@@ -249,8 +216,7 @@ private:
      * @brief 执行一次规划命令。
      * @param command 外部或自动生成的规划命令。
      */
-    void handleCommand(const space_assembly_msgs::PlannerCommand& command)
-    {
+    void handleCommand(const space_assembly_msgs::PlannerCommand &command) {
         active_command_id_ = command.command_id.empty() ? "planner_command" : command.command_id;
         publishStatus("planning", 0.1, "command_received");
 
@@ -268,10 +234,9 @@ private:
                 buildTrajectory(command, start_transform, final_transform);
             trajectory_publisher_.publish(trajectory);
             publishStatus("ready", 1.0, "trajectory_published");
-            ROS_INFO_STREAM("planner: published trajectory `" << trajectory.trajectory_id
-                                                                  << "` with " << trajectory.points.size()
-                                                                  << " points");
-        } catch (const std::exception& error) {
+            ROS_INFO_STREAM("planner: published trajectory `" << trajectory.trajectory_id << "` with "
+                                                              << trajectory.points.size() << " points");
+        } catch (const std::exception &error) {
             publishStatus("error", 0.0, error.what());
             ROS_ERROR_STREAM("planner: " << error.what());
         }
@@ -281,8 +246,7 @@ private:
      * @brief 根据当前 Franka O_T_EE 计算 attachment TCP 位姿。
      * @return 当前 base 到 attachment 的齐次变换。
      */
-    Eigen::Matrix4d currentTcpTransform() const
-    {
+    Eigen::Matrix4d currentTcpTransform() const {
         const Eigen::Matrix4d transform_base_ee = transformations::transformFromFrankaArray(latest_state_.O_T_EE);
         return tcp_frame::transformBaseTcp(transform_base_ee, tcp_config_.transform_ee_tcp);
     }
@@ -293,9 +257,8 @@ private:
      * @param start_transform 当前 TCP 起点位姿。
      * @return 目标 TCP 位姿。
      */
-    Eigen::Matrix4d resolveFinalTransform(const space_assembly_msgs::PlannerCommand& command,
-                                          const Eigen::Matrix4d& start_transform) const
-    {
+    Eigen::Matrix4d resolveFinalTransform(const space_assembly_msgs::PlannerCommand &command,
+                                          const Eigen::Matrix4d &start_transform) const {
         if (command.target_type == space_assembly_msgs::PlannerCommand::TARGET_TYPE_HOLD_CURRENT_TCP) {
             return start_transform;
         }
@@ -321,8 +284,7 @@ private:
      * @brief 检查目标增量是否超过配置的安全上限。
      * @param delta_body 笛卡尔 body-frame 增量。
      */
-    void checkDelta(const lie::Vector6d& delta_body) const
-    {
+    void checkDelta(const lie::Vector6d &delta_body) const {
         if (max_translation_delta_ > 0.0 && delta_body.head<3>().norm() > max_translation_delta_) {
             throw std::runtime_error("translation delta exceeds max_translation_delta");
         }
@@ -338,10 +300,9 @@ private:
      * @param final_transform 最终 TCP 目标位姿。
      * @return 可直接发送给控制器的 ReferenceTrajectory。
      */
-    space_assembly_msgs::ReferenceTrajectory buildTrajectory(const space_assembly_msgs::PlannerCommand& command,
-                                                             const Eigen::Matrix4d& start_transform,
-                                                             const Eigen::Matrix4d& final_transform) const
-    {
+    space_assembly_msgs::ReferenceTrajectory buildTrajectory(const space_assembly_msgs::PlannerCommand &command,
+                                                             const Eigen::Matrix4d &start_transform,
+                                                             const Eigen::Matrix4d &final_transform) const {
         space_assembly_msgs::ReferenceTrajectory trajectory;
         trajectory.header.stamp = ros::Time::now();
         trajectory.header.frame_id = base_frame_id_;
@@ -371,10 +332,10 @@ private:
         checkDelta(first_delta);
         checkDelta(second_delta);
 
-        const space_assembly_planner::CartesianQuinticTrajectory first_segment(
-            start_transform, first_delta, first_duration_);
-        const space_assembly_planner::CartesianQuinticTrajectory second_segment(
-            approach_transform, second_delta, second_duration_);
+        const space_assembly_planner::CartesianQuinticTrajectory first_segment(start_transform, first_delta,
+                                                                               first_duration_);
+        const space_assembly_planner::CartesianQuinticTrajectory second_segment(approach_transform, second_delta,
+                                                                                second_duration_);
 
         appendSegment(first_segment, 0.0, trajectory.detail, false, &trajectory);
         appendSegment(second_segment, first_duration_, trajectory.detail, true, &trajectory);
@@ -389,21 +350,17 @@ private:
      * @param skip_first_point 是否跳过该段 t=0 点，避免段边界重复。
      * @param trajectory 输出 ReferenceTrajectory。
      */
-    void appendSegment(const space_assembly_planner::CartesianQuinticTrajectory& segment,
-                       double segment_start_time,
-                       const std::string& detail,
-                       bool skip_first_point,
-                       space_assembly_msgs::ReferenceTrajectory* trajectory) const
-    {
-        const std::size_t step_count =
-            static_cast<std::size_t>(std::ceil(segment.duration() / trajectory_dt_));
+    void appendSegment(const space_assembly_planner::CartesianQuinticTrajectory &segment, double segment_start_time,
+                       const std::string &detail, bool skip_first_point,
+                       space_assembly_msgs::ReferenceTrajectory *trajectory) const {
+        const std::size_t step_count = static_cast<std::size_t>(std::ceil(segment.duration() / trajectory_dt_));
         for (std::size_t index = 0; index <= step_count; ++index) {
             if (skip_first_point && index == 0) {
                 continue;
             }
-            const double local_time =
-                (index == step_count) ? segment.duration() :
-                                        std::min(segment.duration(), static_cast<double>(index) * trajectory_dt_);
+            const double local_time = (index == step_count)
+                                          ? segment.duration()
+                                          : std::min(segment.duration(), static_cast<double>(index) * trajectory_dt_);
             const auto sample = segment.sample(local_time);
             trajectory->points.push_back(makeTrajectoryPoint(segment_start_time + local_time, sample, detail));
         }
@@ -415,10 +372,8 @@ private:
      * @param detail 写入每个点的说明文本。
      * @param trajectory 输出 ReferenceTrajectory。
      */
-    void appendHoldTrajectory(const Eigen::Matrix4d& transform,
-                              const std::string& detail,
-                              space_assembly_msgs::ReferenceTrajectory* trajectory) const
-    {
+    void appendHoldTrajectory(const Eigen::Matrix4d &transform, const std::string &detail,
+                              space_assembly_msgs::ReferenceTrajectory *trajectory) const {
         space_assembly_planner::CartesianTrajectorySample sample;
         sample.transform = transform;
         sample.body_twist = lie::Vector6d::Zero();
@@ -435,11 +390,9 @@ private:
      * @param detail 写入点的说明文本。
      * @return ROS ReferenceTrajectoryPoint。
      */
-    space_assembly_msgs::ReferenceTrajectoryPoint makeTrajectoryPoint(
-        double time_from_start,
-        const space_assembly_planner::CartesianTrajectorySample& sample,
-        const std::string& detail) const
-    {
+    space_assembly_msgs::ReferenceTrajectoryPoint
+    makeTrajectoryPoint(double time_from_start, const space_assembly_planner::CartesianTrajectorySample &sample,
+                        const std::string &detail) const {
         space_assembly_msgs::ReferenceTrajectoryPoint point;
         point.time_from_start = ros::Duration(time_from_start);
         point.frame_id = tcp_config_.frame_id;
@@ -464,8 +417,7 @@ private:
      * @param progress 进度，范围 [0, 1]。
      * @param detail 说明文本。
      */
-    void publishStatus(const std::string& state, double progress, const std::string& detail)
-    {
+    void publishStatus(const std::string &state, double progress, const std::string &detail) {
         current_status_state_ = state;
         current_status_progress_ = static_cast<float>(std::max(0.0, std::min(1.0, progress)));
         current_status_detail_ = detail;
@@ -526,8 +478,7 @@ private:
  * @param argv 命令行参数数组。
  * @return 节点正常退出返回 0。
  */
-int main(int argc, char** argv)
-{
+int main(int argc, char **argv) {
     ros::init(argc, argv, "planner");
     ros::NodeHandle nh;
     ros::NodeHandle private_nh("~");
@@ -535,7 +486,7 @@ int main(int argc, char** argv)
     try {
         PlannerNode node(nh, private_nh);
         ros::spin();
-    } catch (const std::exception& error) {
+    } catch (const std::exception &error) {
         ROS_FATAL_STREAM("planner: " << error.what());
         return 1;
     }

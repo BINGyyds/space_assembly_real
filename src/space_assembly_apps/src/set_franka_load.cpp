@@ -3,38 +3,14 @@
 
 #include <controller_manager_msgs/LoadController.h>
 #include <controller_manager_msgs/SwitchController.h>
-#include <franka_msgs/SetLoad.h>
 #include <franka_msgs/SetFullCollisionBehavior.h>
+#include <franka_msgs/SetLoad.h>
 #include <ros/ros.h>
+#include <space_assembly_common/ros_params.h>
 
 namespace {
 
-/**
- * @brief 从私有参数读取固定长度数组。
- * @param nh ROS 私有命名空间。
- * @param name 参数名。
- * @param expected_size 期望元素数量。
- * @param output 输出数组。
- * @return 读取成功且长度正确返回 true。
- */
-bool readVectorParam(const ros::NodeHandle& nh,
-                     const std::string& name,
-                     std::size_t expected_size,
-                     std::vector<double>* output)
-{
-    std::vector<double> values;
-    if (!nh.getParam(name, values)) {
-        ROS_FATAL_STREAM("set_franka_load: missing parameter `" << name << "`");
-        return false;
-    }
-    if (values.size() != expected_size) {
-        ROS_FATAL_STREAM("set_franka_load: parameter `" << name << "` must contain " << expected_size
-                                                        << " values, got " << values.size());
-        return false;
-    }
-    *output = values;
-    return true;
-}
+namespace ros_params = space_assembly_common::ros_params;
 
 /**
  * @brief 等待指定 ROS service 可用。
@@ -42,8 +18,7 @@ bool readVectorParam(const ros::NodeHandle& nh,
  * @param wait_timeout 等待超时时间，单位为秒。
  * @return service 可用返回 true。
  */
-bool waitForService(const std::string& service_name, double wait_timeout)
-{
+bool waitForService(const std::string &service_name, double wait_timeout) {
     ROS_INFO_STREAM("set_franka_load: waiting for service `" << service_name << "`");
     if (!ros::service::waitForService(service_name, ros::Duration(wait_timeout))) {
         ROS_FATAL_STREAM("set_franka_load: service `" << service_name << "` is not available");
@@ -52,16 +27,13 @@ bool waitForService(const std::string& service_name, double wait_timeout)
     return true;
 }
 
-template <typename ArrayType>
-void fillArray(ArrayType* values, double value)
-{
-    for (auto& item : *values) {
+template <typename ArrayType> void fillArray(ArrayType *values, double value) {
+    for (auto &item : *values) {
         item = value;
     }
 }
 
-bool configureCollisionBehavior(ros::NodeHandle& private_nh)
-{
+bool configureCollisionBehavior(ros::NodeHandle &private_nh) {
     ros::NodeHandle collision_nh(private_nh, "collision_behavior");
 
     bool configure = false;
@@ -110,15 +82,14 @@ bool configureCollisionBehavior(ros::NodeHandle& private_nh)
     fillArray(&request.request.upper_force_thresholds_nominal, force_threshold);
 
     ros::ServiceClient client = private_nh.serviceClient<franka_msgs::SetFullCollisionBehavior>(service_name);
-    ROS_INFO_STREAM("set_franka_load: setting collision thresholds, torque="
-                    << torque_threshold << " Nm, force=" << force_threshold << " N");
+    ROS_INFO_STREAM("set_franka_load: setting collision thresholds, torque=" << torque_threshold << " Nm, force="
+                                                                             << force_threshold << " N");
     if (!client.call(request)) {
         ROS_FATAL_STREAM("set_franka_load: failed to call `" << service_name << "`");
         return false;
     }
     if (!request.response.success) {
-        ROS_FATAL_STREAM("set_franka_load: collision behavior service returned failure: "
-                         << request.response.error);
+        ROS_FATAL_STREAM("set_franka_load: collision behavior service returned failure: " << request.response.error);
         return false;
     }
 
@@ -126,7 +97,7 @@ bool configureCollisionBehavior(ros::NodeHandle& private_nh)
     return true;
 }
 
-}  // namespace
+} // namespace
 
 /**
  * @brief 设置 Franka Control 中的末端负载模型。
@@ -139,8 +110,7 @@ bool configureCollisionBehavior(ros::NodeHandle& private_nh)
  * @param argv 命令行参数数组。
  * @return 成功返回 0，参数错误或服务调用失败返回非零。
  */
-int main(int argc, char** argv)
-{
+int main(int argc, char **argv) {
     ros::init(argc, argv, "set_franka_load");
     ros::NodeHandle private_nh("~");
 
@@ -182,8 +152,12 @@ int main(int argc, char** argv)
         ROS_FATAL_STREAM("set_franka_load: `mass` must be positive, got " << mass);
         return 1;
     }
-    if (!readVectorParam(load_nh, "center_of_mass", 3, &center_of_mass) ||
-        !readVectorParam(load_nh, "inertia", 9, &inertia)) {
+    if (!load_nh.hasParam("center_of_mass") || !load_nh.hasParam("inertia")) {
+        ROS_FATAL("set_franka_load: missing required `load/center_of_mass` or `load/inertia` parameter");
+        return 1;
+    }
+    if (!ros_params::readVectorParam(load_nh, "center_of_mass", std::vector<double>(3, 0.0), &center_of_mass) ||
+        !ros_params::readVectorParam(load_nh, "inertia", std::vector<double>(9, 0.0), &inertia)) {
         return 1;
     }
 
@@ -201,9 +175,8 @@ int main(int argc, char** argv)
     }
 
     ros::ServiceClient client = private_nh.serviceClient<franka_msgs::SetLoad>(service_name);
-    ROS_INFO_STREAM("set_franka_load: mass = " << mass << " kg, center_of_mass = ["
-                                               << center_of_mass[0] << ", " << center_of_mass[1] << ", "
-                                               << center_of_mass[2] << "] m");
+    ROS_INFO_STREAM("set_franka_load: mass = " << mass << " kg, center_of_mass = [" << center_of_mass[0] << ", "
+                                               << center_of_mass[1] << ", " << center_of_mass[2] << "] m");
 
     if (!client.call(request)) {
         ROS_FATAL_STREAM("set_franka_load: failed to call `" << service_name << "`");

@@ -1,20 +1,17 @@
 #include "space_assembly_common/tcp_frame.h"
 
-#include "space_assembly_common/transformations.h"
+#include "space_assembly_common/ros_params.h"
 
 namespace space_assembly_common {
 namespace tcp_frame {
 
-namespace transformations = space_assembly_common::transformations;
+namespace ros_params = space_assembly_common::ros_params;
 
 /**
  * @brief 获取默认 TCP frame 名称。
  * @return 默认 frame_id，当前为 attachment。
  */
-std::string defaultTcpFrameId()
-{
-    return "attachment";
-}
+std::string defaultTcpFrameId() { return "attachment"; }
 
 /**
  * @brief 构造默认 O_T_EE 到 attachment 的固定变换。
@@ -24,12 +21,9 @@ std::string defaultTcpFrameId()
  *
  * @return T_E_T，左侧 {E} 为 Franka O_T_EE，右侧 {T} 为 attachment TCP。
  */
-Eigen::Matrix4d defaultTransformEeTcp()
-{
+Eigen::Matrix4d defaultTransformEeTcp() {
     Eigen::Matrix4d transform = Eigen::Matrix4d::Identity();
-    transform.block<3, 3>(0, 0) << -0.70710678, -0.70710678, 0.0,
-        0.70710678, -0.70710678, 0.0,
-        0.0, 0.0, 1.0;
+    transform.block<3, 3>(0, 0) << -0.70710678, -0.70710678, 0.0, 0.70710678, -0.70710678, 0.0, 0.0, 0.0, 1.0;
     transform.block<3, 1>(0, 3) = Eigen::Vector3d(0.0, 0.0, 0.107);
     return transform;
 }
@@ -44,8 +38,7 @@ Eigen::Matrix4d defaultTransformEeTcp()
  * @param config 输出 TCP frame 配置。
  * @return 参数读取成功且矩阵/向量长度正确时返回 true。
  */
-bool readTcpFrameParameters(const ros::NodeHandle& node_handle, TcpFrameConfig* config)
-{
+bool readTcpFrameParameters(const ros::NodeHandle &node_handle, TcpFrameConfig *config) {
     if (config == nullptr) {
         return false;
     }
@@ -56,8 +49,8 @@ bool readTcpFrameParameters(const ros::NodeHandle& node_handle, TcpFrameConfig* 
 
     Eigen::Matrix3d rotation = config->transform_ee_tcp.block<3, 3>(0, 0);
     Eigen::Vector3d position = config->transform_ee_tcp.block<3, 1>(0, 3);
-    if (!transformations::readMatrix3Param(node_handle, "rotation_ee_tcp", rotation, &rotation) ||
-        !transformations::readVector3Param(node_handle, "position_ee_tcp", position, &position)) {
+    if (!ros_params::readMatrix3Param(node_handle, "rotation_ee_tcp", rotation, &rotation) ||
+        !ros_params::readVector3Param(node_handle, "position_ee_tcp", position, &position)) {
         return false;
     }
 
@@ -73,11 +66,9 @@ bool readTcpFrameParameters(const ros::NodeHandle& node_handle, TcpFrameConfig* 
  * @param transform_ee_tcp Franka O_T_EE 到 TCP 的固定齐次变换 T_E_T。
  * @return base/world 到 TCP 的齐次变换 T_O_T = T_O_E * T_E_T。
  */
-Eigen::Matrix4d transformBaseTcp(const Eigen::Matrix4d& transform_base_ee,
-                                 const Eigen::Matrix4d& transform_ee_tcp)
-{
+Eigen::Matrix4d transformBaseTcp(const Eigen::Matrix4d &transform_base_ee, const Eigen::Matrix4d &transform_ee_tcp) {
     return transform_base_ee * transform_ee_tcp;
 }
 
-}  // 命名空间 tcp_frame
-}  // 命名空间 space_assembly_common
+} // namespace tcp_frame
+} // namespace space_assembly_common

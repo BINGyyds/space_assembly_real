@@ -12,6 +12,8 @@
 #include <franka_msgs/FrankaState.h>
 #include <geometry_msgs/WrenchStamped.h>
 #include <ros/ros.h>
+#include <space_assembly_common/math_utils.h>
+#include <space_assembly_common/ros_params.h>
 #include <space_assembly_common/tcp_frame.h>
 #include <space_assembly_common/transformations.h>
 
@@ -19,6 +21,8 @@
 
 namespace {
 
+namespace math_utils = space_assembly_common::math_utils;
+namespace ros_params = space_assembly_common::ros_params;
 namespace transformations = space_assembly_common::transformations;
 namespace tcp_frame = space_assembly_common::tcp_frame;
 
@@ -31,8 +35,7 @@ using space_assembly_sensor::FtSensorStaticSample;
  * @param values 输入数值数组。
  * @return 形如 "[a, b, c]" 的字符串。
  */
-std::string formatVector(const std::vector<double>& values)
-{
+std::string formatVector(const std::vector<double> &values) {
     std::ostringstream stream;
     stream << "[";
     for (std::size_t i = 0; i < values.size(); ++i) {
@@ -51,15 +54,14 @@ std::string formatVector(const std::vector<double>& values)
  * @param values 输出数值数组。
  * @return 全部字段解析成功返回 true。
  */
-bool parseCsvNumbers(const std::string& line, std::vector<double>* values)
-{
+bool parseCsvNumbers(const std::string &line, std::vector<double> *values) {
     values->clear();
     std::stringstream line_stream(line);
     std::string field;
     while (std::getline(line_stream, field, ',')) {
         try {
             values->push_back(std::stod(field));
-        } catch (const std::exception&) {
+        } catch (const std::exception &) {
             return false;
         }
     }
@@ -71,15 +73,13 @@ bool parseCsvNumbers(const std::string& line, std::vector<double>* values)
  *
  * 标定节点使用 ros::spinOnce() 主动收消息，采样循环从该缓存中读取最新数据。
  */
-class LatestMessages
-{
+class LatestMessages {
 public:
     /**
      * @brief 缓存最新 raw wrench。
      * @param message 传感器原始六维力消息。
      */
-    void wrenchCallback(const geometry_msgs::WrenchStampedConstPtr& message)
-    {
+    void wrenchCallback(const geometry_msgs::WrenchStampedConstPtr &message) {
         std::lock_guard<std::mutex> lock(mutex_);
         latest_wrench_ = *message;
         ++wrench_sequence_;
@@ -89,8 +89,7 @@ public:
      * @brief 缓存最新 Franka state。
      * @param message Franka 状态消息，标定时主要使用 O_T_EE 并转换到 attachment。
      */
-    void stateCallback(const franka_msgs::FrankaStateConstPtr& message)
-    {
+    void stateCallback(const franka_msgs::FrankaStateConstPtr &message) {
         std::lock_guard<std::mutex> lock(mutex_);
         latest_state_ = *message;
         ++state_sequence_;
@@ -107,14 +106,9 @@ public:
      * @param mean_torque_sensor 输出传感器坐标系下的平均力矩。
      * @return 完整采满 sample_count 返回 true；采到部分样本返回 false。
      */
-    bool collectMeanSample(int sample_count,
-                           double sample_rate,
-                           double wait_timeout,
-                           const tcp_frame::TcpFrameConfig& tcp_config,
-                           FtSensorStaticSample* sample,
-                           Eigen::Vector3d* mean_force_sensor,
-                           Eigen::Vector3d* mean_torque_sensor)
-    {
+    bool collectMeanSample(int sample_count, double sample_rate, double wait_timeout,
+                           const tcp_frame::TcpFrameConfig &tcp_config, FtSensorStaticSample *sample,
+                           Eigen::Vector3d *mean_force_sensor, Eigen::Vector3d *mean_torque_sensor) {
         ros::Rate rate(std::max(1.0, sample_rate));
         const ros::Time deadline = ros::Time::now() + ros::Duration(wait_timeout);
         std::uint64_t last_wrench_sequence = 0;
@@ -179,15 +173,13 @@ private:
  * @param force_sensor 传感器坐标系下的平均力。
  * @param torque_sensor 传感器坐标系下的平均力矩。
  */
-void writeSinglePoseResult(const std::string& output_path,
-                           const Eigen::Vector3d& force_sensor,
-                           const Eigen::Vector3d& torque_sensor)
-{
+void writeSinglePoseResult(const std::string &output_path, const Eigen::Vector3d &force_sensor,
+                           const Eigen::Vector3d &torque_sensor) {
     std::ofstream file(output_path);
     file << "# 单姿态 raw wrench 均值只用于通电检查，"
             "不能作为多姿态接触力补偿标定结果。\n";
-    file << "single_pose_raw_force_sensor: " << formatVector(transformations::vectorToStd(force_sensor)) << "\n";
-    file << "single_pose_raw_torque_sensor: " << formatVector(transformations::vectorToStd(torque_sensor)) << "\n";
+    file << "single_pose_raw_force_sensor: " << formatVector(math_utils::vectorToStd(force_sensor)) << "\n";
+    file << "single_pose_raw_torque_sensor: " << formatVector(math_utils::vectorToStd(torque_sensor)) << "\n";
 }
 
 /**
@@ -195,8 +187,7 @@ void writeSinglePoseResult(const std::string& output_path,
  * @param csv_path 输出 CSV 路径。
  * @param samples 多姿态静态采样结果。
  */
-void writeSamplesCsvHeader(std::ostream& stream)
-{
+void writeSamplesCsvHeader(std::ostream &stream) {
     stream << "index,force_x,force_y,force_z,torque_x,torque_y,torque_z";
     for (int row = 0; row < 3; ++row) {
         for (int col = 0; col < 3; ++col) {
@@ -212,8 +203,7 @@ void writeSamplesCsvHeader(std::ostream& stream)
  * @param index 样本序号。
  * @param sample 静态样本。
  */
-void writeSampleCsvRow(std::ostream& stream, std::size_t index, const FtSensorStaticSample& sample)
-{
+void writeSampleCsvRow(std::ostream &stream, std::size_t index, const FtSensorStaticSample &sample) {
     stream << index << "," << sample.force_sensor.x() << "," << sample.force_sensor.y() << ","
            << sample.force_sensor.z() << "," << sample.torque_sensor.x() << "," << sample.torque_sensor.y() << ","
            << sample.torque_sensor.z();
@@ -230,8 +220,7 @@ void writeSampleCsvRow(std::ostream& stream, std::size_t index, const FtSensorSt
  * @param csv_path 输出 CSV 路径。
  * @param samples 多姿态静态采样结果。
  */
-void writeSamplesCsv(const std::string& csv_path, const std::vector<FtSensorStaticSample>& samples)
-{
+void writeSamplesCsv(const std::string &csv_path, const std::vector<FtSensorStaticSample> &samples) {
     std::ofstream file(csv_path);
     writeSamplesCsvHeader(file);
     for (std::size_t i = 0; i < samples.size(); ++i) {
@@ -244,8 +233,7 @@ void writeSamplesCsv(const std::string& csv_path, const std::vector<FtSensorStat
  * @param csv_path 样本 CSV 路径。
  * @return 数据行数量，不包含表头。
  */
-std::size_t countExistingSamples(const std::string& csv_path)
-{
+std::size_t countExistingSamples(const std::string &csv_path) {
     std::ifstream file(csv_path);
     if (!file.good()) {
         return 0;
@@ -272,8 +260,7 @@ std::size_t countExistingSamples(const std::string& csv_path)
  * @param csv_path 样本 CSV 路径。
  * @return 文件存在且非空时返回 true。
  */
-bool csvHasContent(const std::string& csv_path)
-{
+bool csvHasContent(const std::string &csv_path) {
     std::ifstream file(csv_path);
     return file.good() && file.peek() != std::ifstream::traits_type::eof();
 }
@@ -283,8 +270,7 @@ bool csvHasContent(const std::string& csv_path)
  * @param csv_path 样本 CSV 路径。
  * @param sample 当前静态样本。
  */
-void appendSampleCsv(const std::string& csv_path, const FtSensorStaticSample& sample)
-{
+void appendSampleCsv(const std::string &csv_path, const FtSensorStaticSample &sample) {
     const std::size_t existing_count = countExistingSamples(csv_path);
     const bool create_header = !csvHasContent(csv_path);
     std::ofstream file(csv_path, std::ios::app);
@@ -300,8 +286,7 @@ void appendSampleCsv(const std::string& csv_path, const FtSensorStaticSample& sa
  * @param samples 输出静态样本列表。
  * @return 读取成功且至少读取到一个样本时返回 true。
  */
-bool readSamplesCsv(const std::string& csv_path, std::vector<FtSensorStaticSample>* samples)
-{
+bool readSamplesCsv(const std::string &csv_path, std::vector<FtSensorStaticSample> *samples) {
     samples->clear();
     std::ifstream file(csv_path);
     if (!file.good()) {
@@ -351,15 +336,10 @@ bool readSamplesCsv(const std::string& csv_path, std::vector<FtSensorStaticSampl
  * @param output_topic 补偿后接触力 topic。
  * @param output_frame_id 补偿后消息使用的坐标系。
  */
-void writeFtSensorCalibrationResult(const std::string& output_path,
-                                    const tcp_frame::TcpFrameConfig& tcp_config,
-                                    const FtSensorCalibrationConfig& config,
-                                    const FtSensorCalibrationResult& result,
-                                    const std::string& raw_wrench_topic,
-                                    const std::string& state_topic,
-                                    const std::string& output_topic,
-                                    const std::string& output_frame_id)
-{
+void writeFtSensorCalibrationResult(const std::string &output_path, const tcp_frame::TcpFrameConfig &tcp_config,
+                                    const FtSensorCalibrationConfig &config, const FtSensorCalibrationResult &result,
+                                    const std::string &raw_wrench_topic, const std::string &state_topic,
+                                    const std::string &output_topic, const std::string &output_frame_id) {
     std::ofstream file(output_path);
     const Eigen::Matrix3d rotation_ee_tcp = tcp_config.transform_ee_tcp.block<3, 3>(0, 0);
     const Eigen::Vector3d position_ee_tcp = tcp_config.transform_ee_tcp.block<3, 1>(0, 3);
@@ -373,24 +353,25 @@ void writeFtSensorCalibrationResult(const std::string& output_path,
     file << "    output_frame_id: " << output_frame_id << "\n";
     file << "    tcp:\n";
     file << "      tcp_frame_id: " << tcp_config.frame_id << "\n";
-    file << "      rotation_ee_tcp: " << formatVector(transformations::matrixToRowMajorStd(rotation_ee_tcp)) << "\n";
-    file << "      position_ee_tcp: " << formatVector(transformations::vectorToStd(position_ee_tcp)) << "\n";
+    file << "      rotation_ee_tcp: " << formatVector(math_utils::matrixToRowMajorStd(rotation_ee_tcp)) << "\n";
+    file << "      position_ee_tcp: " << formatVector(math_utils::vectorToStd(position_ee_tcp)) << "\n";
     file << "    sensor:\n";
-    file << "      rotation_tcp_sensor: " << formatVector(transformations::matrixToRowMajorStd(config.rotation_tcp_sensor)) << "\n";
-    file << "      position_tcp_sensor: " << formatVector(transformations::vectorToStd(config.position_tcp_sensor)) << "\n";
+    file << "      rotation_tcp_sensor: " << formatVector(math_utils::matrixToRowMajorStd(config.rotation_tcp_sensor))
+         << "\n";
+    file << "      position_tcp_sensor: " << formatVector(math_utils::vectorToStd(config.position_tcp_sensor)) << "\n";
     file << "  gravity:\n";
-    file << "    base: " << formatVector(transformations::vectorToStd(config.gravity_base)) << "\n";
+    file << "    base: " << formatVector(math_utils::vectorToStd(config.gravity_base)) << "\n";
     file << "  calibration:\n";
     file << "    mass: " << result.mass << "\n";
-    file << "    center_of_mass_tcp: " << formatVector(transformations::vectorToStd(result.center_of_mass_tcp)) << "\n";
-    file << "    force_bias_tcp: " << formatVector(transformations::vectorToStd(result.force_bias_tcp)) << "\n";
-    file << "    torque_bias_tcp: " << formatVector(transformations::vectorToStd(result.torque_bias_tcp)) << "\n";
+    file << "    center_of_mass_tcp: " << formatVector(math_utils::vectorToStd(result.center_of_mass_tcp)) << "\n";
+    file << "    force_bias_tcp: " << formatVector(math_utils::vectorToStd(result.force_bias_tcp)) << "\n";
+    file << "    torque_bias_tcp: " << formatVector(math_utils::vectorToStd(result.torque_bias_tcp)) << "\n";
     file << "    detail: " << result.detail << "\n";
     file << "    force_rmse: " << result.force_rmse << "\n";
     file << "    torque_rmse: " << result.torque_rmse << "\n";
 }
 
-}  // 匿名命名空间
+} // namespace
 
 /**
  * @brief FT sensor 标定节点入口。
@@ -398,8 +379,7 @@ void writeFtSensorCalibrationResult(const std::string& output_path,
  * @param argv 命令行参数数组。
  * @return 标定成功返回 0，采样或拟合失败返回非零。
  */
-int main(int argc, char** argv)
-{
+int main(int argc, char **argv) {
     ros::init(argc, argv, "ft_sensor_calibrator");
     ros::NodeHandle nh;
     ros::NodeHandle private_nh("~");
@@ -442,26 +422,18 @@ int main(int argc, char** argv)
     FtSensorCalibrationConfig config;
     tcp_frame::TcpFrameConfig tcp_config;
     if (!tcp_frame::readTcpFrameParameters(tcp_nh, &tcp_config) ||
-        !transformations::readMatrix3Param(sensor_nh,
-                                           "rotation_tcp_sensor",
-                                           Eigen::Matrix3d::Identity(),
-                                           &config.rotation_tcp_sensor) ||
-        !transformations::readVector3Param(sensor_nh,
-                                           "position_tcp_sensor",
-                                           Eigen::Vector3d::Zero(),
-                                           &config.position_tcp_sensor) ||
-        !transformations::readVector3Param(gravity_nh,
-                                           "base",
-                                           Eigen::Vector3d(0.0, 0.0, -9.80665),
-                                           &config.gravity_base)) {
+        !ros_params::readMatrix3Param(sensor_nh, "rotation_tcp_sensor", Eigen::Matrix3d::Identity(),
+                                      &config.rotation_tcp_sensor) ||
+        !ros_params::readVector3Param(sensor_nh, "position_tcp_sensor", Eigen::Vector3d::Zero(),
+                                      &config.position_tcp_sensor) ||
+        !ros_params::readVector3Param(gravity_nh, "base", Eigen::Vector3d(0.0, 0.0, -9.80665), &config.gravity_base)) {
         return 1;
     }
 
     LatestMessages latest_messages;
     ros::Subscriber wrench_subscriber =
         nh.subscribe(raw_wrench_topic, 20, &LatestMessages::wrenchCallback, &latest_messages);
-    ros::Subscriber state_subscriber =
-        nh.subscribe(state_topic, 20, &LatestMessages::stateCallback, &latest_messages);
+    ros::Subscriber state_subscriber = nh.subscribe(state_topic, 20, &LatestMessages::stateCallback, &latest_messages);
 
     ROS_INFO_STREAM("ft_sensor_calibrator: raw wrench topic = " << raw_wrench_topic);
     ROS_INFO_STREAM("ft_sensor_calibrator: Franka state topic = " << state_topic);
@@ -471,15 +443,15 @@ int main(int argc, char** argv)
         FtSensorStaticSample sample;
         Eigen::Vector3d force_sensor;
         Eigen::Vector3d torque_sensor;
-        if (!latest_messages.collectMeanSample(
-                sample_count, sample_rate, wait_timeout, tcp_config, &sample, &force_sensor, &torque_sensor)) {
+        if (!latest_messages.collectMeanSample(sample_count, sample_rate, wait_timeout, tcp_config, &sample,
+                                               &force_sensor, &torque_sensor)) {
             ROS_FATAL("ft_sensor_calibrator: 当前静态姿态采样失败，请检查 raw wrench 和 Franka state topic。");
             return 1;
         }
         appendSampleCsv(samples_csv_path, sample);
         ROS_INFO_STREAM("ft_sensor_calibrator: sample appended to " << samples_csv_path);
-        ROS_INFO_STREAM("sample force_S = " << force_sensor.transpose() << ", torque_S = "
-                                            << torque_sensor.transpose());
+        ROS_INFO_STREAM("sample force_S = " << force_sensor.transpose()
+                                            << ", torque_S = " << torque_sensor.transpose());
         return 0;
     }
 
@@ -492,8 +464,8 @@ int main(int argc, char** argv)
         }
 
         const FtSensorCalibrationResult result = space_assembly_sensor::solveFtSensorStaticCalibration(samples, config);
-        writeFtSensorCalibrationResult(
-            output_path, tcp_config, config, result, raw_wrench_topic, state_topic, output_topic, output_frame_id);
+        writeFtSensorCalibrationResult(output_path, tcp_config, config, result, raw_wrench_topic, state_topic,
+                                       output_topic, output_frame_id);
 
         ROS_INFO_STREAM("ft_sensor_calibrator: loaded " << samples.size() << " samples from " << samples_csv_path);
         ROS_INFO_STREAM("ft_sensor_calibrator: calibration written to " << output_path);
@@ -514,8 +486,8 @@ int main(int argc, char** argv)
         Eigen::Vector3d force_sensor;
         Eigen::Vector3d torque_sensor;
         ROS_WARN("single_pose_bias 只用于通电检查，不能作为正式多姿态接触力补偿标定。");
-        if (!latest_messages.collectMeanSample(
-                sample_count, sample_rate, wait_timeout, tcp_config, &sample, &force_sensor, &torque_sensor)) {
+        if (!latest_messages.collectMeanSample(sample_count, sample_rate, wait_timeout, tcp_config, &sample,
+                                               &force_sensor, &torque_sensor)) {
             ROS_FATAL("ft_sensor_calibrator: 单姿态采样失败，请检查 raw wrench 和 Franka state topic。");
             return 1;
         }
@@ -546,8 +518,8 @@ int main(int argc, char** argv)
         FtSensorStaticSample sample;
         Eigen::Vector3d force_sensor;
         Eigen::Vector3d torque_sensor;
-        if (!latest_messages.collectMeanSample(
-                sample_count, sample_rate, wait_timeout, tcp_config, &sample, &force_sensor, &torque_sensor)) {
+        if (!latest_messages.collectMeanSample(sample_count, sample_rate, wait_timeout, tcp_config, &sample,
+                                               &force_sensor, &torque_sensor)) {
             ROS_FATAL_STREAM("ft_sensor_calibrator: 第 " << (pose_index + 1) << " 个姿态采样不足。");
             return 1;
         }
@@ -558,8 +530,8 @@ int main(int argc, char** argv)
 
     const FtSensorCalibrationResult result = space_assembly_sensor::solveFtSensorStaticCalibration(samples, config);
     writeSamplesCsv(samples_csv_path, samples);
-    writeFtSensorCalibrationResult(
-        output_path, tcp_config, config, result, raw_wrench_topic, state_topic, output_topic, output_frame_id);
+    writeFtSensorCalibrationResult(output_path, tcp_config, config, result, raw_wrench_topic, state_topic, output_topic,
+                                   output_frame_id);
 
     ROS_INFO_STREAM("ft_sensor_calibrator: samples written to " << samples_csv_path);
     ROS_INFO_STREAM("ft_sensor_calibrator: calibration written to " << output_path);
