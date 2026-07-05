@@ -47,13 +47,13 @@ ft_sensor_calibrator:
     base: [0.0, 0.0, -9.80665]
 
   # 采样配置说明：
-  # - pose_count: collect_static_sample 批量采样时的目标姿态数。
+  # - pose_count: 旧交互式 multi_pose_static 的目标姿态数；正式流程每次只采一个静态姿态。
   # - sample_count: 每个静态姿态下用于求均值的 raw wrench 样本数。
   # - sample_rate: 采样频率，单位 Hz。
   # - settle_time: 每个姿态确认后等待机械臂和线缆稳定的时间，单位 s。
   # - wait_timeout: 等待 topic 数据的超时时间，单位 s。
   sampling:
-    pose_count: 15
+    pose_count: 6
     sample_count: 100
     sample_rate: 100.0
     settle_time: 1.0

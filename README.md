@@ -17,14 +17,14 @@ Franka Panda 真机实验仓库，当前用于 ROS1 / Noetic 环境下的笛卡�
 | `src/space_assembly_control` | 1 kHz `ros_control` 力矩控制器和阻抗算法。 |
 | `src/space_assembly_model` | 基于 `franka_description` URDF / Pinocchio 的 FK、IK 和关节映射工具。 |
 | `src/space_assembly_planner` | 笛卡尔五次轨迹、两段式 planner 和 reference 发布。 |
-| `src/space_assembly_sensor` | HPS74B raw 读取、FT sensor 自动采样、标定求解和 contact wrench 发布。 |
+| `src/space_assembly_sensor` | HPS74B raw 读取、FT sensor 手动采样、标定求解和 contact wrench 发布。 |
 | `src/space_assembly_msgs` | 自定义 ROS 消息。 |
 
 ## Dependencies
 
 - Ubuntu 20.04 / ROS Noetic。
 - `libfranka 0.9.2`、`franka_ros 0.10.1`、`franka_description`、`franka_control`。
-- `controller_manager`、`ros_control`、`position_joint_trajectory_controller`。
+- `controller_manager`、`ros_control`。
 - Eigen、Pinocchio、catkin tools、clangd / clang-format。
 - Foxglove Bridge。
 - HPS74B 六维力传感器厂商 SDK，仓库内置 x86-64 Linux 动态库。
@@ -154,10 +154,17 @@ tools/run_ft_sensor_raw_publisher.sh
 tools/run_ft_sensor_raw_publisher.sh serial_port:=/dev/ttyUSB1
 ```
 
-自动多姿态采样并求解标定结果：
+手动示教摆到静止姿态后，采集当前姿态的一行均值样本：
 
 ```bash
-tools/run_ft_sensor_auto_sampling.sh
+tools/run_hardware.sh
+tools/run_ft_sensor_collect_sample.sh
+```
+
+重复 4-6 个不同末端朝向后，求解标定结果：
+
+```bash
+tools/run_ft_sensor_solve_calibration.sh
 ```
 
 发布补偿后的 contact wrench：
@@ -192,7 +199,6 @@ tools/run_foxglove.sh
 
 ## 文档
 
-- [Pipeline 规划](docs/pipeline.md)
 - [调试与排障](docs/debugging.md)
 - [末端六维力传感器标定](docs/ft_sensor_calibration.md)
 - [Remote SSH 连接工控机进行远程容器开发](docs/remote_ssh_devcontainer.md)

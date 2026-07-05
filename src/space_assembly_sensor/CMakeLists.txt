@@ -8,8 +8,6 @@ find_package(catkin REQUIRED COMPONENTS
   geometry_msgs
   roscpp
   space_assembly_common
-  space_assembly_model
-  trajectory_msgs
 )
 
 find_package(Eigen3 REQUIRED)
@@ -26,8 +24,6 @@ catkin_package(
     geometry_msgs
     roscpp
     space_assembly_common
-    space_assembly_model
-    trajectory_msgs
 )
 
 include_directories(
@@ -68,32 +64,6 @@ target_link_libraries(ft_sensor_calibrator
   ${catkin_LIBRARIES}
 )
 
-add_executable(ft_sensor_auto_sampler
-  src/ft_sensor_auto_sampler.cpp
-)
-
-target_compile_features(ft_sensor_auto_sampler PRIVATE cxx_std_17)
-
-add_dependencies(ft_sensor_auto_sampler ${catkin_EXPORTED_TARGETS})
-
-target_link_libraries(ft_sensor_auto_sampler
-  ${PROJECT_NAME}
-  ${catkin_LIBRARIES}
-)
-
-add_executable(ft_sensor_auto_sampling_ik_check
-  src/ft_sensor_auto_sampling_ik_check.cpp
-)
-
-target_compile_features(ft_sensor_auto_sampling_ik_check PRIVATE cxx_std_17)
-
-add_dependencies(ft_sensor_auto_sampling_ik_check ${catkin_EXPORTED_TARGETS})
-
-target_link_libraries(ft_sensor_auto_sampling_ik_check
-  ${PROJECT_NAME}
-  ${catkin_LIBRARIES}
-)
-
 add_executable(ft_sensor_contact_wrench_publisher
   src/ft_sensor_contact_wrench_publisher.cpp
 )
@@ -129,8 +99,6 @@ set_target_properties(ft_sensor_raw_publisher PROPERTIES
 install(TARGETS
     ${PROJECT_NAME}
     ft_sensor_calibrator
-    ft_sensor_auto_sampler
-    ft_sensor_auto_sampling_ik_check
     ft_sensor_contact_wrench_publisher
     ft_sensor_raw_publisher
   ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}

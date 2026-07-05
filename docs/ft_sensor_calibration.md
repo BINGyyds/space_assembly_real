@@ -80,32 +80,26 @@ rostopic echo -n1 /space_assembly/ft_sensor/raw
 rostopic hz /space_assembly/ft_sensor/raw
 ```
 
-## 自动多姿态静态采样
+## 示教静态采样
 
-当前推荐使用自动采样入口：节点按配置中的 `attachment` 相对目标列表逐点运动，到位静止后采集 raw wrench 均值并写入 CSV。运动链路使用官方 `position_joint_trajectory_controller`，不启动自研 torque controller。
+当前推荐使用示教采样入口：现场操作者用 Franka Desk / 示教模式手动摆到一个安全静止姿态，然后运行采样脚本。每次脚本只采集当前姿态的一行 raw wrench 均值并追加到 CSV，不自动控制机械臂运动。
 
-启动自动采样。该入口会先采样写入 CSV，采样成功后自动读取 CSV 求解标定结果：
+先启动 raw publisher 和 Franka hardware，使 raw wrench 与 Franka state 都可用：
 
 ```bash
-tools/run_ft_sensor_auto_sampling.sh
+tools/run_ft_sensor_raw_publisher.sh
+tools/run_hardware.sh
 ```
 
-第一次真机验证时，先把 `src/space_assembly_bringup/config/ft_sensor_auto_sampling.yaml` 中的目标列表缩成 1-2 个小位姿。目标写法为：
+每摆好一个静止姿态，运行一次采样：
 
-```text
-[x, y, z, rx, ry, rz]
+```bash
+tools/run_ft_sensor_collect_sample.sh
 ```
 
-单位为 `m` 和 `rad`，增量表达在启动时 `attachment` body frame 中。节点内部会执行：
+建议先采 4-6 个姿态。姿态数量越多，质量、质心和零偏估计越稳；第一版现场验证不强制 10-15 个姿态。每个姿态应尽量改变末端朝向，同时保持末端无接触、线缆不拉扯。
 
-```text
-T_O_attachment_target = T_O_attachment_start * Exp(delta_body)
-T_O_EE_target = T_O_attachment_target * inverse(T_EE_attachment)
-```
-
-然后用 `space_assembly_model::RobotModel` 基于 `franka_description` 无手爪 URDF 求解 `panda_link7` IK，并向 `/position_joint_trajectory_controller/command` 下发 7 维关节轨迹。
-
-每个目标点会写入一行静态样本：
+每次采样写入一行静态样本：
 
 ```text
 index, raw 六维力均值, 当前 attachment TCP 旋转矩阵
@@ -117,7 +111,11 @@ index, raw 六维力均值, 当前 attachment TCP 旋转矩阵
 /tmp/space_assembly_ft_sensor_samples.csv
 ```
 
-自动采样默认 `overwrite_samples: true`，每次启动会重新写 CSV 表头并覆盖旧样本。如果需要追加到已有 CSV，再在 `ft_sensor_auto_sampling.yaml` 中改为 `false`。
+采样完成后，单独求解标定结果：
+
+```bash
+tools/run_ft_sensor_solve_calibration.sh
+```
 
 默认输入/输出：
 
@@ -127,6 +125,15 @@ index, raw 六维力均值, 当前 attachment TCP 旋转矩阵
 ```
 
 将生成 YAML 中 `ft_sensor_contact_wrench_publisher.calibration` 下的 `mass`、`center_of_mass_tcp`、`force_bias_tcp`、`torque_bias_tcp` 复制回 bringup 配置后，再启动补偿节点。
+
+如果需要清空旧样本，直接删除旧 CSV 后重新采集：
+
+```bash
+rm -f /tmp/space_assembly_ft_sensor_samples.csv
+```
+
+`single_pose_bias` 只用于通电检查和方向/量纲确认，不作为正式标定结果。
+
 
 ## 补偿发布
 

@@ -160,13 +160,19 @@ rostopic echo -n1 /space_assembly/ft_sensor/raw
 rostopic hz /space_assembly/ft_sensor/raw
 ```
 
-自动多姿态标定时，按 YAML 中的 `attachment` 目标列表逐点运动、采样并求解标定结果：
+手动示教摆到一个安全静止姿态后，采集当前姿态的一行均值样本：
 
 ```bash
-tools/run_ft_sensor_auto_sampling.sh
+tools/run_ft_sensor_collect_sample.sh
 ```
 
-采样和求解完成后，启动补偿节点：
+重复 4-6 个不同末端朝向后，求解标定结果：
+
+```bash
+tools/run_ft_sensor_solve_calibration.sh
+```
+
+求解完成后，启动补偿节点：
 
 ```bash
 tools/run_ft_sensor_contact_wrench_publisher.sh
