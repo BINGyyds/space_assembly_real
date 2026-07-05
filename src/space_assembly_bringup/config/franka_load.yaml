@@ -35,13 +35,13 @@ set_franka_load:
   # - torque_threshold: 7 个关节碰撞/接触力矩阈值统一设置，单位 N*m。
   # - force_threshold: 6 维笛卡尔碰撞/接触力阈值统一设置，单位 N。
   # 默认 Franka 阈值较低，调高 Cartesian impedance 刚度后可能在无明显危险动作时触发 cartesian_reflex。
-  # 注意：阈值越高，接触保护越弱。先用 40~50 N/Nm 调试，再谨慎接近师兄仓库使用的 80 N/Nm。
+  # 注意：阈值越高，接触保护越弱。当前与 ref/franka_experiment_ming 的 imp_controller 配置对齐为 80 N/Nm。
   collision_behavior:
     configure: true
     service: /franka_control/set_full_collision_behavior
     wait_timeout: 5.0
-    torque_threshold: 50.0
-    force_threshold: 50.0
+    torque_threshold: 80.0
+    force_threshold: 80.0
 
   # 控制器启动配置说明：
   # - start: true 时设置负载/碰撞阈值后自动加载并启动 controller。

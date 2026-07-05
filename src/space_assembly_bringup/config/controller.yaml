@@ -30,6 +30,7 @@ space_assembly_controller:
   # - trajectory_topic: 整段 ReferenceTrajectory 输入 topic；收到有效轨迹后进入笛卡尔阻抗。
   # - status_topic / status_publish_rate: 低频调试状态输出，不参与控制律。
   # - command_timeout: hold_last_point=false 时，轨迹结束后允许继续使用最后一点的时间。
+  # - homepos: trajectory 未显式给 joint nominal 时使用的零空间目标关节角。
   # - no_reference_joint_stiffness / damping: 没有有效 trajectory 时的关节空间 hold 增益。
   controller:
     control_mode: impedance
@@ -37,6 +38,9 @@ space_assembly_controller:
     status_topic: /space_assembly/control/status
     command_timeout: 0.25
     status_publish_rate: 50.0
+    homepos: [0.0, -0.7853981633974483, 0.0,
+              -2.356194490192345, 0.0, 1.5707963267948966,
+              0.7853981633974483]
     no_reference_joint_stiffness: 20.0
     no_reference_joint_damping: 5.0
 
@@ -74,8 +78,8 @@ space_assembly_controller:
   safety:
     max_delta_torque: 10.0
     absolute_torque_limit: 60.0
-    max_position_error: 0.05
-    max_orientation_error: 0.35
+    max_position_error: 0.4
+    max_orientation_error: 0.3
 
   # 阻抗算法配置说明：
   # - type: classical 使用解耦笛卡尔阻抗；se3 表示李群阻抗实现。
@@ -91,13 +95,13 @@ space_assembly_controller:
       type: classical
       parameters:
         apparent_inertia: [2.0, 2.0, 2.0, 0.15, 0.15, 0.15]
-        stiffness: [300.0, 300.0, 300.0, 10.0, 10.0, 10.0]
-        damping: [50.0, 50.0, 50.0, 6.0, 6.0, 6.0]
+        stiffness: [2000.0, 2000.0, 300.0, 100.0, 100.0, 100.0]
+        damping: [100.0, 100.0, 100.0, 20.0, 20.0, 20.0]
         nullspace_stiffness: 1.0
         nullspace_damping: 0.5
         pseudoinverse_damping: 1.0e-4
         operational_space_damping: 1.0e-4
         body_jacobian_dot_filter_alpha: 0.2
         wrench_feedforward_scale: 1.0
-        translational_error_clip: 0.05
-        rotational_error_clip: 0.35
+        translational_error_clip: 0.4
+        rotational_error_clip: 0.3

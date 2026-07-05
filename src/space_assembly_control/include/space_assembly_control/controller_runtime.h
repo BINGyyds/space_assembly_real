@@ -164,6 +164,7 @@ private:
     void trajectoryCallback(const space_assembly_msgs::ReferenceTrajectoryConstPtr &message);
     void externalWrenchCallback(const geometry_msgs::WrenchStampedConstPtr &message);
     bool sampleTrajectory(const TrajectoryCommand &trajectory, const ros::Time &time, TrajectoryPoint *sample) const;
+    const math::Vector7d &nominalJointPosition() const;
 
     space_assembly_common::tcp_frame::TcpFrameConfig tcp_frame_;
     std::string trajectory_topic_{"/space_assembly/control/trajectory"};
@@ -181,8 +182,10 @@ private:
     math::Vector6d external_wrench_max_abs_ = math::Vector6d::Zero();
 
     math::Vector7d startup_joint_position_ = math::Vector7d::Zero();
+    math::Vector7d home_joint_position_ = math::Vector7d::Zero();
     math::Vector7d no_reference_hold_joint_position_ = math::Vector7d::Zero();
     Eigen::Matrix4d startup_transform_ = Eigen::Matrix4d::Identity();
+    bool has_home_joint_position_{false};
     bool no_reference_hold_initialized_{false};
     bool had_active_reference_last_cycle_{false};
 

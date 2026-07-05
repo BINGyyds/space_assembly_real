@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <vector>
 
 #include <ros/console.h>
 #include <space_assembly_common/lie_group.h>
@@ -58,6 +59,23 @@ bool ControllerRuntime::init(ros::NodeHandle &node_handle,
     controller_nh.param("status_publish_rate", status_publish_rate_, status_publish_rate_);
     controller_nh.param("no_reference_joint_stiffness", no_reference_joint_stiffness_, no_reference_joint_stiffness_);
     controller_nh.param("no_reference_joint_damping", no_reference_joint_damping_, no_reference_joint_damping_);
+
+    std::vector<double> home_position_values;
+    if (controller_nh.getParam("homepos", home_position_values)) {
+        if (home_position_values.size() != math::kJointDof) {
+            ROS_ERROR_STREAM("ControllerRuntime: controller/homepos must contain " << math::kJointDof << " values");
+            return false;
+        }
+        for (std::size_t index = 0; index < math::kJointDof; ++index) {
+            home_joint_position_[static_cast<Eigen::Index>(index)] = home_position_values[index];
+        }
+        if (!home_joint_position_.allFinite()) {
+            ROS_ERROR_STREAM("ControllerRuntime: controller/homepos contains non-finite values");
+            return false;
+        }
+        has_home_joint_position_ = true;
+    }
+
     safety_nh.param("max_position_error", max_position_error_, max_position_error_);
     safety_nh.param("max_orientation_error", max_orientation_error_, max_orientation_error_);
     external_wrench_nh.param("enabled", external_wrench_feedback_enabled_, external_wrench_feedback_enabled_);
@@ -112,6 +130,9 @@ bool ControllerRuntime::init(ros::NodeHandle &node_handle,
 
 void ControllerRuntime::starting(const ros::Time &time, const math::ModelData &model_data) {
     startup_joint_position_ = model_data.q;
+    if (!has_home_joint_position_) {
+        home_joint_position_ = startup_joint_position_;
+    }
     no_reference_hold_joint_position_ = startup_joint_position_;
     startup_transform_ = model_data.transform;
     no_reference_hold_initialized_ = true;
@@ -287,7 +308,7 @@ ControllerRuntime::DesiredState ControllerRuntime::selectDesiredState(const ros:
                                                                       const math::ModelData &model_data) {
     DesiredState desired;
     desired.transform = startup_transform_;
-    desired.q_nominal = startup_joint_position_;
+    desired.q_nominal = nominalJointPosition();
     desired.detail = "hold_joint_position";
 
     const TrajectoryCommand *trajectory = trajectory_buffer_.readFromRT();
@@ -305,7 +326,7 @@ ControllerRuntime::DesiredState ControllerRuntime::selectDesiredState(const ros:
     desired.body_twist = sample.has_body_twist ? sample.body_twist : math::Vector6d::Zero();
     desired.body_acceleration = sample.has_body_acceleration ? sample.body_acceleration : math::Vector6d::Zero();
     desired.external_wrench = sample.has_external_wrench ? sample.external_wrench : math::Vector6d::Zero();
-    desired.q_nominal = sample.has_q_nominal ? sample.q_nominal : startup_joint_position_;
+    desired.q_nominal = sample.has_q_nominal ? sample.q_nominal : nominalJointPosition();
     desired.detail = "tracking_trajectory";
 
     const math::Vector6d error = lie::logTransform(model_data.transform.inverse() * desired.transform);
@@ -316,7 +337,7 @@ ControllerRuntime::DesiredState ControllerRuntime::selectDesiredState(const ros:
         desired.body_twist = math::Vector6d::Zero();
         desired.body_acceleration = math::Vector6d::Zero();
         desired.external_wrench = math::Vector6d::Zero();
-        desired.q_nominal = startup_joint_position_;
+        desired.q_nominal = nominalJointPosition();
         desired.detail = "hold_joint_position_trajectory_error_limit";
         return desired;
     }
@@ -405,5 +426,7 @@ const std::string &ControllerRuntime::statusTopic() const { return status_topic_
 bool ControllerRuntime::externalWrenchFeedbackEnabled() const { return external_wrench_feedback_enabled_; }
 
 const std::string &ControllerRuntime::externalWrenchTopic() const { return external_wrench_topic_; }
+
+const math::Vector7d &ControllerRuntime::nominalJointPosition() const { return home_joint_position_; }
 
 } // namespace space_assembly_control
