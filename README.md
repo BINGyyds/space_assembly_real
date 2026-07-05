@@ -16,7 +16,7 @@ Franka Panda 真机实验仓库，当前用于 ROS1 / Noetic 环境下的笛卡�
 | `src/space_assembly_common` | 李群、坐标变换、ROS/Eigen 转换和 TCP frame 工具。 |
 | `src/space_assembly_control` | 1 kHz `ros_control` 力矩控制器和阻抗算法。 |
 | `src/space_assembly_model` | 基于 `franka_description` URDF / Pinocchio 的 FK、IK 和关节映射工具。 |
-| `src/space_assembly_planner` | 笛卡尔五次轨迹、两段式 planner 和 reference 发布。 |
+| `src/space_assembly_planner` | 笛卡尔五次轨迹、常驻 planner 和轨迹 runtime 编排。 |
 | `src/space_assembly_sensor` | HPS74B raw 读取、FT sensor 手动采样、标定求解和 contact wrench 发布。 |
 | `src/space_assembly_msgs` | 自定义 ROS 消息。 |
 
@@ -97,35 +97,37 @@ source devel/setup.bash
 tools/run_hardware.sh
 ```
 
-负载参数见 `src/space_assembly_bringup/config/franka_load.yaml`，正式 torque 控制入口会在启动控制器前自动设置。
+负载参数见 `src/space_assembly_bringup/config/franka_load.yaml`。
 
 ## Cartesian Impedance Control
 
-hold 当前 `attachment` 位姿：
+真机控制统一使用分终端启动，便于排查每一层：
 
 ```bash
-tools/run_cartesian_impedance_control.sh
-```
+# Terminal 1: 启动 franka_control，占用唯一 FCI 连接
+tools/run_hardware.sh
 
-跟踪一段笛卡尔五次轨迹：
+# Terminal 2: 设置 Franka 末端负载和碰撞阈值
+tools/run_set_franka_load.sh
 
-```bash
-tools/run_trajectory_tracking.sh
-```
+# Terminal 3: 加载并启动自研 torque controller
+tools/run_torque_controller.sh
 
-跟踪两段式笛卡尔轨迹：
+# Terminal 4: 启动常驻 planner
+tools/run_planning_stack.sh
 
-```bash
-tools/run_two_stage_tracking.sh
+# Terminal 5A: hold 当前 attachment 位姿
+tools/run_hold_current_pose.sh
+
+# Terminal 5B: 或者发送 planner.yaml 中配置的默认轨迹 command
+tools/run_trajectory_runtime.sh
 ```
 
 参数文件：
 
 ```text
 src/space_assembly_bringup/config/controller.yaml                 # 1 kHz 力矩控制器参数
-src/space_assembly_bringup/config/cartesian_reference.yaml        # 非实时 Cartesian hold trajectory 发布参数
-src/space_assembly_bringup/config/trajectory_reference.yaml       # 非实时轨迹 trajectory 发布参数
-src/space_assembly_bringup/config/planner.yaml                    # 两段式笛卡尔 planner 参数
+src/space_assembly_bringup/config/planner.yaml                    # planner command、两段式轨迹和 runtime 参数
 ```
 
 ## Reset Home
@@ -182,7 +184,7 @@ tools/run_ft_sensor_contact_wrench_publisher.sh start_raw_publisher:=false
 确认坐标系、符号和噪声后，可在阻抗控制入口中显式启用六维力反馈：
 
 ```bash
-tools/run_cartesian_impedance_control.sh \
+tools/run_torque_controller.sh \
   external_wrench_feedback:=true \
   start_contact_wrench_publisher:=true
 ```

@@ -30,6 +30,13 @@ planner:
   max_rotation_delta: 0.35
   status_publish_rate: 2.0
 
+# Runtime 编排说明：
+# - trajectory_runtime 会先等待 space_assembly_controller 进入 running，再向 planner 发默认 command。
+# - result_timeout 只用于确认 planner 已经发布 trajectory；超时不会抢占 FCI。
+planner_runtime:
+  wait_timeout: 30.0
+  result_timeout: 10.0
+
 default_command:
   auto_start: false
   wait_timeout: 30.0

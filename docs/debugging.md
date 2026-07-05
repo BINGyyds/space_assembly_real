@@ -44,13 +44,17 @@ rosservice call /controller_manager/list_controllers
 rospack plugins --attrib=plugin controller_interface | grep space_assembly_control
 ```
 
-在工控机现场容器中启动当前 Cartesian hold 示例：
+在工控机现场容器中按分终端启动当前控制链路：
 
 ```bash
-tools/run_cartesian_impedance_control.sh
+tools/run_hardware.sh
+tools/run_set_franka_load.sh
+tools/run_torque_controller.sh
+tools/run_planning_stack.sh
+tools/run_hold_current_pose.sh
 ```
 
-该入口会启动 `franka_control`，设置 Franka 末端负载模型，启动自研 torque controller，并发布当前 `attachment` 位姿的 hold trajectory。默认控制模式为 impedance，阻抗算法使用李群实现。
+这条链路会启动 `franka_control`，设置 Franka 末端负载模型，启动自研 torque controller，启动常驻 planner，并通过 planner command 发布当前 `attachment` 位姿的 hold trajectory。
 
 确认 `space_assembly_controller` 处于 running：
 
@@ -67,31 +71,35 @@ rostopic echo -n1 /space_assembly/control/trajectory
 rostopic info /space_assembly/control/trajectory
 ```
 
-默认 hold 时间来自：
+轨迹 tracking 正式链路为：
 
 ```text
-src/space_assembly_bringup/config/cartesian_reference.yaml
+trajectory_runtime -> planner command -> planner -> /space_assembly/control/trajectory -> controller
 ```
 
-轨迹 trajectory 链路使用：
+现场排查建议分终端启动：
 
 ```bash
-tools/run_trajectory_tracking.sh
+tools/run_hardware.sh
+tools/run_set_franka_load.sh
+tools/run_torque_controller.sh
+tools/run_planning_stack.sh
+tools/run_hold_current_pose.sh
+# 或
+tools/run_trajectory_runtime.sh
 ```
 
-默认相对位姿增量来自：
-
-```text
-src/space_assembly_bringup/config/trajectory_reference.yaml
-```
-
-两段式 trajectory 链路使用：
+每一步可以分别检查：
 
 ```bash
-tools/run_two_stage_tracking.sh
+rostopic echo -n1 /franka_state_controller/franka_states
+rosservice call /controller_manager/list_controllers
+rostopic echo -n1 /space_assembly/planner/status
+rostopic echo -n1 /space_assembly/control/trajectory
+rostopic echo -n1 /space_assembly/control/status
 ```
 
-默认 planner command 和两段式参数来自：
+默认相对位姿增量、两段式参数和 runtime 等待参数来自：
 
 ```text
 src/space_assembly_bringup/config/planner.yaml
@@ -192,7 +200,7 @@ tools/run_ft_sensor_contact_wrench_publisher.sh start_raw_publisher:=false
 确认补偿结果稳定后，再显式打开控制器力反馈：
 
 ```bash
-tools/run_cartesian_impedance_control.sh \
+tools/run_torque_controller.sh \
   external_wrench_feedback:=true \
   start_contact_wrench_publisher:=true
 ```
