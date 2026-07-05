@@ -63,7 +63,7 @@ planner:
   alpha_max: 0.5
   # default_segment_durations: 未在 options_yaml 中指定 segment_durations 时使用。
   # 单个数值会复制到所有段；列表长度需要等于 waypoint_count - 1。
-  default_segment_durations: [5.0]
+  default_segment_durations: [10.0]
 
 # Runtime 编排说明：
 # - trajectory_runtime 会先等待 space_assembly_controller 进入 running，再向 planner 发默认 command。
@@ -90,7 +90,7 @@ default_command:
   target_type: relative_to_current_tcp
   preferred_controller: imp
   hold_position: true
-  relative_delta_body: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+  relative_delta_body: [-0.15, 0.0, 0.0, 0.0, 0.0, 0.0]
   # benchmark / experiment 目标从 reset_home homepos 起算的 attachment body-frame 增量：
   # [-0.107439320, -0.094432253, 0.235264111, -0.037002647, -0.011199266, 0.287840776]
   # 平移范数约 0.275 m；正式使用前建议写成 options_yaml 多 waypoint 和更长 segment_durations。
