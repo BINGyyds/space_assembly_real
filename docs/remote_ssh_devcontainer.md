@@ -221,7 +221,7 @@ roslaunch --dump-params space_assembly_bringup trajectory_runtime.launch target_
 
 Franka 相关运行脚本只在工控机现场终端或工控机容器中执行。这类命令会连接 FCI、加载控制器或启动可视化 bridge，需要现场操作者确认机器人状态、急停和安全空间。远程开发流程只负责把代码、镜像和工作区准备好。
 
-现场运行入口见 [Pipeline 规划](pipeline.md) 和 [调试与排障](debugging.md)。
+现场运行入口见 [真机运行流程](runtime_workflow.md) 和 [调试与排障](debugging.md)。
 
 ## 常见问题
 
