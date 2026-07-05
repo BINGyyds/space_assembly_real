@@ -1,17 +1,31 @@
-# 笛卡尔 planner 配置说明：
-# - planner 只做非实时 trajectory 生成，不直接控制机械臂。
-# - 输出为 ReferenceTrajectory，1 kHz controller 在实时循环中按时间采样。
-# - 默认目标为当前 attachment TCP 下的相对增量；真机测试先从毫米级开始。
+# Planner 配置说明：
+# - 本节点只做非实时末端轨迹生成，不连接 Franka FCI，也不直接下发力矩。
+# - 输入为 /space_assembly/planner/command，输出为 /space_assembly/control/trajectory。
+# - controller 在 1 kHz 实时循环里按时间采样 ReferenceTrajectory。
+# - 当前默认对齐 ref/franka_experiment_ming 的 decoupled planner：
+#   位置 xyz 分别做五次多项式，姿态用 SO(3) 相对旋转轴角做五次多项式。
 
+# ROS topic 配置：
+# - state: 读取 Franka 当前 O_T_EE，用来获得当前 attachment 起点。
+# - command: trajectory_runtime 或其他上层节点发布 PlannerCommand 的入口。
+# - trajectory: planner 发布给 torque controller 的 ReferenceTrajectory。
+# - status: planner 低频状态输出，trajectory_runtime 用它确认规划是否完成。
 topics:
   state: /franka_state_controller/franka_states
   command: /space_assembly/planner/command
   trajectory: /space_assembly/control/trajectory
   status: /space_assembly/planner/status
 
+# 坐标系配置：
+# - base_frame_id: 绝对目标位姿所在的基座坐标系。
 frames:
   base_frame_id: $(arg arm_id)_link0
 
+# TCP 配置：
+# - tcp_frame_id: 当前控制和规划使用的正式末端 frame。
+# - rotation_ee_tcp: R_E_T，attachment/TCP 向量转到 Franka O_T_EE frame 的旋转，行主序。
+# - position_ee_tcp: p_E_T，attachment/TCP 原点相对 O_T_EE 原点的位置，表达在 {E} 中，单位 m。
+# - planner 会先从 FrankaState::O_T_EE 得到 T_O_E，再计算 T_O_T = T_O_E * T_E_T。
 tcp:
   tcp_frame_id: attachment
   rotation_ee_tcp: [-0.70710678, -0.70710678, 0.0,
@@ -19,28 +33,76 @@ tcp:
                      0.0, 0.0, 1.0]
   position_ee_tcp: [0.0, 0.0, 0.107]
 
+# decoupled planner 参数：
+# - planner_id: 用于过滤 command.planner_id；command 不填 planner_id 时默认接受。
+# - backend: 当前正式后端为 decoupled。
+# - preferred_controller: 写入 ReferenceTrajectory.control_mode，与 Ming 的 imp 控制器命名保持一致。
+# - trajectory_dt: 输出轨迹点间隔，单位 s；controller 仍会在 1 kHz 内插采样。
+# - hold_command_duration: hold 当前 TCP 时输出的短轨迹时长，单位 s。
+# - hold_last_point: 轨迹结束后 controller 是否保持最后一个点。
+# - prepend_current_pose_to_target_commands: options_yaml 只有目标 waypoint 时，自动在前面补当前 TCP 起点。
 planner:
+  planner_id: decoupled
+  backend: decoupled
+  preferred_controller: imp
   trajectory_dt: 0.001
-  approach_distance: 0.02
-  first_duration: 5.0
-  second_duration: 5.0
-  hold_duration: 5.0
+  hold_command_duration: 0.25
   hold_last_point: true
-  max_translation_delta: 0.05
-  max_rotation_delta: 0.35
+  prepend_current_pose_to_target_commands: true
+  # Ming 的 decoupled planner 不做目标增量拒绝；这里设为 0 表示关闭 planner 侧 delta 检查。
+  # 真机安全由分段 waypoint、segment_durations、controller safety 和 Franka collision behavior 保证。
+  max_translation_delta: 0.0
+  max_rotation_delta: 0.0
+  # status_publish_rate: planner 心跳频率，仅用于调试和 runtime ready 检查。
   status_publish_rate: 2.0
+  # 以下四个限制与 Ming 配置保持一致；当前 decoupled 后端不使用它们做 retiming。
+  # 后续如果接入受限轨迹规划或 TOPPRA，可以复用这些字段。
+  v_max: 0.1
+  w_max: 0.3
+  a_max: 0.5
+  alpha_max: 0.5
+  # default_segment_durations: 未在 options_yaml 中指定 segment_durations 时使用。
+  # 单个数值会复制到所有段；列表长度需要等于 waypoint_count - 1。
+  default_segment_durations: [5.0]
 
 # Runtime 编排说明：
 # - trajectory_runtime 会先等待 space_assembly_controller 进入 running，再向 planner 发默认 command。
-# - result_timeout 只用于确认 planner 已经发布 trajectory；超时不会抢占 FCI。
+# - wait_timeout: 等待 planner subscriber / controller running 的超时，单位 s。
+# - result_timeout: 等待 planner 状态变为 ready/error 的超时，单位 s；超时不会抢占 FCI。
 planner_runtime:
-  wait_timeout: 30.0
-  result_timeout: 10.0
+  wait_timeout: 10.0
+  result_timeout: 3.0
 
+# 默认 PlannerCommand：
+# - run_trajectory_runtime.sh 会读取这里并发送一次 command。
+# - target_type:
+#   absolute: target_pose 或 options_yaml/waypoints 表达在 base_frame_id 下。
+#   relative_to_current_tcp: relative_delta_body 或 relative waypoints 表达为当前 attachment 的相对目标。
+#   hold_current_tcp: 忽略目标字段，planner 生成保持当前 attachment 位姿的轨迹。
+# - relative_delta_body 顺序为 [x, y, z, rx, ry, rz]，单位 m/rad。
+# - options_yaml 用于 Ming 风格 waypoint 命令，推荐 benchmark/experiment 使用它配置多段轨迹。
 default_command:
   auto_start: false
   wait_timeout: 30.0
-  command_id: two_stage_default
+  command_id: trajectory_default
+  planner_id: decoupled
+  task_id: default
   target_type: relative_to_current_tcp
+  preferred_controller: imp
+  hold_position: true
   relative_delta_body: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-  detail: two_stage_default_command
+  # benchmark / experiment 目标从 reset_home homepos 起算的 attachment body-frame 增量：
+  # [-0.107439320, -0.094432253, 0.235264111, -0.037002647, -0.011199266, 0.287840776]
+  # 平移范数约 0.275 m；正式使用前建议写成 options_yaml 多 waypoint 和更长 segment_durations。
+  # options_yaml 示例：
+  # |
+  #   prepend_current_pose: true
+  #   hold_last_point: true
+  #   segment_durations: [20.0, 11.0]
+  #   waypoints:
+  #     - position: [0.401085352, -0.104277690, 0.35]
+  #       orientation: [0.143415119, 0.989475148, 0.018436370, 0.005579974]
+  #     - position: [0.401085352, -0.104277690, 0.246698388]
+  #       orientation: [0.143415119, 0.989475148, 0.018436370, 0.005579974]
+  options_yaml: ""
+  detail: trajectory_default_command

@@ -178,6 +178,14 @@ void ControllerRuntime::trajectoryCallback(const space_assembly_msgs::ReferenceT
         if (point.has_body_acceleration) {
             point.body_acceleration = transformations::vectorFromAccel(message_point.body_acceleration);
         }
+        point.has_twist = message_point.has_twist;
+        if (point.has_twist) {
+            point.twist = transformations::vectorFromTwist(message_point.twist);
+        }
+        point.has_acceleration = message_point.has_acceleration;
+        if (point.has_acceleration) {
+            point.acceleration = transformations::vectorFromAccel(message_point.acceleration);
+        }
         point.has_external_wrench = message_point.has_wrench;
         if (point.has_external_wrench) {
             point.external_wrench = transformations::vectorFromWrench(message_point.wrench);
@@ -296,6 +304,12 @@ bool ControllerRuntime::sampleTrajectory(const TrajectoryCommand &trajectory, co
     sample->has_body_acceleration =
         interpolateOptionalVector(lower->has_body_acceleration, lower->body_acceleration, upper->has_body_acceleration,
                                   upper->body_acceleration, alpha, &sample->body_acceleration);
+    sample->has_twist =
+        interpolateOptionalVector(lower->has_twist, lower->twist, upper->has_twist, upper->twist, alpha,
+                                  &sample->twist);
+    sample->has_acceleration =
+        interpolateOptionalVector(lower->has_acceleration, lower->acceleration, upper->has_acceleration,
+                                  upper->acceleration, alpha, &sample->acceleration);
     sample->has_external_wrench =
         interpolateOptionalVector(lower->has_external_wrench, lower->external_wrench, upper->has_external_wrench,
                                   upper->external_wrench, alpha, &sample->external_wrench);
@@ -323,8 +337,20 @@ ControllerRuntime::DesiredState ControllerRuntime::selectDesiredState(const ros:
 
     desired.active_reference = true;
     desired.transform = sample.transform;
-    desired.body_twist = sample.has_body_twist ? sample.body_twist : math::Vector6d::Zero();
-    desired.body_acceleration = sample.has_body_acceleration ? sample.body_acceleration : math::Vector6d::Zero();
+    if (sample.has_body_twist) {
+        desired.body_twist = sample.body_twist;
+    } else if (sample.has_twist) {
+        desired.body_twist = lie::adjoint(sample.transform.inverse()) * sample.twist;
+    } else {
+        desired.body_twist = math::Vector6d::Zero();
+    }
+    if (sample.has_body_acceleration) {
+        desired.body_acceleration = sample.body_acceleration;
+    } else if (sample.has_acceleration) {
+        desired.body_acceleration = lie::adjoint(sample.transform.inverse()) * sample.acceleration;
+    } else {
+        desired.body_acceleration = math::Vector6d::Zero();
+    }
     desired.external_wrench = sample.has_external_wrench ? sample.external_wrench : math::Vector6d::Zero();
     desired.q_nominal = sample.has_q_nominal ? sample.q_nominal : nominalJointPosition();
     desired.detail = "tracking_trajectory";

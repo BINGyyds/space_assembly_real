@@ -5,9 +5,14 @@
   <arg name="controller_name" default="space_assembly_controller" />
   <arg name="controller_manager_ns" default="/controller_manager" />
   <arg name="override_command" default="false" />
-  <arg name="command_id" default="two_stage_default" />
+  <arg name="command_id" default="trajectory_default" />
+  <arg name="planner_id" default="" />
+  <arg name="task_id" default="" />
   <arg name="target_type" default="relative_to_current_tcp" />
-  <arg name="detail" default="two_stage_default_command" />
+  <arg name="preferred_controller" default="imp" />
+  <arg name="hold_position" default="true" />
+  <arg name="options_yaml" default="" />
+  <arg name="detail" default="trajectory_default_command" />
   <arg name="relative_delta_body" default="[0.0, 0.0, 0.0, 0.0, 0.0, 0.0]" />
 
   <rosparam file="$(arg planner_config)"
@@ -25,8 +30,23 @@
            name="default_command/command_id"
            value="$(arg command_id)" />
     <param if="$(arg override_command)"
+           name="default_command/planner_id"
+           value="$(arg planner_id)" />
+    <param if="$(arg override_command)"
+           name="default_command/task_id"
+           value="$(arg task_id)" />
+    <param if="$(arg override_command)"
            name="default_command/target_type"
            value="$(arg target_type)" />
+    <param if="$(arg override_command)"
+           name="default_command/preferred_controller"
+           value="$(arg preferred_controller)" />
+    <param if="$(arg override_command)"
+           name="default_command/hold_position"
+           value="$(arg hold_position)" />
+    <param if="$(arg override_command)"
+           name="default_command/options_yaml"
+           value="$(arg options_yaml)" />
     <param if="$(arg override_command)"
            name="default_command/detail"
            value="$(arg detail)" />

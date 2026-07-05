@@ -13,6 +13,7 @@ find_package(catkin REQUIRED COMPONENTS
 )
 
 find_package(Eigen3 REQUIRED)
+find_package(yaml-cpp REQUIRED)
 
 catkin_package(
   INCLUDE_DIRS include
@@ -33,7 +34,7 @@ include_directories(
 )
 
 add_library(${PROJECT_NAME}
-  src/cartesian_quintic_trajectory.cpp
+  src/decoupled_trajectory.cpp
 )
 
 add_executable(planner
@@ -54,11 +55,13 @@ add_dependencies(trajectory_runtime ${catkin_EXPORTED_TARGETS})
 
 target_link_libraries(${PROJECT_NAME}
   ${catkin_LIBRARIES}
+  yaml-cpp
 )
 
 target_link_libraries(planner
   ${PROJECT_NAME}
   ${catkin_LIBRARIES}
+  yaml-cpp
 )
 
 target_link_libraries(trajectory_runtime

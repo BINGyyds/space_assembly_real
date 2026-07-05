@@ -15,4 +15,7 @@
   <depend>roscpp</depend>
   <depend>space_assembly_common</depend>
   <depend>space_assembly_msgs</depend>
+  <build_depend>yaml-cpp</build_depend>
+  <build_export_depend>yaml-cpp</build_export_depend>
+  <exec_depend>yaml-cpp</exec_depend>
 </package>

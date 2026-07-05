@@ -48,6 +48,7 @@ RUN set -eux; \
       libeigen3-dev \
       libfmt-dev \
       libpoco-dev \
+      libyaml-cpp-dev \
       lsb-release \
       nano \
       net-tools \

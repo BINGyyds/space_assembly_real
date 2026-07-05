@@ -98,8 +98,13 @@ private:
         planner_nh.param("result_timeout", planner_result_timeout_, planner_result_timeout_);
 
         default_command_nh.param<std::string>("command_id", command_id_, "trajectory_default");
+        default_command_nh.param<std::string>("planner_id", planner_id_, "");
+        default_command_nh.param<std::string>("task_id", task_id_, "");
         default_command_nh.param<std::string>("target_type", target_type_, "relative_to_current_tcp");
+        default_command_nh.param<std::string>("preferred_controller", preferred_controller_, "imp");
+        default_command_nh.param<std::string>("options_yaml", options_yaml_, "");
         default_command_nh.param<std::string>("detail", detail_, "trajectory_runtime_command");
+        default_command_nh.param("hold_position", hold_position_, hold_position_);
         if (!ros_params::readVector6Param(default_command_nh, "relative_delta_body", lie::Vector6d::Zero(),
                                           &relative_delta_body_)) {
             throw std::runtime_error("trajectory_runtime failed to read default_command/relative_delta_body");
@@ -182,7 +187,12 @@ private:
         space_assembly_msgs::PlannerCommand command;
         command.header.stamp = ros::Time::now();
         command.command_id = command_id_;
+        command.planner_id = planner_id_;
+        command.task_id = task_id_;
         command.target_type = parseTargetType(target_type_);
+        command.hold_position = hold_position_;
+        command.preferred_controller = preferred_controller_;
+        command.options_yaml = options_yaml_;
         for (std::size_t index = 0; index < lie::kTaskDof; ++index) {
             command.relative_delta_body[index] = relative_delta_body_[static_cast<Eigen::Index>(index)];
         }
@@ -230,8 +240,13 @@ private:
     double planner_wait_timeout_ = 30.0;
     double planner_result_timeout_ = 10.0;
     std::string command_id_;
+    std::string planner_id_;
+    std::string task_id_;
     std::string target_type_;
+    std::string preferred_controller_ = "imp";
+    std::string options_yaml_;
     std::string detail_;
+    bool hold_position_ = true;
     lie::Vector6d relative_delta_body_ = lie::Vector6d::Zero();
     bool has_planner_status_ = false;
     space_assembly_msgs::PlannerStatus latest_planner_status_;

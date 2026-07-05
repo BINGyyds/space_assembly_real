@@ -136,6 +136,10 @@ private:
         math::Vector6d body_twist = math::Vector6d::Zero();
         bool has_body_acceleration = false;
         math::Vector6d body_acceleration = math::Vector6d::Zero();
+        bool has_twist = false;
+        math::Vector6d twist = math::Vector6d::Zero();
+        bool has_acceleration = false;
+        math::Vector6d acceleration = math::Vector6d::Zero();
         bool has_external_wrench = false;
         math::Vector6d external_wrench = math::Vector6d::Zero();
         bool has_q_nominal = false;
