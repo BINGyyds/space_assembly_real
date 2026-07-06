@@ -10,6 +10,8 @@
 #include <space_assembly_common/ros_params.h>
 #include <space_assembly_msgs/PlannerCommand.h>
 #include <space_assembly_msgs/PlannerStatus.h>
+#include <xmlrpcpp/XmlRpcValue.h>
+#include <yaml-cpp/yaml.h>
 
 namespace {
 
@@ -29,6 +31,53 @@ std::uint8_t parseTargetType(const std::string &name) {
         return space_assembly_msgs::PlannerCommand::TARGET_TYPE_HOLD_CURRENT_TCP;
     }
     return space_assembly_msgs::PlannerCommand::TARGET_TYPE_RELATIVE_TO_CURRENT_TCP;
+}
+
+YAML::Node xmlRpcToYaml(const XmlRpc::XmlRpcValue &value) {
+    switch (value.getType()) {
+    case XmlRpc::XmlRpcValue::TypeBoolean:
+        return YAML::Node(static_cast<bool>(value));
+    case XmlRpc::XmlRpcValue::TypeInt:
+        return YAML::Node(static_cast<int>(value));
+    case XmlRpc::XmlRpcValue::TypeDouble:
+        return YAML::Node(static_cast<double>(value));
+    case XmlRpc::XmlRpcValue::TypeString:
+        return YAML::Node(static_cast<std::string>(value));
+    case XmlRpc::XmlRpcValue::TypeArray: {
+        YAML::Node node(YAML::NodeType::Sequence);
+        for (int index = 0; index < value.size(); ++index) {
+            node.push_back(xmlRpcToYaml(value[index]));
+        }
+        return node;
+    }
+    case XmlRpc::XmlRpcValue::TypeStruct: {
+        YAML::Node node(YAML::NodeType::Map);
+        for (auto it = value.begin(); it != value.end(); ++it) {
+            node[it->first] = xmlRpcToYaml(it->second);
+        }
+        return node;
+    }
+    default:
+        return YAML::Node();
+    }
+}
+
+std::string readOptionsYaml(ros::NodeHandle &node_handle) {
+    XmlRpc::XmlRpcValue value;
+    if (!node_handle.getParam("options_yaml", value)) {
+        return "";
+    }
+    if (value.getType() == XmlRpc::XmlRpcValue::TypeString) {
+        return static_cast<std::string>(value);
+    }
+
+    const YAML::Node node = xmlRpcToYaml(value);
+    YAML::Emitter emitter;
+    emitter << node;
+    if (!emitter.good()) {
+        throw std::runtime_error("trajectory_runtime failed to serialize default_command/options_yaml");
+    }
+    return std::string(emitter.c_str());
 }
 
 } // namespace
@@ -102,8 +151,8 @@ private:
         default_command_nh.param<std::string>("task_id", task_id_, "");
         default_command_nh.param<std::string>("target_type", target_type_, "relative_to_current_tcp");
         default_command_nh.param<std::string>("preferred_controller", preferred_controller_, "imp");
-        default_command_nh.param<std::string>("options_yaml", options_yaml_, "");
-        default_command_nh.param<std::string>("detail", detail_, "trajectory_runtime_command");
+        options_yaml_ = readOptionsYaml(default_command_nh);
+        default_command_nh.param<std::string>("detail", detail_, "");
         default_command_nh.param("hold_position", hold_position_, hold_position_);
         if (!ros_params::readVector6Param(default_command_nh, "relative_delta_body", lie::Vector6d::Zero(),
                                           &relative_delta_body_)) {

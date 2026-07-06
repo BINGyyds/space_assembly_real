@@ -12,7 +12,7 @@
   <arg name="preferred_controller" default="imp" />
   <arg name="hold_position" default="true" />
   <arg name="options_yaml" default="" />
-  <arg name="detail" default="trajectory_default_command" />
+  <arg name="detail" default="" />
   <arg name="relative_delta_body" default="[0.0, 0.0, 0.0, 0.0, 0.0, 0.0]" />
 
   <rosparam file="$(arg planner_config)"

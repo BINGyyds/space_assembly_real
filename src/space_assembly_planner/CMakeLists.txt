@@ -34,6 +34,7 @@ include_directories(
 )
 
 add_library(${PROJECT_NAME}
+  src/cartesian_trajectory_builder.cpp
   src/decoupled_trajectory.cpp
 )
 
@@ -66,6 +67,7 @@ target_link_libraries(planner
 
 target_link_libraries(trajectory_runtime
   ${catkin_LIBRARIES}
+  yaml-cpp
 )
 
 install(TARGETS ${PROJECT_NAME} planner trajectory_runtime

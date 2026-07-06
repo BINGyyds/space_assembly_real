@@ -2,8 +2,8 @@
 # - 本节点只做非实时末端轨迹生成，不连接 Franka FCI，也不直接下发力矩。
 # - 输入为 /space_assembly/planner/command，输出为 /space_assembly/control/trajectory。
 # - controller 在 1 kHz 实时循环里按时间采样 ReferenceTrajectory。
-# - 当前默认对齐 ref/franka_experiment_ming 的 decoupled planner：
-#   位置 xyz 分别做五次多项式，姿态用 SO(3) 相对旋转轴角做五次多项式。
+# - decoupled planner: 位置 xyz 分别做五次多项式，姿态用 SO(3) 相对旋转轴角做五次多项式。
+# - default_command: 日常只需要改这里，可配置单点笛卡尔、多点笛卡尔或圆轨迹。
 
 # ROS topic 配置：
 # - state: 读取 Franka 当前 O_T_EE，用来获得当前 attachment 起点。
@@ -49,8 +49,6 @@ planner:
   hold_command_duration: 0.25
   hold_last_point: true
   prepend_current_pose_to_target_commands: true
-  # Ming 的 decoupled planner 不做目标增量拒绝；这里设为 0 表示关闭 planner 侧 delta 检查。
-  # 真机安全由分段 waypoint、segment_durations、controller safety 和 Franka collision behavior 保证。
   max_translation_delta: 0.0
   max_rotation_delta: 0.0
   # status_publish_rate: planner 心跳频率，仅用于调试和 runtime ready 检查。
@@ -73,14 +71,14 @@ planner_runtime:
   wait_timeout: 10.0
   result_timeout: 3.0
 
-# 默认 PlannerCommand：
-# - run_trajectory_runtime.sh 会读取这里并发送一次 command。
-# - target_type:
-#   absolute: target_pose 或 options_yaml/waypoints 表达在 base_frame_id 下。
-#   relative_to_current_tcp: relative_delta_body 或 relative waypoints 表达为当前 attachment 的相对目标。
-#   hold_current_tcp: 忽略目标字段，planner 生成保持当前 attachment 位姿的轨迹。
-# - relative_delta_body 顺序为 [x, y, z, rx, ry, rz]，单位 m/rad。
-# - options_yaml 用于 Ming 风格 waypoint 命令，推荐 benchmark/experiment 使用它配置多段轨迹。
+# 默认轨迹命令配置：
+# - tools/run_trajectory_runtime.sh 会读取这里并发送一次 command。
+# - target_type: relative_to_current_tcp 表示目标表达在当前 attachment body frame 下。
+# - target_type: absolute 表示目标表达在 base_frame_id 下。
+# - options_yaml/mode: 当前使用的规划模式，每次只选择一种。
+# - mode=single_cartesian: 使用 relative_delta_body。
+# - mode=multi_cartesian: 使用 options_yaml/waypoints。
+# - mode=circle_xy: 使用 options_yaml/circle。
 default_command:
   auto_start: false
   wait_timeout: 30.0
@@ -90,12 +88,23 @@ default_command:
   target_type: relative_to_current_tcp
   preferred_controller: imp
   hold_position: true
+
+  # 单点笛卡尔：
+  # - 从当前 attachment 出发，沿自身 -x 方向移动 0.15 m。
+  # - relative_delta_body 顺序为 [x, y, z, rx, ry, rz]，单位 m/rad。
+  # - rx/ry/rz 是 so(3) 旋转向量，不是欧拉角。
+  options_yaml:
+    mode: single_cartesian
   relative_delta_body: [-0.15, 0.0, 0.0, 0.0, 0.0, 0.0]
-  # benchmark / experiment 目标从 reset_home homepos 起算的 attachment body-frame 增量：
-  # [-0.107439320, -0.094432253, 0.235264111, -0.037002647, -0.011199266, 0.287840776]
-  # 平移范数约 0.275 m；正式使用前建议写成 options_yaml 多 waypoint 和更长 segment_durations。
-  # options_yaml 示例：
-  # |
+
+  # 多点笛卡尔：
+  # - 使用时把上面的 options_yaml 替换为下面这一段，并把 relative_delta_body 保持为全零。
+  # - prepend_current_pose: 自动把当前 attachment 位姿作为第一个 waypoint。
+  # - segment_durations: 每段轨迹时长；一个数会复制到所有段，列表长度需等于段数。
+  # - waypoints: 目标点列表；relative_to_current_tcp 模式下相对当前 attachment，absolute 模式下表达在 base_frame_id。
+  # - orientation 写 [x, y, z, w] 四元数；relative 模式也可写 [rx, ry, rz] 旋转向量。
+  # options_yaml:
+  #   mode: multi_cartesian
   #   prepend_current_pose: true
   #   hold_last_point: true
   #   segment_durations: [20.0, 11.0]
@@ -104,5 +113,35 @@ default_command:
   #       orientation: [0.143415119, 0.989475148, 0.018436370, 0.005579974]
   #     - position: [0.401085352, -0.104277690, 0.246698388]
   #       orientation: [0.143415119, 0.989475148, 0.018436370, 0.005579974]
-  options_yaml: ""
-  detail: trajectory_default_command
+  # relative_delta_body: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+  # 圆轨迹：
+  # - 使用时把上面的 options_yaml 替换为下面这一段，并把 relative_delta_body 保持为全零。
+  # - circle: 圆轨迹参数组；圆心为 command 触发时的当前 attachment 原点。
+  # - radius: 圆半径，单位 m。
+  # - approach_duration: 当前点 -> +x 圆周起点的时长，单位 s。
+  # - duration: 圆周运动时长，单位 s。
+  # - return_duration: 圆周终点 -> 当前点的回位时长，单位 s。
+  # - revolutions: 圈数。
+  # - direction: ccw 或 cw，均相对当前 attachment 的 +z 轴定义。
+  # - trajectory_dt: 输出轨迹点间隔，单位 s；首次测试可用 0.005 降低点数。
+  # - start_phase: 圆周起点相位，0 表示从当前 attachment +x 方向开始。
+  # - 姿态全程保持 command 触发时的当前 attachment 姿态。
+  # - 首次真机测试建议先把 radius 改为 0.02、duration 改为 10.0。
+  # options_yaml:
+  #   mode: circle_xy
+  #   circle:
+  #     radius: 0.02
+  #     approach_duration: 4.0
+  #     duration: 10.0
+  #     return_duration: 4.0
+  #     revolutions: 1.0
+  #     direction: ccw
+  #     trajectory_dt: 0.005
+  #     start_phase: 0.0
+  # relative_delta_body: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+  # benchmark / experiment 参考说明：
+  # - 目标从 reset_home homepos 起算的 attachment body-frame 增量为：
+  #   [-0.107439320, -0.094432253, 0.235264111, -0.037002647, -0.011199266, 0.287840776]。
+  # - 平移范数约 0.275 m；正式使用前建议写成 options_yaml 多 waypoint 和更长 segment_durations。
