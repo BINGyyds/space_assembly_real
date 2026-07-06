@@ -81,26 +81,24 @@ runtime command
 
 ## Launch 分层
 
-### 分终端正式入口
+### 三终端正式入口
 
 | 入口 | 职责 |
 | --- | --- |
-| `hardware.launch` | 启动官方 `franka_control`。 |
-| `franka_load.launch` | 设置 Franka 负载和碰撞阈值。 |
-| `torque_controller.launch` | 加载并启动 `space_assembly_controller`。 |
-| `planning_stack.launch` | 启动常驻 planner。 |
+| `hardware.launch` | 启动官方 `franka_control`，并自动设置 Franka 负载和碰撞阈值。 |
+| `control_stack.launch` | 加载并启动 `space_assembly_controller`，同时启动常驻 planner。 |
 | `trajectory_runtime.launch` | 等 controller/planner ready 后发送一次 planner command。 |
 
 对应脚本：
 
 ```bash
 tools/run_hardware.sh
-tools/run_set_franka_load.sh
-tools/run_torque_controller.sh
-tools/run_planning_stack.sh
+tools/run_control_stack.sh
 tools/run_hold_current_pose.sh
 tools/run_trajectory_runtime.sh
 ```
+
+需要排查时，通过 `hardware.launch set_franka_load:=false`、`control_stack.launch start_controller:=false` 或 `control_stack.launch start_planner:=false` 分别隔离硬件、controller 和 planner。
 
 ### 传感器入口
 
@@ -132,9 +130,9 @@ tools/run_trajectory_runtime.sh
 如果现场运行失败，可以按下面的层次定位：
 
 - FCI / Franka state 不通：`hardware.launch`、Franka Desk、网络和 FCI IP。
-- 负载补偿异常或 torque mode 下沉：`franka_load.yaml`、`run_set_franka_load.sh`。
-- controller 没有 running：`torque_controller.launch`、`controller_manager`、插件导出。
-- planner 没有输出 trajectory：`planning_stack.launch`、`planner.yaml`、`/space_assembly/planner/command`。
+- 负载补偿异常或 torque mode 下沉：`franka_load.yaml`、`hardware.launch` 中的 `set_franka_load`。
+- controller 没有 running：`control_stack.launch`、`controller_manager`、插件导出。
+- planner 没有输出 trajectory：`control_stack.launch`、`planner.yaml`、`/space_assembly/planner/command`。
 - 轨迹开始时间不对或卡顿：`trajectory_runtime.launch`、trajectory `header.stamp`、controller status。
 - FT sensor 没有数据：串口权限、`ft_sensor_raw_publisher.launch`。
 - contact wrench 不稳定：`ft_sensor_calibration.yaml`、标定结果、frame 和符号。

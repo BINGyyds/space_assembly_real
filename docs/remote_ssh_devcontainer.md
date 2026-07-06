@@ -183,7 +183,7 @@ rospack find space_assembly_bringup
 rospack find space_assembly_control
 rospack plugins --attrib=plugin controller_interface | grep space_assembly_control
 
-roslaunch --dump-params space_assembly_bringup planning_stack.launch start_planner:=false
+roslaunch --dump-params space_assembly_bringup control_stack.launch start_controller:=false start_planner:=false
 roslaunch --dump-params space_assembly_bringup trajectory_runtime.launch target_type:=hold_current_tcp
 ```
 

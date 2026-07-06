@@ -59,25 +59,19 @@ catkin build
 
 ## Cartesian Impedance Control
 
-统一使用分终端启动：
+统一使用三终端启动：
 
 ```bash
-# Terminal 1: 启动 franka_control，占用唯一 FCI 连接
+# Terminal 1: 启动 franka_control，占用唯一 FCI 连接，并自动设置 load/collision
 tools/run_hardware.sh
 
-# Terminal 2: 设置 Franka 末端负载和碰撞阈值
-tools/run_set_franka_load.sh
+# Terminal 2: 启动 torque controller 和常驻 planner
+tools/run_control_stack.sh
 
-# Terminal 3: 加载并启动 torque controller
-tools/run_torque_controller.sh
-
-# Terminal 4: 启动常驻 planner
-tools/run_planning_stack.sh
-
-# Terminal 5A: hold 当前 attachment 位姿
+# Terminal 3A: hold 当前 attachment 位姿
 tools/run_hold_current_pose.sh
 
-# Terminal 5B: 或者发送 planner.yaml 中配置的默认轨迹 command
+# Terminal 3B: 或者发送 planner.yaml 中配置的默认轨迹 command
 tools/run_trajectory_runtime.sh
 ```
 

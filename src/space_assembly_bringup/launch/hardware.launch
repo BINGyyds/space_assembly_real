@@ -4,6 +4,8 @@
   <arg name="arm_id" default="$(arg robot)" />
   <arg name="load_gripper" default="false" />
   <arg name="xacro_args" default="" />
+  <arg name="set_franka_load" default="true" />
+  <arg name="franka_load_config" default="$(find space_assembly_bringup)/config/franka_load.yaml" />
 
   <include file="$(find franka_control)/launch/franka_control.launch">
     <arg name="robot_ip" value="$(arg robot_ip)" />
@@ -12,4 +14,14 @@
     <arg name="load_gripper" value="$(arg load_gripper)" />
     <arg name="xacro_args" value="$(arg xacro_args)" />
   </include>
+
+  <group if="$(arg set_franka_load)">
+    <rosparam file="$(arg franka_load_config)" command="load" />
+    <param name="set_franka_load/controller/start" value="false" />
+
+    <node pkg="space_assembly_apps"
+          type="set_franka_load"
+          name="set_franka_load"
+          output="screen" />
+  </group>
 </launch>

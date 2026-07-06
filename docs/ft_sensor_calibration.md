@@ -174,7 +174,7 @@ ft_sensor_contact_wrench_publisher:
 确认补偿后的 contact wrench 在无接触时接近零、手动推力方向正确后，可以在控制入口中打开六维力反馈：
 
 ```bash
-tools/run_torque_controller.sh \
+tools/run_control_stack.sh \
   external_wrench_feedback:=true \
   start_contact_wrench_publisher:=true
 ```

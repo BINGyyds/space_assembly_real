@@ -14,5 +14,6 @@ if [[ -f /home/developer/catkin_ws/devel/setup.bash ]]; then
   source /home/developer/catkin_ws/devel/setup.bash
 fi
 
-# 启动硬件层 launch，"$@" 会原样透传 robot_ip、robot 等 roslaunch 参数。
+# 启动硬件层 launch，默认会在 franka_control 可用后自动设置 Franka load/collision。
+# "$@" 会原样透传 robot_ip、robot、set_franka_load 等 roslaunch 参数。
 exec roslaunch space_assembly_bringup hardware.launch "$@"

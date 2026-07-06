@@ -44,17 +44,15 @@ rosservice call /controller_manager/list_controllers
 rospack plugins --attrib=plugin controller_interface | grep space_assembly_control
 ```
 
-在工控机现场容器中按分终端启动当前控制链路：
+在工控机现场容器中按三终端启动当前控制链路：
 
 ```bash
 tools/run_hardware.sh
-tools/run_set_franka_load.sh
-tools/run_torque_controller.sh
-tools/run_planning_stack.sh
+tools/run_control_stack.sh
 tools/run_hold_current_pose.sh
 ```
 
-这条链路会启动 `franka_control`，设置 Franka 末端负载模型，启动自研 torque controller，启动常驻 planner，并通过 planner command 发布当前 `attachment` 位姿的 hold trajectory。
+这条链路会启动 `franka_control`，自动设置 Franka 末端负载模型和碰撞阈值，启动自研 torque controller，启动常驻 planner，并通过 planner command 发布当前 `attachment` 位姿的 hold trajectory。
 
 确认 `space_assembly_controller` 处于 running：
 
@@ -77,16 +75,22 @@ rostopic info /space_assembly/control/trajectory
 trajectory_runtime -> planner command -> planner -> /space_assembly/control/trajectory -> controller
 ```
 
-现场排查建议分终端启动：
+现场正式流程建议三终端启动：
 
 ```bash
 tools/run_hardware.sh
-tools/run_set_franka_load.sh
-tools/run_torque_controller.sh
-tools/run_planning_stack.sh
+tools/run_control_stack.sh
 tools/run_hold_current_pose.sh
 # 或
 tools/run_trajectory_runtime.sh
+```
+
+如果需要逐层排查，可以通过 launch 参数隔离：
+
+```bash
+roslaunch space_assembly_bringup hardware.launch set_franka_load:=false
+roslaunch space_assembly_bringup control_stack.launch start_controller:=false
+roslaunch space_assembly_bringup control_stack.launch start_planner:=false
 ```
 
 每一步可以分别检查：
@@ -200,7 +204,7 @@ tools/run_ft_sensor_contact_wrench_publisher.sh start_raw_publisher:=false
 确认补偿结果稳定后，再显式打开控制器力反馈：
 
 ```bash
-tools/run_torque_controller.sh \
+tools/run_control_stack.sh \
   external_wrench_feedback:=true \
   start_contact_wrench_publisher:=true
 ```
