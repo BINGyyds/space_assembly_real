@@ -48,6 +48,7 @@ __pycache__/
 !src/space_assembly_sensor/lib/libkw-c-lib.so
 
 # ROS / experiment data
+output/
 *.bag
 *.bag.active
 *.db3

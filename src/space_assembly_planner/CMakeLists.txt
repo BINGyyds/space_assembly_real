@@ -46,13 +46,19 @@ add_executable(trajectory_runtime
   src/trajectory_runtime.cpp
 )
 
+add_executable(trajectory_tracking_recorder
+  src/trajectory_tracking_recorder.cpp
+)
+
 target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_17)
 target_compile_features(planner PRIVATE cxx_std_17)
 target_compile_features(trajectory_runtime PRIVATE cxx_std_17)
+target_compile_features(trajectory_tracking_recorder PRIVATE cxx_std_17)
 
 add_dependencies(${PROJECT_NAME} ${catkin_EXPORTED_TARGETS})
 add_dependencies(planner ${catkin_EXPORTED_TARGETS})
 add_dependencies(trajectory_runtime ${catkin_EXPORTED_TARGETS})
+add_dependencies(trajectory_tracking_recorder ${catkin_EXPORTED_TARGETS})
 
 target_link_libraries(${PROJECT_NAME}
   ${catkin_LIBRARIES}
@@ -70,7 +76,11 @@ target_link_libraries(trajectory_runtime
   yaml-cpp
 )
 
-install(TARGETS ${PROJECT_NAME} planner trajectory_runtime
+target_link_libraries(trajectory_tracking_recorder
+  ${catkin_LIBRARIES}
+)
+
+install(TARGETS ${PROJECT_NAME} planner trajectory_runtime trajectory_tracking_recorder
   ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}

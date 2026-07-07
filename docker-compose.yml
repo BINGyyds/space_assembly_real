@@ -51,6 +51,8 @@ services:
       # 只挂载源码包和运行脚本，build/devel/logs 留在容器内部，避免污染宿主机仓库。
       - ./src:/home/developer/catkin_ws/src:rw
       - ./tools:/home/developer/catkin_ws/tools:rw
+      # 实验记录输出挂载到宿主机仓库 output/，便于直接查看 CSV。
+      - ./output:/home/developer/catkin_ws/output:rw
       # 同步宿主机时间，便于真机日志排查。
       - /etc/localtime:/etc/localtime:ro
       # 挂载宿主机设备目录，允许 USB-RS422 在容器运行后再插入。

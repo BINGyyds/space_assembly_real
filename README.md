@@ -68,10 +68,13 @@ tools/run_hardware.sh
 # Terminal 2: 启动 torque controller 和常驻 planner
 tools/run_control_stack.sh
 
-# Terminal 3A: hold 当前 attachment 位姿
+# Terminal 3: 可选，记录期望轨迹、实际轨迹和跟踪误差 CSV
+tools/run_trajectory_tracking_recorder.sh
+
+# Terminal 4A: hold 当前 attachment 位姿
 tools/run_hold_current_pose.sh
 
-# Terminal 3B: 或者发送 planner.yaml 中配置的默认轨迹 command
+# Terminal 4B: 或者发送 planner.yaml 中配置的默认轨迹 command
 tools/run_trajectory_runtime.sh
 ```
 
