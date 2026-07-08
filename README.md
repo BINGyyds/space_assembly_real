@@ -4,17 +4,16 @@ Franka Panda 真机实验仓库，当前用于 ROS1 / Noetic 环境下的笛卡�
 
 ## Overview and Code Structure
 
-本仓库采用 ROS catkin workspace 组织。实时控制逻辑集中在 `space_assembly_control`，非实时的测试节点、模型工具、轨迹规划和传感器标定分别拆分为独立 package。容器工作区为 `/home/developer/catkin_ws`，宿主机只挂载 `src/` 和 `tools/`，构建产物保留在容器内部。
+本仓库采用 ROS catkin workspace 组织。实时控制逻辑集中在 `space_assembly_control`，非实时的工具节点、轨迹规划和传感器标定分别拆分为独立 package。容器工作区为 `/home/developer/catkin_ws`，宿主机只挂载 `src/` 和 `tools/`，构建产物保留在容器内部。
 
 | Package | Role | Description |
 | --- | --- | --- |
-| `space_assembly_msgs` | 接口层 | 控制、planner 和状态消息，供 controller、planner、apps 共用 |
+| `space_assembly_msgs` | 接口层 | 控制、planner 和状态消息，供 controller、planner、tools 共用 |
 | `space_assembly_control` | 实时控制层 | `ros_control` torque controller、阻抗算法和力矩限幅，消费 `/space_assembly/control/trajectory` |
 | `space_assembly_planner` | 规划与运行时层 | 常驻 planner、笛卡尔轨迹生成和 runtime command 编排，发布 trajectory |
 | `space_assembly_sensor` | 传感器层 | HPS74B raw 读取、FT sensor 采样、标定和补偿发布 |
-| `space_assembly_model` | 模型工具层 | 基于 URDF / Pinocchio 的 FK、IK 和关节映射，用于非实时规划/工具 |
 | `space_assembly_common` | 公共工具层 | 数学、李群、坐标变换、ROS 参数和 TCP frame 工具 |
-| `space_assembly_apps` | 非实时工具层 | Franka load 设置、reset home 等工具节点 |
+| `space_assembly_tools` | 非实时工具层 | Franka load 设置、reset home 等工具节点 |
 | `space_assembly_bringup` | 集成层 | launch 入口和 YAML 参数拼装，组合硬件、controller、planner、sensor |
 
 ## Dependencies
@@ -42,9 +41,7 @@ docker exec -it space_assembly_real_dev bash
 
 ```bash
 cd /home/developer/catkin_ws
-catkin config --cmake-args \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+catkin config --cmake-args -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 catkin clean -y
 catkin build
 ```
@@ -102,6 +99,12 @@ tools/run_ft_sensor_raw_publisher.sh
 
 ```bash
 tools/run_ft_sensor_contact_wrench_publisher.sh
+```
+
+按 YAML 中的安全关节目标自动运动、采样并求解 FT sensor 标定：
+
+```bash
+tools/run_ft_sensor_joint_pose_calibration.sh
 ```
 
 ## Foxglove

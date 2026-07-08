@@ -1,0 +1,27 @@
+<launch>
+  <arg name="robot_ip" default="$(optenv FRANKA_ROBOT_IP 172.16.1.2)" />
+  <arg name="config" default="$(find space_assembly_bringup)/config/ft_sensor_joint_pose_calibration.yaml" />
+
+  <arg name="start_raw_publisher" default="true" />
+  <arg name="serial_port" default="/dev/ttyUSB0" />
+  <arg name="device_index" default="0" />
+  <arg name="raw_wrench_topic" default="/space_assembly/ft_sensor/raw" />
+  <arg name="raw_frame_id" default="ft_sensor" />
+
+  <include if="$(arg start_raw_publisher)" file="$(find space_assembly_bringup)/launch/ft_sensor_raw_publisher.launch">
+    <arg name="serial_port" value="$(arg serial_port)" />
+    <arg name="device_index" value="$(arg device_index)" />
+    <arg name="raw_wrench_topic" value="$(arg raw_wrench_topic)" />
+    <arg name="frame_id" value="$(arg raw_frame_id)" />
+  </include>
+
+  <rosparam file="$(arg config)" command="load" subst_value="true" />
+
+  <node pkg="space_assembly_tools"
+        type="ft_sensor_joint_pose_calibrator"
+        name="ft_sensor_joint_pose_calibrator"
+        output="screen">
+    <param name="robot_ip" value="$(arg robot_ip)" />
+    <param name="topics/raw_wrench" value="$(arg raw_wrench_topic)" />
+  </node>
+</launch>

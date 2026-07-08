@@ -1,0 +1,68 @@
+# libfranka 关节目标 FT sensor 自动标定配置说明：
+# - 本工具直接使用 libfranka 连接 Franka FCI，不启动 franka_control/control_stack。
+# - raw publisher 可以由 launch 自动启动，也可以提前单独启动。
+# - joint_targets 必须是现场确认安全的 7 维关节角；以下目标只是保守示例。
+# - 每个目标到位并静止后，采集 sample_count 个 raw wrench 均值，写入现有 CSV 格式并自动求解标定结果。
+ft_sensor_joint_pose_calibrator:
+  # 运动配置说明：
+  # - speed_factor: 关节位置轨迹速度缩放，范围 (0, 1]。
+  # - joint_targets: 逐点跟踪的 Franka 7 维关节目标，单位 rad。
+  # - 第一版不做 IK、不做碰撞检测、不自动筛选目标点。
+  motion:
+    speed_factor: 0.10
+    joint_targets:
+      - [0.0, -0.7853981633974483, 0.0, -2.356194490192345, 0.0, 1.5707963267948966, 0.7853981633974483]
+      - [0.0, -0.65, 0.0, -2.25, 0.0, 1.45, 0.7853981633974483]
+      - [0.0, -0.90, 0.0, -2.45, 0.0, 1.75, 0.7853981633974483]
+      - [0.15, -0.7853981633974483, 0.15, -2.356194490192345, -0.10, 1.5707963267948966, 0.95]
+      - [-0.15, -0.7853981633974483, -0.15, -2.356194490192345, 0.10, 1.5707963267948966, 0.62]
+
+  # Topic 配置说明：
+  # - raw_wrench: HPS74B raw publisher 发布的原始 wrench，单位 N 和 N*m。
+  # - state/output: 写入标定结果 YAML 的说明性 topic；本工具的末端姿态来自 libfranka callback。
+  topics:
+    raw_wrench: /space_assembly/ft_sensor/raw
+    state: libfranka_robot_state.O_T_EE
+    output: /space_assembly/ft_sensor/contact_wrench
+
+  # Frame 配置说明：
+  # - output_frame_id: 标定和补偿统一使用的 TCP frame，当前为 attachment。
+  # - tcp.rotation_ee_tcp / position_ee_tcp: Franka O_T_EE 到 attachment 的固定外参。
+  # - sensor.rotation_tcp_sensor: 将传感器 frame {S} 中的向量转到 TCP frame {T} 的 3x3 旋转矩阵，行主序。
+  # - sensor.position_tcp_sensor: 传感器测量原点相对 {T} 原点的位置，表达在 {T} 中，单位 m。
+  frames:
+    output_frame_id: attachment
+    tcp:
+      tcp_frame_id: attachment
+      rotation_ee_tcp: [-0.70710678, -0.70710678, 0.0,
+                         0.70710678, -0.70710678, 0.0,
+                         0.0, 0.0, 1.0]
+      position_ee_tcp: [0.0, 0.0, 0.107]
+    sensor:
+      rotation_tcp_sensor: [-1.0, 0.0, 0.0,
+                             0.0, -1.0, 0.0,
+                             0.0, 0.0, 1.0]
+      position_tcp_sensor: [0.0, 0.0, 0.0488]
+
+  # 重力配置说明：
+  # - base: Franka base/world frame 中的重力加速度向量，单位 m/s^2。
+  gravity:
+    base: [0.0, 0.0, -9.80665]
+
+  # 采样配置说明：
+  # - settle_time: 每个关节目标到位后等待机械臂和线缆稳定的时间，单位 s。
+  # - sample_count: 每个目标下用于求均值的 raw wrench 样本数。
+  # - sample_rate: raw wrench 采样频率，单位 Hz。
+  # - wait_timeout: 等待 raw wrench 样本的超时时间，单位 s。
+  sampling:
+    settle_time: 1.0
+    sample_count: 100
+    sample_rate: 100.0
+    wait_timeout: 30.0
+
+  # 输出配置说明：
+  # - samples_csv_path: 本次自动采样写出的静态样本 CSV。
+  # - calibration_path: 自动求解出的 FT sensor 标定结果 YAML。
+  outputs:
+    samples_csv_path: /tmp/space_assembly_ft_sensor_samples.csv
+    calibration_path: /tmp/space_assembly_ft_sensor_calibration.yaml

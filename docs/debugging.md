@@ -201,6 +201,18 @@ tools/run_ft_sensor_contact_wrench_publisher.sh start_raw_publisher:=false
 
 如果无接触时补偿 wrench 随末端姿态明显漂移，优先检查传感器坐标系、力方向符号、`rotation_tcp_sensor` 和 `position_tcp_sensor`。
 
+如果要使用关节目标自动标定，先停止 `franka_control` 和 `control_stack`，只保留 raw publisher 或由自动标定 launch 启动 raw publisher：
+
+```bash
+tools/run_ft_sensor_joint_pose_calibration.sh
+```
+
+该入口直接使用 libfranka 占用 FCI，不能和 `tools/run_hardware.sh` 同时运行。若 raw publisher 已经单独运行：
+
+```bash
+tools/run_ft_sensor_joint_pose_calibration.sh start_raw_publisher:=false
+```
+
 确认补偿结果稳定后，再显式打开控制器力反馈：
 
 ```bash

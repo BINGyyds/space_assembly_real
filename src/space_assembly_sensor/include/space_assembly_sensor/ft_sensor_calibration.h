@@ -5,6 +5,8 @@
 
 #include <Eigen/Dense>
 
+#include <space_assembly_common/tcp_frame.h>
+
 namespace space_assembly_sensor {
 
 /**
@@ -77,6 +79,62 @@ FtSensorWrenchTcp transformFtSensorWrenchToTcp(const FtSensorCalibrationConfig& 
  */
 FtSensorCalibrationResult solveFtSensorStaticCalibration(const std::vector<FtSensorStaticSample>& samples,
                                                          const FtSensorCalibrationConfig& config);
+
+/**
+ * @brief 将多姿态静态样本写入 CSV。
+ * @param csv_path 输出 CSV 路径。
+ * @param samples 多姿态静态样本。
+ */
+void writeFtSensorSamplesCsv(const std::string& csv_path,
+                             const std::vector<FtSensorStaticSample>& samples);
+
+/**
+ * @brief 将一个静态样本追加到 CSV。
+ * @param csv_path 输出 CSV 路径。
+ * @param sample 当前静态样本。
+ */
+void appendFtSensorSampleCsv(const std::string& csv_path,
+                             const FtSensorStaticSample& sample);
+
+/**
+ * @brief 从 CSV 读取多姿态静态样本。
+ * @param csv_path 样本 CSV 路径。
+ * @param samples 输出静态样本。
+ * @return 读取成功且至少存在一个样本时返回 true。
+ */
+bool readFtSensorSamplesCsv(const std::string& csv_path,
+                            std::vector<FtSensorStaticSample>* samples);
+
+/**
+ * @brief 写出单姿态 raw wrench 均值，仅用于通电检查。
+ * @param output_path 输出 YAML 路径。
+ * @param force_sensor 传感器坐标系下的平均力。
+ * @param torque_sensor 传感器坐标系下的平均力矩。
+ */
+void writeFtSensorSinglePoseResultYaml(const std::string& output_path,
+                                       const Eigen::Vector3d& force_sensor,
+                                       const Eigen::Vector3d& torque_sensor);
+
+/**
+ * @brief 写出可供 contact wrench publisher 使用的标定结果 YAML。
+ * @param output_path 输出 YAML 路径。
+ * @param tcp_config Franka O_T_EE 到 TCP 的固定外参。
+ * @param config 固定的传感器安装几何参数。
+ * @param result 多姿态静态标定结果。
+ * @param raw_wrench_topic 原始 wrench topic。
+ * @param state_topic Franka state topic；libfranka 自动标定时写入说明性名称。
+ * @param output_topic 补偿后 contact wrench topic。
+ * @param output_frame_id 输出 wrench frame。
+ */
+void writeFtSensorCalibrationResultYaml(
+    const std::string& output_path,
+    const space_assembly_common::tcp_frame::TcpFrameConfig& tcp_config,
+    const FtSensorCalibrationConfig& config,
+    const FtSensorCalibrationResult& result,
+    const std::string& raw_wrench_topic,
+    const std::string& state_topic,
+    const std::string& output_topic,
+    const std::string& output_frame_id);
 
 /**
  * @brief 运行时计算补偿后的接触 wrench。

@@ -2,7 +2,7 @@
 # 遇到错误立即退出，禁止使用未定义变量，并保留管道中的失败状态。
 set -euo pipefail
 
-# 加载系统 ROS 环境，保证 controller_manager、xacro 和 franka_ros 包可见。
+# 加载系统 ROS 环境，保证 controller_manager 和 franka_ros 包可见。
 if [[ -f /opt/ros/noetic/setup.bash ]]; then
   # shellcheck disable=SC1091
   source /opt/ros/noetic/setup.bash

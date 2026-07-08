@@ -134,6 +134,64 @@ rm -f /tmp/space_assembly_ft_sensor_samples.csv
 
 `single_pose_bias` 只用于通电检查和方向/量纲确认，不作为正式标定结果。
 
+## 关节目标自动采样
+
+如果已经确认一组 4-6 个安全关节姿态，也可以使用 libfranka 直连工具自动完成“逐点运动、静止采样、求解标定”。这条链路类似 `reset_home`，直接占用 Franka FCI，不启动 `franka_control`、`control_stack` 或自研 controller。
+
+配置文件：
+
+```text
+src/space_assembly_bringup/config/ft_sensor_joint_pose_calibration.yaml
+```
+
+重点配置：
+
+```yaml
+motion:
+  speed_factor: 0.10
+  joint_targets:
+    - [q1, q2, q3, q4, q5, q6, q7]
+sampling:
+  settle_time: 1.0
+  sample_count: 100
+  sample_rate: 100.0
+```
+
+`joint_targets` 必须由现场确认安全。工具不会做 IK、碰撞检测或自动目标筛选。
+
+常规运行：
+
+```bash
+tools/run_ft_sensor_joint_pose_calibration.sh
+```
+
+如果 raw publisher 已经单独启动：
+
+```bash
+tools/run_ft_sensor_joint_pose_calibration.sh start_raw_publisher:=false
+```
+
+运行期间可以同时打开：
+
+```bash
+tools/run_ft_sensor_raw_publisher.sh
+tools/run_foxglove.sh
+```
+
+运行期间不要同时启动：
+
+```bash
+tools/run_hardware.sh
+tools/run_control_stack.sh
+```
+
+自动工具输出路径与手动流程一致：
+
+```text
+/tmp/space_assembly_ft_sensor_samples.csv
+/tmp/space_assembly_ft_sensor_calibration.yaml
+```
+
 
 ## 补偿发布
 
