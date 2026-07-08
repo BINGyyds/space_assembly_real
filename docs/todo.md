@@ -2,7 +2,7 @@
 2. [x] 扩展笛卡尔轨迹规划流程：新增 planner command 入口和两段式 approach -> final trajectory。
 3. [x] 真机验证 runtime/planner trajectory：先零增量，再 5-10 mm 小位移，确认 controller status 和 Foxglove 数据。 轨迹跟踪会有抖动情况
 4. [x] 控制器调参：基于 hold、单段 trajectory、两段 trajectory 分别记录误差、力矩和限幅状态。
-5. [ ] 完成 benchmark：加入目标估计误差场景，评估无法完成对接时的接触力、位姿误差和停止条件。
+5. [ ] 完成 benchmark：使用 `planner.yaml/default_command/options_yaml` 中的 `multi_cartesian` 轨迹，评估无法完成对接时的接触力、位姿误差和停止条件。
 6. [ ] 进一步开展 experiment：采集离线构性空间接触边界点云数据，构建流形，再做在线实验。
 
 
@@ -60,6 +60,14 @@ C++ 优先原则：
 - estimator 第一阶段先只记录状态和估计结果，不触发轨迹修正；确认离线 registration 合理后再打开在线修正。
 - 在线修正必须限幅，例如限制单次平移和旋转修正，并通过 planner 生成下一段轨迹，不能直接改 controller 当前 reference。
 - 如果 estimator 计算较重，需要控制运行频率，并避免占用 `franka_control` 实时线程所在 CPU 资源。
+
+benchmark 与螺旋探索轨迹：
+
+- benchmark 第一版直接使用 `tools/run_trajectory_runtime.sh` 发送 `planner.yaml` 中的 `multi_cartesian` command。
+- 当前默认 benchmark 轨迹为当前 attachment -> approach waypoint -> final waypoint；waypoint 用当前 attachment body-frame 相对位姿表达。
+- 离线接触流形采集新增 `spiral_exploration` planner 模式，手动触发，不做接触自动触发状态机。
+- `spiral_exploration` 参考仿真 `PegSpiralPoseTrajectory`：stage1/stage2 两段半径和 z 深度变化，并叠加 roll/pitch/yaw 正弦姿态振荡。
+- 真机首测螺旋探索时先使用小半径、零姿态振荡，确认接触力和轨迹无异常后再接近仿真默认参数。
 
 验证目标：
 

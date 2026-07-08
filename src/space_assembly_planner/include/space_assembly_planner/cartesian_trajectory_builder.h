@@ -35,7 +35,7 @@ struct CartesianTrajectoryBuilderConfig {
  * @brief 单次规划请求。
  *
  * start_transform 是收到命令时的当前 attachment/TCP 位姿。command 和 options_yaml
- * 决定生成 hold、单点笛卡尔、多点笛卡尔或圆轨迹。
+ * 决定生成 hold、单点笛卡尔、多点笛卡尔、圆轨迹或螺旋探索轨迹。
  */
 struct CartesianTrajectoryRequest {
     EIGEN_MAKE_ALIGNED_OPERATOR_NEW
@@ -46,7 +46,7 @@ struct CartesianTrajectoryRequest {
 };
 
 /**
- * @brief 生成单点笛卡尔、多点笛卡尔和圆轨迹的统一入口。
+ * @brief 生成单点笛卡尔、多点笛卡尔、圆轨迹和螺旋探索轨迹的统一入口。
  */
 class CartesianTrajectoryBuilder {
 public:

@@ -64,6 +64,17 @@ std::string yamlStringOrDefault(const YAML::Node& node, const std::string& name,
     return node[name] ? node[name].as<std::string>() : default_value;
 }
 
+bool yamlBoolOrDefault(const YAML::Node& node, const std::string& name, bool default_value)
+{
+    return node[name] ? node[name].as<bool>() : default_value;
+}
+
+double smoothStep(double value)
+{
+    const double tau = std::max(0.0, std::min(1.0, value));
+    return tau * tau * (3.0 - 2.0 * tau);
+}
+
 std::string targetTypeName(std::uint8_t target_type)
 {
     if (target_type == space_assembly_msgs::PlannerCommand::TARGET_TYPE_ABSOLUTE) {
@@ -139,6 +150,28 @@ space_assembly_msgs::ReferenceTrajectoryPoint makeTrajectoryPoint(
     point.has_joint_velocity = false;
     point.detail = detail;
     return point;
+}
+
+Eigen::Matrix3d rotationFromRollPitchYaw(const Eigen::Vector3d& rpy)
+{
+    return (Eigen::AngleAxisd(rpy.z(), Eigen::Vector3d::UnitZ()) *
+            Eigen::AngleAxisd(rpy.y(), Eigen::Vector3d::UnitY()) *
+            Eigen::AngleAxisd(rpy.x(), Eigen::Vector3d::UnitX()))
+        .toRotationMatrix();
+}
+
+Eigen::Vector3d angularVelocityFromFiniteDifference(const Eigen::Matrix3d& rotation_prev,
+                                                    const Eigen::Matrix3d& rotation_current,
+                                                    const Eigen::Matrix3d& rotation_next,
+                                                    double dt)
+{
+    if (dt <= 1.0e-12) {
+        return Eigen::Vector3d::Zero();
+    }
+    const Eigen::Matrix3d rotation_dot = (rotation_next - rotation_prev) / dt;
+    const Eigen::Matrix3d omega_hat = rotation_dot * rotation_current.transpose();
+    const Eigen::Matrix3d skew_part = 0.5 * (omega_hat - omega_hat.transpose());
+    return Eigen::Vector3d(skew_part(2, 1), skew_part(0, 2), skew_part(1, 0));
 }
 
 bool resolveHoldLastPoint(const CartesianTrajectoryBuilderConfig& config,
@@ -452,6 +485,186 @@ void appendCircleTrajectory(const CartesianTrajectoryBuilderConfig& config, cons
     }
 }
 
+struct SpiralExplorationOptions {
+    double approach_z = 0.02;
+    double stage1_duration = 4.0;
+    double stage2_duration = 6.0;
+    double stage1_z = 0.001;
+    double stage2_z = 0.0;
+    double stage1_radius = 0.06;
+    double stage2_radius = 0.02;
+    double spiral_frequency = 0.4;
+    Eigen::Vector3d stage1_rotation_amplitude = Eigen::Vector3d::Constant(0.174533);
+    Eigen::Vector3d stage2_rotation_amplitude = Eigen::Vector3d(0.104720, 0.104720, 0.174533);
+    Eigen::Vector3d rotation_frequency = Eigen::Vector3d(0.4, 0.4, 0.5);
+    double trajectory_dt = 0.005;
+    double spiral_phase = 0.0;
+    Eigen::Vector3d rotation_phase = Eigen::Vector3d::Zero();
+};
+
+SpiralExplorationOptions parseSpiralExplorationOptions(const CartesianTrajectoryBuilderConfig& config,
+                                                       const YAML::Node& options)
+{
+    const YAML::Node spiral = options["spiral"];
+    if (!spiral || !spiral.IsMap()) {
+        throw std::runtime_error("spiral_exploration mode requires options_yaml/spiral map");
+    }
+    if (yamlBoolOrDefault(spiral, "random_phase", false)) {
+        throw std::runtime_error("spiral.random_phase=true is not supported in the real-robot planner v1");
+    }
+
+    SpiralExplorationOptions output;
+    output.approach_z = yamlDoubleOrDefault(spiral, "approach_z", output.approach_z);
+    output.stage1_duration = yamlDoubleOrDefault(spiral, "stage1_duration", output.stage1_duration);
+    output.stage2_duration = yamlDoubleOrDefault(spiral, "stage2_duration", output.stage2_duration);
+    output.stage1_z = yamlDoubleOrDefault(spiral, "stage1_z", output.stage1_z);
+    output.stage2_z = yamlDoubleOrDefault(spiral, "stage2_z", output.stage2_z);
+    output.stage1_radius = yamlDoubleOrDefault(spiral, "stage1_radius", output.stage1_radius);
+    output.stage2_radius = yamlDoubleOrDefault(spiral, "stage2_radius", output.stage2_radius);
+    output.spiral_frequency = yamlDoubleOrDefault(spiral, "spiral_frequency", output.spiral_frequency);
+    output.trajectory_dt = spiral["trajectory_dt"] ? spiral["trajectory_dt"].as<double>()
+                                                    : (options["trajectory_dt"] ? options["trajectory_dt"].as<double>()
+                                                                                : config.trajectory_dt);
+    output.spiral_phase = yamlDoubleOrDefault(spiral, "spiral_phase", output.spiral_phase);
+
+    if (spiral["stage1_rotation_amplitude"]) {
+        output.stage1_rotation_amplitude =
+            yamlVector3(spiral["stage1_rotation_amplitude"], "spiral.stage1_rotation_amplitude");
+    }
+    if (spiral["stage2_rotation_amplitude"]) {
+        output.stage2_rotation_amplitude =
+            yamlVector3(spiral["stage2_rotation_amplitude"], "spiral.stage2_rotation_amplitude");
+    }
+    if (spiral["rotation_frequency"]) {
+        output.rotation_frequency = yamlVector3(spiral["rotation_frequency"], "spiral.rotation_frequency");
+    }
+    if (spiral["rotation_phase"]) {
+        output.rotation_phase = yamlVector3(spiral["rotation_phase"], "spiral.rotation_phase");
+    }
+
+    if (!std::isfinite(output.stage1_duration) || output.stage1_duration <= 0.0) {
+        throw std::runtime_error("spiral.stage1_duration must be finite and positive");
+    }
+    if (!std::isfinite(output.stage2_duration) || output.stage2_duration <= 0.0) {
+        throw std::runtime_error("spiral.stage2_duration must be finite and positive");
+    }
+    if (!std::isfinite(output.stage1_radius) || output.stage1_radius < 0.0 ||
+        !std::isfinite(output.stage2_radius) || output.stage2_radius < 0.0) {
+        throw std::runtime_error("spiral stage radii must be finite and non-negative");
+    }
+    if (!std::isfinite(output.trajectory_dt) || output.trajectory_dt <= 0.0) {
+        throw std::runtime_error("spiral.trajectory_dt must be finite and positive");
+    }
+    if (!std::isfinite(output.spiral_frequency) || !std::isfinite(output.spiral_phase) ||
+        !output.stage1_rotation_amplitude.allFinite() || !output.stage2_rotation_amplitude.allFinite() ||
+        !output.rotation_frequency.allFinite() || !output.rotation_phase.allFinite()) {
+        throw std::runtime_error("spiral parameters must be finite");
+    }
+
+    output.trajectory_dt = std::max(1.0e-4, output.trajectory_dt);
+    return output;
+}
+
+Eigen::Matrix4d sampleSpiralExplorationTransform(const Eigen::Matrix4d& reference_transform,
+                                                 const SpiralExplorationOptions& options,
+                                                 double elapsed)
+{
+    const double stage1_duration = options.stage1_duration;
+    const double stage2_duration = options.stage2_duration;
+    double radius = 0.0;
+    double z = 0.0;
+    Eigen::Vector3d rotation_amplitude = Eigen::Vector3d::Zero();
+
+    if (elapsed < stage1_duration) {
+        const double blend = smoothStep(elapsed / stage1_duration);
+        radius = options.stage1_radius * blend;
+        z = options.approach_z + blend * (options.stage1_z - options.approach_z);
+        rotation_amplitude = options.stage1_rotation_amplitude * blend;
+    } else {
+        const double stage_time = std::min(std::max(elapsed - stage1_duration, 0.0), stage2_duration);
+        const double blend = smoothStep(stage_time / stage2_duration);
+        radius = options.stage1_radius + blend * (options.stage2_radius - options.stage1_radius);
+        z = options.stage1_z + blend * (options.stage2_z - options.stage1_z);
+        rotation_amplitude = options.stage1_rotation_amplitude +
+                             blend * (options.stage2_rotation_amplitude - options.stage1_rotation_amplitude);
+    }
+
+    const double phase = options.spiral_phase + 2.0 * kPi * options.spiral_frequency * elapsed;
+    const Eigen::Vector3d translation(radius * std::cos(phase), radius * std::sin(phase), z);
+    const Eigen::Vector3d rotation_phase =
+        2.0 * kPi * options.rotation_frequency * elapsed + options.rotation_phase;
+    const Eigen::Vector3d rpy(rotation_amplitude.x() * std::sin(rotation_phase.x()),
+                              rotation_amplitude.y() * std::sin(rotation_phase.y()),
+                              rotation_amplitude.z() * std::sin(rotation_phase.z()));
+
+    Eigen::Matrix4d relative_transform = Eigen::Matrix4d::Identity();
+    relative_transform.block<3, 3>(0, 0) = rotationFromRollPitchYaw(rpy);
+    relative_transform.block<3, 1>(0, 3) = translation;
+    return reference_transform * relative_transform;
+}
+
+void appendSpiralExplorationTrajectory(const CartesianTrajectoryBuilderConfig& config,
+                                       const Eigen::Matrix4d& start_transform,
+                                       const YAML::Node& options,
+                                       const std::string& detail,
+                                       space_assembly_msgs::ReferenceTrajectory* trajectory)
+{
+    const SpiralExplorationOptions spiral_options = parseSpiralExplorationOptions(config, options);
+    const double total_duration = spiral_options.stage1_duration + spiral_options.stage2_duration;
+    const std::size_t step_count =
+        static_cast<std::size_t>(std::ceil(total_duration / spiral_options.trajectory_dt));
+
+    std::vector<double> times;
+    std::vector<Eigen::Matrix4d, Eigen::aligned_allocator<Eigen::Matrix4d>> transforms;
+    times.reserve(step_count + 1);
+    transforms.reserve(step_count + 1);
+    for (std::size_t index = 0; index <= step_count; ++index) {
+        const double time = (index == step_count)
+                                ? total_duration
+                                : std::min(total_duration, static_cast<double>(index) * spiral_options.trajectory_dt);
+        times.push_back(time);
+        transforms.push_back(sampleSpiralExplorationTransform(start_transform, spiral_options, time));
+    }
+
+    std::vector<lie::Vector6d> twists(times.size(), lie::Vector6d::Zero());
+    std::vector<lie::Vector6d> accelerations(times.size(), lie::Vector6d::Zero());
+    for (std::size_t index = 0; index < times.size(); ++index) {
+        const std::size_t prev = (index == 0) ? index : index - 1;
+        const std::size_t next = (index + 1 < times.size()) ? index + 1 : index;
+        const double dt = times[next] - times[prev];
+        if (dt <= 1.0e-12) {
+            continue;
+        }
+
+        const Eigen::Vector3d position_prev = transforms[prev].block<3, 1>(0, 3);
+        const Eigen::Vector3d position_next = transforms[next].block<3, 1>(0, 3);
+        const Eigen::Matrix3d rotation_prev = transforms[prev].block<3, 3>(0, 0);
+        const Eigen::Matrix3d rotation_current = transforms[index].block<3, 3>(0, 0);
+        const Eigen::Matrix3d rotation_next = transforms[next].block<3, 3>(0, 0);
+
+        twists[index].head<3>() = (position_next - position_prev) / dt;
+        twists[index].tail<3>() =
+            angularVelocityFromFiniteDifference(rotation_prev, rotation_current, rotation_next, dt);
+    }
+    for (std::size_t index = 0; index < times.size(); ++index) {
+        const std::size_t prev = (index == 0) ? index : index - 1;
+        const std::size_t next = (index + 1 < times.size()) ? index + 1 : index;
+        const double dt = times[next] - times[prev];
+        if (dt > 1.0e-12) {
+            accelerations[index] = (twists[next] - twists[prev]) / dt;
+        }
+    }
+
+    for (std::size_t index = 0; index < times.size(); ++index) {
+        DecoupledTrajectorySample sample;
+        sample.transform = transforms[index];
+        sample.spatial_twist = twists[index];
+        sample.spatial_acceleration = accelerations[index];
+        sample.finished = index + 1 == times.size();
+        trajectory->points.push_back(makeTrajectoryPoint(config, times[index], sample, detail));
+    }
+}
+
 } // namespace
 
 CartesianTrajectoryBuilder::CartesianTrajectoryBuilder(CartesianTrajectoryBuilderConfig config)
@@ -493,6 +706,10 @@ space_assembly_msgs::ReferenceTrajectory CartesianTrajectoryBuilder::build(
     const std::string mode = resolvePlannerMode(options);
     if (mode == "circle_xy") {
         appendCircleTrajectory(config_, request.start_transform, options, detail, &trajectory);
+        return trajectory;
+    }
+    if (mode == "spiral_exploration") {
+        appendSpiralExplorationTrajectory(config_, request.start_transform, options, detail, &trajectory);
         return trajectory;
     }
     if (mode != "single_cartesian" && mode != "multi_cartesian") {

@@ -3,7 +3,7 @@
 # - 输入为 /space_assembly/planner/command，输出为 /space_assembly/control/trajectory。
 # - controller 在 1 kHz 实时循环里按时间采样 ReferenceTrajectory。
 # - decoupled planner: 位置 xyz 分别做五次多项式，姿态用 SO(3) 相对旋转轴角做五次多项式。
-# - default_command: 日常只需要改这里，可配置单点笛卡尔、多点笛卡尔或圆轨迹。
+# - default_command: 日常只需要改这里，可配置单点笛卡尔、多点笛卡尔、圆轨迹或螺旋探索。
 
 # ROS topic 配置：
 # - state: 读取 Franka 当前 O_T_EE，用来获得当前 attachment 起点。
@@ -79,6 +79,7 @@ planner_runtime:
 # - mode=single_cartesian: 使用 relative_delta_body。
 # - mode=multi_cartesian: 使用 options_yaml/waypoints。
 # - mode=circle_xy: 使用 options_yaml/circle。
+# - mode=spiral_exploration: 使用 options_yaml/spiral。
 default_command:
   auto_start: false
   wait_timeout: 30.0
@@ -89,34 +90,32 @@ default_command:
   preferred_controller: imp
   hold_position: true
 
-  # 单点笛卡尔：
-  # - 从当前 attachment 出发，沿自身 -x 方向移动 0.15 m。
-  # - relative_delta_body 顺序为 [x, y, z, rx, ry, rz]，单位 m/rad。
-  # - rx/ry/rz 是 so(3) 旋转向量，不是欧拉角。
+  # benchmark 多点笛卡尔：
+  # - 当前默认轨迹用于 benchmark：从当前 attachment 出发，先到 approach 点，再到 final 点。
+  # - waypoints 在 target_type=relative_to_current_tcp 下表达为当前 attachment body frame 的相对位姿。
+  # - orientation 为 so(3) 旋转向量 [rx, ry, rz]，不是欧拉角。
+  # - approach 点比 final 点在当前 attachment +z 方向多 0.10 m，用于降低直接插入风险。
   options_yaml:
-    mode: single_cartesian
-  relative_delta_body: [-0.15, 0.0, 0.0, 0.0, 0.0, 0.0]
+    mode: multi_cartesian
+    prepend_current_pose: true
+    hold_last_point: true
+    segment_durations: [20.0, 11.0]
+    trajectory_dt: 0.005
+    waypoints:
+      - position: [-0.107439320, -0.094432253, 0.335264111]
+        orientation: [-0.037002647, -0.011199266, 0.287840776]
+      - position: [-0.107439320, -0.094432253, 0.235264111]
+        orientation: [-0.037002647, -0.011199266, 0.287840776]
+  relative_delta_body: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 
-  # 多点笛卡尔：
-  # - 使用时把上面的 options_yaml 替换为下面这一段，并把 relative_delta_body 保持为全零。
-  # - prepend_current_pose: 自动把当前 attachment 位姿作为第一个 waypoint。
-  # - segment_durations: 每段轨迹时长；一个数会复制到所有段，列表长度需等于段数。
-  # - waypoints: 目标点列表；relative_to_current_tcp 模式下相对当前 attachment，absolute 模式下表达在 base_frame_id。
-  # - orientation 写 [x, y, z, w] 四元数；relative 模式也可写 [rx, ry, rz] 旋转向量。
+  # 单点笛卡尔：
+  # - 如需单点测试，把 options_yaml 改为下面这一段，并设置 relative_delta_body。
   # options_yaml:
-  #   mode: multi_cartesian
-  #   prepend_current_pose: true
-  #   hold_last_point: true
-  #   segment_durations: [20.0, 11.0]
-  #   waypoints:
-  #     - position: [0.401085352, -0.104277690, 0.35]
-  #       orientation: [0.143415119, 0.989475148, 0.018436370, 0.005579974]
-  #     - position: [0.401085352, -0.104277690, 0.246698388]
-  #       orientation: [0.143415119, 0.989475148, 0.018436370, 0.005579974]
-  # relative_delta_body: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+  #   mode: single_cartesian
+  # relative_delta_body: [-0.01, 0.0, 0.0, 0.0, 0.0, 0.0]
 
   # 圆轨迹：
-  # - 使用时把上面的 options_yaml 替换为下面这一段，并把 relative_delta_body 保持为全零。
+  # - 使用时把 options_yaml 替换为下面这一段，并把 relative_delta_body 保持为全零。
   # - circle: 圆轨迹参数组；圆心为 command 触发时的当前 attachment 原点。
   # - radius: 圆半径，单位 m。
   # - approach_duration: 当前点 -> +x 圆周起点的时长，单位 s。
@@ -141,7 +140,27 @@ default_command:
   #     start_phase: 0.0
   # relative_delta_body: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 
-  # benchmark / experiment 参考说明：
-  # - 目标从 reset_home homepos 起算的 attachment body-frame 增量为：
-  #   [-0.107439320, -0.094432253, 0.235264111, -0.037002647, -0.011199266, 0.287840776]。
-  # - 平移范数约 0.275 m；正式使用前建议写成 options_yaml 多 waypoint 和更长 segment_durations。
+  # 螺旋探索：
+  # - 使用时把 options_yaml 替换为下面这一段，并把 relative_delta_body 保持为全零。
+  # - 当前 attachment 位姿作为探索中心；stage1/stage2 分别控制半径、z 深度和姿态振荡幅值。
+  # - approach_z、stage1_z、stage2_z 表达在当前 attachment frame 中，单位 m。
+  # - rotation amplitude 是 roll/pitch/yaw 正弦振荡幅值，单位 rad。
+  # - random_phase 第一版固定为 false，保证真机每次轨迹可复现。
+  # - 首次真机测试建议先把 radius 改到 0.01/0.005，并把 rotation_amplitude 改为全零。
+  # options_yaml:
+  #   mode: spiral_exploration
+  #   spiral:
+  #     approach_z: 0.02
+  #     stage1_duration: 4.0
+  #     stage2_duration: 6.0
+  #     stage1_z: 0.001
+  #     stage2_z: 0.0
+  #     stage1_radius: 0.06
+  #     stage2_radius: 0.02
+  #     spiral_frequency: 0.4
+  #     stage1_rotation_amplitude: [0.174533, 0.174533, 0.174533]
+  #     stage2_rotation_amplitude: [0.104720, 0.104720, 0.174533]
+  #     rotation_frequency: [0.4, 0.4, 0.5]
+  #     trajectory_dt: 0.005
+  #     random_phase: false
+  # relative_delta_body: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
