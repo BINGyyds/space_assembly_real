@@ -11,6 +11,7 @@ Franka Panda 真机实验仓库，当前用于 ROS1 / Noetic 环境下的笛卡�
 | `space_assembly_msgs` | 接口层 | 控制、planner 和状态消息，供 controller、planner、tools 共用 |
 | `space_assembly_control` | 实时控制层 | `ros_control` torque controller、阻抗算法和力矩限幅，消费 `/space_assembly/control/trajectory` |
 | `space_assembly_planner` | 规划与运行时层 | 常驻 planner、笛卡尔轨迹生成和 runtime command 编排，发布 trajectory |
+| `space_assembly_data` | 数据层 | 接触判定、实验时序记录、轨迹跟踪误差记录 |
 | `space_assembly_sensor` | 传感器层 | HPS74B raw 读取、FT sensor 采样、标定和补偿发布 |
 | `space_assembly_common` | 公共工具层 | 数学、李群、坐标变换、ROS 参数和 TCP frame 工具 |
 | `space_assembly_tools` | 非实时工具层 | Franka load 设置、reset home 等工具节点 |

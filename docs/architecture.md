@@ -9,6 +9,7 @@
 | `space_assembly_msgs` | msg | 接口层 | 定义控制、planner 和状态消息 | controller、planner、tools 共用 |
 | `space_assembly_control` | C++ | 实时控制层 | `ros_control` torque controller、阻抗算法、力矩限幅 | 消费 `/space_assembly/control/trajectory` |
 | `space_assembly_planner` | C++ | 规划与运行时层 | 常驻 planner、笛卡尔轨迹生成、runtime command 编排 | 消费 planner command，发布 trajectory |
+| `space_assembly_data` | C++ | 数据层 | 接触判定、实验时序记录、轨迹跟踪误差记录 | 消费状态/轨迹/wrench，输出 CSV 和 contact state |
 | `space_assembly_sensor` | C++ | 传感器层 | HPS74B raw 读取、FT sensor 采样、标定、补偿发布 | 发布 raw/contact wrench |
 | `space_assembly_common` | C++ | 公共工具层 | 数学、李群、坐标变换、ROS 参数和 TCP frame 工具 | 被 control/planner/sensor 复用 |
 | `space_assembly_tools` | C++ | 非实时工具层 | Franka load 设置、reset home 等工具节点 | 调 service 或 libfranka |

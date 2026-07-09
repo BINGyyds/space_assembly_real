@@ -10,6 +10,7 @@ find_package(catkin REQUIRED COMPONENTS
 
 add_message_files(
   FILES
+  ContactState.msg
   ControllerStatus.msg
   PlannerCommand.msg
   PlannerStatus.msg

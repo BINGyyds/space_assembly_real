@@ -8,7 +8,7 @@
             ns="trajectory_tracking_recorder"
             subst_value="true" />
 
-  <node pkg="space_assembly_planner"
+  <node pkg="space_assembly_data"
         type="trajectory_tracking_recorder"
         name="trajectory_tracking_recorder"
         output="screen" />
