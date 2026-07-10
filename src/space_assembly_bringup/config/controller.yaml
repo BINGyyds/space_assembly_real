@@ -92,11 +92,11 @@ space_assembly_controller:
   # - rotational_error_clip: 姿态误差进入控制律前的裁剪上限，单位 rad，不等同于安全停止阈值。
   algorithm:
     impedance:
-      type: classical
+      type: se3
       parameters:
-        apparent_inertia: [2.0, 2.0, 2.0, 0.15, 0.15, 0.15]
-        stiffness: [2000.0, 2000.0, 300.0, 100.0, 100.0, 100.0]
-        damping: [100.0, 100.0, 100.0, 20.0, 20.0, 20.0]
+        apparent_inertia: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+        stiffness: [2000.0, 2000.0, 2000.0, 500.0, 500.0, 500.0]
+        damping: [100.0, 100.0, 100.0, 50.0, 50.0, 50.0]
         nullspace_stiffness: 1.0
         nullspace_damping: 0.5
         pseudoinverse_damping: 1.0e-4

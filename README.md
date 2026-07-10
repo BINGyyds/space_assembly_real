@@ -76,6 +76,12 @@ tools/run_hold_current_pose.sh
 tools/run_trajectory_runtime.sh
 ```
 
+轨迹记录会写到 `output/trajectory_tracking/<timestamp>_<trajectory_id>/`。分析最新一次记录：
+
+```bash
+tools/analyze_trajectory_tracking.py --show
+```
+
 ## Reset Home
 
 实验结束后先停止当前控制链路，再回到固定 Home：

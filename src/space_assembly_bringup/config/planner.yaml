@@ -95,18 +95,18 @@ default_command:
   # - waypoints 在 target_type=relative_to_current_tcp 下表达为当前 attachment body frame 的相对位姿。
   # - orientation 为 so(3) 旋转向量 [rx, ry, rz]，不是欧拉角。
   # - approach 点比 final 点在当前 attachment +z 方向多 0.10 m，用于降低直接插入风险。
-  options_yaml:
-    mode: multi_cartesian
-    prepend_current_pose: true
-    hold_last_point: true
-    segment_durations: [20.0, 11.0]
-    trajectory_dt: 0.005
-    waypoints:
-      - position: [-0.107439320, -0.094432253, 0.335264111]
-        orientation: [-0.037002647, -0.011199266, 0.287840776]
-      - position: [-0.107439320, -0.094432253, 0.235264111]
-        orientation: [-0.037002647, -0.011199266, 0.287840776]
-  relative_delta_body: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+  # options_yaml:
+  #   mode: multi_cartesian
+  #   prepend_current_pose: true
+  #   hold_last_point: true
+  #   segment_durations: [20.0, 11.0]
+  #   trajectory_dt: 0.005
+  #   waypoints:
+  #     - position: [-0.107439320, -0.094432253, 0.335264111]
+  #       orientation: [-0.037002647, -0.011199266, 0.287840776]
+  #     - position: [-0.107439320, -0.094432253, 0.235264111]
+  #       orientation: [-0.037002647, -0.011199266, 0.287840776]
+  # relative_delta_body: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 
   # 单点笛卡尔：
   # - 如需单点测试，把 options_yaml 改为下面这一段，并设置 relative_delta_body。
@@ -127,18 +127,18 @@ default_command:
   # - start_phase: 圆周起点相位，0 表示从当前 attachment +x 方向开始。
   # - 姿态全程保持 command 触发时的当前 attachment 姿态。
   # - 首次真机测试建议先把 radius 改为 0.02、duration 改为 10.0。
-  # options_yaml:
-  #   mode: circle_xy
-  #   circle:
-  #     radius: 0.02
-  #     approach_duration: 4.0
-  #     duration: 10.0
-  #     return_duration: 4.0
-  #     revolutions: 1.0
-  #     direction: ccw
-  #     trajectory_dt: 0.005
-  #     start_phase: 0.0
-  # relative_delta_body: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+  options_yaml:
+    mode: circle_xy
+    circle:
+      radius: 0.05
+      approach_duration: 5.0
+      duration: 20.0
+      return_duration: 5.0
+      revolutions: 1.0
+      direction: cw
+      trajectory_dt: 0.005
+      start_phase: 0.0
+  relative_delta_body: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 
   # 螺旋探索：
   # - 使用时把 options_yaml 替换为下面这一段，并把 relative_delta_body 保持为全零。
