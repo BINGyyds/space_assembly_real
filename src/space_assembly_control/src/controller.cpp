@@ -245,10 +245,7 @@ bool Controller::loadParameters(ros::NodeHandle &node_handle) {
   math::Vector6d apparent_inertia_diag = math::Vector6d::Zero();
   math::Vector6d stiffness_diag = math::Vector6d::Zero();
   math::Vector6d damping_diag = math::Vector6d::Zero();
-  if (!ros_params::readVector6Param(impedance_parameters_nh, "apparent_inertia",
-                                    math_utils::taskVector(2.0, 0.15),
-                                    &apparent_inertia_diag) ||
-      !ros_params::readVector6Param(impedance_parameters_nh, "stiffness",
+  if (!ros_params::readVector6Param(impedance_parameters_nh, "stiffness",
                                     math_utils::taskVector(120.0, 8.0),
                                     &stiffness_diag) ||
       !ros_params::readVector6Param(impedance_parameters_nh, "damping",
@@ -256,26 +253,37 @@ bool Controller::loadParameters(ros::NodeHandle &node_handle) {
                                     &damping_diag)) {
     return false;
   }
+  if (impedance_type_ == ImpedanceType::kSe3 &&
+      !ros_params::readVector6Param(impedance_parameters_nh, "apparent_inertia",
+                                    math_utils::taskVector(2.0, 0.15),
+                                    &apparent_inertia_diag)) {
+    return false;
+  }
 
   // 参数合法性检查。
-  for (Eigen::Index index = 0; index < apparent_inertia_diag.size(); ++index) {
-    if (apparent_inertia_diag[index] <= 0.0 || stiffness_diag[index] < 0.0 ||
-        damping_diag[index] < 0.0) {
-      ROS_ERROR_STREAM("Controller: apparent_inertia must be positive; "
-                       "stiffness/damping must be non-negative");
+  for (Eigen::Index index = 0; index < stiffness_diag.size(); ++index) {
+    if (stiffness_diag[index] < 0.0 || damping_diag[index] < 0.0) {
+      ROS_ERROR_STREAM("Controller: stiffness/damping must be non-negative");
+      return false;
+    }
+    if (impedance_type_ == ImpedanceType::kSe3 &&
+        apparent_inertia_diag[index] <= 0.0) {
+      ROS_ERROR_STREAM("Controller: apparent_inertia must be positive");
       return false;
     }
   }
 
-  classical_impedance_parameters_.apparent_inertia =
-      math_utils::diagonalMatrix(apparent_inertia_diag);
   classical_impedance_parameters_.stiffness =
       math_utils::diagonalMatrix(stiffness_diag);
   classical_impedance_parameters_.damping =
       math_utils::diagonalMatrix(damping_diag);
+  classical_impedance_parameters_.jacobian_dot_filter_cutoff_hz =
+      jacobian_dot_filter_cutoff_hz;
   se3_impedance_parameters_ = Se3ImpedanceParameters{};
-  se3_impedance_parameters_.apparent_inertia =
-      classical_impedance_parameters_.apparent_inertia;
+  if (impedance_type_ == ImpedanceType::kSe3) {
+    se3_impedance_parameters_.apparent_inertia =
+        math_utils::diagonalMatrix(apparent_inertia_diag);
+  }
   se3_impedance_parameters_.stiffness =
       classical_impedance_parameters_.stiffness;
   se3_impedance_parameters_.damping = classical_impedance_parameters_.damping;

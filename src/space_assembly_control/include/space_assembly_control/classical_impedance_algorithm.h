@@ -10,12 +10,12 @@ namespace space_assembly_control {
 struct ClassicalImpedanceParameters {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
-  math::Matrix6d apparent_inertia = math::Matrix6d::Identity();
   math::Matrix6d stiffness = math::Matrix6d::Identity();
   math::Matrix6d damping = math::Matrix6d::Identity();
   double nullspace_stiffness = 1.0;
   double nullspace_damping = 0.5;
   double pseudoinverse_damping = 1.0e-4;
+  double jacobian_dot_filter_cutoff_hz = 10.0;
   double wrench_feedforward_scale = 1.0;
   double translational_error_clip = 0.05;
   double rotational_error_clip = 0.35;
@@ -54,8 +54,8 @@ struct ClassicalImpedanceOutput {
 /**
  * @brief 传统笛卡尔阻抗算法。
  *
- * 算法层不依赖 ROS，将笛卡尔位姿和速度误差映射为关节力矩，并叠加
- * 基于质量加权伪逆的零空间姿态项。
+ * 算法层不依赖 ROS，使用真实操作空间惯量计算期望加速度和 Jdot*qdot
+ * 动力学前馈，再叠加保持物理单位的笛卡尔阻抗项与零空间姿态项。
  */
 class ClassicalImpedanceAlgorithm {
 public:
@@ -64,6 +64,17 @@ public:
   void reset();
   bool update(const ClassicalImpedanceInput &input,
               ClassicalImpedanceOutput &output);
+
+private:
+  struct State {
+    EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+
+    math::Matrix6x7d previous_jacobian = math::Matrix6x7d::Zero();
+    math::Matrix6x7d filtered_jacobian_dot = math::Matrix6x7d::Zero();
+    bool has_previous_jacobian = false;
+  };
+
+  State state_;
 };
 
 } // namespace space_assembly_control

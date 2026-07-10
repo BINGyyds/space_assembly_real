@@ -29,6 +29,60 @@ TEST(ClassicalImpedanceAlgorithm,
       output.error_dot.tail<3>().isApprox(Eigen::Vector3d::UnitZ(), 1.0e-12));
 }
 
+TEST(ClassicalImpedanceAlgorithm,
+     DesiredAccelerationProducesOperationalSpaceFeedforward) {
+  control::ClassicalImpedanceInput input;
+  input.model.mass.setIdentity();
+  input.model.jacobian.leftCols<6>().setIdentity();
+  input.model.coriolis << 0.1, -0.2, 0.3, -0.4, 0.5, -0.6, 0.7;
+  input.desired_transform = input.model.transform;
+  input.desired_body_acceleration << 0.5, -0.4, 0.3, -0.2, 0.1, 0.6;
+  input.parameters.stiffness.setZero();
+  input.parameters.damping.setZero();
+  input.parameters.nullspace_stiffness = 0.0;
+  input.parameters.nullspace_damping = 0.0;
+  input.parameters.pseudoinverse_damping = 0.0;
+
+  control::ClassicalImpedanceAlgorithm algorithm;
+  control::ClassicalImpedanceOutput output;
+  ASSERT_TRUE(algorithm.update(input, output));
+
+  control::math::Vector7d expected_task = control::math::Vector7d::Zero();
+  expected_task.head<6>() = input.desired_body_acceleration;
+  EXPECT_TRUE(output.tau_task.isApprox(expected_task, 1.0e-12));
+  EXPECT_TRUE(
+      output.torque.isApprox(expected_task + input.model.coriolis, 1.0e-12));
+  EXPECT_TRUE(output.jacobian_dot_q_dot.isZero(1.0e-12));
+}
+
+TEST(ClassicalImpedanceAlgorithm,
+     JacobianDerivativeCompensatesTcpAcceleration) {
+  control::ClassicalImpedanceInput input;
+  input.model.mass.setIdentity();
+  input.model.jacobian.leftCols<6>().setIdentity();
+  input.desired_transform = input.model.transform;
+  input.parameters.stiffness.setZero();
+  input.parameters.damping.setZero();
+  input.parameters.nullspace_stiffness = 0.0;
+  input.parameters.nullspace_damping = 0.0;
+  input.parameters.pseudoinverse_damping = 0.0;
+  input.parameters.jacobian_dot_filter_cutoff_hz = 1.0e6;
+  input.dt = 1.0;
+
+  control::ClassicalImpedanceAlgorithm algorithm;
+  control::ClassicalImpedanceOutput output;
+  ASSERT_TRUE(algorithm.update(input, output));
+
+  input.model.jacobian(0, 0) = 2.0;
+  input.model.dq[0] = 1.0;
+  ASSERT_TRUE(algorithm.update(input, output));
+
+  EXPECT_NEAR(output.jacobian_dot_q_dot[0], 1.0, 1.0e-12);
+  EXPECT_TRUE(output.jacobian_dot_q_dot.tail<5>().isZero(1.0e-12));
+  EXPECT_NEAR(output.tau_task[0], -0.5, 1.0e-12);
+  EXPECT_TRUE(output.tau_task.tail<6>().isZero(1.0e-12));
+}
+
 TEST(FrankaModel, TorqueLimitsAreAppliedPerJoint) {
   control::math::Vector7d desired;
   desired << 10.0, -10.0, 3.0, -3.0, 1.0, -1.0, 0.0;

@@ -110,5 +110,18 @@ lie_group::Vector6d
 worldGeometricTwistFromBody(const Eigen::Matrix4d &transform_world_body,
                             const lie_group::Vector6d &body_twist);
 
+/**
+ * @brief 将 TCP body frame 表达的几何加速度转换到 world/base frame。
+ * @param transform_world_body TCP 在 world/base 下的位姿。
+ * @param body_twist [TCP 原点线速度, 角速度]，均表达在 TCP body frame 下。
+ * @param body_acceleration [body 线加速度, body 角加速度]；线加速度采用
+ *        a_body = R^T * p_ddot - omega_body x v_body 的约定。
+ * @return [TCP 原点线加速度, 角加速度]，均表达在 world/base 下。
+ */
+lie_group::Vector6d worldGeometricAccelerationFromBody(
+    const Eigen::Matrix4d &transform_world_body,
+    const lie_group::Vector6d &body_twist,
+    const lie_group::Vector6d &body_acceleration);
+
 } // namespace transformations
 } // namespace space_assembly_common

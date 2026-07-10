@@ -192,5 +192,18 @@ worldGeometricTwistFromBody(const Eigen::Matrix4d &transform_world_body,
   return world_twist;
 }
 
+lie_group::Vector6d worldGeometricAccelerationFromBody(
+    const Eigen::Matrix4d &transform_world_body,
+    const lie_group::Vector6d &body_twist,
+    const lie_group::Vector6d &body_acceleration) {
+  const Eigen::Matrix3d rotation = transform_world_body.block<3, 3>(0, 0);
+  lie_group::Vector6d world_acceleration;
+  world_acceleration.head<3>() =
+      rotation * (body_acceleration.head<3>() +
+                  body_twist.tail<3>().cross(body_twist.head<3>()));
+  world_acceleration.tail<3>() = rotation * body_acceleration.tail<3>();
+  return world_acceleration;
+}
+
 } // namespace transformations
 } // namespace space_assembly_common

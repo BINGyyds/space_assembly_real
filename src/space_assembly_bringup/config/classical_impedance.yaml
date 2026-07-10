@@ -1,18 +1,20 @@
 # 传统笛卡尔阻抗参数：
 # - 任务误差和几何速度表达在 base/world frame。
 # - stiffness/damping 顺序为 [x, y, z, rx, ry, rz]。
+# - 任务惯性前馈使用 Franka 真实质量矩阵计算 Lambda(q)，不配置虚拟 apparent inertia。
+# - jacobian_dot_filter_cutoff_hz: Jdot 数值差分的一阶低通截止频率，单位 Hz。
 # - 当前基线对齐 Ming：XY 高刚度、Z 和姿态更柔顺。
 space_assembly_controller:
   algorithm:
     impedance:
       type: classical
       parameters:
-        apparent_inertia: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
         stiffness: [2000.0, 2000.0, 300.0, 100.0, 100.0, 100.0]
         damping: [100.0, 100.0, 100.0, 20.0, 20.0, 20.0]
         nullspace_stiffness: 1.0
         nullspace_damping: 0.5
         pseudoinverse_damping: 1.0e-4
+        jacobian_dot_filter_cutoff_hz: 10.0
         wrench_feedforward_scale: 1.0
         translational_error_clip: 0.4
         rotational_error_clip: 0.3
