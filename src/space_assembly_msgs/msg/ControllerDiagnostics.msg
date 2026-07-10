@@ -1,0 +1,10 @@
+std_msgs/Header header
+float64[6] desired_body_twist
+float64[6] current_body_twist
+float64[7] task_torque
+float64[7] nullspace_torque
+float64[7] coriolis_torque
+float64[7] pre_limit_torque
+float64[7] commanded_torque
+float64[6] jacobian_dot_q_dot
+float64 trajectory_elapsed_time

@@ -26,50 +26,58 @@ namespace space_assembly_control {
  */
 class Controller
     : public controller_interface::MultiInterfaceController<
-          franka_hw::FrankaModelInterface, franka_hw::FrankaStateInterface, hardware_interface::EffortJointInterface> {
+          franka_hw::FrankaModelInterface, franka_hw::FrankaStateInterface,
+          hardware_interface::EffortJointInterface> {
 public:
-    EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+  EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
-    bool init(hardware_interface::RobotHW *robot_hw, ros::NodeHandle &node_handle) override;
-    void starting(const ros::Time &time) override;
-    void update(const ros::Time &time, const ros::Duration &period) override;
-    void stopping(const ros::Time &time) override;
+  bool init(hardware_interface::RobotHW *robot_hw,
+            ros::NodeHandle &node_handle) override;
+  void starting(const ros::Time &time) override;
+  void update(const ros::Time &time, const ros::Duration &period) override;
+  void stopping(const ros::Time &time) override;
 
 private:
-    enum class ImpedanceType {
-        kClassical,
-        kSe3,
-    };
+  enum class ImpedanceType {
+    kClassical,
+    kSe3,
+  };
 
-    struct CommandResult {
-        EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+  struct CommandResult {
+    EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
-        math::Vector7d torque = math::Vector7d::Zero();
-        math::Vector6d error = math::Vector6d::Zero();
-        math::Vector6d error_dot = math::Vector6d::Zero();
-    };
+    math::Vector7d torque = math::Vector7d::Zero();
+    math::Vector6d error = math::Vector6d::Zero();
+    math::Vector6d error_dot = math::Vector6d::Zero();
+    math::Vector7d task_torque = math::Vector7d::Zero();
+    math::Vector7d nullspace_torque = math::Vector7d::Zero();
+    math::Vector6d jacobian_dot_q_dot = math::Vector6d::Zero();
+  };
 
-    bool loadParameters(ros::NodeHandle &node_handle);
-    bool initHandles(hardware_interface::RobotHW *robot_hw, const std::vector<std::string> &joint_names);
-    bool computeImpedanceCommand(const math::ModelData &model_data, const ControllerRuntime::DesiredState &desired,
-                                 const ros::Duration &period, CommandResult *result);
-    const char *impedanceTypeName() const;
+  bool loadParameters(ros::NodeHandle &node_handle);
+  bool initHandles(hardware_interface::RobotHW *robot_hw,
+                   const std::vector<std::string> &joint_names);
+  bool computeImpedanceCommand(const math::ModelData &model_data,
+                               const ControllerRuntime::DesiredState &desired,
+                               const ros::Duration &period,
+                               CommandResult *result);
+  const char *impedanceTypeName() const;
 
-    std::string arm_id_;
-    ImpedanceType impedance_type_{ImpedanceType::kClassical};
-    space_assembly_common::tcp_frame::TcpFrameConfig tcp_frame_;
-    double max_delta_torque_{1.0};
-    double absolute_torque_limit_{60.0};
-    ClassicalImpedanceParameters classical_impedance_parameters_;
-    Se3ImpedanceParameters se3_impedance_parameters_;
+  std::string arm_id_;
+  ImpedanceType impedance_type_{ImpedanceType::kClassical};
+  space_assembly_common::tcp_frame::TcpFrameConfig tcp_frame_;
+  double max_delta_torque_{1.0};
+  double absolute_torque_limit_{60.0};
+  ClassicalImpedanceParameters classical_impedance_parameters_;
+  Se3ImpedanceParameters se3_impedance_parameters_;
 
-    ControllerRuntime runtime_;
-    ClassicalImpedanceAlgorithm classical_impedance_algorithm_;
-    Se3ImpedanceAlgorithm se3_impedance_algorithm_;
+  ControllerRuntime runtime_;
+  ClassicalImpedanceAlgorithm classical_impedance_algorithm_;
+  Se3ImpedanceAlgorithm se3_impedance_algorithm_;
 
-    std::vector<hardware_interface::JointHandle> joint_handles_;
-    std::unique_ptr<franka_hw::FrankaModelHandle> model_handle_;
-    std::unique_ptr<franka_hw::FrankaStateHandle> state_handle_;
+  std::vector<hardware_interface::JointHandle> joint_handles_;
+  std::unique_ptr<franka_hw::FrankaModelHandle> model_handle_;
+  std::unique_ptr<franka_hw::FrankaStateHandle> state_handle_;
 };
 
 } // namespace space_assembly_control

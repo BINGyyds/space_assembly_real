@@ -63,6 +63,20 @@ target_link_libraries(${PROJECT_NAME}_controllers
   Franka::Franka
 )
 
+if(CATKIN_ENABLE_TESTING)
+  catkin_add_gtest(control_algorithm_test
+    test/control_algorithm_test.cpp
+  )
+  if(TARGET control_algorithm_test)
+    target_compile_features(control_algorithm_test PRIVATE cxx_std_17)
+    target_link_libraries(control_algorithm_test
+      ${PROJECT_NAME}_controllers
+      ${catkin_LIBRARIES}
+      Franka::Franka
+    )
+  endif()
+endif()
+
 install(TARGETS ${PROJECT_NAME}_controllers
   ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}

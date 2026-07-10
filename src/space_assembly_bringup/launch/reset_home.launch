@@ -4,7 +4,7 @@
 
   <rosparam file="$(arg reset_config)" command="load" />
 
-  <node pkg="space_assembly_tools"
+  <node pkg="space_assembly_runtime"
         type="reset_home"
         name="reset_home"
         output="screen">

@@ -9,6 +9,7 @@
   <arg name="tcp_frame_id" default="attachment" />
 
   <arg name="controller_config" default="$(find space_assembly_bringup)/config/controller.yaml" />
+  <arg name="impedance_config" default="$(find space_assembly_bringup)/config/se3_impedance.yaml" />
   <arg name="planner_config" default="$(find space_assembly_bringup)/config/planner.yaml" />
 
   <arg name="external_wrench_feedback" default="false" />
@@ -20,6 +21,7 @@
   <arg name="raw_frame_id" default="ft_sensor" />
 
   <rosparam file="$(arg controller_config)" command="load" subst_value="true" />
+  <rosparam file="$(arg impedance_config)" command="load" subst_value="true" />
   <param name="space_assembly_controller/external_wrench_feedback/enabled"
          value="$(arg external_wrench_feedback)" />
 
@@ -49,12 +51,12 @@
   <rosparam if="$(arg start_planner)"
             file="$(arg planner_config)"
             command="load"
-            ns="planner"
+            ns="cartesian_planner"
             subst_value="true" />
 
   <node if="$(arg start_planner)"
-        pkg="space_assembly_planner"
-        type="planner"
-        name="planner"
+        pkg="space_assembly_runtime"
+        type="cartesian_planner"
+        name="cartesian_planner"
         output="screen" />
 </launch>

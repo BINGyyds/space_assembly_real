@@ -1,20 +1,8 @@
-# A single waypoint inside a unified planner trajectory.
+# A trajectory point. Kinematics are geometric body quantities expressed at
+# the TCP origin in the TCP frame, ordered [linear, angular].
 duration time_from_start
-string frame_id
-bool has_pose
 geometry_msgs/Pose pose
-bool has_twist
-geometry_msgs/Twist twist
-bool has_acceleration
-geometry_msgs/Accel acceleration
-bool has_body_twist
 geometry_msgs/Twist body_twist
-bool has_body_acceleration
 geometry_msgs/Accel body_acceleration
 bool has_wrench
 geometry_msgs/Wrench wrench
-bool has_joint_position
-sensor_msgs/JointState joint_position
-bool has_joint_velocity
-sensor_msgs/JointState joint_velocity
-string detail

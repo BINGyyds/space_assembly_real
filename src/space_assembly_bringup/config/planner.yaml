@@ -1,31 +1,28 @@
-# Planner 配置说明：
-# - 本节点只做非实时末端轨迹生成，不连接 Franka FCI，也不直接下发力矩。
-# - 输入为 /space_assembly/planner/command，输出为 /space_assembly/control/trajectory。
-# - controller 在 1 kHz 实时循环里按时间采样 ReferenceTrajectory。
-# - decoupled planner: 位置 xyz 分别做五次多项式，姿态用 SO(3) 相对旋转轴角做五次多项式。
-# - default_command: 日常只需要改这里，可配置单点笛卡尔、多点笛卡尔、圆轨迹或螺旋探索。
+# 笛卡尔轨迹规划配置：
+# - cartesian_planner 只生成 attachment TCP 轨迹，不连接 Franka FCI。
+# - planner_command_sender 发送 profile 名称或类型化动态目标。
+# - controller 按 ReferenceTrajectory.header.stamp 和 time_from_start 在 1 kHz 中采样。
 
-# ROS topic 配置：
-# - state: 读取 Franka 当前 O_T_EE，用来获得当前 attachment 起点。
-# - command: trajectory_runtime 或其他上层节点发布 PlannerCommand 的入口。
-# - trajectory: planner 发布给 torque controller 的 ReferenceTrajectory。
-# - status: planner 低频状态输出，trajectory_runtime 用它确认规划是否完成。
+# ROS topic：
+# - state: 当前 Franka O_T_EE。
+# - command: 类型化 TrajectoryCommand。
+# - trajectory: torque controller 消费的 body-kinematics 轨迹。
+# - status: planner command 结果。
 topics:
   state: /franka_state_controller/franka_states
   command: /space_assembly/planner/command
   trajectory: /space_assembly/control/trajectory
   status: /space_assembly/planner/status
 
-# 坐标系配置：
-# - base_frame_id: 绝对目标位姿所在的基座坐标系。
+# 坐标系：
+# - base_frame_id: 绝对目标和输出轨迹所在的世界/基座 frame。
 frames:
   base_frame_id: $(arg arm_id)_link0
 
 # TCP 配置：
 # - tcp_frame_id: 当前控制和规划使用的正式末端 frame。
-# - rotation_ee_tcp: R_E_T，attachment/TCP 向量转到 Franka O_T_EE frame 的旋转，行主序。
-# - position_ee_tcp: p_E_T，attachment/TCP 原点相对 O_T_EE 原点的位置，表达在 {E} 中，单位 m。
-# - planner 会先从 FrankaState::O_T_EE 得到 T_O_E，再计算 T_O_T = T_O_E * T_E_T。
+# - rotation_ee_tcp: R_E_T，行主序。
+# - position_ee_tcp: p_E_T，表达在 {E} 中，单位 m。
 tcp:
   tcp_frame_id: attachment
   rotation_ee_tcp: [-0.70710678, -0.70710678, 0.0,
@@ -33,134 +30,90 @@ tcp:
                      0.0, 0.0, 1.0]
   position_ee_tcp: [0.0, 0.0, 0.107]
 
-# decoupled planner 参数：
-# - planner_id: 用于过滤 command.planner_id；command 不填 planner_id 时默认接受。
-# - backend: 当前正式后端为 decoupled。
-# - preferred_controller: 写入 ReferenceTrajectory.control_mode，与 Ming 的 imp 控制器命名保持一致。
-# - trajectory_dt: 输出轨迹点间隔，单位 s；controller 仍会在 1 kHz 内插采样。
-# - hold_command_duration: hold 当前 TCP 时输出的短轨迹时长，单位 s。
-# - hold_last_point: 轨迹结束后 controller 是否保持最后一个点。
-# - prepend_current_pose_to_target_commands: options_yaml 只有目标 waypoint 时，自动在前面补当前 TCP 起点。
+# Planner 公共参数：
+# - default_profile: send_trajectory_command.sh 未覆盖时使用的 profile。
+# - trajectory_dt: profile 未指定时的轨迹离散间隔，单位 s。
+# - trajectory_start_delay: 发布后预留给 ROS/controller 接收的启动时间，单位 s。
+# - hold_last_point: 轨迹结束后继续保持终点。
+# - default_segment_durations: 单点或未指定时的每段默认时长。
 planner:
-  planner_id: decoupled
   backend: decoupled
-  preferred_controller: imp
-  trajectory_dt: 0.001
+  default_profile: benchmark
+  trajectory_dt: 0.005
+  trajectory_start_delay: 0.1
   hold_command_duration: 0.25
   hold_last_point: true
   prepend_current_pose_to_target_commands: true
   max_translation_delta: 0.0
   max_rotation_delta: 0.0
-  # status_publish_rate: planner 心跳频率，仅用于调试和 runtime ready 检查。
   status_publish_rate: 2.0
-  # 以下四个限制与 Ming 配置保持一致；当前 decoupled 后端不使用它们做 retiming。
-  # 后续如果接入受限轨迹规划或 TOPPRA，可以复用这些字段。
-  v_max: 0.1
-  w_max: 0.3
-  a_max: 0.5
-  alpha_max: 0.5
-  # default_segment_durations: 未在 options_yaml 中指定 segment_durations 时使用。
-  # 单个数值会复制到所有段；列表长度需要等于 waypoint_count - 1。
   default_segment_durations: [10.0]
 
-# Runtime 编排说明：
-# - trajectory_runtime 会先等待 space_assembly_controller 进入 running，再向 planner 发默认 command。
-# - wait_timeout: 等待 planner subscriber / controller running 的超时，单位 s。
-# - result_timeout: 等待 planner 状态变为 ready/error 的超时，单位 s；超时不会抢占 FCI。
-planner_runtime:
-  wait_timeout: 10.0
-  result_timeout: 3.0
-
-# 默认轨迹命令配置：
-# - tools/run_trajectory_runtime.sh 会读取这里并发送一次 command。
-# - target_type: relative_to_current_tcp 表示目标表达在当前 attachment body frame 下。
-# - target_type: absolute 表示目标表达在 base_frame_id 下。
-# - options_yaml/mode: 当前使用的规划模式，每次只选择一种。
-# - mode=single_cartesian: 使用 relative_delta_body。
-# - mode=multi_cartesian: 使用 options_yaml/waypoints。
-# - mode=circle_xy: 使用 options_yaml/circle。
-# - mode=spiral_exploration: 使用 options_yaml/spiral。
-default_command:
-  auto_start: false
-  wait_timeout: 30.0
-  command_id: trajectory_default
-  planner_id: decoupled
-  task_id: default
+# 命令发送器：
+# - mode=profile: 读取 profile_name；其他可选值为 hold_current_tcp、single_cartesian、multi_cartesian。
+# - relative_delta_body 只在 mode=single_cartesian 时直接使用。
+command_sender:
+  command_id: trajectory_command
+  profile_name: benchmark
+  mode: profile
   target_type: relative_to_current_tcp
-  preferred_controller: imp
-  hold_position: true
+  relative_delta_body: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+  hold_last_point: true
+  wait_timeout: 30.0
+  result_timeout: 10.0
 
-  # benchmark 多点笛卡尔：
-  # - 当前默认轨迹用于 benchmark：从当前 attachment 出发，先到 approach 点，再到 final 点。
-  # - waypoints 在 target_type=relative_to_current_tcp 下表达为当前 attachment body frame 的相对位姿。
-  # - orientation 为 so(3) 旋转向量 [rx, ry, rz]，不是欧拉角。
-  # - approach 点比 final 点在当前 attachment +z 方向多 0.10 m，用于降低直接插入风险。
-  # options_yaml:
-  #   mode: multi_cartesian
-  #   prepend_current_pose: true
-  #   hold_last_point: true
-  #   segment_durations: [20.0, 11.0]
-  #   trajectory_dt: 0.005
-  #   waypoints:
-  #     - position: [-0.107439320, -0.094432253, 0.335264111]
-  #       orientation: [-0.037002647, -0.011199266, 0.287840776]
-  #     - position: [-0.107439320, -0.094432253, 0.235264111]
-  #       orientation: [-0.037002647, -0.011199266, 0.287840776]
-  # relative_delta_body: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+# 轨迹 profiles：
+# - position 单位 m，relative profile 表达在命令触发时的 attachment frame。
+# - orientation 为 so(3) 旋转向量 [rx, ry, rz]，单位 rad。
+# - 每个多点段的末端速度和加速度均为零。
+profiles:
+  single_test:
+    mode: single_cartesian
+    relative_delta_body: [-0.01, 0.0, 0.0, 0.0, 0.0, 0.0]
+    segment_durations: [5.0]
+    trajectory_dt: 0.005
 
-  # 单点笛卡尔：
-  # - 如需单点测试，把 options_yaml 改为下面这一段，并设置 relative_delta_body。
-  # options_yaml:
-  #   mode: single_cartesian
-  # relative_delta_body: [-0.01, 0.0, 0.0, 0.0, 0.0, 0.0]
+  benchmark:
+    mode: multi_cartesian
+    prepend_current_pose: true
+    hold_last_point: true
+    segment_durations: [20.0, 11.0]
+    trajectory_dt: 0.005
+    waypoints:
+      - position: [-0.107439320, -0.094432253, 0.335264111]
+        orientation: [-0.037002647, -0.011199266, 0.287840776]
+      - position: [-0.107439320, -0.094432253, 0.235264111]
+        orientation: [-0.037002647, -0.011199266, 0.287840776]
 
-  # 圆轨迹：
-  # - 使用时把 options_yaml 替换为下面这一段，并把 relative_delta_body 保持为全零。
-  # - circle: 圆轨迹参数组；圆心为 command 触发时的当前 attachment 原点。
-  # - radius: 圆半径，单位 m。
-  # - approach_duration: 当前点 -> +x 圆周起点的时长，单位 s。
-  # - duration: 圆周运动时长，单位 s。
-  # - return_duration: 圆周终点 -> 当前点的回位时长，单位 s。
-  # - revolutions: 圈数。
-  # - direction: ccw 或 cw，均相对当前 attachment 的 +z 轴定义。
-  # - trajectory_dt: 输出轨迹点间隔，单位 s；首次测试可用 0.005 降低点数。
-  # - start_phase: 圆周起点相位，0 表示从当前 attachment +x 方向开始。
-  # - 姿态全程保持 command 触发时的当前 attachment 姿态。
-  # - 首次真机测试建议先把 radius 改为 0.02、duration 改为 10.0。
-  options_yaml:
+  circle_test:
     mode: circle_xy
+    hold_last_point: true
     circle:
-      radius: 0.05
-      approach_duration: 5.0
-      duration: 20.0
-      return_duration: 5.0
+      radius: 0.02
+      approach_duration: 4.0
+      duration: 10.0
+      return_duration: 4.0
       revolutions: 1.0
       direction: cw
       trajectory_dt: 0.005
       start_phase: 0.0
-  relative_delta_body: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 
-  # 螺旋探索：
-  # - 使用时把 options_yaml 替换为下面这一段，并把 relative_delta_body 保持为全零。
-  # - 当前 attachment 位姿作为探索中心；stage1/stage2 分别控制半径、z 深度和姿态振荡幅值。
-  # - approach_z、stage1_z、stage2_z 表达在当前 attachment frame 中，单位 m。
-  # - rotation amplitude 是 roll/pitch/yaw 正弦振荡幅值，单位 rad。
-  # - random_phase 第一版固定为 false，保证真机每次轨迹可复现。
-  # - 首次真机测试建议先把 radius 改到 0.01/0.005，并把 rotation_amplitude 改为全零。
-  # options_yaml:
-  #   mode: spiral_exploration
-  #   spiral:
-  #     approach_z: 0.02
-  #     stage1_duration: 4.0
-  #     stage2_duration: 6.0
-  #     stage1_z: 0.001
-  #     stage2_z: 0.0
-  #     stage1_radius: 0.06
-  #     stage2_radius: 0.02
-  #     spiral_frequency: 0.4
-  #     stage1_rotation_amplitude: [0.174533, 0.174533, 0.174533]
-  #     stage2_rotation_amplitude: [0.104720, 0.104720, 0.174533]
-  #     rotation_frequency: [0.4, 0.4, 0.5]
-  #     trajectory_dt: 0.005
-  #     random_phase: false
-  # relative_delta_body: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+  spiral_collection:
+    mode: spiral_exploration
+    hold_last_point: true
+    spiral:
+      approach_z: 0.005
+      approach_duration: 4.0
+      stage1_duration: 4.0
+      stage2_duration: 6.0
+      return_duration: 4.0
+      stage1_z: 0.001
+      stage2_z: 0.0
+      stage1_radius: 0.01
+      stage2_radius: 0.005
+      spiral_frequency: 0.2
+      stage1_rotation_amplitude: [0.0, 0.0, 0.0]
+      stage2_rotation_amplitude: [0.0, 0.0, 0.0]
+      rotation_frequency: [0.4, 0.4, 0.5]
+      trajectory_dt: 0.005
+      random_phase: false

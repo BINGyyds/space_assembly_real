@@ -1,0 +1,131 @@
+cmake_minimum_required(VERSION 3.0.2)
+project(space_assembly_runtime)
+
+add_compile_options(-Wall -Wextra -Wpedantic)
+
+find_package(catkin REQUIRED COMPONENTS
+  controller_manager_msgs
+  franka_msgs
+  geometry_msgs
+  roscpp
+  sensor_msgs
+  space_assembly_common
+  space_assembly_msgs
+  space_assembly_sensor
+  std_msgs
+)
+
+find_package(Eigen3 REQUIRED)
+find_package(Franka REQUIRED)
+find_package(yaml-cpp REQUIRED)
+
+catkin_package(
+  INCLUDE_DIRS include
+  LIBRARIES
+    space_assembly_runtime_trajectory
+    space_assembly_runtime_recording
+  CATKIN_DEPENDS
+    controller_manager_msgs
+    franka_msgs
+    geometry_msgs
+    roscpp
+    sensor_msgs
+    space_assembly_common
+    space_assembly_msgs
+    space_assembly_sensor
+    std_msgs
+  DEPENDS Franka
+)
+
+include_directories(
+  include
+  ${catkin_INCLUDE_DIRS}
+  ${EIGEN3_INCLUDE_DIRS}
+)
+
+add_library(space_assembly_runtime_trajectory
+  src/trajectory/cartesian_trajectory_builder.cpp
+  src/trajectory/cartesian_trajectory_primitive.cpp
+  src/trajectory/circle_trajectory_primitive.cpp
+  src/trajectory/decoupled_trajectory.cpp
+  src/trajectory/profile_loader.cpp
+  src/trajectory/spiral_trajectory_primitive.cpp
+  src/trajectory/trajectory_primitive_utils.cpp
+)
+
+add_library(space_assembly_runtime_recording
+  src/recording/recording_utils.cpp
+)
+
+add_executable(cartesian_planner src/nodes/cartesian_planner.cpp)
+add_executable(planner_command_sender src/nodes/planner_command_sender.cpp)
+add_executable(contact_detector src/nodes/contact_detector.cpp)
+add_executable(experiment_recorder src/nodes/experiment_recorder.cpp)
+add_executable(trajectory_tracking_recorder src/nodes/trajectory_tracking_recorder.cpp)
+add_executable(reset_home src/tools/reset_home.cpp)
+add_executable(set_franka_load src/tools/set_franka_load.cpp)
+add_executable(ft_sensor_joint_pose_calibrator src/tools/ft_sensor_joint_pose_calibrator.cpp)
+
+set(runtime_targets
+  space_assembly_runtime_trajectory
+  space_assembly_runtime_recording
+  cartesian_planner
+  planner_command_sender
+  contact_detector
+  experiment_recorder
+  trajectory_tracking_recorder
+  reset_home
+  set_franka_load
+  ft_sensor_joint_pose_calibrator
+)
+foreach(target IN LISTS runtime_targets)
+  target_compile_features(${target} PRIVATE cxx_std_17)
+  add_dependencies(${target} ${catkin_EXPORTED_TARGETS})
+endforeach()
+
+target_link_libraries(space_assembly_runtime_trajectory ${catkin_LIBRARIES} yaml-cpp)
+target_link_libraries(space_assembly_runtime_recording ${catkin_LIBRARIES})
+target_link_libraries(cartesian_planner space_assembly_runtime_trajectory ${catkin_LIBRARIES} yaml-cpp)
+target_link_libraries(planner_command_sender ${catkin_LIBRARIES} yaml-cpp)
+target_link_libraries(contact_detector space_assembly_runtime_recording ${catkin_LIBRARIES})
+target_link_libraries(experiment_recorder space_assembly_runtime_recording ${catkin_LIBRARIES})
+target_link_libraries(trajectory_tracking_recorder space_assembly_runtime_recording ${catkin_LIBRARIES})
+target_link_libraries(reset_home ${catkin_LIBRARIES} Franka::Franka)
+target_link_libraries(set_franka_load ${catkin_LIBRARIES})
+target_link_libraries(ft_sensor_joint_pose_calibrator ${catkin_LIBRARIES} Franka::Franka)
+
+if(CATKIN_ENABLE_TESTING)
+  catkin_add_gtest(space_assembly_runtime_trajectory_test
+    test/trajectory_test.cpp
+  )
+  if(TARGET space_assembly_runtime_trajectory_test)
+    target_compile_features(space_assembly_runtime_trajectory_test PRIVATE cxx_std_17)
+    target_link_libraries(space_assembly_runtime_trajectory_test
+      space_assembly_runtime_trajectory
+      ${catkin_LIBRARIES}
+      yaml-cpp
+    )
+  endif()
+
+  catkin_add_gtest(space_assembly_runtime_recording_test
+    test/recording_test.cpp
+  )
+  if(TARGET space_assembly_runtime_recording_test)
+    target_compile_features(space_assembly_runtime_recording_test PRIVATE cxx_std_17)
+    target_link_libraries(space_assembly_runtime_recording_test
+      space_assembly_runtime_recording
+      ${catkin_LIBRARIES}
+    )
+  endif()
+endif()
+
+install(TARGETS ${runtime_targets}
+  ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
+  LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
+  RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
+)
+
+install(DIRECTORY include/${PROJECT_NAME}/
+  DESTINATION ${CATKIN_PACKAGE_INCLUDE_DESTINATION}
+  FILES_MATCHING PATTERN "*.h"
+)

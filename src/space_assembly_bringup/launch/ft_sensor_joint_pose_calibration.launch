@@ -17,7 +17,7 @@
 
   <rosparam file="$(arg config)" command="load" subst_value="true" />
 
-  <node pkg="space_assembly_tools"
+  <node pkg="space_assembly_runtime"
         type="ft_sensor_joint_pose_calibrator"
         name="ft_sensor_joint_pose_calibrator"
         output="screen">

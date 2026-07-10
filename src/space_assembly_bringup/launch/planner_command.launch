@@ -1,0 +1,35 @@
+<launch>
+  <arg name="robot" default="panda" />
+  <arg name="arm_id" default="$(arg robot)" />
+  <arg name="planner_config" default="$(find space_assembly_bringup)/config/planner.yaml" />
+  <arg name="controller_name" default="space_assembly_controller" />
+  <arg name="controller_manager_ns" default="/controller_manager" />
+  <arg name="command_id" default="trajectory_command" />
+  <arg name="profile_name" default="" />
+  <arg name="mode" default="profile" />
+  <arg name="target_type" default="relative_to_current_tcp" />
+  <arg name="hold_last_point" default="true" />
+  <arg name="relative_delta_body" default="[0.0, 0.0, 0.0, 0.0, 0.0, 0.0]" />
+
+  <rosparam file="$(arg planner_config)"
+            command="load"
+            ns="planner_command_sender"
+            subst_value="true" />
+
+  <node pkg="space_assembly_runtime"
+        type="planner_command_sender"
+        name="planner_command_sender"
+        output="screen">
+    <param name="controller/name" value="$(arg controller_name)" />
+    <param name="controller/manager_ns" value="$(arg controller_manager_ns)" />
+    <param name="command_sender/command_id" value="$(arg command_id)" />
+    <param if="$(eval profile_name != '')"
+           name="command_sender/profile_name"
+           value="$(arg profile_name)" />
+    <param name="command_sender/mode" value="$(arg mode)" />
+    <param name="command_sender/target_type" value="$(arg target_type)" />
+    <param name="command_sender/hold_last_point" value="$(arg hold_last_point)" />
+    <rosparam param="command_sender/relative_delta_body"
+              subst_value="true">$(arg relative_delta_body)</rosparam>
+  </node>
+</launch>

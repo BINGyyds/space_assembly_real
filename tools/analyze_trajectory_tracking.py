@@ -8,7 +8,7 @@ The script reads one run directory produced by trajectory_tracking_recorder:
   tracking_error.csv
 
 It always writes text/CSV summaries. If matplotlib is installed, it also writes
-PNG plots into an analysis/ subdirectory.
+one publication-oriented overview PNG into an analysis/ subdirectory.
 """
 
 import argparse
@@ -21,6 +21,8 @@ from pathlib import Path
 FIELDS = ("x", "y", "z", "roll", "pitch", "yaw")
 POSITION_FIELDS = ("x", "y", "z")
 ORIENTATION_FIELDS = ("roll", "pitch", "yaw")
+FIGURE_SIZE_IN = (7.16, 4.9)
+PLOT_DPI = 600
 
 
 def script_repo_root():
@@ -30,11 +32,14 @@ def script_repo_root():
 def candidate_output_roots():
     repo_root = script_repo_root()
     cwd = Path.cwd()
-    return [
+    roots = [
         cwd / "output" / "trajectory_tracking",
+        cwd / "output" / "output" / "trajectory_tracking",
         repo_root / "output" / "trajectory_tracking",
+        repo_root / "output" / "output" / "trajectory_tracking",
         Path("/home/developer/catkin_ws/output/trajectory_tracking"),
     ]
+    return list(dict.fromkeys(roots))
 
 
 def find_default_output_root():
@@ -204,88 +209,294 @@ def series(rows, field):
     return [row[field] for row in rows]
 
 
-def plot_time_series(plt, desired, actual, analysis_dir):
-    times = series(desired, "t")
-    fig, axes = plt.subplots(3, 1, figsize=(10, 8), sharex=True)
-    for axis, field in zip(axes, POSITION_FIELDS):
-        axis.plot(times, series(desired, field), label=f"desired {field}", linewidth=1.5)
-        axis.plot(times, series(actual, field), label=f"actual {field}", linewidth=1.0)
-        axis.set_ylabel(f"{field} [m]")
-        axis.grid(True)
-        axis.legend(loc="best")
-    axes[-1].set_xlabel("time [s]")
-    fig.tight_layout()
-    fig.savefig(analysis_dir / "desired_vs_actual_xyz.png", dpi=160)
-    plt.close(fig)
+def unwrap_angles(values):
+    """Unwrap one angular series while preserving its first value."""
+    if not values:
+        return []
+
+    unwrapped = [values[0]]
+    previous = values[0]
+    for value in values[1:]:
+        delta = (value - previous + math.pi) % (2.0 * math.pi) - math.pi
+        if delta == -math.pi and value - previous > 0.0:
+            delta = math.pi
+        unwrapped.append(unwrapped[-1] + delta)
+        previous = value
+    return unwrapped
 
 
-def plot_position_error(plt, error, analysis_dir):
-    times = series(error, "t")
-    norms_mm = [vector_norm(row, POSITION_FIELDS) * 1000.0 for row in error]
-    fig, axis = plt.subplots(figsize=(10, 5))
+def align_angle_branch(values, reference):
+    """Shift an unwrapped angular series to the branch nearest a reference."""
+    if not values:
+        return []
+    branch_offset = round((reference - values[0]) / (2.0 * math.pi)) * 2.0 * math.pi
+    return [value + branch_offset for value in values]
+
+
+def prepare_plot_data(desired, actual, error):
+    """Convert synchronized pose rows to paper-figure units and references."""
+    sample_count = min(len(desired), len(actual), len(error))
+    if sample_count == 0:
+        raise ValueError("trajectory plot data is empty")
+
+    desired = desired[:sample_count]
+    actual = actual[:sample_count]
+    error = error[:sample_count]
+    start_time = desired[0]["t"]
+    plot_data = {
+        "time": [row["t"] - start_time for row in desired],
+        "desired_position_mm": {},
+        "actual_position_mm": {},
+        "desired_orientation_deg": {},
+        "actual_orientation_deg": {},
+        "position_error_mm": {},
+        "orientation_error_deg": {},
+    }
+
     for field in POSITION_FIELDS:
-        axis.plot(times, [value * 1000.0 for value in series(error, field)], label=f"{field} error")
-    axis.plot(times, norms_mm, label="position norm", color="black", linewidth=1.5)
-    axis.set_xlabel("time [s]")
-    axis.set_ylabel("translation error [mm]")
-    axis.grid(True)
-    axis.legend(loc="best")
-    fig.tight_layout()
-    fig.savefig(analysis_dir / "tracking_error_xyz.png", dpi=160)
-    plt.close(fig)
+        reference = desired[0][field]
+        plot_data["desired_position_mm"][field] = [
+            (row[field] - reference) * 1000.0 for row in desired
+        ]
+        plot_data["actual_position_mm"][field] = [
+            (row[field] - reference) * 1000.0 for row in actual
+        ]
+        plot_data["position_error_mm"][field] = [row[field] * 1000.0 for row in error]
 
-
-def plot_orientation_error(plt, error, analysis_dir):
-    times = series(error, "t")
-    norms_deg = [math.degrees(vector_norm(row, ORIENTATION_FIELDS)) for row in error]
-    fig, axis = plt.subplots(figsize=(10, 5))
     for field in ORIENTATION_FIELDS:
-        axis.plot(times, [math.degrees(value) for value in series(error, field)], label=f"{field} error")
-    axis.plot(times, norms_deg, label="orientation norm", color="black", linewidth=1.5)
-    axis.set_xlabel("time [s]")
-    axis.set_ylabel("orientation error [deg]")
-    axis.grid(True)
-    axis.legend(loc="best")
-    fig.tight_layout()
-    fig.savefig(analysis_dir / "tracking_error_rpy.png", dpi=160)
-    plt.close(fig)
+        desired_angles = unwrap_angles(series(desired, field))
+        actual_angles = unwrap_angles(series(actual, field))
+        reference = desired_angles[0]
+        actual_angles = align_angle_branch(actual_angles, reference)
+        plot_data["desired_orientation_deg"][field] = [
+            math.degrees(value - reference) for value in desired_angles
+        ]
+        plot_data["actual_orientation_deg"][field] = [
+            math.degrees(value - reference) for value in actual_angles
+        ]
+        plot_data["orientation_error_deg"][field] = [math.degrees(row[field]) for row in error]
+
+    plot_data["position_error_norm_mm"] = [
+        vector_norm(row, POSITION_FIELDS) * 1000.0 for row in error
+    ]
+    plot_data["orientation_error_norm_deg"] = [
+        math.degrees(vector_norm(row, ORIENTATION_FIELDS)) for row in error
+    ]
+    return plot_data
 
 
-def plot_xy_path(plt, desired, actual, analysis_dir):
-    fig, axis = plt.subplots(figsize=(7, 7))
-    axis.plot(series(desired, "x"), series(desired, "y"), label="desired", linewidth=1.5)
-    axis.plot(series(actual, "x"), series(actual, "y"), label="actual", linewidth=1.0)
-    axis.set_xlabel("x [m]")
-    axis.set_ylabel("y [m]")
-    axis.set_aspect("equal", adjustable="box")
-    axis.grid(True)
-    axis.legend(loc="best")
-    fig.tight_layout()
-    fig.savefig(analysis_dir / "path_xy.png", dpi=160)
-    plt.close(fig)
+PAPER_STYLE = {
+    "font.family": "serif",
+    "font.serif": ["Times New Roman", "Times", "DejaVu Serif"],
+    "font.size": 8.0,
+    "axes.labelsize": 8.0,
+    "axes.linewidth": 0.7,
+    "axes.titlesize": 8.0,
+    "xtick.labelsize": 7.0,
+    "ytick.labelsize": 7.0,
+    "xtick.direction": "in",
+    "ytick.direction": "in",
+    "xtick.major.width": 0.6,
+    "ytick.major.width": 0.6,
+    "xtick.major.size": 3.0,
+    "ytick.major.size": 3.0,
+    "legend.fontsize": 6.8,
+    "legend.frameon": False,
+    "lines.linewidth": 1.1,
+    "savefig.facecolor": "white",
+    "figure.facecolor": "white",
+    "mathtext.fontset": "dejavuserif",
+}
+
+COMPONENT_COLORS = {
+    "x": "#0072B2",
+    "y": "#D55E00",
+    "z": "#009E73",
+    "roll": "#0072B2",
+    "pitch": "#D55E00",
+    "yaw": "#009E73",
+}
 
 
-def plot_z_over_xy(plt, desired, actual, analysis_dir):
-    fig = plt.figure(figsize=(8, 6))
-    axis = fig.add_subplot(111, projection="3d")
-    axis.plot(series(desired, "x"), series(desired, "y"), series(desired, "z"), label="desired", linewidth=1.5)
-    axis.plot(series(actual, "x"), series(actual, "y"), series(actual, "z"), label="actual", linewidth=1.0)
-    axis.set_xlabel("x [m]")
-    axis.set_ylabel("y [m]")
-    axis.set_zlabel("z [m]")
-    axis.legend(loc="best")
-    fig.tight_layout()
-    fig.savefig(analysis_dir / "path_xyz.png", dpi=160)
-    plt.close(fig)
+def style_axis(axis, panel_label, ylabel):
+    axis.set_ylabel(ylabel)
+    axis.grid(True, color="#D9D9D9", linewidth=0.45, alpha=0.75)
+    axis.set_axisbelow(True)
+    axis.spines["top"].set_visible(False)
+    axis.spines["right"].set_visible(False)
+    axis.tick_params(top=False, right=False)
+    axis.locator_params(axis="x", nbins=6)
+    axis.locator_params(axis="y", nbins=5)
+    axis.text(
+        0.015,
+        0.965,
+        panel_label,
+        transform=axis.transAxes,
+        ha="left",
+        va="top",
+        fontweight="bold",
+    )
+
+
+def format_error_metrics(norm_values, unit):
+    return f"RMS = {rms(norm_values):.2f} {unit}  |  Peak = {max(norm_values):.2f} {unit}"
+
+
+def create_tracking_overview_figure(plt, data):
+    from matplotlib.lines import Line2D
+
+    times = data["time"]
+    fig, axes = plt.subplots(2, 2, figsize=FIGURE_SIZE_IN, sharex=True)
+
+    position_axis = axes[0][0]
+    for field in POSITION_FIELDS:
+        position_axis.plot(
+            times,
+            data["desired_position_mm"][field],
+            color=COMPONENT_COLORS[field],
+        )
+        position_axis.plot(
+            times,
+            data["actual_position_mm"][field],
+            color=COMPONENT_COLORS[field],
+            linestyle="--",
+            linewidth=0.9,
+        )
+    style_axis(position_axis, "(a)", "Position relative to start [mm]")
+    position_handles = [
+        Line2D([], [], color=COMPONENT_COLORS[field], label=field) for field in POSITION_FIELDS
+    ]
+    position_handles.extend(
+        [
+            Line2D([], [], color="#202020", label="desired"),
+            Line2D([], [], color="#202020", linestyle="--", label="actual"),
+        ]
+    )
+    position_axis.legend(
+        handles=position_handles,
+        loc="lower center",
+        bbox_to_anchor=(0.5, 1.025),
+        ncol=5,
+        borderaxespad=0.0,
+        handlelength=1.5,
+        columnspacing=0.9,
+    )
+
+    orientation_axis = axes[0][1]
+    for field in ORIENTATION_FIELDS:
+        orientation_axis.plot(
+            times,
+            data["desired_orientation_deg"][field],
+            color=COMPONENT_COLORS[field],
+        )
+        orientation_axis.plot(
+            times,
+            data["actual_orientation_deg"][field],
+            color=COMPONENT_COLORS[field],
+            linestyle="--",
+            linewidth=0.9,
+        )
+    style_axis(orientation_axis, "(b)", "Orientation relative to start [deg]")
+    orientation_handles = [
+        Line2D([], [], color=COMPONENT_COLORS[field], label=field) for field in ORIENTATION_FIELDS
+    ]
+    orientation_handles.extend(
+        [
+            Line2D([], [], color="#202020", label="desired"),
+            Line2D([], [], color="#202020", linestyle="--", label="actual"),
+        ]
+    )
+    orientation_axis.legend(
+        handles=orientation_handles,
+        loc="lower center",
+        bbox_to_anchor=(0.5, 1.025),
+        ncol=5,
+        borderaxespad=0.0,
+        handlelength=1.5,
+        columnspacing=0.8,
+    )
+
+    position_error_axis = axes[1][0]
+    position_error_axis.axhline(0.0, color="#8C8C8C", linewidth=0.55, zorder=0)
+    for field in POSITION_FIELDS:
+        position_error_axis.plot(
+            times,
+            data["position_error_mm"][field],
+            color=COMPONENT_COLORS[field],
+            label=f"e{field}",
+        )
+    position_error_axis.plot(
+        times,
+        data["position_error_norm_mm"],
+        color="#202020",
+        linewidth=1.4,
+        label="norm",
+    )
+    style_axis(position_error_axis, "(c)", "Position error [mm]")
+    position_error_axis.set_xlabel("Time [s]")
+    position_error_legend = position_error_axis.legend(
+        loc="lower center",
+        bbox_to_anchor=(0.5, 1.025),
+        ncol=4,
+        borderaxespad=0.0,
+        handlelength=1.4,
+        columnspacing=0.8,
+        title=format_error_metrics(data["position_error_norm_mm"], "mm"),
+    )
+    position_error_legend.get_title().set_fontsize(6.6)
+
+    orientation_error_axis = axes[1][1]
+    orientation_error_axis.axhline(0.0, color="#8C8C8C", linewidth=0.55, zorder=0)
+    for field in ORIENTATION_FIELDS:
+        orientation_error_axis.plot(
+            times,
+            data["orientation_error_deg"][field],
+            color=COMPONENT_COLORS[field],
+            label=f"e{field}",
+        )
+    orientation_error_axis.plot(
+        times,
+        data["orientation_error_norm_deg"],
+        color="#202020",
+        linewidth=1.4,
+        label="norm",
+    )
+    style_axis(orientation_error_axis, "(d)", "Orientation error [deg]")
+    orientation_error_axis.set_xlabel("Time [s]")
+    orientation_error_legend = orientation_error_axis.legend(
+        loc="lower center",
+        bbox_to_anchor=(0.5, 1.025),
+        ncol=4,
+        borderaxespad=0.0,
+        handlelength=1.4,
+        columnspacing=0.8,
+        title=format_error_metrics(data["orientation_error_norm_deg"], "deg"),
+    )
+    orientation_error_legend.get_title().set_fontsize(6.6)
+
+    if times[-1] > times[0]:
+        for axis in axes.flat:
+            axis.set_xlim(times[0], times[-1])
+
+    fig.subplots_adjust(left=0.095, right=0.985, bottom=0.105, top=0.90, wspace=0.25, hspace=0.42)
+    return fig, axes
+
+
+def plot_tracking_overview(plt, desired, actual, error, analysis_dir):
+    data = prepare_plot_data(desired, actual, error)
+
+    with plt.rc_context(PAPER_STYLE):
+        fig, _ = create_tracking_overview_figure(plt, data)
+        output_path = analysis_dir / "trajectory_tracking_overview.png"
+        fig.savefig(output_path, dpi=PLOT_DPI)
+        plt.close(fig)
+    return output_path
 
 
 def write_plots(desired, actual, error, analysis_dir):
     plt = load_matplotlib()
-    plot_time_series(plt, desired, actual, analysis_dir)
-    plot_position_error(plt, error, analysis_dir)
-    plot_orientation_error(plt, error, analysis_dir)
-    plot_xy_path(plt, desired, actual, analysis_dir)
-    plot_z_over_xy(plt, desired, actual, analysis_dir)
+    analysis_dir.mkdir(parents=True, exist_ok=True)
+    return plot_tracking_overview(plt, desired, actual, error, analysis_dir)
 
 
 def parse_args(argv):
@@ -347,7 +558,7 @@ def main(argv):
     print(f"analysis directory: {analysis_dir}")
     print("summary: tracking_summary.txt, tracking_summary.csv")
     if plots_written:
-        print("plots: desired_vs_actual_xyz.png, tracking_error_xyz.png, tracking_error_rpy.png, path_xy.png, path_xyz.png")
+        print("plot: trajectory_tracking_overview.png")
     return 0
 
 

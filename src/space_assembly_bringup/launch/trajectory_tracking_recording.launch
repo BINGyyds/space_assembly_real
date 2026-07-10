@@ -1,0 +1,15 @@
+<launch>
+  <arg name="robot" default="panda" />
+  <arg name="arm_id" default="$(arg robot)" />
+  <arg name="config" default="$(find space_assembly_bringup)/config/trajectory_tracking_recording.yaml" />
+
+  <rosparam file="$(arg config)"
+            command="load"
+            ns="trajectory_tracking_recorder"
+            subst_value="true" />
+
+  <node pkg="space_assembly_runtime"
+        type="trajectory_tracking_recorder"
+        name="trajectory_tracking_recorder"
+        output="screen" />
+</launch>

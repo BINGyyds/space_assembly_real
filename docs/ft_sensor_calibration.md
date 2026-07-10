@@ -64,13 +64,13 @@ frame_id = attachment
 ```bash
 ls /dev/ttyUSB*
 sudo chmod 666 /dev/ttyUSB0
-tools/run_ft_sensor_raw_publisher.sh
+tools/start_ft_raw_publisher.sh
 ```
 
 如果设备不是 `/dev/ttyUSB0`，通过 launch 参数覆盖：
 
 ```bash
-tools/run_ft_sensor_raw_publisher.sh serial_port:=/dev/ttyUSB1
+tools/start_ft_raw_publisher.sh serial_port:=/dev/ttyUSB1
 ```
 
 另一个终端检查 raw topic：
@@ -87,14 +87,14 @@ rostopic hz /space_assembly/ft_sensor/raw
 先启动 raw publisher 和 Franka hardware，使 raw wrench 与 Franka state 都可用：
 
 ```bash
-tools/run_ft_sensor_raw_publisher.sh
-tools/run_hardware.sh
+tools/start_ft_raw_publisher.sh
+tools/start_hardware.sh
 ```
 
 每摆好一个静止姿态，运行一次采样：
 
 ```bash
-tools/run_ft_sensor_collect_sample.sh
+tools/collect_ft_calibration_sample.sh
 ```
 
 建议先采 4-6 个姿态。姿态数量越多，质量、质心和零偏估计越稳；第一版现场验证不强制 10-15 个姿态。每个姿态应尽量改变末端朝向，同时保持末端无接触、线缆不拉扯。
@@ -114,7 +114,7 @@ index, raw 六维力均值, 当前 attachment TCP 旋转矩阵
 采样完成后，单独求解标定结果：
 
 ```bash
-tools/run_ft_sensor_solve_calibration.sh
+tools/solve_ft_calibration.sh
 ```
 
 默认输入/输出：
@@ -162,27 +162,27 @@ sampling:
 常规运行：
 
 ```bash
-tools/run_ft_sensor_joint_pose_calibration.sh
+tools/calibrate_ft_joint_poses.sh
 ```
 
 如果 raw publisher 已经单独启动：
 
 ```bash
-tools/run_ft_sensor_joint_pose_calibration.sh start_raw_publisher:=false
+tools/calibrate_ft_joint_poses.sh start_raw_publisher:=false
 ```
 
 运行期间可以同时打开：
 
 ```bash
-tools/run_ft_sensor_raw_publisher.sh
-tools/run_foxglove.sh
+tools/start_ft_raw_publisher.sh
+tools/start_foxglove.sh
 ```
 
 运行期间不要同时启动：
 
 ```bash
-tools/run_hardware.sh
-tools/run_control_stack.sh
+tools/start_hardware.sh
+tools/start_control_stack.sh
 ```
 
 自动工具输出路径与手动流程一致：
@@ -198,16 +198,16 @@ tools/run_control_stack.sh
 补偿入口默认会同时启动 raw publisher，所以标定完成后通常只需要运行：
 
 ```bash
-tools/run_ft_sensor_contact_wrench_publisher.sh
+tools/start_ft_contact_publisher.sh
 ```
 
 如果 raw publisher 已经在另一个终端运行：
 
 ```bash
-tools/run_ft_sensor_contact_wrench_publisher.sh start_raw_publisher:=false
+tools/start_ft_contact_publisher.sh start_raw_publisher:=false
 ```
 
-`ft_sensor_contact_wrench_publisher` 仍然需要订阅 `/franka_state_controller/franka_states` 来计算当前 `attachment` 姿态。实际实验时，需要先由 `tools/run_hardware.sh` 提供 Franka state；补偿入口本身不启动 `franka_control`。
+`ft_sensor_contact_wrench_publisher` 仍然需要订阅 `/franka_state_controller/franka_states` 来计算当前 `attachment` 姿态。实际实验时，需要先由 `tools/start_hardware.sh` 提供 Franka state；补偿入口本身不启动 `franka_control`。
 
 补偿公式为：
 
@@ -232,7 +232,7 @@ ft_sensor_contact_wrench_publisher:
 确认补偿后的 contact wrench 在无接触时接近零、手动推力方向正确后，可以在控制入口中打开六维力反馈：
 
 ```bash
-tools/run_control_stack.sh \
+tools/start_control_stack.sh \
   external_wrench_feedback:=true \
   start_contact_wrench_publisher:=true
 ```

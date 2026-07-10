@@ -19,7 +19,8 @@ namespace transformations {
  * @param values Franka state 中按列主序存储的 4x4 末端位姿数组。
  * @return Eigen 4x4 齐次变换矩阵。
  */
-Eigen::Matrix4d transformFromFrankaArray(const franka_msgs::FrankaState::_O_T_EE_type &values);
+Eigen::Matrix4d
+transformFromFrankaArray(const franka_msgs::FrankaState::_O_T_EE_type &values);
 
 /**
  * @brief 将 Eigen 齐次变换转换为 ROS Pose。
@@ -61,14 +62,16 @@ lie_group::Vector6d vectorFromWrench(const geometry_msgs::Wrench &wrench);
  * @param message 原始六维力消息。
  * @return 消息 frame 下的三维力。
  */
-Eigen::Vector3d forceFromWrenchStamped(const geometry_msgs::WrenchStamped &message);
+Eigen::Vector3d
+forceFromWrenchStamped(const geometry_msgs::WrenchStamped &message);
 
 /**
  * @brief 从 WrenchStamped 中取出三维力矩。
  * @param message 原始六维力消息。
  * @return 消息 frame 下的三维力矩。
  */
-Eigen::Vector3d torqueFromWrenchStamped(const geometry_msgs::WrenchStamped &message);
+Eigen::Vector3d
+torqueFromWrenchStamped(const geometry_msgs::WrenchStamped &message);
 
 /**
  * @brief 对两个齐次变换做几何插值。
@@ -77,7 +80,35 @@ Eigen::Vector3d torqueFromWrenchStamped(const geometry_msgs::WrenchStamped &mess
  * @param alpha 插值比例，函数内部裁剪到 [0, 1]。
  * @return 平移线性插值、姿态球面插值后的齐次变换。
  */
-Eigen::Matrix4d interpolateTransform(const Eigen::Matrix4d &start, const Eigen::Matrix4d &end, double alpha);
+Eigen::Matrix4d interpolateTransform(const Eigen::Matrix4d &start,
+                                     const Eigen::Matrix4d &end, double alpha);
+
+/**
+ * @brief 将旋转矩阵转换为 ZYX 欧拉角。
+ * @param rotation 旋转矩阵，满足 R = Rz(yaw) * Ry(pitch) * Rx(roll)。
+ * @return [roll, pitch, yaw]，单位 rad。
+ */
+Eigen::Vector3d rollPitchYawZyx(const Eigen::Matrix3d &rotation);
+
+/**
+ * @brief 将 world/base 表达的 TCP 几何速度转换到 TCP body frame。
+ * @param transform_world_body TCP 在 world/base 下的位姿。
+ * @param world_twist [TCP 原点线速度, 角速度]，均表达在 world/base 下。
+ * @return [TCP 原点线速度, 角速度]，均表达在 TCP body frame 下。
+ */
+lie_group::Vector6d
+bodyGeometricTwistFromWorld(const Eigen::Matrix4d &transform_world_body,
+                            const lie_group::Vector6d &world_twist);
+
+/**
+ * @brief 将 TCP body frame 表达的几何速度转换到 world/base frame。
+ * @param transform_world_body TCP 在 world/base 下的位姿。
+ * @param body_twist [TCP 原点线速度, 角速度]，均表达在 TCP body frame 下。
+ * @return [TCP 原点线速度, 角速度]，均表达在 world/base 下。
+ */
+lie_group::Vector6d
+worldGeometricTwistFromBody(const Eigen::Matrix4d &transform_world_body,
+                            const lie_group::Vector6d &body_twist);
 
 } // namespace transformations
 } // namespace space_assembly_common

@@ -1,175 +1,159 @@
 # 架构总览
 
-本文档说明当前真机仓库的包边界、消息流、节点关系和运行分层。仓库目标是把 Franka 真机控制链路拆成可排查的几层：硬件通信、负载配置、实时 torque controller、非实时 planner/runtime、传感器与可视化。
+本仓库将真机链路划分为接口、公共工具、实时控制、传感器、非实时运行时和系统集成六层。原则是：1 kHz 控制路径保持短小，规划、记录、可视化和 libfranka 工具不进入实时插件。
 
-## 核心包
+## Package Boundary
 
-| 包 | 语言 | 部署层 | 核心职责 | 关键交互 |
-| --- | --- | --- | --- | --- |
-| `space_assembly_msgs` | msg | 接口层 | 定义控制、planner 和状态消息 | controller、planner、tools 共用 |
-| `space_assembly_control` | C++ | 实时控制层 | `ros_control` torque controller、阻抗算法、力矩限幅 | 消费 `/space_assembly/control/trajectory` |
-| `space_assembly_planner` | C++ | 规划与运行时层 | 常驻 planner、笛卡尔轨迹生成、runtime command 编排 | 消费 planner command，发布 trajectory |
-| `space_assembly_data` | C++ | 数据层 | 接触判定、实验时序记录、轨迹跟踪误差记录 | 消费状态/轨迹/wrench，输出 CSV 和 contact state |
-| `space_assembly_sensor` | C++ | 传感器层 | HPS74B raw 读取、FT sensor 采样、标定、补偿发布 | 发布 raw/contact wrench |
-| `space_assembly_common` | C++ | 公共工具层 | 数学、李群、坐标变换、ROS 参数和 TCP frame 工具 | 被 control/planner/sensor 复用 |
-| `space_assembly_tools` | C++ | 非实时工具层 | Franka load 设置、reset home 等工具节点 | 调 service 或 libfranka |
-| `space_assembly_bringup` | launch/yaml | 集成层 | launch 入口与参数拼装 | 组合硬件、controller、planner、sensor |
+| Package | 部署属性 | 核心职责 |
+| --- | --- | --- |
+| `space_assembly_msgs` | 接口 | 类型化规划命令、TCP 轨迹、控制/规划/接触/诊断消息 |
+| `space_assembly_common` | 通用库 | 李群、数学、frame 转换、参数读取、统一 trajectory sampler |
+| `space_assembly_control` | 实时 | `ros_control` 插件、Franka model 数据整理、阻抗算法、力矩限幅 |
+| `space_assembly_sensor` | 传感器 | HPS74B raw 驱动、FT 静态标定、重力补偿和 contact wrench |
+| `space_assembly_runtime` | 非实时 | Cartesian planner、command sender、recorders、reset/load/标定工具 |
+| `space_assembly_bringup` | 集成 | YAML、launch、节点组合和真机参数 |
 
-## 主消息流
-
-当前正式控制链路为：
+依赖方向：
 
 ```text
-runtime command
+space_assembly_msgs
+        ↓
+space_assembly_common
+   ├── space_assembly_control
+   ├── space_assembly_sensor
+   └── space_assembly_runtime
+              ↓
+     space_assembly_bringup
+```
+
+`space_assembly_control` 不依赖 runtime；非实时 planner、CSV 和 libfranka 工具无法进入 1 kHz 插件依赖链。
+
+## Control Data Flow
+
+```text
+send_trajectory_command.sh
+  -> planner_command_sender
   -> /space_assembly/planner/command
-  -> space_assembly_planner
+  -> cartesian_planner
   -> /space_assembly/control/trajectory
-  -> space_assembly_control
+  -> space_assembly_control/Controller
+  -> franka_hw effort joint handles
   -> franka_control realtime loop
   -> Franka FCI
 ```
 
-`hold 当前 attachment 位姿` 和 `轨迹跟踪` 走同一条链路。区别只在 runtime 发出的 planner command：
+Hold 与运动轨迹共用该链路。`send_hold_command.sh` 发送类型化 hold command；`send_trajectory_command.sh` 发送 profile 或动态目标。
 
-- `run_hold_current_pose.sh`：发送 hold 当前 TCP 的 command。
-- `run_trajectory_runtime.sh`：发送 `planner.yaml/default_command` 中配置的轨迹 command。
+## FCI Ownership
 
-控制器只消费完整 trajectory，不关心 trajectory 来自 hold command 还是运动 command。
+- 正常控制中，`franka_control` 是唯一 FCI 客户端。
+- 自研 controller 是由 `controller_manager` 加载到 `franka_control` 实时循环的插件，不创建第二条机器人连接。
+- planner、recorder、FT publisher 和 Foxglove 只使用 ROS topic/service。
+- `reset_home`、`ft_sensor_joint_pose_calibrator` 是 libfranka 直连工具，只能在 `franka_control` 停止后独立运行。
 
-## 节点与话题简图
+## Controller
+
+`space_assembly_control` 主链路：
 
 ```text
-[trajectory_runtime]
-  -> /space_assembly/planner/command
-
-[planner]
-  <- /space_assembly/planner/command
-  <- /franka_state_controller/franka_states
-  -> /space_assembly/control/trajectory
-  -> /space_assembly/planner/status
-
-[space_assembly_controller]
-  <- /space_assembly/control/trajectory
-  <- /space_assembly/ft_sensor/contact_wrench   (可选)
-  -> /space_assembly/control/status
-  -> joint torque commands inside franka_control realtime loop
-
-[ft_sensor_raw_publisher]
-  -> /space_assembly/ft_sensor/raw
-
-[ft_sensor_contact_wrench_publisher]
-  <- /space_assembly/ft_sensor/raw
-  <- /franka_state_controller/franka_states
-  -> /space_assembly/ft_sensor/contact_wrench
-
-[set_franka_load]
-  -> /franka_control/set_load
-  -> /franka_control/set_force_torque_collision_behavior
-
-[reset_home]
-  -> libfranka direct FCI connection
+读取 Franka state/model
+-> ControllerRuntime 选择 trajectory 与外力
+-> 组装阻抗算法输入
+-> classical 或 SE(3) algorithm.update()
+-> 绝对力矩与单周期变化率限幅
+-> setCommand()
+-> 低频 status/diagnostics
 ```
 
-## FCI 通信约束
+职责：
 
-真机控制时只能有一个 FCI 客户端：
+- `Controller`：硬件 handle、算法输入/输出、力矩安全和下发。
+- `ControllerRuntime`：ROS 回调、realtime buffer、统一轨迹采样、外力超时和状态发布。
+- `ClassicalImpedanceAlgorithm`：base/world 几何误差与几何 twist。
+- `Se3ImpedanceAlgorithm`：attachment body frame 下的李群误差动力学。
+- `franka_model`：把 `O_T_EE` 模型数据转换到 attachment TCP。
 
-- `franka_control` 是正常控制链路唯一 FCI 客户端。
-- 自研 torque controller 是 `ros_control` 插件，被加载到 `franka_control` 内部实时循环，不单独连接 FCI。
-- planner、runtime、FT sensor、Foxglove 不连接 FCI。
-- `reset_home` 是 libfranka 直连工具，必须在停止 `franka_control` 后运行。
+诊断 topic `/space_assembly/control/diagnostics` 默认关闭；启用后发布期望/实际 body twist、任务/零空间/Coriolis 力矩、限幅前后力矩和 `Jdot*qdot`。
 
-## Launch 分层
+## Trajectory Semantics
 
-### 三终端正式入口
+`ReferenceTrajectoryPoint` 正式字段为：
 
-| 入口 | 职责 |
+```text
+time_from_start
+pose
+body_twist
+body_acceleration
+optional wrench
+```
+
+其中 body twist 是 TCP 原点的几何速度表达在 TCP 中：
+
+```text
+v_body = R^T v_world
+w_body = R^T w_world
+```
+
+它不是完整 SE(3) Adjoint 转换的 spatial screw twist，不包含 `p x omega`。
+
+trajectory `header.stamp` 为发布时间加 `0.1 s`。stamp 前 controller 保持首点；轨迹内按 `time_from_start` 线性/几何插值；结束后根据 `hold_last_point` 保持末点或超时退出。
+
+## Planner Profiles
+
+`planner.yaml/profiles` 提供：
+
+- `single_cartesian`：当前 attachment 到单个相对/绝对目标。
+- `multi_cartesian`：当前 attachment 经多个 waypoint 分段运动。
+- `circle_xy`：当前 attachment 为圆心，approach、圆周和 return。
+- `spiral_exploration`：approach、两阶段螺旋探索和 return。
+
+`CartesianTrajectoryBuilder` 只分发模式；各 primitive 独立实现。位置和 SO(3) 姿态使用五次时间律，首点必须等于命令触发时的当前 attachment。
+
+## Sensor and Data
+
+```text
+HPS74B SDK
+ -> /space_assembly/ft_sensor/raw
+ -> FT bias/load/gravity compensation
+ -> /space_assembly/ft_sensor/contact_wrench
+ -> contact_detector / optional controller feedback
+```
+
+数据节点位于 runtime：
+
+- `trajectory_tracking_recorder`：输出 desired、actual、tracking error 三份同格式 CSV。
+- `experiment_recorder`：输出精简 robot timeseries、contact boundary points 和 metadata。
+- `contact_detector`：force norm 双阈值和持续时间判定。
+
+recorders 与 controller 使用同一个 `ReferenceTrajectorySampler`，避免期望轨迹时间轴不一致。
+
+## Frames
+
+业务 TCP 固定为 `attachment`：
+
+```text
+T_O_attachment = T_O_EE * T_EE_attachment
+```
+
+controller、planner、FT 补偿和 recorder 必须加载一致的 `rotation_ee_tcp`、`position_ee_tcp`。Franka `set_load` 的质心仍按 Franka load/EE frame 定义，不按 attachment 定义。
+
+## Bringup
+
+| Launch | 职责 |
 | --- | --- |
-| `hardware.launch` | 启动官方 `franka_control`，并自动设置 Franka 负载和碰撞阈值。 |
-| `control_stack.launch` | 加载并启动 `space_assembly_controller`，同时启动常驻 planner。 |
-| `trajectory_runtime.launch` | 等 controller/planner ready 后发送一次 planner command。 |
+| `hardware.launch` | 启动 `franka_control`，设置 load/collision |
+| `control_stack.launch` | 启动 torque controller 和常驻 Cartesian planner |
+| `planner_command.launch` | 等待 controller/planner 后发送一次命令 |
+| `experiment_recording.launch` | 接触检测与实验 CSV 记录 |
+| `trajectory_tracking_recording.launch` | 期望/实际/误差轨迹记录 |
+| `ft_sensor_*.launch` | raw、标定和补偿链路 |
+| `reset_home.launch` | 独立 libfranka 回位工具 |
 
-对应脚本：
+常规流程：
 
 ```bash
-tools/run_hardware.sh
-tools/run_control_stack.sh
-tools/run_hold_current_pose.sh
-tools/run_trajectory_runtime.sh
+tools/start_hardware.sh
+tools/start_control_stack.sh
+tools/send_hold_command.sh
+# 或 tools/send_trajectory_command.sh profile_name:=benchmark
 ```
-
-需要排查时，通过 `hardware.launch set_franka_load:=false`、`control_stack.launch start_controller:=false` 或 `control_stack.launch start_planner:=false` 分别隔离硬件、controller 和 planner。
-
-### 传感器入口
-
-| 入口 | 职责 |
-| --- | --- |
-| `ft_sensor_raw_publisher.launch` | 读取 HPS74B 并发布 raw wrench。 |
-| `ft_sensor_calibration.launch` | 单姿态检查、采样和求解。 |
-| `ft_sensor_contact_wrench_publisher.launch` | 发布补偿后的 contact wrench。 |
-
-### 工具入口
-
-| 入口 | 职责 |
-| --- | --- |
-| `reset_home.launch` | 停止控制链路后回 Home。 |
-| `foxglove.launch` | 启动 Foxglove Bridge。 |
-
-## 配置分层
-
-| 配置 | 职责 |
-| --- | --- |
-| `controller.yaml` | 实时 torque controller、阻抗增益、TCP 外参、力反馈和安全限幅。 |
-| `planner.yaml` | planner topic、trajectory 参数、默认 command 和 runtime 等待参数。 |
-| `franka_load.yaml` | Franka 负载质量、质心、惯量和 collision behavior。 |
-| `ft_sensor_calibration.yaml` | HPS74B 读取、采样、标定、补偿和滤波参数。 |
-| `reset_home.yaml` | reset home 的 IP、速度和目标关节角。 |
-
-## 谁负责什么
-
-如果现场运行失败，可以按下面的层次定位：
-
-- FCI / Franka state 不通：`hardware.launch`、Franka Desk、网络和 FCI IP。
-- 负载补偿异常或 torque mode 下沉：`franka_load.yaml`、`hardware.launch` 中的 `set_franka_load`。
-- controller 没有 running：`control_stack.launch`、`controller_manager`、插件导出。
-- planner 没有输出 trajectory：`control_stack.launch`、`planner.yaml`、`/space_assembly/planner/command`。
-- 轨迹开始时间不对或卡顿：`trajectory_runtime.launch`、trajectory `header.stamp`、controller status。
-- FT sensor 没有数据：串口权限、`ft_sensor_raw_publisher.launch`。
-- contact wrench 不稳定：`ft_sensor_calibration.yaml`、标定结果、frame 和符号。
-
-## 坐标系原则
-
-业务 TCP 统一使用 `attachment`。
-
-Franka 硬件直接提供 `O_T_EE`，仓库内部通过固定外参 `T_EE_attachment` 转到 `attachment`。控制器、planner 和 FT sensor 补偿应使用同一组：
-
-```text
-rotation_ee_tcp
-position_ee_tcp
-```
-
-Franka load 的 `center_of_mass` 属于 Franka load/EE 坐标系，不是 `attachment` 坐标系。
-
-## 控制层说明
-
-`space_assembly_control` 当前由一个 ros_control 插件和若干算法对象组成：
-
-- `Controller`：读取 Franka state/model，组装算法输入，做力矩限幅并下发。
-- `ControllerRuntime`：管理 trajectory 缓存、采样、外力反馈、fallback 和 status 发布。
-- `ClassicalImpedanceAlgorithm`：经典笛卡尔阻抗。
-- `Se3ImpedanceAlgorithm`：李群阻抗实现。
-- `franka_model`：整理 Franka model/state handle 提供的质量阵、科氏项、Jacobian 和状态量。
-
-实时路径只使用 `franka_hw` / `franka_model` 提供的数据，不依赖 Pinocchio。
-
-## Planner 分层
-
-`space_assembly_planner` 当前保持轻量：
-
-- `planner` 常驻等待 command。
-- command 到达后读取当前 Franka state，转换到 `attachment`。
-- 生成五次时间律 Cartesian trajectory。
-- 发布 `space_assembly_msgs/ReferenceTrajectory` 到 `/space_assembly/control/trajectory`。
-- `trajectory_runtime` 只负责编排：等待 controller/planner ready，然后发送一次 command。
-
-后续 benchmark / experiment 可以在 planner command 层扩展，不需要让 controller 直接理解实验逻辑。

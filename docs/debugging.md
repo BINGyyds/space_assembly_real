@@ -2,7 +2,7 @@
 
 真机调试按阶段推进，先确认底层通信，再启动自定义控制器。
 
-本文件中的 Franka 通信、控制器启停、`tools/run_*` 和 Foxglove 操作只在工控机现场终端或工控机容器中执行。远程个人电脑工作流只用于代码编辑、镜像构建和容器内编译。
+本文件中的 Franka 通信、控制器启停和 Foxglove 操作只在工控机现场终端或工控机容器中执行。远程个人电脑工作流只用于代码编辑、镜像构建和容器内编译。
 
 ## 1. FCI Baseline
 
@@ -47,9 +47,9 @@ rospack plugins --attrib=plugin controller_interface | grep space_assembly_contr
 在工控机现场容器中按三终端启动当前控制链路：
 
 ```bash
-tools/run_hardware.sh
-tools/run_control_stack.sh
-tools/run_hold_current_pose.sh
+tools/start_hardware.sh
+tools/start_control_stack.sh
+tools/send_hold_command.sh
 ```
 
 这条链路会启动 `franka_control`，自动设置 Franka 末端负载模型和碰撞阈值，启动自研 torque controller，启动常驻 planner，并通过 planner command 发布当前 `attachment` 位姿的 hold trajectory。
@@ -72,17 +72,17 @@ rostopic info /space_assembly/control/trajectory
 轨迹 tracking 正式链路为：
 
 ```text
-trajectory_runtime -> planner command -> planner -> /space_assembly/control/trajectory -> controller
+planner_command_sender -> Cartesian planner -> /space_assembly/control/trajectory -> controller
 ```
 
 现场正式流程建议三终端启动：
 
 ```bash
-tools/run_hardware.sh
-tools/run_control_stack.sh
-tools/run_hold_current_pose.sh
+tools/start_hardware.sh
+tools/start_control_stack.sh
+tools/send_hold_command.sh
 # 或
-tools/run_trajectory_runtime.sh
+tools/send_trajectory_command.sh
 ```
 
 如果需要逐层排查，可以通过 launch 参数隔离：
@@ -103,7 +103,7 @@ rostopic echo -n1 /space_assembly/control/trajectory
 rostopic echo -n1 /space_assembly/control/status
 ```
 
-默认相对位姿增量、两段式参数和 runtime 等待参数来自：
+默认 profile、轨迹离散参数和 command sender 等待参数来自：
 
 ```text
 src/space_assembly_bringup/config/planner.yaml
@@ -139,6 +139,14 @@ torque_rate_saturated
 
 如果 `active_reference=false`，优先检查 reference 是否超时或未发布。
 
+排查轨迹抖动时，在 `controller.yaml` 中临时设置 `diagnostics/enabled: true`，再观察：
+
+```bash
+rostopic echo /space_assembly/control/diagnostics
+```
+
+依次比较 `desired_body_twist`、`current_body_twist`、`task_torque`、`nullspace_torque`、`jacobian_dot_q_dot`、`pre_limit_torque` 和 `commanded_torque`。该 topic 不写入默认论文 CSV。
+
 ## 6. Reset Home
 
 实验结束后先停止当前控制链路：
@@ -150,7 +158,7 @@ reference 发布节点 -> space_assembly_controller -> franka_control
 然后运行：
 
 ```bash
-tools/run_reset_home.sh
+tools/reset_home.sh
 ```
 
 该脚本直接使用 libfranka 连接 FCI 并回到固定 Home 关节位姿。如果 `franka_control` 仍在运行，FCI 连接会被占用，reset 会失败。
@@ -175,26 +183,26 @@ rostopic hz /space_assembly/ft_sensor/raw
 手动示教摆到一个安全静止姿态后，采集当前姿态的一行均值样本：
 
 ```bash
-tools/run_ft_sensor_collect_sample.sh
+tools/collect_ft_calibration_sample.sh
 ```
 
 重复 4-6 个不同末端朝向后，求解标定结果：
 
 ```bash
-tools/run_ft_sensor_solve_calibration.sh
+tools/solve_ft_calibration.sh
 ```
 
 求解完成后，启动补偿节点：
 
 ```bash
-tools/run_ft_sensor_contact_wrench_publisher.sh
+tools/start_ft_contact_publisher.sh
 rostopic echo -n1 /space_assembly/ft_sensor/contact_wrench
 ```
 
-`tools/run_ft_sensor_contact_wrench_publisher.sh` 默认会同时启动 raw publisher。如果 raw publisher 已经单独运行，使用：
+`tools/start_ft_contact_publisher.sh` 默认会同时启动 raw publisher。如果 raw publisher 已经单独运行，使用：
 
 ```bash
-tools/run_ft_sensor_contact_wrench_publisher.sh start_raw_publisher:=false
+tools/start_ft_contact_publisher.sh start_raw_publisher:=false
 ```
 
 补偿节点仍然需要 `/franka_state_controller/franka_states`，但它只订阅状态 topic，不占用 FCI 控制权。补偿后的 contact wrench 默认做一阶低通滤波，raw wrench 不滤波。
@@ -204,19 +212,19 @@ tools/run_ft_sensor_contact_wrench_publisher.sh start_raw_publisher:=false
 如果要使用关节目标自动标定，先停止 `franka_control` 和 `control_stack`，只保留 raw publisher 或由自动标定 launch 启动 raw publisher：
 
 ```bash
-tools/run_ft_sensor_joint_pose_calibration.sh
+tools/calibrate_ft_joint_poses.sh
 ```
 
-该入口直接使用 libfranka 占用 FCI，不能和 `tools/run_hardware.sh` 同时运行。若 raw publisher 已经单独运行：
+该入口直接使用 libfranka 占用 FCI，不能和 `tools/start_hardware.sh` 同时运行。若 raw publisher 已经单独运行：
 
 ```bash
-tools/run_ft_sensor_joint_pose_calibration.sh start_raw_publisher:=false
+tools/calibrate_ft_joint_poses.sh start_raw_publisher:=false
 ```
 
 确认补偿结果稳定后，再显式打开控制器力反馈：
 
 ```bash
-tools/run_control_stack.sh \
+tools/start_control_stack.sh \
   external_wrench_feedback:=true \
   start_contact_wrench_publisher:=true
 ```
@@ -234,7 +242,7 @@ rostopic echo -n1 /space_assembly/control/status
 在工控机现场启动：
 
 ```bash
-tools/run_foxglove.sh
+tools/start_foxglove.sh
 ```
 
 工控机本机 Foxglove 界面连接：

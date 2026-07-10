@@ -10,12 +10,14 @@ find_package(catkin REQUIRED COMPONENTS
 
 add_message_files(
   FILES
+  CartesianWaypoint.msg
   ContactState.msg
+  ControllerDiagnostics.msg
   ControllerStatus.msg
-  PlannerCommand.msg
   PlannerStatus.msg
   ReferenceTrajectory.msg
   ReferenceTrajectoryPoint.msg
+  TrajectoryCommand.msg
 )
 
 generate_messages(

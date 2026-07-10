@@ -10,6 +10,13 @@ namespace space_assembly_common {
 namespace math_utils {
 
 /**
+ * @brief 将角度归一化到 [-pi, pi)。
+ * @param angle 输入角度，单位 rad。
+ * @return 归一化后的角度。
+ */
+double normalizeAngle(double angle);
+
+/**
  * @brief 构造平移/转动分块一致的 6 维任务空间向量。
  * @param translation 前三维平移项取值。
  * @param rotation 后三维转动项取值。
@@ -30,7 +37,8 @@ lie_group::Matrix6d diagonalMatrix(const lie_group::Vector6d &diagonal);
  * @param limits 每一维绝对值上限；非正或非有限值表示该维不限制。
  * @return 限幅后的向量。
  */
-lie_group::Vector6d clampAbs(const lie_group::Vector6d &values, const lie_group::Vector6d &limits);
+lie_group::Vector6d clampAbs(const lie_group::Vector6d &values,
+                             const lie_group::Vector6d &limits);
 
 /**
  * @brief 将 Eigen 三维向量转换为 std::vector。

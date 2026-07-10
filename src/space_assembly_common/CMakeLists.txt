@@ -7,6 +7,7 @@ find_package(catkin REQUIRED COMPONENTS
   franka_msgs
   geometry_msgs
   roscpp
+  space_assembly_msgs
 )
 
 find_package(Eigen3 REQUIRED)
@@ -18,6 +19,7 @@ catkin_package(
     franka_msgs
     geometry_msgs
     roscpp
+    space_assembly_msgs
 )
 
 include_directories(
@@ -29,6 +31,7 @@ include_directories(
 add_library(${PROJECT_NAME}
   src/lie_group.cpp
   src/math_utils.cpp
+  src/reference_trajectory_sampler.cpp
   src/ros_params.cpp
   src/tcp_frame.cpp
   src/transformations.cpp
@@ -41,6 +44,24 @@ add_dependencies(${PROJECT_NAME} ${catkin_EXPORTED_TARGETS})
 target_link_libraries(${PROJECT_NAME}
   ${catkin_LIBRARIES}
 )
+
+if(CATKIN_ENABLE_TESTING)
+  catkin_add_gtest(${PROJECT_NAME}_geometry_test
+    test/geometry_test.cpp
+  )
+  if(TARGET ${PROJECT_NAME}_geometry_test)
+    target_compile_features(${PROJECT_NAME}_geometry_test PRIVATE cxx_std_17)
+    target_link_libraries(${PROJECT_NAME}_geometry_test ${PROJECT_NAME} ${catkin_LIBRARIES})
+  endif()
+
+  catkin_add_gtest(${PROJECT_NAME}_reference_trajectory_sampler_test
+    test/reference_trajectory_sampler_test.cpp
+  )
+  if(TARGET ${PROJECT_NAME}_reference_trajectory_sampler_test)
+    target_compile_features(${PROJECT_NAME}_reference_trajectory_sampler_test PRIVATE cxx_std_17)
+    target_link_libraries(${PROJECT_NAME}_reference_trajectory_sampler_test ${PROJECT_NAME} ${catkin_LIBRARIES})
+  endif()
+endif()
 
 install(TARGETS ${PROJECT_NAME}
   ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}

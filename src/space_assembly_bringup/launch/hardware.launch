@@ -19,7 +19,7 @@
     <rosparam file="$(arg franka_load_config)" command="load" />
     <param name="set_franka_load/controller/start" value="false" />
 
-    <node pkg="space_assembly_tools"
+    <node pkg="space_assembly_runtime"
           type="set_franka_load"
           name="set_franka_load"
           output="screen" />
