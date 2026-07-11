@@ -1,4 +1,8 @@
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
+#include <random>
 
 #include <gtest/gtest.h>
 
@@ -7,6 +11,50 @@
 
 namespace math_utils = space_assembly_common::math_utils;
 namespace transformations = space_assembly_common::transformations;
+namespace lie_group = space_assembly_common::lie_group;
+
+namespace {
+
+constexpr double kDerivativeAbsoluteTolerance = 1.0e-9;
+constexpr double kDerivativeRelativeTolerance = 2.0e-7;
+
+double maximumAbsRelativeToleranceRatio(const lie_group::Matrix6d &actual,
+                                        const lie_group::Matrix6d &expected) {
+  double maximum_ratio = 0.0;
+  for (Eigen::Index row = 0; row < actual.rows(); ++row) {
+    for (Eigen::Index column = 0; column < actual.cols(); ++column) {
+      const double scale =
+          std::max(std::abs(actual(row, column)),
+                   std::abs(expected(row, column)));
+      const double tolerance =
+          kDerivativeAbsoluteTolerance + kDerivativeRelativeTolerance * scale;
+      maximum_ratio =
+          std::max(maximum_ratio,
+                   std::abs(actual(row, column) - expected(row, column)) /
+                       tolerance);
+    }
+  }
+  return maximum_ratio;
+}
+
+void expectDexpDotMatchesCentralDifference(
+    const lie_group::Vector6d &tangent,
+    const lie_group::Vector6d &tangent_dot) {
+  const double h = 1.0e-7 / std::max(1.0, tangent_dot.norm());
+  const lie_group::Matrix6d numerical =
+      (lie_group::dexpTransform(tangent + h * tangent_dot) -
+       lie_group::dexpTransform(tangent - h * tangent_dot)) /
+      (2.0 * h);
+  const lie_group::Matrix6d analytical =
+      lie_group::dexpDotTransform(tangent, tangent_dot);
+  const double maximum_ratio =
+      maximumAbsRelativeToleranceRatio(analytical, numerical);
+  EXPECT_LE(maximum_ratio, 1.0)
+      << "maximum normalized coefficient error; h=" << h
+      << ", rotation norm=" << tangent.tail<3>().norm();
+}
+
+} // namespace
 
 TEST(MathUtils, NormalizeAngleWrapsToSignedPi) {
   constexpr double kPi = 3.14159265358979323846;
@@ -70,6 +118,135 @@ TEST(Transformations, UsesZyxRollPitchYawConvention) {
           .toRotationMatrix();
   EXPECT_TRUE(
       transformations::rollPitchYawZyx(rotation).isApprox(expected, 1.0e-12));
+}
+
+TEST(LieGroup, DifferentialMapsRemainFiniteAndMutuallyInverse) {
+  constexpr std::array<double, 7> kAngles{
+      0.0, 1.0e-9, 1.0e-7, 1.0e-6, 1.0e-5, 0.999e-3, 1.001e-3};
+  constexpr std::array<double, 4> kTranslationComponents{0.0, 1.0e-6, 0.1,
+                                                         -0.3};
+  const Eigen::Vector3d rotation_direction =
+      Eigen::Vector3d(1.0, -2.0, 3.0).normalized();
+  lie_group::Vector6d tangent_dot;
+  tangent_dot << 0.4, -0.2, 0.1, -0.3, 0.6, -0.5;
+
+  for (const double angle : kAngles) {
+    for (const double x : kTranslationComponents) {
+      for (const double y : kTranslationComponents) {
+        for (const double z : kTranslationComponents) {
+          SCOPED_TRACE(::testing::Message()
+                       << "angle=" << angle << ", translation=[" << x << ", "
+                       << y << ", " << z << "]");
+          lie_group::Vector6d tangent;
+          tangent << x, y, z, angle * rotation_direction;
+
+          const lie_group::Matrix6d differential =
+              lie_group::dexpTransform(tangent);
+          const lie_group::Matrix6d differential_inverse =
+              lie_group::dexpInvTransform(tangent);
+          const lie_group::Matrix6d differential_dot =
+              lie_group::dexpDotTransform(tangent, tangent_dot);
+          const lie_group::Matrix6d product =
+              differential * differential_inverse;
+
+          EXPECT_TRUE(product.isApprox(lie_group::Matrix6d::Identity(),
+                                       1.0e-8))
+              << "maximum product error="
+              << (product - lie_group::Matrix6d::Identity())
+                     .cwiseAbs()
+                     .maxCoeff();
+          EXPECT_TRUE(differential.allFinite());
+          EXPECT_TRUE(differential_inverse.allFinite());
+          EXPECT_TRUE(differential_dot.allFinite());
+        }
+      }
+    }
+  }
+}
+
+TEST(LieGroup, DexpDotMatchesDeterministicCentralDifferences) {
+  constexpr std::array<double, 8> kAngles{
+      0.0,      1.0e-9,   1.0e-7,   1.0e-6,
+      1.0e-5,   0.999e-3, 1.001e-3, 0.2};
+  const Eigen::Vector3d rotation_direction =
+      Eigen::Vector3d(-2.0, 1.0, 4.0).normalized();
+  lie_group::Vector6d tangent_dot;
+  tangent_dot << -0.2, 0.05, 0.4, 0.3, -0.6, 0.2;
+
+  for (const double angle : kAngles) {
+    SCOPED_TRACE(::testing::Message() << "angle=" << angle);
+    lie_group::Vector6d tangent;
+    tangent << 0.1, -0.3, 1.0e-6, angle * rotation_direction;
+    expectDexpDotMatchesCentralDifference(tangent, tangent_dot);
+  }
+}
+
+TEST(LieGroup, DexpDotMatchesSeededRandomCentralDifferences) {
+  constexpr std::uint32_t kSeed = 0x5E3D1FFU;
+  std::mt19937 generator(kSeed);
+  std::uniform_real_distribution<double> component_distribution(-1.0, 1.0);
+  std::uniform_real_distribution<double> translation_distribution(-0.5, 0.5);
+  std::uniform_real_distribution<double> small_angle_distribution(0.0,
+                                                                  1.5e-3);
+  std::uniform_real_distribution<double> general_angle_distribution(0.2,
+                                                                    1.0);
+
+  for (int sample = 0; sample < 64; ++sample) {
+    SCOPED_TRACE(::testing::Message() << "seed=" << kSeed
+                                     << ", sample=" << sample);
+    Eigen::Vector3d rotation_direction(
+        component_distribution(generator), component_distribution(generator),
+        component_distribution(generator));
+    if (rotation_direction.norm() < 1.0e-12) {
+      rotation_direction = Eigen::Vector3d::UnitX();
+    } else {
+      rotation_direction.normalize();
+    }
+    const double angle = sample < 32 ? small_angle_distribution(generator)
+                                     : general_angle_distribution(generator);
+
+    lie_group::Vector6d tangent;
+    tangent << translation_distribution(generator),
+        translation_distribution(generator), translation_distribution(generator),
+        angle * rotation_direction;
+    lie_group::Vector6d tangent_dot;
+    for (Eigen::Index index = 0; index < tangent_dot.size(); ++index) {
+      tangent_dot[index] = component_distribution(generator);
+    }
+    expectDexpDotMatchesCentralDifference(tangent, tangent_dot);
+  }
+}
+
+TEST(LieGroup, SmallAngleSeriesJoinsClosedFormContinuously) {
+  constexpr double kBranchAngle = 1.0e-3;
+  constexpr double kRelativeOffset = 1.0e-8;
+  constexpr double kContinuityTolerance = 1.0e-8;
+  const Eigen::Vector3d rotation_direction =
+      Eigen::Vector3d(2.0, -1.0, 3.0).normalized();
+  lie_group::Vector6d below;
+  below << 0.1, -0.3, 1.0e-6,
+      kBranchAngle * (1.0 - kRelativeOffset) * rotation_direction;
+  lie_group::Vector6d above = below;
+  above.tail<3>() =
+      kBranchAngle * (1.0 + kRelativeOffset) * rotation_direction;
+  lie_group::Vector6d tangent_dot;
+  tangent_dot << -0.4, 0.2, 0.7, 0.3, -0.6, 0.5;
+
+  EXPECT_LE((lie_group::dexpTransform(below) -
+             lie_group::dexpTransform(above))
+                .cwiseAbs()
+                .maxCoeff(),
+            kContinuityTolerance);
+  EXPECT_LE((lie_group::dexpInvTransform(below) -
+             lie_group::dexpInvTransform(above))
+                .cwiseAbs()
+                .maxCoeff(),
+            kContinuityTolerance);
+  EXPECT_LE((lie_group::dexpDotTransform(below, tangent_dot) -
+             lie_group::dexpDotTransform(above, tangent_dot))
+                .cwiseAbs()
+                .maxCoeff(),
+            kContinuityTolerance);
 }
 
 int main(int argc, char **argv) {

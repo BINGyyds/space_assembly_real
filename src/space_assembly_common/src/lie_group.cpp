@@ -1,6 +1,7 @@
 #include "space_assembly_common/lie_group.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace space_assembly_common {
@@ -9,6 +10,111 @@ namespace lie_group {
 namespace {
 
 constexpr double kNearZero = 1.0e-6;
+constexpr double kSmallAngleSeriesThreshold = 1.0e-3;
+constexpr double kClosedFormSeriesThreshold = 1.0e-2;
+
+struct DifferentialCoefficients {
+    double beta;
+    double gamma_1;
+    double gamma_2;
+    double gamma_3;
+};
+
+DifferentialCoefficients differentialCoefficients(double theta)
+{
+    const double theta_sq = theta * theta;
+    if (theta < kClosedFormSeriesThreshold) {
+        const double theta_fourth = theta_sq * theta_sq;
+        const double theta_sixth = theta_fourth * theta_sq;
+        return {
+            1.0 - theta_sq / 12.0 + theta_fourth / 360.0 -
+                theta_sixth / 20160.0,
+            1.0 / 6.0 - theta_sq / 120.0 + theta_fourth / 5040.0,
+            -1.0 / 12.0 + theta_sq / 180.0 - theta_fourth / 6720.0,
+            -1.0 / 60.0 + theta_sq / 1260.0 - theta_fourth / 60480.0};
+    }
+
+    const double s = 2.0 * std::sin(0.5 * theta) / theta;
+    const double alpha = s * std::cos(0.5 * theta);
+    const double beta = s * s;
+    const double gamma_1 = (1.0 - alpha) / theta_sq;
+    return {beta,
+            gamma_1,
+            (alpha - beta) / theta_sq,
+            (0.5 * beta - 3.0 * gamma_1) / theta_sq};
+}
+
+struct DifferentialInverseCoefficients {
+    double factor;
+    double xi_hat_sq_factor;
+};
+
+DifferentialInverseCoefficients differentialInverseCoefficients(double theta)
+{
+    const double theta_sq = theta * theta;
+    if (theta < kClosedFormSeriesThreshold) {
+        const double theta_fourth = theta_sq * theta_sq;
+        return {1.0 / 12.0 + theta_sq / 720.0 + theta_fourth / 30240.0,
+                1.0 / 360.0 + theta_sq / 7560.0};
+    }
+
+    const double beta = 2.0 * (1.0 - std::cos(theta)) / theta_sq;
+    const double half_theta_cotangent = (theta / 2.0) / std::tan(theta / 2.0);
+    return {(1.0 - half_theta_cotangent) / theta_sq,
+            (1.0 / beta + half_theta_cotangent - 2.0) /
+                (theta_sq * theta_sq)};
+}
+
+using MatrixPowers = std::array<Matrix6d, 11>;
+
+MatrixPowers powersThroughTen(const Matrix6d& matrix)
+{
+    MatrixPowers powers;
+    powers[0] = Matrix6d::Identity();
+    for (std::size_t exponent = 1; exponent < powers.size(); ++exponent) {
+        powers[exponent] = powers[exponent - 1] * matrix;
+    }
+    return powers;
+}
+
+Matrix6d dexpSeries(const Matrix6d& adjoint_matrix)
+{
+    const MatrixPowers powers = powersThroughTen(adjoint_matrix);
+    Matrix6d result = Matrix6d::Identity();
+    double inverse_factorial = 1.0;
+    for (std::size_t exponent = 1; exponent <= 10; ++exponent) {
+        inverse_factorial /= static_cast<double>(exponent + 1);
+        result += inverse_factorial * powers[exponent];
+    }
+    return result;
+}
+
+Matrix6d dexpInvSeries(const Matrix6d& adjoint_matrix)
+{
+    const MatrixPowers powers = powersThroughTen(adjoint_matrix);
+    return Matrix6d::Identity() - 0.5 * powers[1] + (1.0 / 12.0) * powers[2] -
+           (1.0 / 720.0) * powers[4] + (1.0 / 30240.0) * powers[6] -
+           (1.0 / 1209600.0) * powers[8] +
+           (5.0 / 239500800.0) * powers[10];
+}
+
+Matrix6d dexpDotSeries(const Matrix6d& adjoint_matrix,
+                       const Matrix6d& adjoint_matrix_dot)
+{
+    const MatrixPowers powers = powersThroughTen(adjoint_matrix);
+    Matrix6d result = Matrix6d::Zero();
+    double inverse_factorial = 1.0;
+    for (std::size_t exponent = 1; exponent <= 10; ++exponent) {
+        inverse_factorial /= static_cast<double>(exponent + 1);
+        Matrix6d power_derivative = Matrix6d::Zero();
+        for (std::size_t index = 0; index < exponent; ++index) {
+            power_derivative += powers[index] * adjoint_matrix_dot *
+                                powers[exponent - 1 - index];
+        }
+        result += inverse_factorial * power_derivative;
+    }
+    return result;
+}
 
 /**
  * @brief 判断标量是否接近零。
@@ -48,18 +154,14 @@ Eigen::Matrix3d cXi(const Eigen::Vector3d& xi, const Eigen::Vector3d& eta)
     const Eigen::Matrix3d xi_hat = skew(xi);
     const Eigen::Matrix3d xi_hat_sq = xi_hat * xi_hat;
     const Eigen::Matrix3d eta_xi = bracket(eta, xi);
-    const double s = 2.0 * std::sin(0.5 * theta) / theta;
-    const double c = std::cos(0.5 * theta);
-    const double alpha = s * c;
-    const double beta = s * s;
+    const DifferentialCoefficients coefficients =
+        differentialCoefficients(theta);
     const double xi_dot_eta = xi.dot(eta);
-    const double theta_sq = theta * theta;
 
-    return 0.5 * beta * eta_hat +
-           ((1.0 - alpha) / theta_sq) * eta_xi +
-           ((alpha - beta) / theta_sq) * xi_dot_eta * xi_hat -
-           (1.0 / theta_sq) * (3.0 * (1.0 - alpha) / theta_sq - 0.5 * beta) *
-           xi_dot_eta * xi_hat_sq;
+    return 0.5 * coefficients.beta * eta_hat +
+           coefficients.gamma_1 * eta_xi +
+           coefficients.gamma_2 * xi_dot_eta * xi_hat +
+           coefficients.gamma_3 * xi_dot_eta * xi_hat_sq;
 }
 
 /**
@@ -79,15 +181,13 @@ Eigen::Matrix3d dXi(const Eigen::Vector3d& xi, const Eigen::Vector3d& eta)
     const Eigen::Matrix3d xi_hat = skew(xi);
     const Eigen::Matrix3d xi_hat_sq = xi_hat * xi_hat;
     const Eigen::Matrix3d eta_xi = bracket(eta, xi);
-    const double beta = 2.0 * (1.0 - std::cos(theta)) / (theta * theta);
-    const double gamma = (theta / 2.0) / std::tan(theta / 2.0);
-    const double factor_gamma = (1.0 / theta - 0.5 / std::tan(theta / 2.0)) / theta;
+    const DifferentialInverseCoefficients coefficients =
+        differentialInverseCoefficients(theta);
     const double xi_dot_eta = xi.dot(eta);
 
     return -0.5 * eta_hat +
-           factor_gamma * eta_xi +
-           (1.0 / (theta * theta)) * ((1.0 / beta + gamma - 2.0) / (theta * theta)) *
-           xi_dot_eta * xi_hat_sq;
+           coefficients.factor * eta_xi +
+           coefficients.xi_hat_sq_factor * xi_dot_eta * xi_hat_sq;
 }
 
 /**
@@ -112,13 +212,8 @@ Eigen::Matrix3d cDotXi(const Eigen::Vector3d& xi,
     const Eigen::Matrix3d xi_hat_sq = xi_hat * xi_hat;
     const double theta_sq = theta * theta;
     const double xi_dot_xi = xi.dot(xi_dot);
-    const double s = 2.0 * std::sin(0.5 * theta) / theta;
-    const double c = std::cos(0.5 * theta);
-    const double alpha = s * c;
-    const double beta = s * s;
-    const double gamma_1 = (1.0 - alpha) / theta_sq;
-    const double gamma_2 = (alpha - beta) / theta_sq;
-    const double gamma_3 = (0.5 * beta - 3.0 * gamma_1) / theta_sq;
+    const DifferentialCoefficients coefficients =
+        differentialCoefficients(theta);
     const double zeta_eta = xi.dot(eta) * xi_dot_xi / theta_sq;
     const double delta_0 = xi_dot.dot(eta) + xi.dot(eta_dot);
     const Eigen::Matrix3d delta_1 =
@@ -127,10 +222,13 @@ Eigen::Matrix3d cDotXi(const Eigen::Vector3d& xi,
         xi.dot(eta) * bracket(xi, xi_dot) + xi_dot_xi * bracket(xi, eta) +
         (delta_0 - 5.0 * zeta_eta) * xi_hat_sq;
 
-    return 0.5 * beta * (skew(eta_dot) - zeta_eta * xi_hat) +
-           gamma_1 * (bracket(eta_dot, xi) + bracket(eta, xi_dot) + zeta_eta * xi_hat) +
-           gamma_2 * (delta_1 + zeta_eta * xi_hat_sq) +
-           gamma_3 * delta_2;
+    return 0.5 * coefficients.beta *
+               (skew(eta_dot) - zeta_eta * xi_hat) +
+           coefficients.gamma_1 *
+               (bracket(eta_dot, xi) + bracket(eta, xi_dot) +
+                zeta_eta * xi_hat) +
+           coefficients.gamma_2 * (delta_1 + zeta_eta * xi_hat_sq) +
+           coefficients.gamma_3 * delta_2;
 }
 
 }  // 匿名命名空间
@@ -211,18 +309,13 @@ Eigen::Vector3d logRotation(const Eigen::Matrix3d& rotation)
 Eigen::Matrix3d dexpRotation(const Eigen::Vector3d& tangent)
 {
     const double theta = tangent.norm();
-    if (theta < 1.0e-7) {
-        return Eigen::Matrix3d::Identity();
-    }
-
-    const double s = 2.0 * std::sin(0.5 * theta) / theta;
-    const double c = std::cos(0.5 * theta);
-    const double alpha = s * c;
-    const double beta = s * s;
+    const DifferentialCoefficients coefficients =
+        differentialCoefficients(theta);
     const Eigen::Matrix3d tangent_hat = skew(tangent);
     const Eigen::Matrix3d tangent_hat_sq = tangent_hat * tangent_hat;
-    return Eigen::Matrix3d::Identity() + 0.5 * beta * tangent_hat +
-           ((1.0 - alpha) / (theta * theta)) * tangent_hat_sq;
+    return Eigen::Matrix3d::Identity() +
+           0.5 * coefficients.beta * tangent_hat +
+           coefficients.gamma_1 * tangent_hat_sq;
 }
 
 /**
@@ -233,14 +326,12 @@ Eigen::Matrix3d dexpRotation(const Eigen::Vector3d& tangent)
 Eigen::Matrix3d dexpInvRotation(const Eigen::Vector3d& tangent)
 {
     const double theta = tangent.norm();
-    if (nearZero(theta)) {
-        return Eigen::Matrix3d::Identity();
-    }
-
+    const DifferentialInverseCoefficients coefficients =
+        differentialInverseCoefficients(theta);
     const Eigen::Matrix3d tangent_hat = skew(tangent);
     const Eigen::Matrix3d tangent_hat_sq = tangent_hat * tangent_hat;
-    const double factor = (1.0 / theta - 0.5 / std::tan(theta / 2.0)) / theta;
-    return Eigen::Matrix3d::Identity() - 0.5 * tangent_hat + factor * tangent_hat_sq;
+    return Eigen::Matrix3d::Identity() - 0.5 * tangent_hat +
+           coefficients.factor * tangent_hat_sq;
 }
 
 /**
@@ -311,9 +402,13 @@ Matrix6d littleAdjoint(const Vector6d& twist)
  */
 Matrix6d dexpTransform(const Vector6d& tangent)
 {
+    const Eigen::Vector3d xi = tangent.tail<3>();
+    if (xi.norm() < kSmallAngleSeriesThreshold) {
+        return dexpSeries(littleAdjoint(tangent));
+    }
+
     Matrix6d matrix = Matrix6d::Zero();
     const Eigen::Vector3d eta = tangent.head<3>();
-    const Eigen::Vector3d xi = tangent.tail<3>();
     matrix.topLeftCorner<3, 3>() = dexpRotation(xi);
     matrix.topRightCorner<3, 3>() = cXi(xi, eta);
     matrix.bottomRightCorner<3, 3>() = dexpRotation(xi);
@@ -327,9 +422,13 @@ Matrix6d dexpTransform(const Vector6d& tangent)
  */
 Matrix6d dexpInvTransform(const Vector6d& tangent)
 {
+    const Eigen::Vector3d xi = tangent.tail<3>();
+    if (xi.norm() < kSmallAngleSeriesThreshold) {
+        return dexpInvSeries(littleAdjoint(tangent));
+    }
+
     Matrix6d matrix = Matrix6d::Zero();
     const Eigen::Vector3d eta = tangent.head<3>();
-    const Eigen::Vector3d xi = tangent.tail<3>();
     matrix.topLeftCorner<3, 3>() = dexpInvRotation(xi);
     matrix.topRightCorner<3, 3>() = dXi(xi, eta);
     matrix.bottomRightCorner<3, 3>() = dexpInvRotation(xi);
@@ -344,9 +443,14 @@ Matrix6d dexpInvTransform(const Vector6d& tangent)
  */
 Matrix6d dexpDotTransform(const Vector6d& tangent, const Vector6d& tangent_dot)
 {
+    const Eigen::Vector3d xi = tangent.tail<3>();
+    if (xi.norm() < kSmallAngleSeriesThreshold) {
+        return dexpDotSeries(littleAdjoint(tangent),
+                             littleAdjoint(tangent_dot));
+    }
+
     Matrix6d matrix = Matrix6d::Zero();
     const Eigen::Vector3d eta = tangent.head<3>();
-    const Eigen::Vector3d xi = tangent.tail<3>();
     const Eigen::Vector3d eta_dot = tangent_dot.head<3>();
     const Eigen::Vector3d xi_dot = tangent_dot.tail<3>();
     matrix.topLeftCorner<3, 3>() = cXi(xi, xi_dot);
