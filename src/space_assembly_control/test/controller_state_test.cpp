@@ -144,3 +144,28 @@ TEST(ControllerStateMachine, UnhealthyModelAndInvalidPeriodAreHardFaults) {
   EXPECT_EQ(period_result.state, control::ControllerState::kHardFault);
   EXPECT_EQ(period_result.fault, control::ControllerFaultCode::kInvalidPeriod);
 }
+
+TEST(ReferenceDesiredState, FiniteHelperChecksEveryField) {
+  control::ReferenceDesiredState desired;
+  EXPECT_TRUE(control::allFinite(desired));
+
+  desired.transform(0, 0) = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_FALSE(control::allFinite(desired));
+  desired = control::ReferenceDesiredState{};
+  desired.body_twist[0] = std::numeric_limits<double>::infinity();
+  EXPECT_FALSE(control::allFinite(desired));
+  desired = control::ReferenceDesiredState{};
+  desired.body_acceleration[0] =
+      std::numeric_limits<double>::quiet_NaN();
+  EXPECT_FALSE(control::allFinite(desired));
+  desired = control::ReferenceDesiredState{};
+  desired.external_wrench[0] = std::numeric_limits<double>::infinity();
+  EXPECT_FALSE(control::allFinite(desired));
+  desired = control::ReferenceDesiredState{};
+  desired.q_nominal[0] = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_FALSE(control::allFinite(desired));
+  desired = control::ReferenceDesiredState{};
+  desired.trajectory_elapsed_time =
+      std::numeric_limits<double>::infinity();
+  EXPECT_FALSE(control::allFinite(desired));
+}

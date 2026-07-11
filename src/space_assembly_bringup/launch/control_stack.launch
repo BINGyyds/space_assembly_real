@@ -3,6 +3,7 @@
   <arg name="arm_id" default="$(arg robot)" />
 
   <arg name="start_controller" default="true" />
+  <arg name="start_controller_watchdog" default="$(arg start_controller)" />
   <arg name="start_planner" default="true" />
   <arg name="publish_attachment_tf" default="true" />
   <arg name="tcp_parent_frame" default="$(arg arm_id)_EE" />
@@ -11,6 +12,12 @@
   <arg name="controller_config" default="$(find space_assembly_bringup)/config/controller.yaml" />
   <arg name="impedance_config" default="$(find space_assembly_bringup)/config/se3_impedance.yaml" />
   <arg name="planner_config" default="$(find space_assembly_bringup)/config/planner.yaml" />
+
+  <arg name="controller_status_topic" default="/space_assembly/control/status" />
+  <arg name="controller_manager_ns" default="/controller_manager" />
+  <arg name="controller_watchdog_poll_period" default="0.02" />
+  <arg name="controller_watchdog_retry_period" default="1.0" />
+  <arg name="controller_watchdog_service_timeout" default="0.5" />
 
   <arg name="external_wrench_feedback" default="false" />
   <arg name="start_contact_wrench_publisher" default="false" />
@@ -40,6 +47,19 @@
         name="attachment_static_transform_publisher"
         args="0 0 0.107 0 0 0.9238795 0.3826834 $(arg tcp_parent_frame) $(arg tcp_frame_id) 100"
         output="screen" />
+
+  <node if="$(arg start_controller_watchdog)"
+        pkg="space_assembly_runtime"
+        type="controller_watchdog"
+        name="controller_watchdog"
+        output="screen">
+    <param name="status_topic" value="$(arg controller_status_topic)" />
+    <param name="controller_manager_ns" value="$(arg controller_manager_ns)" />
+    <param name="poll_period" value="$(arg controller_watchdog_poll_period)" />
+    <param name="retry_period" value="$(arg controller_watchdog_retry_period)" />
+    <param name="service_timeout"
+           value="$(arg controller_watchdog_service_timeout)" />
+  </node>
 
   <node if="$(arg start_controller)"
         pkg="controller_manager"

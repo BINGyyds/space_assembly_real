@@ -27,4 +27,3 @@ TEST(ControllerRuntimeApi, ExposesCancelAndExplicitHoldOperations) {
   runtime.captureHoldTarget(model);
   EXPECT_TRUE(runtime.computeHoldTorque(model).isZero());
 }
-

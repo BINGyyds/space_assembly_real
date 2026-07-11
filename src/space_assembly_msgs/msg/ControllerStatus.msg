@@ -28,6 +28,7 @@ float64 control_period
 uint64 deadline_overrun_count
 float64 command_success_rate
 bool stop_requested
+bool hard_fault
 
 bool active_reference
 string detail

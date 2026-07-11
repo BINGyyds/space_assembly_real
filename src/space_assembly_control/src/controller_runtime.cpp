@@ -303,8 +303,7 @@ void ControllerRuntime::publishStatus(
     const ros::Time &time, const ReferenceSelectionResult &selection,
     const ControllerCoreOutput &core_output, const math::Vector6d &error,
     const math::Vector6d &error_dot, const math::ModelData &model_data,
-    double control_period, std::uint64_t deadline_overrun_count,
-    double command_success_rate) {
+    double control_period, std::uint64_t deadline_overrun_count) {
   if (!status_publisher_) {
     return;
   }
@@ -330,8 +329,9 @@ void ControllerRuntime::publishStatus(
   message.rate_saturation_duration = core_output.rate_saturation_duration;
   message.control_period = control_period;
   message.deadline_overrun_count = deadline_overrun_count;
-  message.command_success_rate = command_success_rate;
+  message.command_success_rate = model_data.control_command_success_rate;
   message.stop_requested = core_output.stop_requested;
+  message.hard_fault = core_output.state == ControllerState::kHardFault;
   message.active_reference =
       core_output.state == ControllerState::kTracking ||
       core_output.state == ControllerState::kTrackingHold;

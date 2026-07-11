@@ -62,8 +62,7 @@ public:
                      const math::Vector6d &error_dot,
                      const math::ModelData &model_data,
                      double control_period,
-                     std::uint64_t deadline_overrun_count,
-                     double command_success_rate);
+                     std::uint64_t deadline_overrun_count);
   void publishDiagnostics(const ros::Time &time,
                           const Diagnostics &diagnostics);
 

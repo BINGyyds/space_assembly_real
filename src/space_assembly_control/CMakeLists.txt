@@ -55,6 +55,7 @@ add_library(${PROJECT_NAME}_controllers
   src/controller_runtime.cpp
   src/controller_state_machine.cpp
   src/franka_model.cpp
+  src/robot_health_gate.cpp
   src/se3_impedance_algorithm.cpp
   src/torque_safety_guard.cpp
   src/trajectory_command_mailbox.cpp
@@ -62,6 +63,9 @@ add_library(${PROJECT_NAME}_controllers
 )
 
 target_compile_features(${PROJECT_NAME}_controllers PRIVATE cxx_std_17)
+target_compile_definitions(${PROJECT_NAME}_controllers
+  PRIVATE EIGEN_RUNTIME_NO_MALLOC
+)
 
 add_dependencies(${PROJECT_NAME}_controllers ${catkin_EXPORTED_TARGETS})
 
@@ -73,10 +77,27 @@ target_link_libraries(${PROJECT_NAME}_controllers
 if(CATKIN_ENABLE_TESTING)
   catkin_add_gtest(control_algorithm_test
     test/control_algorithm_test.cpp
+    src/classical_impedance_algorithm.cpp
+    src/franka_model.cpp
+    src/se3_impedance_algorithm.cpp
   )
   if(TARGET control_algorithm_test)
     target_compile_features(control_algorithm_test PRIVATE cxx_std_17)
+    target_compile_definitions(control_algorithm_test
+      PRIVATE EIGEN_RUNTIME_NO_MALLOC
+    )
     target_link_libraries(control_algorithm_test
+      ${catkin_LIBRARIES}
+      Franka::Franka
+    )
+  endif()
+
+  catkin_add_gtest(robot_health_gate_test
+    test/robot_health_gate_test.cpp
+  )
+  if(TARGET robot_health_gate_test)
+    target_compile_features(robot_health_gate_test PRIVATE cxx_std_17)
+    target_link_libraries(robot_health_gate_test
       ${PROJECT_NAME}_controllers
       ${catkin_LIBRARIES}
       Franka::Franka
@@ -114,6 +135,23 @@ if(CATKIN_ENABLE_TESTING)
     target_compile_features(controller_core_test PRIVATE cxx_std_17)
     target_link_libraries(controller_core_test
       ${PROJECT_NAME}_controllers
+      ${catkin_LIBRARIES}
+      Franka::Franka
+    )
+  endif()
+
+  catkin_add_gtest(controller_integration_test
+    test/controller_integration_test.cpp
+    src/controller_core.cpp
+    src/controller_state_machine.cpp
+    src/torque_safety_guard.cpp
+  )
+  if(TARGET controller_integration_test)
+    target_compile_features(controller_integration_test PRIVATE cxx_std_17)
+    target_compile_definitions(controller_integration_test
+      PRIVATE EIGEN_RUNTIME_NO_MALLOC
+    )
+    target_link_libraries(controller_integration_test
       ${catkin_LIBRARIES}
       Franka::Franka
     )

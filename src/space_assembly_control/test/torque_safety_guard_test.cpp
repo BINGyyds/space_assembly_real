@@ -32,7 +32,7 @@ TEST(TorqueSafetyGuard, RejectsNonFiniteDesiredTorque) {
   control::TorqueSafetyGuard guard(testLimits());
   ASSERT_TRUE(guard.valid());
   ASSERT_TRUE(guard.initialize(control::math::Vector7d::Zero()));
-  auto desired = control::math::Vector7d::Zero();
+  control::math::Vector7d desired = control::math::Vector7d::Zero();
   desired[2] = std::numeric_limits<double>::quiet_NaN();
 
   const auto result = guard.applyNormal(desired, 0.001);
@@ -44,7 +44,7 @@ TEST(TorqueSafetyGuard, RejectsNonFiniteDesiredTorque) {
 TEST(TorqueSafetyGuard, ChecksDesiredTorqueBeforePeriod) {
   control::TorqueSafetyGuard guard(testLimits());
   ASSERT_TRUE(guard.initialize(control::math::Vector7d::Zero()));
-  auto desired = control::math::Vector7d::Zero();
+  control::math::Vector7d desired = control::math::Vector7d::Zero();
   desired[1] = std::numeric_limits<double>::infinity();
 
   const auto result = guard.applyNormal(desired, 0.0);
@@ -73,14 +73,14 @@ TEST(TorqueSafetyGuard, DiscardedPreviewDoesNotAdvanceTrustedCommand) {
   control::TorqueSafetyGuard guard(limits);
   ASSERT_TRUE(guard.initialize(control::math::Vector7d::Zero()));
 
-  auto positive = control::math::Vector7d::Zero();
+  control::math::Vector7d positive = control::math::Vector7d::Zero();
   positive[0] = 10.0;
   const auto preview = guard.previewNormal(positive, 0.001);
   ASSERT_TRUE(preview.status == control::TorqueSafetyStatus::kOk);
   EXPECT_DOUBLE_EQ(preview.command[0], 0.01);
   guard.discardNormalPreview();
 
-  auto negative = control::math::Vector7d::Zero();
+  control::math::Vector7d negative = control::math::Vector7d::Zero();
   negative[0] = -10.0;
   const auto applied = guard.applyNormal(negative, 0.001);
   ASSERT_TRUE(applied.status == control::TorqueSafetyStatus::kOk);
@@ -93,7 +93,7 @@ TEST(TorqueSafetyGuard, ExplicitPreviewCommitAdvancesTrustedCommandOnce) {
   control::TorqueSafetyGuard guard(limits);
   ASSERT_TRUE(guard.initialize(control::math::Vector7d::Zero()));
 
-  auto desired = control::math::Vector7d::Zero();
+  control::math::Vector7d desired = control::math::Vector7d::Zero();
   desired[0] = 10.0;
   const auto first = guard.previewNormal(desired, 0.001);
   ASSERT_TRUE(first.status == control::TorqueSafetyStatus::kOk);
@@ -106,9 +106,42 @@ TEST(TorqueSafetyGuard, ExplicitPreviewCommitAdvancesTrustedCommandOnce) {
   EXPECT_FALSE(guard.commitNormalPreview());
 }
 
+TEST(TorqueSafetyGuard, FailedPreviewClearsPendingTransaction) {
+  control::TorqueSafetyGuard guard(testLimits());
+  ASSERT_TRUE(guard.initialize(control::math::Vector7d::Zero()));
+  ASSERT_EQ(guard.previewNormal(control::math::Vector7d::Constant(1.0), 0.001)
+                .status,
+            control::TorqueSafetyStatus::kOk);
+
+  control::math::Vector7d invalid = control::math::Vector7d::Zero();
+  invalid[0] = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_EQ(guard.previewNormal(invalid, 0.001).status,
+            control::TorqueSafetyStatus::kInvalidInput);
+  EXPECT_FALSE(guard.commitNormalPreview());
+
+  const auto next =
+      guard.applyNormal(control::math::Vector7d::Constant(-1.0), 0.001);
+  ASSERT_EQ(next.status, control::TorqueSafetyStatus::kOk);
+  EXPECT_TRUE(next.command.isApprox(
+      control::math::Vector7d::Constant(-0.8)));
+}
+
+TEST(TorqueSafetyGuard, EmergencyPathClearsPendingTransaction) {
+  control::TorqueSafetyGuard guard(testLimits());
+  ASSERT_TRUE(guard.initialize(control::math::Vector7d::Constant(1.0)));
+  ASSERT_EQ(guard.previewNormal(control::math::Vector7d::Constant(2.0), 0.001)
+                .status,
+            control::TorqueSafetyStatus::kOk);
+
+  const auto emergency = guard.applyEmergencyZero(0.001);
+  ASSERT_EQ(emergency.status, control::TorqueSafetyStatus::kOk);
+  EXPECT_TRUE(emergency.command.isZero());
+  EXPECT_FALSE(guard.commitNormalPreview());
+}
+
 TEST(TorqueSafetyGuard, PreviewTransactionApiIsNoexcept) {
   control::TorqueSafetyGuard guard(testLimits());
-  const auto desired = control::math::Vector7d::Zero();
+  const control::math::Vector7d desired = control::math::Vector7d::Zero();
 
   EXPECT_TRUE(noexcept(guard.previewNormal(desired, 0.001)));
   EXPECT_TRUE(noexcept(guard.commitNormalPreview()));
@@ -117,10 +150,10 @@ TEST(TorqueSafetyGuard, PreviewTransactionApiIsNoexcept) {
 
 TEST(TorqueSafetyGuard, AttributesSaturationInAbsoluteThenRateOrder) {
   control::TorqueSafetyGuard guard(testLimits());
-  auto handoff = control::math::Vector7d::Zero();
+  control::math::Vector7d handoff = control::math::Vector7d::Zero();
   handoff[0] = 60.0;
   ASSERT_TRUE(guard.initialize(handoff));
-  auto desired = control::math::Vector7d::Zero();
+  control::math::Vector7d desired = control::math::Vector7d::Zero();
   desired[0] = 100.0;
 
   const auto result = guard.applyNormal(desired, 0.001);
@@ -213,7 +246,7 @@ TEST(TorqueSafetyGuard, RejectsHandoffOutsideHardAbsoluteLimit) {
 
 TEST(TorqueSafetyGuard, RejectsNonFiniteHandoff) {
   control::TorqueSafetyGuard guard(testLimits());
-  auto handoff = control::math::Vector7d::Zero();
+  control::math::Vector7d handoff = control::math::Vector7d::Zero();
   handoff[0] = -std::numeric_limits<double>::infinity();
 
   EXPECT_FALSE(guard.initialize(handoff));
@@ -284,7 +317,7 @@ TEST(TorqueSafetyGuard, RejectsInvalidPeriodConfiguration) {
 
 TEST(TorqueSafetyGuard, RecoversFromHandoffBetweenSoftAndHardLimit) {
   control::TorqueSafetyGuard guard(testLimits());
-  auto handoff = control::math::Vector7d::Zero();
+  control::math::Vector7d handoff = control::math::Vector7d::Zero();
   handoff[0] = 60.5;
   ASSERT_TRUE(guard.initialize(handoff));
 
@@ -299,7 +332,7 @@ TEST(TorqueSafetyGuard, RecoversFromHandoffBetweenSoftAndHardLimit) {
 
 TEST(TorqueSafetyGuard, ReportsEmptyAbsoluteAndSlewIntersection) {
   control::TorqueSafetyGuard guard(testLimits());
-  auto handoff = control::math::Vector7d::Zero();
+  control::math::Vector7d handoff = control::math::Vector7d::Zero();
   handoff[0] = 61.0;
   ASSERT_TRUE(guard.initialize(handoff));
 
@@ -348,7 +381,8 @@ TEST(TorqueSafetyGuard, EmergencyZeroMovesMonotonicallyWithoutCrossingZero) {
 
 TEST(TorqueSafetyGuard, EmergencyZeroHoldsForInvalidPeriod) {
   control::TorqueSafetyGuard guard(testLimits());
-  const auto handoff = control::math::Vector7d::Constant(3.0);
+  const control::math::Vector7d handoff =
+      control::math::Vector7d::Constant(3.0);
   ASSERT_TRUE(guard.initialize(handoff));
 
   const auto zero_result = guard.applyEmergencyZero(0.0);
@@ -410,7 +444,8 @@ TEST(MathUtils, ClampAbsFiniteClampsFiniteInput) {
 }
 
 TEST(MathUtils, ClampAbsFiniteRejectsNonFiniteInput) {
-  auto values = space_assembly_common::lie_group::Vector6d::Zero();
+  space_assembly_common::lie_group::Vector6d values =
+      space_assembly_common::lie_group::Vector6d::Zero();
   values[3] = std::numeric_limits<double>::quiet_NaN();
   const auto limits =
       space_assembly_common::lie_group::Vector6d::Constant(2.0);
@@ -424,7 +459,8 @@ TEST(MathUtils, ClampAbsFiniteRejectsNonFiniteInput) {
 
 TEST(MathUtils, ClampAbsFiniteRejectsNonFiniteLimit) {
   const auto values = space_assembly_common::lie_group::Vector6d::Zero();
-  auto limits = space_assembly_common::lie_group::Vector6d::Constant(2.0);
+  space_assembly_common::lie_group::Vector6d limits =
+      space_assembly_common::lie_group::Vector6d::Constant(2.0);
   limits[5] = std::numeric_limits<double>::infinity();
   space_assembly_common::lie_group::Vector6d output =
       space_assembly_common::lie_group::Vector6d::Constant(7.0);
@@ -437,7 +473,8 @@ TEST(MathUtils, ClampAbsFiniteRejectsNonFiniteLimit) {
 TEST(MathUtils, ClampAbsFiniteRejectsNegativeLimit) {
   const auto values =
       space_assembly_common::lie_group::Vector6d::Constant(1.0);
-  auto limits = space_assembly_common::lie_group::Vector6d::Constant(2.0);
+  space_assembly_common::lie_group::Vector6d limits =
+      space_assembly_common::lie_group::Vector6d::Constant(2.0);
   limits[1] = -0.1;
   space_assembly_common::lie_group::Vector6d output =
       space_assembly_common::lie_group::Vector6d::Constant(7.0);
@@ -450,7 +487,8 @@ TEST(MathUtils, ClampAbsFiniteRejectsNegativeLimit) {
 TEST(MathUtils, ClampAbsFiniteClampsZeroLimitToZero) {
   const auto values =
       space_assembly_common::lie_group::Vector6d::Constant(1.0);
-  auto limits = space_assembly_common::lie_group::Vector6d::Constant(2.0);
+  space_assembly_common::lie_group::Vector6d limits =
+      space_assembly_common::lie_group::Vector6d::Constant(2.0);
   limits[1] = 0.0;
   space_assembly_common::lie_group::Vector6d output;
 

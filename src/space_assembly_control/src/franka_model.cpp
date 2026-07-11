@@ -56,6 +56,9 @@ ModelData buildModelData(const franka::RobotState& robot_state,
     data.transform = arrayToMatrix4(model_handle.getPose(franka::Frame::kEndEffector));
     data.twist = data.jacobian * data.dq;
     data.body_twist = data.body_jacobian * data.dq;
+    data.robot_mode_move = robot_state.robot_mode == franka::RobotMode::kMove;
+    data.has_robot_error = static_cast<bool>(robot_state.current_errors);
+    data.control_command_success_rate = robot_state.control_command_success_rate;
     return data;
 }
 
@@ -117,6 +120,17 @@ bool allFinite(const Vector7d& values)
         }
     }
     return true;
+}
+
+bool allFinite(const ModelData& data) noexcept
+{
+    return data.q.allFinite() && data.dq.allFinite() &&
+           data.coriolis.allFinite() && data.tau_ext.allFinite() &&
+           data.tau_commanded.allFinite() && data.mass.allFinite() &&
+           data.jacobian.allFinite() && data.body_jacobian.allFinite() &&
+           data.transform.allFinite() && data.twist.allFinite() &&
+           data.body_twist.allFinite() &&
+           std::isfinite(data.control_command_success_rate);
 }
 
 }  // 命名空间 math

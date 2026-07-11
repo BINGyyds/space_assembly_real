@@ -51,12 +51,16 @@ public:
                                 ControllerFaultCode reference_fault,
                                 bool model_healthy, double steady_dt) noexcept;
   ControllerCoreDecision latchAlgorithmFailure(bool model_healthy) noexcept;
+  ControllerCoreDecision
+  latchHardFault(ControllerFaultCode fault) noexcept;
   ControllerCoreOutput apply(const ControllerCoreDecision &decision,
                              const math::Vector7d *candidate,
                              double steady_dt);
   ControllerCoreOutput
   applyFaultHoldCandidate(const math::Vector7d &hold_candidate,
                           double steady_dt);
+  ControllerCoreOutput
+  finalizeCommand(const ControllerCoreOutput &proposed) noexcept;
 
   ControllerState state() const noexcept;
   ControllerFaultCode fault() const noexcept;

@@ -64,6 +64,11 @@ ControllerCore::latchAlgorithmFailure(bool model_healthy) noexcept {
       ControllerFaultCode::kAlgorithmFailure, model_healthy));
 }
 
+ControllerCoreDecision
+ControllerCore::latchHardFault(ControllerFaultCode fault) noexcept {
+  return makeDecision(state_machine_.latchHardFault(fault));
+}
+
 ControllerCoreOutput ControllerCore::apply(
     const ControllerCoreDecision &decision, const math::Vector7d *candidate,
     double steady_dt) {
@@ -149,6 +154,18 @@ ControllerCoreOutput ControllerCore::applyFaultHoldCandidate(
   output.command = safety.command;
   output.absolute_saturated = safety.absolute_saturated;
   output.rate_saturated = safety.rate_saturated;
+  return output;
+}
+
+ControllerCoreOutput ControllerCore::finalizeCommand(
+    const ControllerCoreOutput &proposed) noexcept {
+  if (!proposed.write_command || proposed.command.allFinite()) {
+    return proposed;
+  }
+  const auto hard = latchHardFault(ControllerFaultCode::kTorqueSafetyFailure);
+  ControllerCoreOutput output = makeOutput(hard);
+  output.command.setZero();
+  output.write_command = false;
   return output;
 }
 

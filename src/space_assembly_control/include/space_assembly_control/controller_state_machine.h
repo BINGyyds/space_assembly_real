@@ -65,6 +65,7 @@ struct ReferenceSelectionResult {
 };
 
 void forceTrackingHoldEndpoint(ReferenceDesiredState *desired) noexcept;
+bool allFinite(const ReferenceDesiredState &desired) noexcept;
 
 struct ControllerTransitionDecision {
   ControllerState state = ControllerState::kHold;
@@ -103,4 +104,3 @@ private:
 };
 
 } // namespace space_assembly_control
-

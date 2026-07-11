@@ -53,6 +53,9 @@ struct Se3ImpedanceOutput {
   math::Vector6d jacobian_dot_q_dot = math::Vector6d::Zero();
 };
 
+bool allFinite(const Se3ImpedanceInput &input) noexcept;
+bool allFinite(const Se3ImpedanceOutput &output) noexcept;
+
 /**
  * @brief SE(3) 李群阻抗算法。
  *

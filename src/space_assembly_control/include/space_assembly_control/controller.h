@@ -16,6 +16,7 @@
 #include "space_assembly_control/controller_core.h"
 #include "space_assembly_control/controller_runtime.h"
 #include "space_assembly_control/franka_model.h"
+#include "space_assembly_control/robot_health_gate.h"
 #include "space_assembly_control/se3_impedance_algorithm.h"
 
 namespace space_assembly_control {
@@ -64,7 +65,6 @@ private:
                                const ros::Duration &period,
                                CommandResult *result);
   void resetSelectedAlgorithm();
-  bool modelHealthy(const math::ModelData &model_data) const noexcept;
   const char *impedanceTypeName() const;
 
   std::string arm_id_;
@@ -78,6 +78,7 @@ private:
   std::unique_ptr<ControllerCore> controller_core_;
   ClassicalImpedanceAlgorithm classical_impedance_algorithm_;
   Se3ImpedanceAlgorithm se3_impedance_algorithm_;
+  RobotHealthGate robot_health_gate_;
 
   std::vector<hardware_interface::JointHandle> joint_handles_;
   std::unique_ptr<franka_hw::FrankaModelHandle> model_handle_;

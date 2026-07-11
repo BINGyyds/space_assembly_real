@@ -40,6 +40,9 @@ struct ModelData
     Eigen::Matrix4d transform = Eigen::Matrix4d::Identity();
     Vector6d twist = Vector6d::Zero();
     Vector6d body_twist = Vector6d::Zero();
+    bool robot_mode_move = false;
+    bool has_robot_error = false;
+    double control_command_success_rate = 1.0;
 };
 
 /**
@@ -120,6 +123,11 @@ Vector7d clampAbs(const Vector7d& values, double limit);
  * @return 若不包含 NaN 或 Inf 则返回 true。
  */
 bool allFinite(const Vector7d& values);
+
+/**
+ * @brief 检查控制周期模型数据及其健康标量是否全部为有限值。
+ */
+bool allFinite(const ModelData& data) noexcept;
 
 }  // 命名空间 math
 }  // 命名空间 space_assembly_control

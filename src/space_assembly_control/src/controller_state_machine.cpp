@@ -13,6 +13,13 @@ void forceTrackingHoldEndpoint(ReferenceDesiredState *desired) noexcept {
   desired->external_wrench.setZero();
 }
 
+bool allFinite(const ReferenceDesiredState &desired) noexcept {
+  return desired.transform.allFinite() && desired.body_twist.allFinite() &&
+         desired.body_acceleration.allFinite() &&
+         desired.external_wrench.allFinite() && desired.q_nominal.allFinite() &&
+         std::isfinite(desired.trajectory_elapsed_time);
+}
+
 void ControllerStateMachine::reset() noexcept {
   state_ = ControllerState::kHold;
   fault_ = ControllerFaultCode::kNone;
@@ -162,4 +169,3 @@ ControllerTransitionDecision ControllerStateMachine::enterHold() noexcept {
 }
 
 } // namespace space_assembly_control
-

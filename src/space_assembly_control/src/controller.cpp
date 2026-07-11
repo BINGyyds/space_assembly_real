@@ -15,6 +15,24 @@ namespace math_utils = space_assembly_common::math_utils;
 namespace ros_params = space_assembly_common::ros_params;
 namespace tcp_frame = space_assembly_common::tcp_frame;
 
+namespace {
+
+ControllerFaultCode faultForRobotHealth(RobotHealthFault fault) noexcept {
+  switch (fault) {
+  case RobotHealthFault::kNone:
+    return ControllerFaultCode::kNone;
+  case RobotHealthFault::kInvalidData:
+    return ControllerFaultCode::kInvalidModel;
+  case RobotHealthFault::kRobotError:
+    return ControllerFaultCode::kRobotError;
+  case RobotHealthFault::kLowCommandSuccessRate:
+    return ControllerFaultCode::kLowCommandSuccessRate;
+  }
+  return ControllerFaultCode::kInvalidModel;
+}
+
+} // namespace
+
 bool Controller::init(hardware_interface::RobotHW *robot_hw,
                       ros::NodeHandle &node_handle) {
   if (!loadParameters(node_handle)) {
@@ -59,8 +77,12 @@ void Controller::starting(const ros::Time &time) {
       math::buildModelData(robot_state, *model_handle_),
       tcp_frame_.transform_ee_tcp);
 
+  robot_health_gate_.reset();
   runtime_.starting(time, model_data);
   controller_core_->restart(model_data.tau_commanded);
+  if (!math::allFinite(model_data)) {
+    controller_core_->latchHardFault(ControllerFaultCode::kInvalidModel);
+  }
   deadline_overrun_count_ = 0;
 }
 
@@ -74,14 +96,27 @@ void Controller::update(const ros::Time &time, const ros::Duration &period) {
       steady_dt > torque_safety_limits_.max_period) {
     ++deadline_overrun_count_;
   }
-  const bool model_healthy = modelHealthy(model_data);
+  RobotHealthData health_data;
+  health_data.robot_mode_move = model_data.robot_mode_move;
+  health_data.has_robot_error = model_data.has_robot_error;
+  health_data.control_command_success_rate =
+      model_data.control_command_success_rate;
+  const RobotHealthFault health_fault =
+      robot_health_gate_.update(health_data, steady_dt);
+  const bool model_healthy = math::allFinite(model_data);
 
   ReferenceSelectionResult selection;
-  if (model_healthy) {
+  if (health_fault == RobotHealthFault::kNone && model_healthy) {
     selection = runtime_.selectReference(time, model_data);
   }
-  ControllerCoreDecision decision = controller_core_->decide(
-      selection.event, selection.fault, model_healthy, steady_dt);
+  ControllerCoreDecision decision;
+  if (health_fault != RobotHealthFault::kNone) {
+    decision = controller_core_->latchHardFault(
+        faultForRobotHealth(health_fault));
+  } else {
+    decision = controller_core_->decide(selection.event, selection.fault,
+                                        model_healthy, steady_dt);
+  }
   if (decision.clear_active_reference) {
     runtime_.clearActiveReference();
   }
@@ -130,6 +165,7 @@ void Controller::update(const ros::Time &time, const ros::Duration &period) {
     core_output =
         controller_core_->applyFaultHoldCandidate(candidate, steady_dt);
   }
+  core_output = controller_core_->finalizeCommand(core_output);
   if (core_output.clear_active_reference) {
     runtime_.clearActiveReference();
   }
@@ -137,7 +173,7 @@ void Controller::update(const ros::Time &time, const ros::Duration &period) {
       !decision.capture_hold_target) {
     runtime_.captureHoldTarget(model_data);
   }
-  if (core_output.write_command) {
+  if (core_output.write_command && core_output.command.allFinite()) {
     for (std::size_t index = 0; index < joint_handles_.size(); ++index) {
       joint_handles_[index].setCommand(
           core_output.command[static_cast<Eigen::Index>(index)]);
@@ -162,8 +198,7 @@ void Controller::update(const ros::Time &time, const ros::Duration &period) {
 
   runtime_.publishStatus(time, selection, core_output, command.error,
                          command.error_dot, model_data, steady_dt,
-                         deadline_overrun_count_,
-                         robot_state.control_command_success_rate);
+                         deadline_overrun_count_);
 }
 
 void Controller::stopping(const ros::Time & /*time*/) {}
@@ -373,7 +408,8 @@ bool Controller::computeImpedanceCommand(
     const math::ModelData &model_data,
     const ControllerRuntime::DesiredState &desired, const ros::Duration &period,
     CommandResult *result) {
-  if (result == nullptr) {
+  if (result == nullptr || !math::allFinite(model_data) ||
+      !allFinite(desired)) {
     return false;
   }
   *result = CommandResult{};
@@ -438,17 +474,6 @@ void Controller::resetSelectedAlgorithm() {
     se3_impedance_algorithm_.reset();
     break;
   }
-}
-
-bool Controller::modelHealthy(
-    const math::ModelData &model_data) const noexcept {
-  return model_data.q.allFinite() && model_data.dq.allFinite() &&
-         model_data.coriolis.allFinite() &&
-         model_data.tau_commanded.allFinite() &&
-         model_data.mass.allFinite() && model_data.jacobian.allFinite() &&
-         model_data.body_jacobian.allFinite() &&
-         model_data.transform.allFinite() && model_data.twist.allFinite() &&
-         model_data.body_twist.allFinite();
 }
 
 const char *Controller::impedanceTypeName() const {

@@ -24,6 +24,7 @@ catkin_package(
   LIBRARIES
     space_assembly_runtime_trajectory
     space_assembly_runtime_recording
+    space_assembly_runtime_watchdog
   CATKIN_DEPENDS
     controller_manager_msgs
     franka_msgs
@@ -57,9 +58,14 @@ add_library(space_assembly_runtime_recording
   src/recording/recording_utils.cpp
 )
 
+add_library(space_assembly_runtime_watchdog
+  src/controller_watchdog_policy.cpp
+)
+
 add_executable(cartesian_planner src/nodes/cartesian_planner.cpp)
 add_executable(planner_command_sender src/nodes/planner_command_sender.cpp)
 add_executable(contact_detector src/nodes/contact_detector.cpp)
+add_executable(controller_watchdog src/nodes/controller_watchdog.cpp)
 add_executable(experiment_recorder src/nodes/experiment_recorder.cpp)
 add_executable(trajectory_tracking_recorder src/nodes/trajectory_tracking_recorder.cpp)
 add_executable(reset_home src/tools/reset_home.cpp)
@@ -69,9 +75,11 @@ add_executable(ft_sensor_joint_pose_calibrator src/tools/ft_sensor_joint_pose_ca
 set(runtime_targets
   space_assembly_runtime_trajectory
   space_assembly_runtime_recording
+  space_assembly_runtime_watchdog
   cartesian_planner
   planner_command_sender
   contact_detector
+  controller_watchdog
   experiment_recorder
   trajectory_tracking_recorder
   reset_home
@@ -79,15 +87,25 @@ set(runtime_targets
   ft_sensor_joint_pose_calibrator
 )
 foreach(target IN LISTS runtime_targets)
-  target_compile_features(${target} PRIVATE cxx_std_17)
+  if("${target}" STREQUAL "space_assembly_runtime_watchdog" OR
+     "${target}" STREQUAL "controller_watchdog")
+    target_compile_features(${target} PRIVATE cxx_std_14)
+  else()
+    target_compile_features(${target} PRIVATE cxx_std_17)
+  endif()
   add_dependencies(${target} ${catkin_EXPORTED_TARGETS})
 endforeach()
 
 target_link_libraries(space_assembly_runtime_trajectory ${catkin_LIBRARIES} yaml-cpp)
 target_link_libraries(space_assembly_runtime_recording ${catkin_LIBRARIES})
+target_link_libraries(space_assembly_runtime_watchdog ${catkin_LIBRARIES})
 target_link_libraries(cartesian_planner space_assembly_runtime_trajectory ${catkin_LIBRARIES} yaml-cpp)
 target_link_libraries(planner_command_sender ${catkin_LIBRARIES} yaml-cpp)
 target_link_libraries(contact_detector space_assembly_runtime_recording ${catkin_LIBRARIES})
+target_link_libraries(controller_watchdog
+  space_assembly_runtime_watchdog
+  ${catkin_LIBRARIES}
+)
 target_link_libraries(experiment_recorder space_assembly_runtime_recording ${catkin_LIBRARIES})
 target_link_libraries(trajectory_tracking_recorder space_assembly_runtime_recording ${catkin_LIBRARIES})
 target_link_libraries(reset_home ${catkin_LIBRARIES} Franka::Franka)
@@ -95,6 +113,35 @@ target_link_libraries(set_franka_load ${catkin_LIBRARIES})
 target_link_libraries(ft_sensor_joint_pose_calibrator ${catkin_LIBRARIES} Franka::Franka)
 
 if(CATKIN_ENABLE_TESTING)
+  catkin_add_gtest(controller_watchdog_policy_test
+    test/controller_watchdog_test.cpp
+  )
+  if(TARGET controller_watchdog_policy_test)
+    target_compile_features(controller_watchdog_policy_test PRIVATE cxx_std_14)
+    target_link_libraries(controller_watchdog_policy_test
+      space_assembly_runtime_watchdog
+    )
+  endif()
+
+  find_package(rostest REQUIRED)
+  add_rostest_gtest(controller_watchdog_rostest
+    test/controller_watchdog.test
+    test/controller_watchdog_test.cpp
+  )
+  if(TARGET controller_watchdog_rostest)
+    target_compile_definitions(controller_watchdog_rostest
+      PRIVATE SPACE_ASSEMBLY_RUNTIME_ROSTEST
+    )
+    target_compile_features(controller_watchdog_rostest PRIVATE cxx_std_14)
+    add_dependencies(controller_watchdog_rostest
+      controller_watchdog
+      ${catkin_EXPORTED_TARGETS}
+    )
+    target_link_libraries(controller_watchdog_rostest
+      ${catkin_LIBRARIES}
+    )
+  endif()
+
   catkin_add_gtest(space_assembly_runtime_trajectory_test
     test/trajectory_test.cpp
   )

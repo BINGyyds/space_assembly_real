@@ -6,10 +6,47 @@
 #include <space_assembly_common/lie_group.h>
 #include <space_assembly_common/transformations.h>
 
+#include "space_assembly_control/fixed_size_solver_checks.h"
+
 namespace space_assembly_control {
 
 namespace lie = space_assembly_common::lie_group;
 namespace transformations = space_assembly_common::transformations;
+namespace solver_checks = fixed_size_solver_checks;
+
+namespace {
+
+constexpr double kMaximumControlPeriod = 0.005;
+
+bool parametersAllFinite(
+    const ClassicalImpedanceParameters &parameters) noexcept {
+  return parameters.stiffness.allFinite() && parameters.damping.allFinite() &&
+         std::isfinite(parameters.nullspace_stiffness) &&
+         std::isfinite(parameters.nullspace_damping) &&
+         std::isfinite(parameters.pseudoinverse_damping) &&
+         std::isfinite(parameters.jacobian_dot_filter_cutoff_hz) &&
+         std::isfinite(parameters.wrench_feedforward_scale) &&
+         std::isfinite(parameters.translational_error_clip) &&
+         std::isfinite(parameters.rotational_error_clip);
+}
+
+} // namespace
+
+bool allFinite(const ClassicalImpedanceInput &input) noexcept {
+  return math::allFinite(input.model) && input.desired_transform.allFinite() &&
+         input.desired_body_twist.allFinite() &&
+         input.desired_body_acceleration.allFinite() &&
+         input.desired_external_wrench.allFinite() &&
+         input.q_nominal.allFinite() && parametersAllFinite(input.parameters) &&
+         std::isfinite(input.dt);
+}
+
+bool allFinite(const ClassicalImpedanceOutput &output) noexcept {
+  return output.torque.allFinite() && output.error.allFinite() &&
+         output.error_dot.allFinite() && output.tau_task.allFinite() &&
+         output.tau_null.allFinite() &&
+         output.jacobian_dot_q_dot.allFinite();
+}
 
 void ClassicalImpedanceAlgorithm::reset() {
   state_.previous_jacobian.setZero();
@@ -20,8 +57,12 @@ void ClassicalImpedanceAlgorithm::reset() {
 bool ClassicalImpedanceAlgorithm::update(const ClassicalImpedanceInput &input,
                                          ClassicalImpedanceOutput &output) {
   output = ClassicalImpedanceOutput{};
+  if (!allFinite(input) || input.dt <= 0.0 ||
+      input.dt > kMaximumControlPeriod) {
+    return false;
+  }
 
-  // 1. 读取当前 TCP 位姿、目标 TCP 位姿和空间速度。
+  ClassicalImpedanceOutput candidate;
   const Eigen::Vector3d position = input.model.transform.block<3, 1>(0, 3);
   const Eigen::Matrix3d rotation = input.model.transform.block<3, 3>(0, 0);
   const Eigen::Vector3d target_position =
@@ -36,12 +77,18 @@ bool ClassicalImpedanceAlgorithm::update(const ClassicalImpedanceInput &input,
       transformations::worldGeometricAccelerationFromBody(
           input.desired_transform, input.desired_body_twist,
           input.desired_body_acceleration);
+  if (!target_twist.allFinite() || !target_acceleration.allFinite()) {
+    return false;
+  }
 
-  // 2. 估计 world geometric Jacobian 的时间导数。
+  math::Matrix6x7d next_filtered_jacobian_dot = math::Matrix6x7d::Zero();
   math::Matrix6x7d jacobian_dot = math::Matrix6x7d::Zero();
-  if (state_.has_previous_jacobian && input.dt > 1.0e-9) {
+  if (state_.has_previous_jacobian) {
     const math::Matrix6x7d raw_jacobian_dot =
         (input.model.jacobian - state_.previous_jacobian) / input.dt;
+    if (!raw_jacobian_dot.allFinite()) {
+      return false;
+    }
     if (input.parameters.jacobian_dot_filter_cutoff_hz > 0.0) {
       constexpr double kTwoPi = 6.28318530717958647692;
       const double alpha = std::clamp(
@@ -49,89 +96,96 @@ bool ClassicalImpedanceAlgorithm::update(const ClassicalImpedanceInput &input,
                          input.parameters.jacobian_dot_filter_cutoff_hz *
                          input.dt),
           0.0, 1.0);
-      state_.filtered_jacobian_dot =
+      next_filtered_jacobian_dot =
           alpha * raw_jacobian_dot +
           (1.0 - alpha) * state_.filtered_jacobian_dot;
-      jacobian_dot = state_.filtered_jacobian_dot;
-    } else {
-      state_.filtered_jacobian_dot.setZero();
+      jacobian_dot = next_filtered_jacobian_dot;
     }
-  } else {
-    state_.filtered_jacobian_dot.setZero();
   }
-  state_.previous_jacobian = input.model.jacobian;
-  state_.has_previous_jacobian = true;
-  output.jacobian_dot_q_dot = jacobian_dot * input.model.dq;
+  if (!jacobian_dot.allFinite() || !next_filtered_jacobian_dot.allFinite()) {
+    return false;
+  }
+  candidate.jacobian_dot_q_dot = jacobian_dot * input.model.dq;
 
-  // 3. 计算 desired-current 方向的笛卡尔位姿误差和速度误差。
-  // 位置误差，表达在 base/world frame。
-  output.error.head<3>() = target_position - position;
-  if (std::isfinite(input.parameters.translational_error_clip) &&
-      input.parameters.translational_error_clip > 0.0) {
+  candidate.error.head<3>() = target_position - position;
+  if (input.parameters.translational_error_clip > 0.0) {
     const Eigen::Vector3d limit =
         Eigen::Vector3d::Constant(input.parameters.translational_error_clip);
-    output.error.head<3>() =
-        output.error.head<3>().cwiseMax(-limit).cwiseMin(limit);
+    candidate.error.head<3>() =
+        candidate.error.head<3>().cwiseMax(-limit).cwiseMin(limit);
   }
-
-  // 姿态误差 so(3)，表达为从当前姿态转到目标姿态的旋转向量。
-  output.error.tail<3>() =
+  candidate.error.tail<3>() =
       lie::logRotation(target_rotation * rotation.transpose());
-  if (std::isfinite(input.parameters.rotational_error_clip) &&
-      input.parameters.rotational_error_clip > 0.0) {
+  if (input.parameters.rotational_error_clip > 0.0) {
     const Eigen::Vector3d limit =
         Eigen::Vector3d::Constant(input.parameters.rotational_error_clip);
-    output.error.tail<3>() =
-        output.error.tail<3>().cwiseMax(-limit).cwiseMin(limit);
+    candidate.error.tail<3>() =
+        candidate.error.tail<3>().cwiseMax(-limit).cwiseMin(limit);
+  }
+  candidate.error_dot = target_twist - current_twist;
+  if (!candidate.error.allFinite() || !candidate.error_dot.allFinite() ||
+      !candidate.jacobian_dot_q_dot.allFinite()) {
+    return false;
   }
 
-  // 速度误差。几何 twist 只旋转坐标表达，不引入 screw twist 的 p x omega
-  // 平移耦合。
-  output.error_dot = target_twist - current_twist;
-
-  // 4. 计算操作空间惯量、质量加权伪逆和力矩空间零空间投影。
-  // 质量矩阵对称化，避免数值误差影响 LDLT 分解。
   const math::Matrix7d mass =
       0.5 * (input.model.mass + input.model.mass.transpose());
-  const math::Matrix7d mass_inverse =
-      mass.ldlt().solve(math::Matrix7d::Identity());
-  // Lambda inverse = J M^-1 J^T，附加阻尼用于奇异附近正则化。
+  const math::Matrix7d joint_identity = math::Matrix7d::Identity();
+  math::Matrix7d mass_inverse;
+  if (!solver_checks::solvePositiveDefinite(
+          mass, joint_identity, &mass_inverse)) {
+    return false;
+  }
   const math::Matrix6d task_inertia_inverse =
       input.model.jacobian * mass_inverse * input.model.jacobian.transpose() +
       std::max(0.0, input.parameters.pseudoinverse_damping) *
           math::Matrix6d::Identity();
-  const math::Matrix6d task_inertia =
-      task_inertia_inverse.ldlt().solve(math::Matrix6d::Identity());
-  // 质量加权伪逆 J# = M^-1 J^T Lambda。
+  const math::Matrix6d task_identity = math::Matrix6d::Identity();
+  math::Matrix6d task_inertia;
+  if (!task_inertia_inverse.allFinite() ||
+      !solver_checks::solvePositiveDefinite(
+          task_inertia_inverse, task_identity, &task_inertia)) {
+    return false;
+  }
   const math::Matrix7x6d pseudo_inverse =
       mass_inverse * input.model.jacobian.transpose() * task_inertia;
-  // 力矩空间零空间投影，用于让姿态项不影响一阶任务力矩。
   const math::Matrix7d null_projector =
       math::Matrix7d::Identity() -
       input.model.jacobian.transpose() * pseudo_inverse.transpose();
+  if (!pseudo_inverse.allFinite() || !null_projector.allFinite()) {
+    return false;
+  }
 
-  // 5. 计算操作空间动力学前馈和保持原物理单位的阻抗 wrench。
   const math::Vector6d dynamics_feedforward_wrench =
-      task_inertia * (target_acceleration - output.jacobian_dot_q_dot);
+      task_inertia * (target_acceleration - candidate.jacobian_dot_q_dot);
   const math::Vector6d impedance_wrench =
-      input.parameters.stiffness * output.error +
-      input.parameters.damping * output.error_dot;
+      input.parameters.stiffness * candidate.error +
+      input.parameters.damping * candidate.error_dot;
   const math::Vector6d task_wrench =
       dynamics_feedforward_wrench + impedance_wrench +
-      input.parameters.wrench_feedforward_scale * input.desired_external_wrench;
-  output.tau_task = input.model.jacobian.transpose() * task_wrench;
+      input.parameters.wrench_feedforward_scale *
+          input.desired_external_wrench;
+  candidate.tau_task = input.model.jacobian.transpose() * task_wrench;
 
-  // 6. 在零空间中加入 nominal 关节姿态保持，不改变一阶任务力矩方向。
-  // 关节姿态误差和阻尼项。
   const math::Vector7d posture_error = input.q_nominal - input.model.q;
   const math::Vector7d velocity_error = -input.model.dq;
   const math::Vector7d tau_null_base =
       input.parameters.nullspace_stiffness * posture_error +
       input.parameters.nullspace_damping * velocity_error;
-  output.tau_null = null_projector * tau_null_base;
+  candidate.tau_null = null_projector * tau_null_base;
+  candidate.torque =
+      candidate.tau_task + input.model.coriolis + candidate.tau_null;
+  if (!dynamics_feedforward_wrench.allFinite() ||
+      !impedance_wrench.allFinite() || !task_wrench.allFinite() ||
+      !posture_error.allFinite() || !velocity_error.allFinite() ||
+      !tau_null_base.allFinite() || !allFinite(candidate)) {
+    return false;
+  }
 
-  // 7. 叠加 Franka 模型 Coriolis 补偿，输出最终 torque command。
-  output.torque = output.tau_task + input.model.coriolis + output.tau_null;
+  state_.previous_jacobian = input.model.jacobian;
+  state_.filtered_jacobian_dot = next_filtered_jacobian_dot;
+  state_.has_previous_jacobian = true;
+  output = candidate;
   return true;
 }
 

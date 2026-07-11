@@ -28,7 +28,8 @@ TEST(ControllerCore, RestartInitializesHoldAndTrustedHandoff) {
   const auto decision = core.decide(control::ReferenceEvent::kNone,
                                     control::ControllerFaultCode::kNone, true,
                                     0.001);
-  const auto hold = control::math::Vector7d::Constant(0.2);
+  const control::math::Vector7d hold =
+      control::math::Vector7d::Constant(0.2);
   const auto output = core.apply(decision, &hold, 0.001);
   EXPECT_TRUE(output.write_command);
   EXPECT_TRUE(output.command.isApprox(hold));
@@ -61,7 +62,7 @@ TEST(ControllerCore, HealthyAlgorithmFailureCapturesFaultHoldImmediately) {
   EXPECT_TRUE(fallback.capture_hold_target);
   EXPECT_TRUE(fallback.clear_active_reference);
 
-  const auto hold = control::math::Vector7d::Zero();
+  const control::math::Vector7d hold = control::math::Vector7d::Zero();
   const auto output = core.apply(fallback, &hold, 0.001);
   EXPECT_TRUE(output.write_command);
   EXPECT_EQ(output.state, control::ControllerState::kFaultHold);
@@ -95,7 +96,7 @@ TEST(ControllerCore, HardFaultDoesNotReadModelCandidate) {
 
 TEST(ControllerCore, InvalidHandoffHardFaultDoesNotWriteUntrustedCommand) {
   control::ControllerCore core(testLimits());
-  auto invalid_handoff = control::math::Vector7d::Zero();
+  control::math::Vector7d invalid_handoff = control::math::Vector7d::Zero();
   invalid_handoff[0] = 1000.0;
   EXPECT_FALSE(core.restart(invalid_handoff));
   const auto decision = core.decide(control::ReferenceEvent::kNone,
@@ -114,7 +115,7 @@ TEST(ControllerCore, NormalGuardFailureUsesEmergencyZeroInSameCycle) {
   const auto decision = core.decide(control::ReferenceEvent::kNone,
                                     control::ControllerFaultCode::kNone, true,
                                     0.001);
-  auto invalid = control::math::Vector7d::Zero();
+  control::math::Vector7d invalid = control::math::Vector7d::Zero();
   invalid[0] = std::numeric_limits<double>::quiet_NaN();
   const auto output = core.apply(decision, &invalid, 0.001);
   EXPECT_EQ(output.state, control::ControllerState::kHardFault);
@@ -144,7 +145,8 @@ TEST(ControllerCore, AbsoluteSaturationForOneHundredMillisecondsFaults) {
   limits.absolute = control::math::Vector7d::Constant(1.0);
   control::ControllerCore core(limits);
   ASSERT_TRUE(core.restart(control::math::Vector7d::Zero()));
-  const auto desired = control::math::Vector7d::Constant(2.0);
+  const control::math::Vector7d desired =
+      control::math::Vector7d::Constant(2.0);
 
   control::ControllerCoreOutput output;
   for (int cycle = 0; cycle < 20; ++cycle) {
@@ -171,7 +173,7 @@ TEST(ControllerCore, RateSaturationForFiveHundredMillisecondsFaults) {
   ASSERT_TRUE(core.restart(control::math::Vector7d::Zero()));
   core.decide(control::ReferenceEvent::kFreshTrajectory,
               control::ControllerFaultCode::kNone, true, 0.005);
-  auto desired = control::math::Vector7d::Zero();
+  control::math::Vector7d desired = control::math::Vector7d::Zero();
   desired[0] = 50.0;
 
   control::ControllerCoreOutput output;
@@ -198,7 +200,8 @@ TEST(ControllerCore, RateSaturationForFiveHundredMillisecondsFaults) {
   EXPECT_TRUE(output.rate_saturated);
   EXPECT_NEAR(output.rate_saturation_duration, 0.500, 1.0e-12);
 
-  auto newly_captured_hold = control::math::Vector7d::Zero();
+  control::math::Vector7d newly_captured_hold =
+      control::math::Vector7d::Zero();
   newly_captured_hold[0] = -50.0;
   const auto hold_output =
       core.applyFaultHoldCandidate(newly_captured_hold, 0.005);
@@ -229,8 +232,9 @@ TEST(ControllerCore, ConsecutiveSaturationDurationResetsWhenClear) {
   limits.absolute = control::math::Vector7d::Constant(1.0);
   control::ControllerCore core(limits);
   ASSERT_TRUE(core.restart(control::math::Vector7d::Zero()));
-  const auto saturated = control::math::Vector7d::Constant(2.0);
-  const auto clear = control::math::Vector7d::Zero();
+  const control::math::Vector7d saturated =
+      control::math::Vector7d::Constant(2.0);
+  const control::math::Vector7d clear = control::math::Vector7d::Zero();
   auto decision = core.decide(control::ReferenceEvent::kNone,
                               control::ControllerFaultCode::kNone, true, 0.005);
   auto output = core.apply(decision, &saturated, 0.005);
