@@ -52,3 +52,19 @@ TEST(ControllerStatusPublishGate, IgnoresInvalidControlPeriods) {
   EXPECT_FALSE(gate.shouldAttempt(false, 0.099, 0.1));
   EXPECT_TRUE(gate.shouldAttempt(false, 0.001, 0.1));
 }
+
+TEST(ControllerStatusPublishGate,
+     PublishedHardFaultRetriesEveryInvalidPeriodCycle) {
+  control::ControllerStatusPublishGate gate;
+  gate.reset();
+  gate.recordPublished(true);
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+
+  EXPECT_TRUE(gate.shouldAttempt(true, 0.0, 0.1));
+  gate.recordPublished(true);
+  EXPECT_TRUE(gate.shouldAttempt(true, -0.001, 0.1));
+  gate.recordPublished(true);
+  EXPECT_TRUE(gate.shouldAttempt(true, nan, 0.1));
+  gate.recordPublished(true);
+  EXPECT_TRUE(gate.shouldAttempt(true, 0.0, 0.1));
+}

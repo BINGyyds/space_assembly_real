@@ -200,6 +200,17 @@ void testHealthyStatusRearmsAfterSuccessfulStop() {
   expect(!policy.shouldAttemptStop(atMilliseconds(1000)),
          "one fault cycle must not repeat a successful stop");
 
+  policy.observeStatus(Status{false, true});
+  expect(policy.stopSucceeded(),
+         "stop-only mixed status must preserve the success latch");
+  expect(!policy.shouldAttemptStop(atMilliseconds(1000)),
+         "stop-only mixed status must not rearm the policy");
+  policy.observeStatus(Status{true, false});
+  expect(policy.stopSucceeded(),
+         "fault-only mixed status must preserve the success latch");
+  expect(!policy.shouldAttemptStop(atMilliseconds(1000)),
+         "fault-only mixed status must not rearm the policy");
+
   policy.observeStatus(Status{false, false});
   expect(!policy.stopSucceeded(),
          "explicit healthy status must clear the prior success latch");
