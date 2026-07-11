@@ -1,35 +1,31 @@
 #include "space_assembly_control/controller_runtime.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <utility>
 #include <vector>
 
 #include <ros/console.h>
 #include <space_assembly_common/lie_group.h>
-#include <space_assembly_common/math_utils.h>
 #include <space_assembly_common/reference_trajectory_sampler.h>
-#include <space_assembly_common/ros_params.h>
 #include <space_assembly_common/transformations.h>
 
 namespace space_assembly_control {
 
 namespace lie = space_assembly_common::lie_group;
-namespace math_utils = space_assembly_common::math_utils;
-namespace ros_params = space_assembly_common::ros_params;
-namespace transformations = space_assembly_common::transformations;
 namespace reference_trajectory = space_assembly_common::reference_trajectory;
+namespace transformations = space_assembly_common::transformations;
 
 bool ControllerRuntime::init(
     ros::NodeHandle &node_handle,
     const space_assembly_common::tcp_frame::TcpFrameConfig &tcp_frame) {
-  tcp_frame_ = tcp_frame;
-
+  (void)tcp_frame;
   ros::NodeHandle hardware_nh(node_handle, "hardware");
   ros::NodeHandle controller_nh(node_handle, "controller");
   ros::NodeHandle safety_nh(node_handle, "safety");
   ros::NodeHandle diagnostics_nh(node_handle, "diagnostics");
-  ros::NodeHandle external_wrench_nh(node_handle, "external_wrench_feedback");
+  ros::NodeHandle legacy_wrench_nh(node_handle, "external_wrench_feedback");
 
   if (!hardware_nh.getParam("base_frame_id", base_frame_id_) ||
       base_frame_id_.empty()) {
@@ -42,19 +38,31 @@ bool ControllerRuntime::init(
                                    trajectory_topic_);
   controller_nh.param<std::string>("status_topic", status_topic_,
                                    status_topic_);
+  controller_nh.param<std::string>("cancel_topic", cancel_topic_,
+                                   cancel_topic_);
   controller_nh.param("command_timeout", command_timeout_, command_timeout_);
   controller_nh.param("status_publish_rate", status_publish_rate_,
                       status_publish_rate_);
   controller_nh.param("no_reference_joint_stiffness",
                       no_reference_joint_stiffness_,
                       no_reference_joint_stiffness_);
-  controller_nh.param("no_reference_joint_damping", no_reference_joint_damping_,
+  controller_nh.param("no_reference_joint_damping",
+                      no_reference_joint_damping_,
                       no_reference_joint_damping_);
   diagnostics_nh.param("enabled", diagnostics_enabled_, diagnostics_enabled_);
   diagnostics_nh.param<std::string>("topic", diagnostics_topic_,
                                     diagnostics_topic_);
   diagnostics_nh.param("publish_rate", diagnostics_publish_rate_,
                        diagnostics_publish_rate_);
+
+  bool legacy_wrench_enabled = false;
+  legacy_wrench_nh.param("enabled", legacy_wrench_enabled,
+                         legacy_wrench_enabled);
+  if (legacy_wrench_enabled) {
+    ROS_ERROR_STREAM("ControllerRuntime: external_wrench_feedback/enabled is "
+                     "no longer supported");
+    return false;
+  }
 
   std::vector<double> home_position_values;
   if (controller_nh.getParam("homepos", home_position_values)) {
@@ -79,22 +87,6 @@ bool ControllerRuntime::init(
                   max_position_error_);
   safety_nh.param("max_orientation_error", max_orientation_error_,
                   max_orientation_error_);
-  external_wrench_nh.param("enabled", external_wrench_feedback_enabled_,
-                           external_wrench_feedback_enabled_);
-  external_wrench_nh.param<std::string>("topic", external_wrench_topic_,
-                                        external_wrench_topic_);
-  external_wrench_nh.param("timeout", external_wrench_timeout_,
-                           external_wrench_timeout_);
-
-  if (!ros_params::readVector6Param(external_wrench_nh, "scale",
-                                    math_utils::taskVector(1.0, 1.0),
-                                    &external_wrench_scale_) ||
-      !ros_params::readVector6Param(external_wrench_nh, "max_abs",
-                                    math_utils::taskVector(50.0, 5.0),
-                                    &external_wrench_max_abs_)) {
-    return false;
-  }
-
   status_publish_rate_ = std::max(1.0, status_publish_rate_);
   diagnostics_publish_rate_ = std::max(1.0, diagnostics_publish_rate_);
   if (no_reference_joint_stiffness_ < 0.0 ||
@@ -103,43 +95,22 @@ bool ControllerRuntime::init(
                      "must be non-negative");
     return false;
   }
-  if (external_wrench_feedback_enabled_ && external_wrench_topic_.empty()) {
-    ROS_ERROR_STREAM("ControllerRuntime: external_wrench_feedback/topic must "
-                     "not be empty when feedback is enabled");
-    return false;
-  }
-  if (external_wrench_timeout_ < 0.0) {
-    ROS_ERROR_STREAM("ControllerRuntime: external_wrench_feedback/timeout must "
-                     "be non-negative");
-    return false;
-  }
-  for (Eigen::Index index = 0; index < external_wrench_max_abs_.size();
-       ++index) {
-    if (external_wrench_max_abs_[index] < 0.0) {
-      ROS_ERROR_STREAM("ControllerRuntime: external_wrench_feedback/max_abs "
-                       "values must be non-negative");
-      return false;
-    }
-  }
 
   trajectory_subscriber_ = node_handle.subscribe(
       trajectory_topic_, 1, &ControllerRuntime::trajectoryCallback, this,
       ros::TransportHints().reliable().tcpNoDelay());
-  external_wrench_buffer_.writeFromNonRT(ExternalWrenchSample{});
-  if (external_wrench_feedback_enabled_) {
-    external_wrench_subscriber_ = node_handle.subscribe(
-        external_wrench_topic_, 1, &ControllerRuntime::externalWrenchCallback,
-        this, ros::TransportHints().reliable().tcpNoDelay());
-  }
+  cancel_subscriber_ = node_handle.subscribe(
+      cancel_topic_, 1, &ControllerRuntime::cancelCallback, this,
+      ros::TransportHints().reliable().tcpNoDelay());
   status_publisher_ = std::make_unique<
       realtime_tools::RealtimePublisher<space_assembly_msgs::ControllerStatus>>(
       node_handle, status_topic_, 1);
+  status_publisher_->msg_.detail = "see_state_and_fault_code";
   if (diagnostics_enabled_) {
     diagnostics_publisher_ = std::make_unique<realtime_tools::RealtimePublisher<
         space_assembly_msgs::ControllerDiagnostics>>(node_handle,
                                                      diagnostics_topic_, 1);
   }
-
   return true;
 }
 
@@ -149,11 +120,10 @@ void ControllerRuntime::starting(const ros::Time &time,
   if (!has_home_joint_position_) {
     home_joint_position_ = startup_joint_position_;
   }
-  no_reference_hold_joint_position_ = startup_joint_position_;
+  hold_joint_position_ = startup_joint_position_;
   startup_transform_ = model_data.transform;
-  no_reference_hold_initialized_ = true;
-  had_active_reference_last_cycle_ = false;
   trajectory_mailbox_.markStarted(receipt_counter_.snapshot());
+  cancel_requested_.store(false, std::memory_order_release);
   last_status_publish_time_ = time;
   last_diagnostics_publish_time_ = time;
 }
@@ -166,7 +136,6 @@ void ControllerRuntime::trajectoryCallback(
                      "generation overflowed");
     return;
   }
-
   if (message == nullptr) {
     ROS_WARN("ControllerRuntime: rejected null trajectory");
     return;
@@ -191,63 +160,47 @@ void ControllerRuntime::trajectoryCallback(
                     << "` because all command slots are occupied");
     return;
   }
-
   ROS_INFO_STREAM("ControllerRuntime: received trajectory `"
                   << message->trajectory_id << "` with "
                   << message->points.size() << " points, generation "
                   << generation);
 }
 
-void ControllerRuntime::externalWrenchCallback(
-    const geometry_msgs::WrenchStampedConstPtr &message) {
-  if (message == nullptr) {
-    return;
-  }
-
-  if (!message->header.frame_id.empty() &&
-      message->header.frame_id != tcp_frame_.frame_id) {
-    ROS_WARN_THROTTLE(1.0,
-                      "ControllerRuntime: ignored external wrench in frame "
-                      "`%s`; expected `%s`",
-                      message->header.frame_id.c_str(),
-                      tcp_frame_.frame_id.c_str());
-    return;
-  }
-
-  ExternalWrenchSample sample;
-  sample.valid = true;
-  sample.stamp =
-      message->header.stamp.isZero() ? ros::Time::now() : message->header.stamp;
-  sample.wrench = transformations::vectorFromWrench(message->wrench)
-                      .cwiseProduct(external_wrench_scale_);
-  sample.wrench = math_utils::clampAbs(sample.wrench, external_wrench_max_abs_);
-
-  if (!sample.wrench.allFinite()) {
-    ROS_WARN_THROTTLE(
-        1.0, "ControllerRuntime: ignored non-finite external wrench feedback");
-    return;
-  }
-
-  external_wrench_buffer_.writeFromNonRT(sample);
+void ControllerRuntime::cancelCallback(
+    const std_msgs::EmptyConstPtr &message) {
+  (void)message;
+  cancel_requested_.store(true, std::memory_order_release);
 }
 
-ControllerRuntime::DesiredState
-ControllerRuntime::selectDesiredState(const ros::Time &time,
-                                      const math::ModelData &model_data) {
+ReferenceSelectionResult
+ControllerRuntime::selectReference(const ros::Time &time,
+                                   const math::ModelData &model_data) {
   (void)time;
-  return selectDesiredStateAtSteadyTime(TrajectorySteadyClock::now(),
-                                        model_data);
+  return selectReferenceAtSteadyTime(TrajectorySteadyClock::now(), model_data);
 }
 
-ControllerRuntime::DesiredState
-ControllerRuntime::selectDesiredStateAtSteadyTime(
+ReferenceSelectionResult ControllerRuntime::selectReferenceAtSteadyTime(
     const TrajectorySteadyClock::time_point &steady_now,
     const math::ModelData &model_data) {
-  DesiredState desired;
-  desired.transform = startup_transform_;
-  desired.q_nominal = nominalJointPosition();
-  desired.detail = "hold_joint_position";
+  ReferenceSelectionResult result;
+  result.desired.transform = startup_transform_;
+  result.desired.q_nominal = nominalJointPosition();
 
+  const auto *active_before_cancel = trajectory_mailbox_.active();
+  if (cancel_requested_.exchange(false, std::memory_order_acq_rel)) {
+    if (active_before_cancel != nullptr) {
+      result.generation = active_before_cancel->generation;
+      result.command_age = std::max(
+          0.0, std::chrono::duration<double>(steady_now -
+                                             active_before_cancel->receipt_steady)
+                   .count());
+    }
+    trajectory_mailbox_.clearActive();
+    result.event = ReferenceEvent::kCancelled;
+    return result;
+  }
+
+  const bool had_active = trajectory_mailbox_.active() != nullptr;
   const auto ready = trajectory_mailbox_.latestReady();
   if (ready) {
     const geometry_msgs::Pose current_pose =
@@ -261,106 +214,97 @@ ControllerRuntime::selectDesiredStateAtSteadyTime(
     current_body_twist.angular.z = model_data.body_twist[5];
     if (isTrajectoryStartContinuous(*ready.command, current_pose,
                                     current_body_twist,
-                                    trajectory_continuity_limits_, nullptr)) {
-      trajectory_mailbox_.accept(ready);
+                                    trajectory_continuity_limits_, nullptr) &&
+        trajectory_mailbox_.accept(ready)) {
+      result.event = had_active ? ReferenceEvent::kPreempt
+                                : ReferenceEvent::kFreshTrajectory;
     } else {
       trajectory_mailbox_.reject(ready);
     }
   }
 
   const auto *command = trajectory_mailbox_.active();
-  reference_trajectory::ReferenceTrajectorySample sample;
   if (command == nullptr) {
-    return desired;
+    return result;
   }
+  result.generation = command->generation;
+  result.command_age =
+      std::max(0.0, std::chrono::duration<double>(steady_now -
+                                                  command->receipt_steady)
+                        .count());
   const double elapsed = trajectoryElapsedTime(*command, steady_now);
+  const double terminal_time =
+      command->trajectory.points.back().time_from_start.toSec();
+  if (!command->trajectory.hold_last_point && elapsed >= terminal_time) {
+    trajectory_mailbox_.clearActive();
+    result.event = ReferenceEvent::kCompleted;
+    return result;
+  }
+
+  reference_trajectory::ReferenceTrajectorySample sample;
   const ros::Time sample_time =
       command->trajectory.header.stamp + ros::Duration(elapsed);
   if (!reference_trajectory::sample(command->trajectory, sample_time,
                                     command_timeout_, &sample)) {
-    return desired;
+    trajectory_mailbox_.clearActive();
+    result.event = ReferenceEvent::kReferenceFault;
+    result.fault = ControllerFaultCode::kInvalidReference;
+    return result;
   }
-  desired.active_reference = true;
-  desired.transform = sample.transform;
-  desired.body_twist = sample.body_twist;
-  desired.body_acceleration = sample.body_acceleration;
-  desired.external_wrench =
+  result.desired.transform = sample.transform;
+  result.desired.body_twist = sample.body_twist;
+  result.desired.body_acceleration = sample.body_acceleration;
+  result.desired.external_wrench =
       sample.has_wrench ? sample.wrench : math::Vector6d::Zero();
-  desired.q_nominal = nominalJointPosition();
-  desired.trajectory_elapsed_time = elapsed;
-  desired.detail = "tracking_trajectory";
+  result.desired.q_nominal = nominalJointPosition();
+  result.desired.trajectory_elapsed_time = elapsed;
 
-  const math::Vector6d error =
-      lie::logTransform(model_data.transform.inverse() * desired.transform);
+  if (command->trajectory.hold_last_point && elapsed >= terminal_time) {
+    forceTrackingHoldEndpoint(&result.desired);
+    if (result.event == ReferenceEvent::kNone) {
+      result.event = ReferenceEvent::kHoldRequested;
+    }
+  }
+
+  const math::Vector6d error = lie::logTransform(
+      model_data.transform.inverse() * result.desired.transform);
   if ((max_position_error_ > 0.0 &&
        error.head<3>().norm() > max_position_error_) ||
       (max_orientation_error_ > 0.0 &&
        error.tail<3>().norm() > max_orientation_error_)) {
-    desired.active_reference = false;
-    desired.transform = startup_transform_;
-    desired.body_twist = math::Vector6d::Zero();
-    desired.body_acceleration = math::Vector6d::Zero();
-    desired.external_wrench = math::Vector6d::Zero();
-    desired.q_nominal = nominalJointPosition();
-    desired.detail = "hold_joint_position_trajectory_error_limit";
-    return desired;
+    trajectory_mailbox_.clearActive();
+    result.desired = ReferenceDesiredState{};
+    result.desired.transform = startup_transform_;
+    result.desired.q_nominal = nominalJointPosition();
+    result.event = ReferenceEvent::kReferenceFault;
+    result.fault = ControllerFaultCode::kInvalidReference;
   }
-
-  return desired;
+  return result;
 }
 
-ControllerRuntime::ExternalWrenchFeedback
-ControllerRuntime::selectExternalWrenchFeedback(const ros::Time &time) {
-  ExternalWrenchFeedback feedback;
-  if (!external_wrench_feedback_enabled_) {
-    return feedback;
-  }
-
-  const ExternalWrenchSample *sample = external_wrench_buffer_.readFromRT();
-  if (sample == nullptr || !sample->valid) {
-    return feedback;
-  }
-
-  if (external_wrench_timeout_ > 0.0 && !sample->stamp.isZero() &&
-      (time - sample->stamp).toSec() > external_wrench_timeout_) {
-    return feedback;
-  }
-
-  feedback.active = true;
-  feedback.wrench = sample->wrench;
-  return feedback;
+void ControllerRuntime::captureHoldTarget(
+    const math::ModelData &model_data) noexcept {
+  hold_joint_position_ = model_data.q;
 }
 
-void ControllerRuntime::prepareNoReferenceHold(
-    const math::ModelData &model_data) {
-  if (!no_reference_hold_initialized_) {
-    no_reference_hold_joint_position_ = startup_joint_position_;
-    no_reference_hold_initialized_ = true;
-  } else if (had_active_reference_last_cycle_) {
-    no_reference_hold_joint_position_ = model_data.q;
-  }
-}
-
-math::Vector7d ControllerRuntime::computeNoReferenceHoldTorque(
-    const math::ModelData &model_data) const {
-  const math::Vector7d posture_error =
-      no_reference_hold_joint_position_ - model_data.q;
+math::Vector7d ControllerRuntime::computeHoldTorque(
+    const math::ModelData &model_data) const noexcept {
+  const math::Vector7d posture_error = hold_joint_position_ - model_data.q;
   const math::Vector7d velocity_error = -model_data.dq;
   return model_data.coriolis + no_reference_joint_stiffness_ * posture_error +
          no_reference_joint_damping_ * velocity_error;
 }
 
-void ControllerRuntime::finishCycle(bool active_reference) {
-  had_active_reference_last_cycle_ = active_reference;
+bool ControllerRuntime::clearActiveReference() noexcept {
+  return trajectory_mailbox_.clearActive();
 }
 
 void ControllerRuntime::publishStatus(
-    const ros::Time &time, const DesiredState &desired,
-    const math::Vector6d &error, const math::Vector6d &error_dot,
-    const math::Vector7d &commanded_torque, bool torque_rate_saturated,
-    const math::ModelData &model_data,
-    const math::Vector6d &effective_external_wrench,
-    bool external_wrench_feedback_active) {
+    const ros::Time &time, const ReferenceSelectionResult &selection,
+    const ControllerCoreOutput &core_output, const math::Vector6d &error,
+    const math::Vector6d &error_dot, const math::ModelData &model_data,
+    double control_period, std::uint64_t deadline_overrun_count,
+    double command_success_rate) {
   if (!status_publisher_) {
     return;
   }
@@ -375,22 +319,34 @@ void ControllerRuntime::publishStatus(
 
   auto &message = status_publisher_->msg_;
   message.header.stamp = time;
-  message.active_reference = desired.active_reference;
-  message.detail = desired.detail;
+  message.state = static_cast<std::uint8_t>(core_output.state);
+  message.fault_code = static_cast<std::uint16_t>(core_output.fault);
+  message.command_generation = selection.generation;
+  message.command_age = selection.command_age;
+  message.absolute_torque_saturated = core_output.absolute_saturated;
+  message.torque_rate_saturated = core_output.rate_saturated;
+  message.absolute_saturation_duration =
+      core_output.absolute_saturation_duration;
+  message.rate_saturation_duration = core_output.rate_saturation_duration;
+  message.control_period = control_period;
+  message.deadline_overrun_count = deadline_overrun_count;
+  message.command_success_rate = command_success_rate;
+  message.stop_requested = core_output.stop_requested;
+  message.active_reference =
+      core_output.state == ControllerState::kTracking ||
+      core_output.state == ControllerState::kTrackingHold;
   for (std::size_t index = 0; index < math::kTaskDof; ++index) {
     message.error[index] = error[static_cast<Eigen::Index>(index)];
     message.error_dot[index] = error_dot[static_cast<Eigen::Index>(index)];
     message.external_wrench[index] =
-        effective_external_wrench[static_cast<Eigen::Index>(index)];
+        selection.desired.external_wrench[static_cast<Eigen::Index>(index)];
   }
   for (std::size_t index = 0; index < math::kJointDof; ++index) {
     message.commanded_torque[index] =
-        commanded_torque[static_cast<Eigen::Index>(index)];
+        core_output.command[static_cast<Eigen::Index>(index)];
     message.measured_external_torque[index] =
         model_data.tau_ext[static_cast<Eigen::Index>(index)];
   }
-  message.external_wrench_feedback_active = external_wrench_feedback_active;
-  message.torque_rate_saturated = torque_rate_saturated;
   status_publisher_->unlockAndPublish();
   last_status_publish_time_ = time;
 }
@@ -436,23 +392,19 @@ void ControllerRuntime::publishDiagnostics(const ros::Time &time,
   last_diagnostics_publish_time_ = time;
 }
 
-const std::string &ControllerRuntime::trajectoryTopic() const {
+const std::string &ControllerRuntime::trajectoryTopic() const noexcept {
   return trajectory_topic_;
 }
 
-const std::string &ControllerRuntime::statusTopic() const {
+const std::string &ControllerRuntime::statusTopic() const noexcept {
   return status_topic_;
 }
 
-bool ControllerRuntime::externalWrenchFeedbackEnabled() const {
-  return external_wrench_feedback_enabled_;
+const std::string &ControllerRuntime::cancelTopic() const noexcept {
+  return cancel_topic_;
 }
 
-const std::string &ControllerRuntime::externalWrenchTopic() const {
-  return external_wrench_topic_;
-}
-
-const math::Vector7d &ControllerRuntime::nominalJointPosition() const {
+const math::Vector7d &ControllerRuntime::nominalJointPosition() const noexcept {
   return home_joint_position_;
 }
 

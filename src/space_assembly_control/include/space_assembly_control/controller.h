@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -12,6 +13,7 @@
 
 #include "space_assembly_common/tcp_frame.h"
 #include "space_assembly_control/classical_impedance_algorithm.h"
+#include "space_assembly_control/controller_core.h"
 #include "space_assembly_control/controller_runtime.h"
 #include "space_assembly_control/franka_model.h"
 #include "space_assembly_control/se3_impedance_algorithm.h"
@@ -61,23 +63,26 @@ private:
                                const ControllerRuntime::DesiredState &desired,
                                const ros::Duration &period,
                                CommandResult *result);
+  void resetSelectedAlgorithm();
+  bool modelHealthy(const math::ModelData &model_data) const noexcept;
   const char *impedanceTypeName() const;
 
   std::string arm_id_;
   ImpedanceType impedance_type_{ImpedanceType::kClassical};
   space_assembly_common::tcp_frame::TcpFrameConfig tcp_frame_;
-  double max_delta_torque_{1.0};
-  double absolute_torque_limit_{60.0};
+  TorqueSafetyLimits torque_safety_limits_;
   ClassicalImpedanceParameters classical_impedance_parameters_;
   Se3ImpedanceParameters se3_impedance_parameters_;
 
   ControllerRuntime runtime_;
+  std::unique_ptr<ControllerCore> controller_core_;
   ClassicalImpedanceAlgorithm classical_impedance_algorithm_;
   Se3ImpedanceAlgorithm se3_impedance_algorithm_;
 
   std::vector<hardware_interface::JointHandle> joint_handles_;
   std::unique_ptr<franka_hw::FrankaModelHandle> model_handle_;
   std::unique_ptr<franka_hw::FrankaStateHandle> state_handle_;
+  std::uint64_t deadline_overrun_count_{0};
 };
 
 } // namespace space_assembly_control

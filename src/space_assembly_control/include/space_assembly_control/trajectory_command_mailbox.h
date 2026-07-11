@@ -49,6 +49,7 @@ public:
   ReadyCommand latestReady() noexcept;
   bool accept(const ReadyCommand &ready) noexcept;
   bool reject(const ReadyCommand &ready) noexcept;
+  bool clearActive() noexcept;
   const ValidatedTrajectoryCommand *active() const noexcept;
 
   SlotState slotState(std::size_t slot) const noexcept;

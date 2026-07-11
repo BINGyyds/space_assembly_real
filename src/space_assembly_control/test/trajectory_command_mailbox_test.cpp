@@ -214,4 +214,18 @@ TEST(TrajectoryCommandMailbox, RejectsInvalidOrZeroGenerationCommand) {
   EXPECT_FALSE(mailbox.submit(command(0, "zero")));
 }
 
+TEST(TrajectoryCommandMailbox, ClearActiveDiscardsAcceptedCommand) {
+  control::TrajectoryCommandMailbox mailbox;
+  ASSERT_TRUE(mailbox.submit(command(1, "active")));
+  const auto ready = mailbox.latestReady();
+  ASSERT_TRUE(mailbox.accept(ready));
+  ASSERT_NE(mailbox.active(), nullptr);
+
+  EXPECT_TRUE(mailbox.clearActive());
+  EXPECT_EQ(mailbox.active(), nullptr);
+  EXPECT_EQ(mailbox.slotState(ready.slot),
+            control::TrajectoryCommandMailbox::SlotState::FREE);
+  EXPECT_FALSE(mailbox.clearActive());
+}
+
 } // namespace

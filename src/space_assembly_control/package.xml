@@ -18,6 +18,7 @@
   <depend>roscpp</depend>
   <depend>space_assembly_common</depend>
   <depend>space_assembly_msgs</depend>
+  <depend>std_msgs</depend>
 
   <export>
     <controller_interface plugin="${prefix}/space_assembly_control_plugins.xml" />

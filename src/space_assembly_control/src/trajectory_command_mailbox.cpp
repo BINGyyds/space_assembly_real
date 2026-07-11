@@ -168,6 +168,16 @@ bool TrajectoryCommandMailbox::reject(const ReadyCommand &ready) noexcept {
   return true;
 }
 
+bool TrajectoryCommandMailbox::clearActive() noexcept {
+  for (auto &slot : slots_) {
+    if (slot.state.load(std::memory_order_acquire) == SlotState::ACTIVE) {
+      slot.state.store(SlotState::FREE, std::memory_order_release);
+      return true;
+    }
+  }
+  return false;
+}
+
 const ValidatedTrajectoryCommand *
 TrajectoryCommandMailbox::active() const noexcept {
   for (const auto &slot : slots_) {

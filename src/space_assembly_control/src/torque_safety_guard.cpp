@@ -60,6 +60,7 @@ bool TorqueSafetyGuard::valid() const noexcept {
 bool TorqueSafetyGuard::initialize(const math::Vector7d &handoff_torque) {
   trusted_ = false;
   trusted_command_.setZero();
+  discardNormalPreview();
   if (!configuration_valid_ || !vectorAllFinite(handoff_torque)) {
     return false;
   }
@@ -76,8 +77,9 @@ bool TorqueSafetyGuard::initialize(const math::Vector7d &handoff_torque) {
   return true;
 }
 
-TorqueSafetyResult TorqueSafetyGuard::applyNormal(
-    const math::Vector7d &desired_torque, double steady_dt) {
+TorqueSafetyResult TorqueSafetyGuard::previewNormal(
+    const math::Vector7d &desired_torque, double steady_dt) noexcept {
+  discardNormalPreview();
   if (!configuration_valid_) {
     return resultWithStatus(TorqueSafetyStatus::kInvalidConfiguration);
   }
@@ -131,11 +133,38 @@ TorqueSafetyResult TorqueSafetyGuard::applyNormal(
     result.command[index] =
         std::max(lower[index], std::min(upper[index], absolute_limited));
   }
-  trusted_command_ = result.command;
+  pending_command_ = result.command;
+  pending_preview_ = true;
   return result;
 }
 
-TorqueSafetyResult TorqueSafetyGuard::applyEmergencyZero(double steady_dt) {
+bool TorqueSafetyGuard::commitNormalPreview() noexcept {
+  if (!pending_preview_) {
+    return false;
+  }
+  trusted_command_ = pending_command_;
+  pending_preview_ = false;
+  pending_command_.setZero();
+  return true;
+}
+
+void TorqueSafetyGuard::discardNormalPreview() noexcept {
+  pending_preview_ = false;
+  pending_command_.setZero();
+}
+
+TorqueSafetyResult TorqueSafetyGuard::applyNormal(
+    const math::Vector7d &desired_torque, double steady_dt) noexcept {
+  TorqueSafetyResult result = previewNormal(desired_torque, steady_dt);
+  if (result.status == TorqueSafetyStatus::kOk) {
+    commitNormalPreview();
+  }
+  return result;
+}
+
+TorqueSafetyResult
+TorqueSafetyGuard::applyEmergencyZero(double steady_dt) noexcept {
+  discardNormalPreview();
   if (!configuration_valid_) {
     return resultWithStatus(TorqueSafetyStatus::kInvalidConfiguration);
   }
@@ -170,7 +199,7 @@ TorqueSafetyResult TorqueSafetyGuard::applyEmergencyZero(double steady_dt) {
 }
 
 TorqueSafetyResult TorqueSafetyGuard::resultWithStatus(
-    TorqueSafetyStatus status) const {
+    TorqueSafetyStatus status) const noexcept {
   TorqueSafetyResult result;
   result.status = status;
   if (trusted_) {

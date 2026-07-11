@@ -1,9 +1,38 @@
 std_msgs/Header header
+
+uint8 STATE_HOLD=0
+uint8 STATE_TRACKING=1
+uint8 STATE_TRACKING_HOLD=2
+uint8 STATE_FAULT_HOLD=3
+uint8 STATE_HARD_FAULT=4
+
+uint16 FAULT_NONE=0
+uint16 FAULT_INVALID_HANDOFF=1
+uint16 FAULT_INVALID_PERIOD=2
+uint16 FAULT_INVALID_MODEL=3
+uint16 FAULT_ROBOT_ERROR=4
+uint16 FAULT_LOW_COMMAND_SUCCESS_RATE=5
+uint16 FAULT_INVALID_REFERENCE=6
+uint16 FAULT_ALGORITHM_FAILURE=7
+uint16 FAULT_TORQUE_SAFETY_FAILURE=8
+uint16 FAULT_PERSISTENT_SATURATION=9
+
+uint8 state
+uint16 fault_code
+uint64 command_generation
+float64 command_age
+bool absolute_torque_saturated
+float64 absolute_saturation_duration
+float64 rate_saturation_duration
+float64 control_period
+uint64 deadline_overrun_count
+float64 command_success_rate
+bool stop_requested
+
 bool active_reference
 string detail
 float64[6] error
 float64[6] error_dot
-bool external_wrench_feedback_active
 float64[6] external_wrench
 float64[7] commanded_torque
 float64[7] measured_external_torque

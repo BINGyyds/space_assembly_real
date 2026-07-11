@@ -19,6 +19,7 @@ find_package(catkin REQUIRED COMPONENTS
   roscpp
   space_assembly_common
   space_assembly_msgs
+  std_msgs
 )
 
 find_package(Eigen3 REQUIRED)
@@ -37,6 +38,7 @@ catkin_package(
     roscpp
     space_assembly_common
     space_assembly_msgs
+    std_msgs
   DEPENDS Franka
 )
 
@@ -49,7 +51,9 @@ include_directories(
 add_library(${PROJECT_NAME}_controllers
   src/classical_impedance_algorithm.cpp
   src/controller.cpp
+  src/controller_core.cpp
   src/controller_runtime.cpp
+  src/controller_state_machine.cpp
   src/franka_model.cpp
   src/se3_impedance_algorithm.cpp
   src/torque_safety_guard.cpp
@@ -85,6 +89,43 @@ if(CATKIN_ENABLE_TESTING)
   if(TARGET torque_safety_guard_test)
     target_compile_features(torque_safety_guard_test PRIVATE cxx_std_17)
     target_link_libraries(torque_safety_guard_test
+      ${PROJECT_NAME}_controllers
+      ${catkin_LIBRARIES}
+      Franka::Franka
+    )
+  endif()
+
+  catkin_add_gtest(controller_state_test
+    test/controller_state_test.cpp
+  )
+  if(TARGET controller_state_test)
+    target_compile_features(controller_state_test PRIVATE cxx_std_17)
+    target_link_libraries(controller_state_test
+      ${PROJECT_NAME}_controllers
+      ${catkin_LIBRARIES}
+      Franka::Franka
+    )
+  endif()
+
+  catkin_add_gtest(controller_core_test
+    test/controller_core_test.cpp
+  )
+  if(TARGET controller_core_test)
+    target_compile_features(controller_core_test PRIVATE cxx_std_17)
+    target_link_libraries(controller_core_test
+      ${PROJECT_NAME}_controllers
+      ${catkin_LIBRARIES}
+      Franka::Franka
+    )
+  endif()
+
+  catkin_add_gtest(controller_runtime_api_test
+    test/controller_runtime_api_test.cpp
+  )
+  if(TARGET controller_runtime_api_test)
+    add_dependencies(controller_runtime_api_test ${catkin_EXPORTED_TARGETS})
+    target_compile_features(controller_runtime_api_test PRIVATE cxx_std_17)
+    target_link_libraries(controller_runtime_api_test
       ${PROJECT_NAME}_controllers
       ${catkin_LIBRARIES}
       Franka::Franka

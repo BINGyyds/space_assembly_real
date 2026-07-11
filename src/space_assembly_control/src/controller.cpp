@@ -1,6 +1,7 @@
 #include "space_assembly_control/controller.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include <pluginlib/class_list_macros.h>
 #include <ros/console.h>
@@ -14,19 +15,18 @@ namespace math_utils = space_assembly_common::math_utils;
 namespace ros_params = space_assembly_common::ros_params;
 namespace tcp_frame = space_assembly_common::tcp_frame;
 
-namespace {
-
-bool isTorqueRateSaturated(const math::Vector7d &before,
-                           const math::Vector7d &after) {
-  return (before - after).cwiseAbs().maxCoeff() > 1.0e-9;
-}
-
-} // namespace
-
 bool Controller::init(hardware_interface::RobotHW *robot_hw,
                       ros::NodeHandle &node_handle) {
-  // 读取控制器、算法和运行时配置。
-  if (!loadParameters(node_handle) || !runtime_.init(node_handle, tcp_frame_)) {
+  if (!loadParameters(node_handle)) {
+    return false;
+  }
+  controller_core_ =
+      std::make_unique<ControllerCore>(torque_safety_limits_);
+  if (!controller_core_->valid()) {
+    ROS_ERROR_STREAM("Controller: invalid torque safety configuration");
+    return false;
+  }
+  if (!runtime_.init(node_handle, tcp_frame_)) {
     return false;
   }
 
@@ -47,11 +47,9 @@ bool Controller::init(hardware_interface::RobotHW *robot_hw,
                   << ", TCP frame=" << tcp_frame_.frame_id);
   ROS_INFO_STREAM("Controller: listening on " << runtime_.trajectoryTopic()
                                               << ", status on "
-                                              << runtime_.statusTopic());
-  if (runtime_.externalWrenchFeedbackEnabled()) {
-    ROS_INFO_STREAM("Controller: external wrench feedback enabled on "
-                    << runtime_.externalWrenchTopic());
-  }
+                                              << runtime_.statusTopic()
+                                              << ", cancel on "
+                                              << runtime_.cancelTopic());
   return true;
 }
 
@@ -62,98 +60,113 @@ void Controller::starting(const ros::Time &time) {
       tcp_frame_.transform_ee_tcp);
 
   runtime_.starting(time, model_data);
-  classical_impedance_algorithm_.reset();
-  se3_impedance_algorithm_.reset();
-
-  // 启动瞬间先下发 Coriolis，避免未初始化力矩跳变。
-  for (std::size_t index = 0; index < joint_handles_.size(); ++index) {
-    joint_handles_[index].setCommand(
-        model_data.coriolis[static_cast<Eigen::Index>(index)]);
-  }
+  controller_core_->restart(model_data.tau_commanded);
+  deadline_overrun_count_ = 0;
 }
 
 void Controller::update(const ros::Time &time, const ros::Duration &period) {
-  // 读取当前机器人动力学状态。
   const franka::RobotState robot_state = state_handle_->getRobotState();
   const math::ModelData model_data = math::transformModelDataToTcp(
       math::buildModelData(robot_state, *model_handle_),
       tcp_frame_.transform_ee_tcp);
+  const double steady_dt = period.toSec();
+  if (!std::isfinite(steady_dt) || steady_dt <= 0.0 ||
+      steady_dt > torque_safety_limits_.max_period) {
+    ++deadline_overrun_count_;
+  }
+  const bool model_healthy = modelHealthy(model_data);
 
-  // 选择当前控制目标，并叠加可选六维力反馈。
-  ControllerRuntime::DesiredState desired =
-      runtime_.selectDesiredState(time, model_data);
-  const ControllerRuntime::ExternalWrenchFeedback external_wrench_feedback =
-      runtime_.selectExternalWrenchFeedback(time);
-  if (desired.active_reference && external_wrench_feedback.active) {
-    desired.external_wrench += external_wrench_feedback.wrench;
+  ReferenceSelectionResult selection;
+  if (model_healthy) {
+    selection = runtime_.selectReference(time, model_data);
+  }
+  ControllerCoreDecision decision = controller_core_->decide(
+      selection.event, selection.fault, model_healthy, steady_dt);
+  if (decision.clear_active_reference) {
+    runtime_.clearActiveReference();
+  }
+  if (decision.reset_algorithm) {
+    resetSelectedAlgorithm();
+  }
+  if (decision.capture_hold_target && model_healthy) {
+    runtime_.captureHoldTarget(model_data);
   }
 
-  // 组装阻抗算法输入并计算期望力矩。
   CommandResult command;
-  if (desired.active_reference) {
-    if (!computeImpedanceCommand(model_data, desired, period, &command) ||
-        !math::allFinite(command.torque)) {
+  math::Vector7d candidate = math::Vector7d::Zero();
+  const math::Vector7d *candidate_ptr = nullptr;
+  if (decision.candidate == ControllerCandidate::kTracking) {
+    if (computeImpedanceCommand(model_data, selection.desired, period,
+                                &command) &&
+        math::allFinite(command.torque)) {
+      candidate = command.torque;
+      candidate_ptr = &candidate;
+    } else {
       command = CommandResult{};
-      command.torque = runtime_.computeNoReferenceHoldTorque(model_data);
-      desired.active_reference = false;
-      desired.detail = "hold_joint_position_invalid_impedance_output";
+      decision = controller_core_->latchAlgorithmFailure(model_healthy);
+      if (decision.clear_active_reference) {
+        runtime_.clearActiveReference();
+      }
+      if (decision.capture_hold_target && model_healthy) {
+        runtime_.captureHoldTarget(model_data);
+      }
     }
-  } else {
-    runtime_.prepareNoReferenceHold(model_data);
-    command.torque = runtime_.computeNoReferenceHoldTorque(model_data);
   }
-  runtime_.finishCycle(desired.active_reference);
-
-  const math::Vector6d effective_external_wrench = desired.active_reference
-                                                       ? desired.external_wrench
-                                                       : math::Vector6d::Zero();
-  const bool external_wrench_feedback_active =
-      desired.active_reference && external_wrench_feedback.active;
-
-  // 力矩限幅并下发给 Franka。
-  const math::Vector7d limited_torque =
-      math::clampAbs(command.torque, absolute_torque_limit_);
-  const math::Vector7d commanded_torque = math::saturateTorqueRate(
-      limited_torque, model_data.tau_commanded, max_delta_torque_);
-  const bool torque_rate_saturated =
-      isTorqueRateSaturated(limited_torque, commanded_torque);
-
-  for (std::size_t index = 0; index < joint_handles_.size(); ++index) {
-    joint_handles_[index].setCommand(
-        commanded_torque[static_cast<Eigen::Index>(index)]);
+  if (decision.candidate == ControllerCandidate::kHold && model_healthy) {
+    candidate = runtime_.computeHoldTorque(model_data);
+    candidate_ptr = &candidate;
+  }
+  ControllerCoreOutput core_output =
+      controller_core_->apply(decision, candidate_ptr, steady_dt);
+  if (core_output.reapply_hold_candidate && model_healthy) {
+    if (core_output.clear_active_reference) {
+      runtime_.clearActiveReference();
+    }
+    if (core_output.capture_hold_target) {
+      runtime_.captureHoldTarget(model_data);
+    }
+    command = CommandResult{};
+    candidate = runtime_.computeHoldTorque(model_data);
+    core_output =
+        controller_core_->applyFaultHoldCandidate(candidate, steady_dt);
+  }
+  if (core_output.clear_active_reference) {
+    runtime_.clearActiveReference();
+  }
+  if (core_output.capture_hold_target && model_healthy &&
+      !decision.capture_hold_target) {
+    runtime_.captureHoldTarget(model_data);
+  }
+  if (core_output.write_command) {
+    for (std::size_t index = 0; index < joint_handles_.size(); ++index) {
+      joint_handles_[index].setCommand(
+          core_output.command[static_cast<Eigen::Index>(index)]);
+    }
   }
 
   ControllerRuntime::Diagnostics diagnostics;
+  const bool tracking = core_output.state == ControllerState::kTracking ||
+                        core_output.state == ControllerState::kTrackingHold;
   diagnostics.desired_body_twist =
-      desired.active_reference ? desired.body_twist : math::Vector6d::Zero();
+      tracking ? selection.desired.body_twist : math::Vector6d::Zero();
   diagnostics.current_body_twist = model_data.body_twist;
   diagnostics.task_torque = command.task_torque;
   diagnostics.nullspace_torque = command.nullspace_torque;
   diagnostics.coriolis_torque = model_data.coriolis;
-  diagnostics.pre_limit_torque = command.torque;
-  diagnostics.commanded_torque = commanded_torque;
+  diagnostics.pre_limit_torque = candidate;
+  diagnostics.commanded_torque = core_output.command;
   diagnostics.jacobian_dot_q_dot = command.jacobian_dot_q_dot;
-  diagnostics.trajectory_elapsed_time = desired.trajectory_elapsed_time;
+  diagnostics.trajectory_elapsed_time =
+      selection.desired.trajectory_elapsed_time;
   runtime_.publishDiagnostics(time, diagnostics);
 
-  // 低频状态发布。
-  runtime_.publishStatus(time, desired, command.error, command.error_dot,
-                         commanded_torque, torque_rate_saturated, model_data,
-                         effective_external_wrench,
-                         external_wrench_feedback_active);
+  runtime_.publishStatus(time, selection, core_output, command.error,
+                         command.error_dot, model_data, steady_dt,
+                         deadline_overrun_count_,
+                         robot_state.control_command_success_rate);
 }
 
-void Controller::stopping(const ros::Time & /*time*/) {
-  // 停止时回到模型 Coriolis 补偿，避免保留最后一帧控制力矩。
-  const franka::RobotState robot_state = state_handle_->getRobotState();
-  const math::ModelData model_data = math::transformModelDataToTcp(
-      math::buildModelData(robot_state, *model_handle_),
-      tcp_frame_.transform_ee_tcp);
-  for (std::size_t index = 0; index < joint_handles_.size(); ++index) {
-    joint_handles_[index].setCommand(
-        model_data.coriolis[static_cast<Eigen::Index>(index)]);
-  }
-}
+void Controller::stopping(const ros::Time & /*time*/) {}
 
 bool Controller::loadParameters(ros::NodeHandle &node_handle) {
   ros::NodeHandle hardware_nh(node_handle, "hardware");
@@ -200,9 +213,27 @@ bool Controller::loadParameters(ros::NodeHandle &node_handle) {
     ROS_ERROR_STREAM("Controller: failed to read `tcp` frame parameters");
     return false;
   }
-  safety_nh.param("max_delta_torque", max_delta_torque_, max_delta_torque_);
-  safety_nh.param("absolute_torque_limit", absolute_torque_limit_,
-                  absolute_torque_limit_);
+  std::vector<double> absolute_torque_limit;
+  std::vector<double> max_torque_rate;
+  if (!safety_nh.getParam("absolute_torque_limit", absolute_torque_limit) ||
+      absolute_torque_limit.size() != math::kJointDof ||
+      !safety_nh.getParam("max_torque_rate", max_torque_rate) ||
+      max_torque_rate.size() != math::kJointDof) {
+    ROS_ERROR_STREAM("Controller: safety/absolute_torque_limit and "
+                     "safety/max_torque_rate must each contain 7 values");
+    return false;
+  }
+  for (std::size_t index = 0; index < math::kJointDof; ++index) {
+    torque_safety_limits_.absolute[static_cast<Eigen::Index>(index)] =
+        absolute_torque_limit[index];
+    torque_safety_limits_.rate[static_cast<Eigen::Index>(index)] =
+        max_torque_rate[index];
+  }
+  if (!TorqueSafetyGuard(torque_safety_limits_).valid()) {
+    ROS_ERROR_STREAM("Controller: torque safety limits exceed approved hard "
+                     "limits or contain invalid values");
+    return false;
+  }
 
   // 阻抗算法参数。
   impedance_parameters_nh.param(
@@ -396,6 +427,28 @@ bool Controller::computeImpedanceCommand(
   }
   }
   return false;
+}
+
+void Controller::resetSelectedAlgorithm() {
+  switch (impedance_type_) {
+  case ImpedanceType::kClassical:
+    classical_impedance_algorithm_.reset();
+    break;
+  case ImpedanceType::kSe3:
+    se3_impedance_algorithm_.reset();
+    break;
+  }
+}
+
+bool Controller::modelHealthy(
+    const math::ModelData &model_data) const noexcept {
+  return model_data.q.allFinite() && model_data.dq.allFinite() &&
+         model_data.coriolis.allFinite() &&
+         model_data.tau_commanded.allFinite() &&
+         model_data.mass.allFinite() && model_data.jacobian.allFinite() &&
+         model_data.body_jacobian.allFinite() &&
+         model_data.transform.allFinite() && model_data.twist.allFinite() &&
+         model_data.body_twist.allFinite();
 }
 
 const char *Controller::impedanceTypeName() const {

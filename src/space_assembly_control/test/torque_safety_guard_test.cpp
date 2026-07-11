@@ -67,6 +67,54 @@ TEST(TorqueSafetyGuard, ProjectsIntoAbsoluteAndSlewIntersection) {
   EXPECT_TRUE(result.rate_saturated);
 }
 
+TEST(TorqueSafetyGuard, DiscardedPreviewDoesNotAdvanceTrustedCommand) {
+  control::TorqueSafetyLimits limits = testLimits();
+  limits.rate = control::math::Vector7d::Constant(10.0);
+  control::TorqueSafetyGuard guard(limits);
+  ASSERT_TRUE(guard.initialize(control::math::Vector7d::Zero()));
+
+  auto positive = control::math::Vector7d::Zero();
+  positive[0] = 10.0;
+  const auto preview = guard.previewNormal(positive, 0.001);
+  ASSERT_TRUE(preview.status == control::TorqueSafetyStatus::kOk);
+  EXPECT_DOUBLE_EQ(preview.command[0], 0.01);
+  guard.discardNormalPreview();
+
+  auto negative = control::math::Vector7d::Zero();
+  negative[0] = -10.0;
+  const auto applied = guard.applyNormal(negative, 0.001);
+  ASSERT_TRUE(applied.status == control::TorqueSafetyStatus::kOk);
+  EXPECT_DOUBLE_EQ(applied.command[0], -0.01);
+}
+
+TEST(TorqueSafetyGuard, ExplicitPreviewCommitAdvancesTrustedCommandOnce) {
+  control::TorqueSafetyLimits limits = testLimits();
+  limits.rate = control::math::Vector7d::Constant(10.0);
+  control::TorqueSafetyGuard guard(limits);
+  ASSERT_TRUE(guard.initialize(control::math::Vector7d::Zero()));
+
+  auto desired = control::math::Vector7d::Zero();
+  desired[0] = 10.0;
+  const auto first = guard.previewNormal(desired, 0.001);
+  ASSERT_TRUE(first.status == control::TorqueSafetyStatus::kOk);
+  ASSERT_TRUE(guard.commitNormalPreview());
+
+  const auto second = guard.previewNormal(desired, 0.001);
+  ASSERT_TRUE(second.status == control::TorqueSafetyStatus::kOk);
+  EXPECT_DOUBLE_EQ(second.command[0], 0.02);
+  EXPECT_TRUE(guard.commitNormalPreview());
+  EXPECT_FALSE(guard.commitNormalPreview());
+}
+
+TEST(TorqueSafetyGuard, PreviewTransactionApiIsNoexcept) {
+  control::TorqueSafetyGuard guard(testLimits());
+  const auto desired = control::math::Vector7d::Zero();
+
+  EXPECT_TRUE(noexcept(guard.previewNormal(desired, 0.001)));
+  EXPECT_TRUE(noexcept(guard.commitNormalPreview()));
+  EXPECT_TRUE(noexcept(guard.discardNormalPreview()));
+}
+
 TEST(TorqueSafetyGuard, AttributesSaturationInAbsoluteThenRateOrder) {
   control::TorqueSafetyGuard guard(testLimits());
   auto handoff = control::math::Vector7d::Zero();

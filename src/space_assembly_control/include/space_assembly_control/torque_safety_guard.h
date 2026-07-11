@@ -50,17 +50,24 @@ class TorqueSafetyGuard {
 
   bool valid() const noexcept;
   bool initialize(const math::Vector7d &handoff_torque);
+  TorqueSafetyResult previewNormal(const math::Vector7d &desired_torque,
+                                   double steady_dt) noexcept;
+  bool commitNormalPreview() noexcept;
+  void discardNormalPreview() noexcept;
   TorqueSafetyResult applyNormal(const math::Vector7d &desired_torque,
-                                 double steady_dt);
-  TorqueSafetyResult applyEmergencyZero(double steady_dt);
+                                 double steady_dt) noexcept;
+  TorqueSafetyResult applyEmergencyZero(double steady_dt) noexcept;
 
  private:
-  TorqueSafetyResult resultWithStatus(TorqueSafetyStatus status) const;
+  TorqueSafetyResult
+  resultWithStatus(TorqueSafetyStatus status) const noexcept;
 
   TorqueSafetyLimits limits_;
   math::Vector7d trusted_command_ = math::Vector7d::Zero();
+  math::Vector7d pending_command_ = math::Vector7d::Zero();
   bool configuration_valid_ = false;
   bool trusted_ = false;
+  bool pending_preview_ = false;
 };
 
 }  // namespace space_assembly_control
