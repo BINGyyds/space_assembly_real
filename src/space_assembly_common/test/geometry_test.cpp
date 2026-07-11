@@ -2,6 +2,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <random>
 
 #include <gtest/gtest.h>
@@ -23,14 +24,20 @@ double maximumAbsRelativeToleranceRatio(const lie_group::Matrix6d &actual,
   double maximum_ratio = 0.0;
   for (Eigen::Index row = 0; row < actual.rows(); ++row) {
     for (Eigen::Index column = 0; column < actual.cols(); ++column) {
+      const double actual_coefficient = actual(row, column);
+      const double expected_coefficient = expected(row, column);
+      if (!std::isfinite(actual_coefficient) ||
+          !std::isfinite(expected_coefficient)) {
+        return std::numeric_limits<double>::infinity();
+      }
       const double scale =
-          std::max(std::abs(actual(row, column)),
-                   std::abs(expected(row, column)));
+          std::max(std::abs(actual_coefficient),
+                   std::abs(expected_coefficient));
       const double tolerance =
           kDerivativeAbsoluteTolerance + kDerivativeRelativeTolerance * scale;
       maximum_ratio =
           std::max(maximum_ratio,
-                   std::abs(actual(row, column) - expected(row, column)) /
+                   std::abs(actual_coefficient - expected_coefficient) /
                        tolerance);
     }
   }
@@ -47,6 +54,12 @@ void expectDexpDotMatchesCentralDifference(
       (2.0 * h);
   const lie_group::Matrix6d analytical =
       lie_group::dexpDotTransform(tangent, tangent_dot);
+  ASSERT_TRUE(numerical.allFinite())
+      << "non-finite numerical derivative; h=" << h
+      << ", rotation norm=" << tangent.tail<3>().norm();
+  ASSERT_TRUE(analytical.allFinite())
+      << "non-finite analytical derivative; rotation norm="
+      << tangent.tail<3>().norm();
   const double maximum_ratio =
       maximumAbsRelativeToleranceRatio(analytical, numerical);
   EXPECT_LE(maximum_ratio, 1.0)
@@ -118,6 +131,73 @@ TEST(Transformations, UsesZyxRollPitchYawConvention) {
           .toRotationMatrix();
   EXPECT_TRUE(
       transformations::rollPitchYawZyx(rotation).isApprox(expected, 1.0e-12));
+}
+
+TEST(LieGroupTestInfrastructure,
+     DerivativeToleranceRatioRejectsNonFiniteCoefficients) {
+  lie_group::Matrix6d actual = lie_group::Matrix6d::Zero();
+  lie_group::Matrix6d expected = lie_group::Matrix6d::Zero();
+  actual(2, 4) = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_TRUE(std::isinf(maximumAbsRelativeToleranceRatio(actual, expected)));
+
+  actual.setZero();
+  expected(1, 3) = std::numeric_limits<double>::infinity();
+  EXPECT_TRUE(std::isinf(maximumAbsRelativeToleranceRatio(actual, expected)));
+}
+
+TEST(LieGroup, DifferentialMapsMatchPureTranslationAnalyticAnchor) {
+  const Eigen::Vector3d translation(0.2, -0.4, 0.7);
+  lie_group::Vector6d tangent = lie_group::Vector6d::Zero();
+  tangent.head<3>() = translation;
+
+  const lie_group::Matrix6d differential =
+      lie_group::dexpTransform(tangent);
+  const lie_group::Matrix6d differential_inverse =
+      lie_group::dexpInvTransform(tangent);
+  const Eigen::Matrix3d expected_coupling =
+      0.5 * lie_group::skew(translation);
+
+  ASSERT_TRUE(differential.allFinite());
+  EXPECT_TRUE((differential.topLeftCorner<3, 3>().isApprox(
+      Eigen::Matrix3d::Identity(), 1.0e-12)));
+  EXPECT_TRUE((differential.topRightCorner<3, 3>().isApprox(
+      expected_coupling, 1.0e-12)));
+  EXPECT_TRUE((differential.bottomLeftCorner<3, 3>().isApprox(
+      Eigen::Matrix3d::Zero(), 1.0e-12)));
+  EXPECT_TRUE((differential.bottomRightCorner<3, 3>().isApprox(
+      Eigen::Matrix3d::Identity(), 1.0e-12)));
+
+  ASSERT_TRUE(differential_inverse.allFinite());
+  EXPECT_TRUE((differential_inverse.topLeftCorner<3, 3>().isApprox(
+      Eigen::Matrix3d::Identity(), 1.0e-12)));
+  EXPECT_TRUE((differential_inverse.topRightCorner<3, 3>().isApprox(
+      -expected_coupling, 1.0e-12)));
+  EXPECT_TRUE((differential_inverse.bottomLeftCorner<3, 3>().isApprox(
+      Eigen::Matrix3d::Zero(), 1.0e-12)));
+  EXPECT_TRUE((differential_inverse.bottomRightCorner<3, 3>().isApprox(
+      Eigen::Matrix3d::Identity(), 1.0e-12)));
+}
+
+TEST(LieGroup, DexpDotMatchesZeroTangentAnalyticAnchor) {
+  const lie_group::Vector6d tangent = lie_group::Vector6d::Zero();
+  lie_group::Vector6d tangent_dot;
+  tangent_dot << -0.3, 0.6, 0.2, 0.4, -0.5, 0.7;
+
+  const lie_group::Matrix6d actual =
+      lie_group::dexpDotTransform(tangent, tangent_dot);
+  const lie_group::Matrix6d expected =
+      0.5 * lie_group::littleAdjoint(tangent_dot);
+
+  ASSERT_TRUE(actual.allFinite());
+  EXPECT_TRUE(actual.isApprox(expected, 1.0e-12));
+  EXPECT_TRUE((actual.topLeftCorner<3, 3>().isApprox(
+      0.5 * lie_group::skew(tangent_dot.tail<3>()), 1.0e-12)));
+  EXPECT_TRUE((actual.topRightCorner<3, 3>().isApprox(
+      0.5 * lie_group::skew(tangent_dot.head<3>()), 1.0e-12)));
+  EXPECT_TRUE((actual.bottomLeftCorner<3, 3>().isApprox(
+      Eigen::Matrix3d::Zero(), 1.0e-12)));
+  EXPECT_TRUE((actual.bottomRightCorner<3, 3>().isApprox(
+      0.5 * lie_group::skew(tangent_dot.tail<3>()), 1.0e-12)));
 }
 
 TEST(LieGroup, DifferentialMapsRemainFiniteAndMutuallyInverse) {
@@ -232,20 +312,33 @@ TEST(LieGroup, SmallAngleSeriesJoinsClosedFormContinuously) {
   lie_group::Vector6d tangent_dot;
   tangent_dot << -0.4, 0.2, 0.7, 0.3, -0.6, 0.5;
 
-  EXPECT_LE((lie_group::dexpTransform(below) -
-             lie_group::dexpTransform(above))
+  const lie_group::Matrix6d differential_below =
+      lie_group::dexpTransform(below);
+  const lie_group::Matrix6d differential_above =
+      lie_group::dexpTransform(above);
+  const lie_group::Matrix6d inverse_below =
+      lie_group::dexpInvTransform(below);
+  const lie_group::Matrix6d inverse_above =
+      lie_group::dexpInvTransform(above);
+  const lie_group::Matrix6d derivative_below =
+      lie_group::dexpDotTransform(below, tangent_dot);
+  const lie_group::Matrix6d derivative_above =
+      lie_group::dexpDotTransform(above, tangent_dot);
+
+  ASSERT_TRUE(differential_below.allFinite());
+  ASSERT_TRUE(differential_above.allFinite());
+  ASSERT_TRUE(inverse_below.allFinite());
+  ASSERT_TRUE(inverse_above.allFinite());
+  ASSERT_TRUE(derivative_below.allFinite());
+  ASSERT_TRUE(derivative_above.allFinite());
+
+  EXPECT_LE((differential_below - differential_above)
                 .cwiseAbs()
                 .maxCoeff(),
             kContinuityTolerance);
-  EXPECT_LE((lie_group::dexpInvTransform(below) -
-             lie_group::dexpInvTransform(above))
-                .cwiseAbs()
-                .maxCoeff(),
+  EXPECT_LE((inverse_below - inverse_above).cwiseAbs().maxCoeff(),
             kContinuityTolerance);
-  EXPECT_LE((lie_group::dexpDotTransform(below, tangent_dot) -
-             lie_group::dexpDotTransform(above, tangent_dot))
-                .cwiseAbs()
-                .maxCoeff(),
+  EXPECT_LE((derivative_below - derivative_above).cwiseAbs().maxCoeff(),
             kContinuityTolerance);
 }
 
