@@ -38,6 +38,28 @@ lie_group::Vector6d clampAbs(const lie_group::Vector6d &values,
   return output;
 }
 
+bool clampAbsFinite(const lie_group::Vector6d &values,
+                    const lie_group::Vector6d &limits,
+                    lie_group::Vector6d *output) {
+  if (output == nullptr) {
+    return false;
+  }
+  for (Eigen::Index index = 0; index < values.size(); ++index) {
+    if (!std::isfinite(values[index]) || !std::isfinite(limits[index]) ||
+        limits[index] < 0.0) {
+      return false;
+    }
+  }
+
+  lie_group::Vector6d limited = values;
+  for (Eigen::Index index = 0; index < limited.size(); ++index) {
+    limited[index] =
+        std::max(-limits[index], std::min(limits[index], values[index]));
+  }
+  *output = limited;
+  return true;
+}
+
 std::vector<double> vectorToStd(const Eigen::Vector3d &value) {
   return {value.x(), value.y(), value.z()};
 }

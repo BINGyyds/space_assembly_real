@@ -41,6 +41,17 @@ lie_group::Vector6d clampAbs(const lie_group::Vector6d &values,
                              const lie_group::Vector6d &limits);
 
 /**
+ * @brief 在确认输入有限且限值非负后，按元素执行对称绝对值限幅。
+ * @param values 输入向量。
+ * @param limits 每一维绝对值上限；零会把对应维夹为零。
+ * @param output 成功时写入限幅结果；失败时保持不变。
+ * @return 输入、限值和输出指针有效时返回 true，否则返回 false。
+ */
+bool clampAbsFinite(const lie_group::Vector6d &values,
+                    const lie_group::Vector6d &limits,
+                    lie_group::Vector6d *output);
+
+/**
  * @brief 将 Eigen 三维向量转换为 std::vector。
  * @param value 输入 Eigen 三维向量。
  * @return 三元素数组，顺序为 [x, y, z]。

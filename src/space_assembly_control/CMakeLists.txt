@@ -52,6 +52,7 @@ add_library(${PROJECT_NAME}_controllers
   src/controller_runtime.cpp
   src/franka_model.cpp
   src/se3_impedance_algorithm.cpp
+  src/torque_safety_guard.cpp
 )
 
 target_compile_features(${PROJECT_NAME}_controllers PRIVATE cxx_std_17)
@@ -70,6 +71,18 @@ if(CATKIN_ENABLE_TESTING)
   if(TARGET control_algorithm_test)
     target_compile_features(control_algorithm_test PRIVATE cxx_std_17)
     target_link_libraries(control_algorithm_test
+      ${PROJECT_NAME}_controllers
+      ${catkin_LIBRARIES}
+      Franka::Franka
+    )
+  endif()
+
+  catkin_add_gtest(torque_safety_guard_test
+    test/torque_safety_guard_test.cpp
+  )
+  if(TARGET torque_safety_guard_test)
+    target_compile_features(torque_safety_guard_test PRIVATE cxx_std_17)
+    target_link_libraries(torque_safety_guard_test
       ${PROJECT_NAME}_controllers
       ${catkin_LIBRARIES}
       Franka::Franka
