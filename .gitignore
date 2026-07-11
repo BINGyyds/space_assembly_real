@@ -11,6 +11,7 @@
 .clangd/
 .codex/
 .agents/
+.superpowers/
 
 # build outputs
 build/
