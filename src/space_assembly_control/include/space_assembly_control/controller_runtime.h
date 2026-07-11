@@ -15,6 +15,7 @@
 
 #include "space_assembly_common/tcp_frame.h"
 #include "space_assembly_control/controller_core.h"
+#include "space_assembly_control/controller_status_publish_gate.h"
 #include "space_assembly_control/franka_model.h"
 #include "space_assembly_control/trajectory_command_mailbox.h"
 
@@ -109,7 +110,7 @@ private:
   std::unique_ptr<realtime_tools::RealtimePublisher<
       space_assembly_msgs::ControllerDiagnostics>>
       diagnostics_publisher_;
-  ros::Time last_status_publish_time_;
+  ControllerStatusPublishGate status_publish_gate_;
   ros::Time last_diagnostics_publish_time_;
 };
 

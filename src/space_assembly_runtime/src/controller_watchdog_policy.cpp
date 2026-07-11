@@ -9,6 +9,13 @@ ControllerWatchdogPolicy::ControllerWatchdogPolicy(
 
 void ControllerWatchdogPolicy::observeStatus(
     const ControllerWatchdogStatus &status) noexcept {
+  if (!status.hard_fault && !status.stop_requested) {
+    stop_pending_ = false;
+    has_attempted_ = false;
+    stop_succeeded_ = false;
+    last_attempt_ = TimePoint{};
+    return;
+  }
   if (status.hard_fault && status.stop_requested) {
     stop_pending_ = true;
   }

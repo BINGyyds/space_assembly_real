@@ -53,6 +53,7 @@ add_library(${PROJECT_NAME}_controllers
   src/controller.cpp
   src/controller_core.cpp
   src/controller_runtime.cpp
+  src/controller_status_publish_gate.cpp
   src/controller_state_machine.cpp
   src/franka_model.cpp
   src/robot_health_gate.cpp
@@ -101,6 +102,16 @@ if(CATKIN_ENABLE_TESTING)
       ${PROJECT_NAME}_controllers
       ${catkin_LIBRARIES}
       Franka::Franka
+    )
+  endif()
+
+  catkin_add_gtest(controller_status_publish_gate_test
+    test/controller_status_publish_gate_test.cpp
+    src/controller_status_publish_gate.cpp
+  )
+  if(TARGET controller_status_publish_gate_test)
+    target_compile_features(controller_status_publish_gate_test
+      PRIVATE cxx_std_17
     )
   endif()
 

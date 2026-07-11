@@ -342,6 +342,42 @@ TEST(ImpedanceAlgorithms, TenThousandCyclesDoNotAllocateEigenHeap) {
   EXPECT_TRUE(control::allFinite(se3_output));
 }
 
+TEST(ImpedanceAlgorithms, JacobianDerivativeUsesStrictOneNanosecondBoundary) {
+  auto classical_input = validClassicalInput();
+  classical_input.model.dq[0] = 1.0;
+  classical_input.parameters.jacobian_dot_filter_cutoff_hz = 1.0e12;
+  control::ClassicalImpedanceAlgorithm classical_algorithm;
+  control::ClassicalImpedanceOutput classical_output;
+  ASSERT_TRUE(classical_algorithm.update(classical_input, classical_output));
+
+  classical_input.dt = 1.0e-9;
+  classical_input.model.jacobian(0, 0) = 1.1;
+  ASSERT_TRUE(classical_algorithm.update(classical_input, classical_output));
+  EXPECT_TRUE(classical_output.jacobian_dot_q_dot.isZero(1.0e-12));
+
+  classical_input.dt = 1.001e-9;
+  classical_input.model.jacobian(0, 0) += 2.0 * classical_input.dt;
+  ASSERT_TRUE(classical_algorithm.update(classical_input, classical_output));
+  EXPECT_NEAR(classical_output.jacobian_dot_q_dot[0], 2.0, 1.0e-6);
+
+  auto se3_input = validSe3Input();
+  se3_input.model.dq[0] = 1.0;
+  se3_input.parameters.jacobian_dot_filter_cutoff_hz = 1.0e12;
+  control::Se3ImpedanceAlgorithm se3_algorithm;
+  control::Se3ImpedanceOutput se3_output;
+  ASSERT_TRUE(se3_algorithm.update(se3_input, se3_output));
+
+  se3_input.dt = 1.0e-9;
+  se3_input.model.body_jacobian(0, 0) = 1.1;
+  ASSERT_TRUE(se3_algorithm.update(se3_input, se3_output));
+  EXPECT_TRUE(se3_output.jacobian_dot_q_dot.isZero(1.0e-12));
+
+  se3_input.dt = 1.001e-9;
+  se3_input.model.body_jacobian(0, 0) += 2.0 * se3_input.dt;
+  ASSERT_TRUE(se3_algorithm.update(se3_input, se3_output));
+  EXPECT_NEAR(se3_output.jacobian_dot_q_dot[0], 2.0, 1.0e-6);
+}
+
 int main(int argc, char **argv) {
   testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

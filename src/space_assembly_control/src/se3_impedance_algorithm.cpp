@@ -66,7 +66,7 @@ bool Se3ImpedanceAlgorithm::update(const Se3ImpedanceInput &input,
   math::Matrix6x7d next_filtered_body_jacobian_dot =
       math::Matrix6x7d::Zero();
   math::Matrix6x7d body_jacobian_dot = math::Matrix6x7d::Zero();
-  if (state_.has_previous_body_jacobian) {
+  if (state_.has_previous_body_jacobian && input.dt > 1.0e-9) {
     const math::Matrix6x7d raw_body_jacobian_dot =
         (body_jacobian - state_.previous_body_jacobian) / input.dt;
     if (!raw_body_jacobian_dot.allFinite()) {

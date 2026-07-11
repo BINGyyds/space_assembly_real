@@ -91,6 +91,20 @@ TEST(ControllerWatchdogRostest,
 
   ros::WallDuration(0.6).sleep();
   EXPECT_EQ(switch_calls.load(), 2);
+
+  status.state = space_assembly_msgs::ControllerStatus::STATE_HOLD;
+  status.hard_fault = false;
+  status.stop_requested = false;
+  status_publisher.publish(status);
+  ros::WallDuration(0.08).sleep();
+
+  status.hard_fault = true;
+  status.stop_requested = true;
+  status_publisher.publish(status);
+  ASSERT_TRUE(waitFor([] { return switch_calls.load() == 3; },
+                      std::chrono::seconds(2)));
+  ros::WallDuration(0.6).sleep();
+  EXPECT_EQ(switch_calls.load(), 3);
   (void)service;
 }
 
@@ -178,6 +192,25 @@ void testSuccessfulStopLatches() {
          "later HARD_FAULT messages must not clear the success latch");
 }
 
+void testHealthyStatusRearmsAfterSuccessfulStop() {
+  Policy policy(std::chrono::milliseconds(100));
+  policy.observeStatus(Status{true, true});
+  const Policy::TimePoint first_attempt = atMilliseconds(10);
+  policy.recordStopAttempt(first_attempt, true);
+  expect(!policy.shouldAttemptStop(atMilliseconds(1000)),
+         "one fault cycle must not repeat a successful stop");
+
+  policy.observeStatus(Status{false, false});
+  expect(!policy.stopSucceeded(),
+         "explicit healthy status must clear the prior success latch");
+  expect(!policy.shouldAttemptStop(atMilliseconds(1001)),
+         "healthy status must clear the pending stop request");
+
+  policy.observeStatus(Status{true, true});
+  expect(policy.shouldAttemptStop(atMilliseconds(1001)),
+         "a second fault after health must request a fresh immediate stop");
+}
+
 void testFailedStopIsRateLimited() {
   Policy policy(std::chrono::milliseconds(100));
   policy.observeStatus(Status{true, true});
@@ -203,6 +236,7 @@ void testFailedStopIsRateLimited() {
 int main() {
   testRequiresHardFaultAndStopRequest();
   testSuccessfulStopLatches();
+  testHealthyStatusRearmsAfterSuccessfulStop();
   testFailedStopIsRateLimited();
 
   if (failures != 0) {
@@ -219,6 +253,10 @@ TEST(ControllerWatchdogPolicy, RequiresHardFaultAndStopRequest) {
 
 TEST(ControllerWatchdogPolicy, LatchesSuccessfulStop) {
   testSuccessfulStopLatches();
+}
+
+TEST(ControllerWatchdogPolicy, HealthyStatusRearmsAfterSuccessfulStop) {
+  testHealthyStatusRearmsAfterSuccessfulStop();
 }
 
 TEST(ControllerWatchdogPolicy, RateLimitsFailedStop) {

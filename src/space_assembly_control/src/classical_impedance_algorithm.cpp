@@ -83,7 +83,7 @@ bool ClassicalImpedanceAlgorithm::update(const ClassicalImpedanceInput &input,
 
   math::Matrix6x7d next_filtered_jacobian_dot = math::Matrix6x7d::Zero();
   math::Matrix6x7d jacobian_dot = math::Matrix6x7d::Zero();
-  if (state_.has_previous_jacobian) {
+  if (state_.has_previous_jacobian && input.dt > 1.0e-9) {
     const math::Matrix6x7d raw_jacobian_dot =
         (input.model.jacobian - state_.previous_jacobian) / input.dt;
     if (!raw_jacobian_dot.allFinite()) {

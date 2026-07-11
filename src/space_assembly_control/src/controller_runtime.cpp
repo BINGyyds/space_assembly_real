@@ -124,7 +124,7 @@ void ControllerRuntime::starting(const ros::Time &time,
   startup_transform_ = model_data.transform;
   trajectory_mailbox_.markStarted(receipt_counter_.snapshot());
   cancel_requested_.store(false, std::memory_order_release);
-  last_status_publish_time_ = time;
+  status_publish_gate_.reset();
   last_diagnostics_publish_time_ = time;
 }
 
@@ -308,8 +308,11 @@ void ControllerRuntime::publishStatus(
     return;
   }
   const double interval = 1.0 / status_publish_rate_;
-  if (!last_status_publish_time_.isZero() &&
-      (time - last_status_publish_time_).toSec() < interval) {
+  const bool hard_fault_stop_requested =
+      core_output.state == ControllerState::kHardFault &&
+      core_output.stop_requested;
+  if (!status_publish_gate_.shouldAttempt(hard_fault_stop_requested,
+                                          control_period, interval)) {
     return;
   }
   if (!status_publisher_->trylock()) {
@@ -348,7 +351,7 @@ void ControllerRuntime::publishStatus(
         model_data.tau_ext[static_cast<Eigen::Index>(index)];
   }
   status_publisher_->unlockAndPublish();
-  last_status_publish_time_ = time;
+  status_publish_gate_.recordPublished(hard_fault_stop_requested);
 }
 
 void ControllerRuntime::publishDiagnostics(const ros::Time &time,
