@@ -95,6 +95,39 @@ TEST(ComplianceFrameAdapter, Se3ToolUsesDesiredRelativeToCurrentAxes) {
                 desired_in_current);
 }
 
+TEST(ComplianceFrameAdapter, KnownAxisMappingsFixRotationDirection) {
+  auto input = validInput();
+  input.feedforward_wrench_desired_tool << 1.0, 0.0, 0.0, 0.0, 0.0, 0.0;
+
+  control::ComplianceFrameOutput classical;
+  ASSERT_TRUE(control::ComplianceFrameAdapter(
+                  control::ControllerType::kClassicalImpedance,
+                  control::ComplianceFrame::kTool)
+                  .adapt(input, &classical));
+  control::math::Vector6d expected_classical_wrench =
+      control::math::Vector6d::Zero();
+  expected_classical_wrench[1] = 1.0;
+  EXPECT_TRUE(classical.native_feedforward_wrench.isApprox(
+      expected_classical_wrench, 1.0e-12));
+  control::math::Matrix6d expected_classical_stiffness =
+      control::math::Matrix6d::Zero();
+  expected_classical_stiffness.diagonal() << 2.0, 1.0, 3.0, 5.0, 4.0, 6.0;
+  EXPECT_TRUE(classical.native_stiffness.isApprox(
+      expected_classical_stiffness, 1.0e-12));
+
+  control::ComplianceFrameOutput se3;
+  ASSERT_TRUE(control::ComplianceFrameAdapter(
+                  control::ControllerType::kSe3Impedance,
+                  control::ComplianceFrame::kTool)
+                  .adapt(input, &se3));
+  control::math::Vector6d expected_se3_wrench =
+      control::math::Vector6d::Zero();
+  expected_se3_wrench[0] = 0.5;
+  expected_se3_wrench[1] = std::sqrt(3.0) / 2.0;
+  EXPECT_TRUE(se3.native_feedforward_wrench.isApprox(expected_se3_wrench,
+                                                      1.0e-12));
+}
+
 TEST(ComplianceFrameAdapter, WrenchDoesNotDependOnComplianceFrameChoice) {
   const auto input = validInput();
   for (const auto type : {control::ControllerType::kClassicalImpedance,
@@ -251,6 +284,30 @@ TEST(ComplianceFrameAdapter, RejectsEveryNonFinitePayload) {
   input = validInput();
   input.feedforward_wrench_desired_tool[2] = infinity;
   EXPECT_FALSE(adapter.adapt(input, &output));
+}
+
+TEST(ComplianceFrameAdapter,
+     RejectsFiniteInputOverflowWithoutPartialOutput) {
+  control::ComplianceFrameInput input = validInput();
+  input.current_rotation_base_tcp.setIdentity();
+  input.desired_rotation_base_tcp = rotationZ(kPi / 3.0);
+  input.nominal_stiffness.setConstant(std::numeric_limits<double>::max());
+  ASSERT_TRUE(input.nominal_stiffness.allFinite());
+
+  control::ComplianceFrameOutput output;
+  output.native_stiffness.setConstant(17.0);
+  output.native_damping.setConstant(19.0);
+  output.native_feedforward_wrench.setConstant(23.0);
+  const control::ComplianceFrameOutput before = output;
+
+  EXPECT_FALSE(control::ComplianceFrameAdapter(
+                   control::ControllerType::kClassicalImpedance,
+                   control::ComplianceFrame::kTool)
+                   .adapt(input, &output));
+  EXPECT_TRUE(output.native_stiffness == before.native_stiffness);
+  EXPECT_TRUE(output.native_damping == before.native_damping);
+  EXPECT_TRUE(output.native_feedforward_wrench ==
+              before.native_feedforward_wrench);
 }
 
 TEST(ComplianceFrameAdapter, PublicContractIsFixedSizeAndNoexcept) {
