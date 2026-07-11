@@ -334,6 +334,19 @@ TEST(TorqueSafetyGuard, EmergencyZeroCapsDelayedPeriodAtTwoMilliseconds) {
       result.command.isApprox(control::math::Vector7d::Constant(1.0)));
 }
 
+TEST(TorqueSafetyGuard, EmergencyZeroUsesImmutablePeriodCap) {
+  auto limits = testLimits();
+  limits.rate_period_cap = 0.001;
+  control::TorqueSafetyGuard guard(limits);
+  ASSERT_TRUE(guard.initialize(control::math::Vector7d::Constant(3.0)));
+
+  const auto result = guard.applyEmergencyZero(0.0015);
+
+  EXPECT_EQ(result.status, control::TorqueSafetyStatus::kOk);
+  EXPECT_TRUE(
+      result.command.isApprox(control::math::Vector7d::Constant(1.5)));
+}
+
 TEST(MathUtils, ClampAbsFiniteClampsFiniteInput) {
   space_assembly_common::lie_group::Vector6d values;
   values << -4.0, -2.0, 0.0, 1.0, 3.0, 5.0;

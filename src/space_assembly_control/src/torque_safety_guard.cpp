@@ -147,7 +147,7 @@ TorqueSafetyResult TorqueSafetyGuard::applyEmergencyZero(double steady_dt) {
   }
 
   const auto &hard = approvedTorqueSafetyHardLimits();
-  const double rate_period = std::min(steady_dt, limits_.rate_period_cap);
+  const double rate_period = std::min(steady_dt, kApprovedRatePeriodCap);
   TorqueSafetyResult result;
   result.status = TorqueSafetyStatus::kOk;
   for (Eigen::Index index = 0; index < trusted_command_.size(); ++index) {
