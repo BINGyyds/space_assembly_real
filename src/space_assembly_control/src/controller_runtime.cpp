@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include <vector>
 
 #include <ros/console.h>
@@ -24,10 +25,18 @@ bool ControllerRuntime::init(
     const space_assembly_common::tcp_frame::TcpFrameConfig &tcp_frame) {
   tcp_frame_ = tcp_frame;
 
+  ros::NodeHandle hardware_nh(node_handle, "hardware");
   ros::NodeHandle controller_nh(node_handle, "controller");
   ros::NodeHandle safety_nh(node_handle, "safety");
   ros::NodeHandle diagnostics_nh(node_handle, "diagnostics");
   ros::NodeHandle external_wrench_nh(node_handle, "external_wrench_feedback");
+
+  if (!hardware_nh.getParam("base_frame_id", base_frame_id_) ||
+      base_frame_id_.empty()) {
+    ROS_ERROR_STREAM(
+        "ControllerRuntime: required hardware/base_frame_id is missing");
+    return false;
+  }
 
   controller_nh.param<std::string>("trajectory_topic", trajectory_topic_,
                                    trajectory_topic_);
@@ -113,7 +122,6 @@ bool ControllerRuntime::init(
     }
   }
 
-  trajectory_buffer_.writeFromNonRT(space_assembly_msgs::ReferenceTrajectory{});
   trajectory_subscriber_ = node_handle.subscribe(
       trajectory_topic_, 1, &ControllerRuntime::trajectoryCallback, this,
       ros::TransportHints().reliable().tcpNoDelay());
@@ -145,49 +153,50 @@ void ControllerRuntime::starting(const ros::Time &time,
   startup_transform_ = model_data.transform;
   no_reference_hold_initialized_ = true;
   had_active_reference_last_cycle_ = false;
+  trajectory_mailbox_.markStarted(
+      receipt_generation_.load(std::memory_order_acquire));
   last_status_publish_time_ = time;
   last_diagnostics_publish_time_ = time;
 }
 
 void ControllerRuntime::trajectoryCallback(
     const space_assembly_msgs::ReferenceTrajectoryConstPtr &message) {
-  if (message == nullptr || message->points.empty()) {
-    ROS_WARN("ControllerRuntime: rejected empty trajectory");
-    trajectory_buffer_.writeFromNonRT(
-        space_assembly_msgs::ReferenceTrajectory{});
+  if (message == nullptr) {
+    ROS_WARN("ControllerRuntime: rejected null trajectory");
     return;
   }
 
-  double previous_time = -1.0e-9;
-  for (const auto &message_point : message->points) {
-    const double point_time = message_point.time_from_start.toSec();
-    if (point_time < -1.0e-9) {
-      ROS_WARN_STREAM("ControllerRuntime: rejected trajectory `"
-                      << message->trajectory_id
-                      << "` because a point has negative time");
-      trajectory_buffer_.writeFromNonRT(
-          space_assembly_msgs::ReferenceTrajectory{});
-      return;
-    }
-    if (point_time + 1.0e-9 < previous_time) {
-      ROS_WARN_STREAM("ControllerRuntime: rejected trajectory `"
-                      << message->trajectory_id
-                      << "` because point times are not sorted");
-      trajectory_buffer_.writeFromNonRT(
-          space_assembly_msgs::ReferenceTrajectory{});
-      return;
-    }
-    previous_time = point_time;
+  ValidatedTrajectoryCommand command;
+  std::string detail;
+  const ros::Time ros_now = ros::Time::now();
+  const auto steady_now = TrajectorySteadyClock::now();
+  if (!validateTrajectory(*message, base_frame_id_,
+                          trajectory_validation_limits_, ros_now, steady_now,
+                          &command, &detail)) {
+    ROS_WARN_STREAM("ControllerRuntime: rejected trajectory `"
+                    << message->trajectory_id << "`: " << detail);
+    return;
   }
 
-  space_assembly_msgs::ReferenceTrajectory command = *message;
-  if (command.header.stamp.isZero()) {
-    command.header.stamp = ros::Time::now();
+  std::uint64_t generation = 0;
+  if (!tryAdvanceTrajectoryGeneration(&receipt_generation_, &generation)) {
+    ROS_ERROR_STREAM("ControllerRuntime: rejected trajectory `"
+                     << message->trajectory_id
+                     << "` because receipt generation overflowed");
+    return;
   }
-  trajectory_buffer_.writeFromNonRT(command);
+  command.generation = generation;
+  if (!trajectory_mailbox_.submit(std::move(command))) {
+    ROS_WARN_STREAM("ControllerRuntime: rejected trajectory `"
+                    << message->trajectory_id
+                    << "` because all command slots are occupied");
+    return;
+  }
+
   ROS_INFO_STREAM("ControllerRuntime: received trajectory `"
                   << message->trajectory_id << "` with "
-                  << command.points.size() << " points");
+                  << message->points.size() << " points, generation "
+                  << generation);
 }
 
 void ControllerRuntime::externalWrenchCallback(
@@ -226,16 +235,50 @@ void ControllerRuntime::externalWrenchCallback(
 ControllerRuntime::DesiredState
 ControllerRuntime::selectDesiredState(const ros::Time &time,
                                       const math::ModelData &model_data) {
+  (void)time;
+  return selectDesiredStateAtSteadyTime(TrajectorySteadyClock::now(),
+                                        model_data);
+}
+
+ControllerRuntime::DesiredState
+ControllerRuntime::selectDesiredStateAtSteadyTime(
+    const TrajectorySteadyClock::time_point &steady_now,
+    const math::ModelData &model_data) {
   DesiredState desired;
   desired.transform = startup_transform_;
   desired.q_nominal = nominalJointPosition();
   desired.detail = "hold_joint_position";
 
-  const auto *trajectory = trajectory_buffer_.readFromRT();
+  const auto ready = trajectory_mailbox_.latestReady();
+  if (ready) {
+    const geometry_msgs::Pose current_pose =
+        transformations::poseFromTransform(model_data.transform);
+    geometry_msgs::Twist current_body_twist;
+    current_body_twist.linear.x = model_data.body_twist[0];
+    current_body_twist.linear.y = model_data.body_twist[1];
+    current_body_twist.linear.z = model_data.body_twist[2];
+    current_body_twist.angular.x = model_data.body_twist[3];
+    current_body_twist.angular.y = model_data.body_twist[4];
+    current_body_twist.angular.z = model_data.body_twist[5];
+    if (isTrajectoryStartContinuous(*ready.command, current_pose,
+                                    current_body_twist,
+                                    trajectory_continuity_limits_, nullptr)) {
+      trajectory_mailbox_.accept(ready);
+    } else {
+      trajectory_mailbox_.reject(ready);
+    }
+  }
+
+  const auto *command = trajectory_mailbox_.active();
   reference_trajectory::ReferenceTrajectorySample sample;
-  if (trajectory == nullptr ||
-      !reference_trajectory::sample(*trajectory, time, command_timeout_,
-                                    &sample)) {
+  if (command == nullptr) {
+    return desired;
+  }
+  const double elapsed = trajectoryElapsedTime(*command, steady_now);
+  const ros::Time sample_time =
+      command->trajectory.header.stamp + ros::Duration(elapsed);
+  if (!reference_trajectory::sample(command->trajectory, sample_time,
+                                    command_timeout_, &sample)) {
     return desired;
   }
   desired.active_reference = true;
@@ -245,7 +288,7 @@ ControllerRuntime::selectDesiredState(const ros::Time &time,
   desired.external_wrench =
       sample.has_wrench ? sample.wrench : math::Vector6d::Zero();
   desired.q_nominal = nominalJointPosition();
-  desired.trajectory_elapsed_time = sample.elapsed;
+  desired.trajectory_elapsed_time = elapsed;
   desired.detail = "tracking_trajectory";
 
   const math::Vector6d error =

@@ -30,7 +30,7 @@ public:
         command_topic_, 10, &CartesianPlannerNode::commandCallback, this);
     trajectory_publisher_ =
         node_handle_.advertise<space_assembly_msgs::ReferenceTrajectory>(
-            trajectory_topic_, 1, true);
+            trajectory_topic_, 1, false);
     status_publisher_ =
         node_handle_.advertise<space_assembly_msgs::PlannerStatus>(
             status_topic_, 10);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <geometry_msgs/WrenchStamped.h>
 #include <memory>
 #include <realtime_tools/realtime_buffer.h>
@@ -13,6 +14,7 @@
 
 #include "space_assembly_common/tcp_frame.h"
 #include "space_assembly_control/franka_model.h"
+#include "space_assembly_control/trajectory_command_mailbox.h"
 
 namespace space_assembly_control {
 
@@ -85,6 +87,10 @@ public:
    */
   DesiredState selectDesiredState(const ros::Time &time,
                                   const math::ModelData &model_data);
+
+  DesiredState selectDesiredStateAtSteadyTime(
+      const TrajectorySteadyClock::time_point &steady_now,
+      const math::ModelData &model_data);
 
   /**
    * @brief 选择当前可用的外部六维力反馈。
@@ -167,6 +173,7 @@ private:
   const math::Vector7d &nominalJointPosition() const;
 
   space_assembly_common::tcp_frame::TcpFrameConfig tcp_frame_;
+  std::string base_frame_id_;
   std::string trajectory_topic_{"/space_assembly/control/trajectory"};
   std::string status_topic_{"/space_assembly/control/status"};
   double command_timeout_{0.25};
@@ -193,8 +200,10 @@ private:
   bool no_reference_hold_initialized_{false};
   bool had_active_reference_last_cycle_{false};
 
-  realtime_tools::RealtimeBuffer<space_assembly_msgs::ReferenceTrajectory>
-      trajectory_buffer_;
+  TrajectoryValidationLimits trajectory_validation_limits_;
+  TrajectoryContinuityLimits trajectory_continuity_limits_;
+  std::atomic<std::uint64_t> receipt_generation_{0};
+  TrajectoryCommandMailbox trajectory_mailbox_;
   realtime_tools::RealtimeBuffer<ExternalWrenchSample> external_wrench_buffer_;
   ros::Subscriber trajectory_subscriber_;
   ros::Subscriber external_wrench_subscriber_;

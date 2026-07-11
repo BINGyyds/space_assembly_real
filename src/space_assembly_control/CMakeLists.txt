@@ -53,6 +53,8 @@ add_library(${PROJECT_NAME}_controllers
   src/franka_model.cpp
   src/se3_impedance_algorithm.cpp
   src/torque_safety_guard.cpp
+  src/trajectory_command_mailbox.cpp
+  src/trajectory_command_validator.cpp
 )
 
 target_compile_features(${PROJECT_NAME}_controllers PRIVATE cxx_std_17)
@@ -83,6 +85,40 @@ if(CATKIN_ENABLE_TESTING)
   if(TARGET torque_safety_guard_test)
     target_compile_features(torque_safety_guard_test PRIVATE cxx_std_17)
     target_link_libraries(torque_safety_guard_test
+      ${PROJECT_NAME}_controllers
+      ${catkin_LIBRARIES}
+      Franka::Franka
+    )
+  endif()
+
+  catkin_add_gtest(trajectory_command_validator_test
+    test/trajectory_command_validator_test.cpp
+  )
+  if(TARGET trajectory_command_validator_test)
+    add_dependencies(trajectory_command_validator_test
+      ${catkin_EXPORTED_TARGETS}
+    )
+    target_compile_features(trajectory_command_validator_test
+      PRIVATE cxx_std_17
+    )
+    target_link_libraries(trajectory_command_validator_test
+      ${PROJECT_NAME}_controllers
+      ${catkin_LIBRARIES}
+      Franka::Franka
+    )
+  endif()
+
+  catkin_add_gtest(trajectory_command_mailbox_test
+    test/trajectory_command_mailbox_test.cpp
+  )
+  if(TARGET trajectory_command_mailbox_test)
+    add_dependencies(trajectory_command_mailbox_test
+      ${catkin_EXPORTED_TARGETS}
+    )
+    target_compile_features(trajectory_command_mailbox_test
+      PRIVATE cxx_std_17
+    )
+    target_link_libraries(trajectory_command_mailbox_test
       ${PROJECT_NAME}_controllers
       ${catkin_LIBRARIES}
       Franka::Franka
