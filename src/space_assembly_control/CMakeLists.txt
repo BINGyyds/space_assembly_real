@@ -50,6 +50,7 @@ include_directories(
 
 add_library(${PROJECT_NAME}_controllers
   src/classical_impedance_algorithm.cpp
+  src/compliance_frame_adapter.cpp
   src/controller.cpp
   src/controller_core.cpp
   src/controller_runtime.cpp
@@ -76,6 +77,17 @@ target_link_libraries(${PROJECT_NAME}_controllers
 )
 
 if(CATKIN_ENABLE_TESTING)
+  catkin_add_gtest(compliance_frame_adapter_test
+    test/compliance_frame_adapter_test.cpp
+    src/compliance_frame_adapter.cpp
+  )
+  if(TARGET compliance_frame_adapter_test)
+    target_compile_features(compliance_frame_adapter_test PRIVATE cxx_std_17)
+    target_compile_definitions(compliance_frame_adapter_test
+      PRIVATE EIGEN_RUNTIME_NO_MALLOC
+    )
+  endif()
+
   catkin_add_gtest(control_algorithm_test
     test/control_algorithm_test.cpp
     src/classical_impedance_algorithm.cpp
