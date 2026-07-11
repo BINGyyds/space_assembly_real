@@ -59,6 +59,33 @@ TEST(TrajectoryCommandMailbox, RejectsCommandsBufferedBeforeStartup) {
             0U);
 }
 
+TEST(TrajectoryCommandMailbox, ReceiptReservedBeforeStartupStaysStale) {
+  control::TrajectoryReceiptCounter receipts;
+  control::TrajectoryCommandMailbox mailbox;
+  std::uint64_t generation = 0;
+
+  ASSERT_TRUE(receipts.beginReceipt(&generation));
+  mailbox.markStarted(receipts.snapshot());
+  ASSERT_TRUE(mailbox.submit(command(generation, "validation_finished_late")));
+
+  EXPECT_FALSE(mailbox.latestReady());
+  EXPECT_EQ(mailbox.active(), nullptr);
+}
+
+TEST(TrajectoryCommandMailbox, ReceiptReservedAfterStartupCanActivate) {
+  control::TrajectoryReceiptCounter receipts;
+  control::TrajectoryCommandMailbox mailbox;
+  mailbox.markStarted(receipts.snapshot());
+  std::uint64_t generation = 0;
+
+  ASSERT_TRUE(receipts.beginReceipt(&generation));
+  ASSERT_TRUE(mailbox.submit(command(generation, "after_start")));
+
+  const auto ready = mailbox.latestReady();
+  ASSERT_TRUE(ready);
+  EXPECT_EQ(ready.generation, generation);
+}
+
 TEST(TrajectoryCommandMailbox, AcceptsOnlyGenerationAfterStartup) {
   control::TrajectoryCommandMailbox mailbox;
   mailbox.markStarted(7);
@@ -166,21 +193,17 @@ TEST(TrajectoryCommandMailbox, FullMailboxRejectsWithoutTouchingActive) {
 }
 
 TEST(TrajectoryCommandMailbox, GenerationOverflowRejectsWithoutWrapping) {
-  std::atomic<std::uint64_t> receipt_generation{
-      std::numeric_limits<std::uint64_t>::max() - 1U};
+  control::TrajectoryReceiptCounter receipts(
+      std::numeric_limits<std::uint64_t>::max() - 1U);
   std::uint64_t generation = 0;
-  ASSERT_TRUE(control::tryAdvanceTrajectoryGeneration(&receipt_generation,
-                                                      &generation));
+  ASSERT_TRUE(receipts.beginReceipt(&generation));
   EXPECT_EQ(generation, std::numeric_limits<std::uint64_t>::max());
-  EXPECT_EQ(receipt_generation.load(),
-            std::numeric_limits<std::uint64_t>::max());
+  EXPECT_EQ(receipts.snapshot(), std::numeric_limits<std::uint64_t>::max());
 
   generation = 17;
-  EXPECT_FALSE(control::tryAdvanceTrajectoryGeneration(&receipt_generation,
-                                                       &generation));
+  EXPECT_FALSE(receipts.beginReceipt(&generation));
   EXPECT_EQ(generation, 17U);
-  EXPECT_EQ(receipt_generation.load(),
-            std::numeric_limits<std::uint64_t>::max());
+  EXPECT_EQ(receipts.snapshot(), std::numeric_limits<std::uint64_t>::max());
 }
 
 TEST(TrajectoryCommandMailbox, RejectsInvalidOrZeroGenerationCommand) {

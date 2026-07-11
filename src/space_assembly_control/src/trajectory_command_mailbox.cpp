@@ -5,24 +5,31 @@
 
 namespace space_assembly_control {
 
-bool tryAdvanceTrajectoryGeneration(
-    std::atomic<std::uint64_t> *receipt_generation,
-    std::uint64_t *next_generation) noexcept {
-  if (receipt_generation == nullptr || next_generation == nullptr) {
+TrajectoryReceiptCounter::TrajectoryReceiptCounter(
+    std::uint64_t initial_generation) noexcept
+    : receipt_generation_(initial_generation) {}
+
+bool TrajectoryReceiptCounter::beginReceipt(
+    std::uint64_t *generation) noexcept {
+  if (generation == nullptr) {
     return false;
   }
 
-  std::uint64_t current = receipt_generation->load(std::memory_order_acquire);
+  std::uint64_t current = receipt_generation_.load(std::memory_order_acquire);
   while (current != std::numeric_limits<std::uint64_t>::max()) {
     const std::uint64_t next = current + 1U;
-    if (receipt_generation->compare_exchange_weak(
+    if (receipt_generation_.compare_exchange_weak(
             current, next, std::memory_order_acq_rel,
             std::memory_order_acquire)) {
-      *next_generation = next;
+      *generation = next;
       return true;
     }
   }
   return false;
+}
+
+std::uint64_t TrajectoryReceiptCounter::snapshot() const noexcept {
+  return receipt_generation_.load(std::memory_order_acquire);
 }
 
 TrajectoryCommandMailbox::TrajectoryCommandMailbox() noexcept {

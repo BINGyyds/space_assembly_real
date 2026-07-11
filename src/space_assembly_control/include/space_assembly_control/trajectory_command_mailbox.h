@@ -9,9 +9,17 @@
 
 namespace space_assembly_control {
 
-bool tryAdvanceTrajectoryGeneration(
-    std::atomic<std::uint64_t> *receipt_generation,
-    std::uint64_t *next_generation) noexcept;
+class TrajectoryReceiptCounter {
+public:
+  explicit TrajectoryReceiptCounter(std::uint64_t initial_generation = 0)
+      noexcept;
+
+  bool beginReceipt(std::uint64_t *generation) noexcept;
+  std::uint64_t snapshot() const noexcept;
+
+private:
+  std::atomic<std::uint64_t> receipt_generation_;
+};
 
 class TrajectoryCommandMailbox {
 public:

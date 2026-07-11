@@ -153,14 +153,20 @@ void ControllerRuntime::starting(const ros::Time &time,
   startup_transform_ = model_data.transform;
   no_reference_hold_initialized_ = true;
   had_active_reference_last_cycle_ = false;
-  trajectory_mailbox_.markStarted(
-      receipt_generation_.load(std::memory_order_acquire));
+  trajectory_mailbox_.markStarted(receipt_counter_.snapshot());
   last_status_publish_time_ = time;
   last_diagnostics_publish_time_ = time;
 }
 
 void ControllerRuntime::trajectoryCallback(
     const space_assembly_msgs::ReferenceTrajectoryConstPtr &message) {
+  std::uint64_t generation = 0;
+  if (!receipt_counter_.beginReceipt(&generation)) {
+    ROS_ERROR_STREAM("ControllerRuntime: rejected trajectory because receipt "
+                     "generation overflowed");
+    return;
+  }
+
   if (message == nullptr) {
     ROS_WARN("ControllerRuntime: rejected null trajectory");
     return;
@@ -178,13 +184,6 @@ void ControllerRuntime::trajectoryCallback(
     return;
   }
 
-  std::uint64_t generation = 0;
-  if (!tryAdvanceTrajectoryGeneration(&receipt_generation_, &generation)) {
-    ROS_ERROR_STREAM("ControllerRuntime: rejected trajectory `"
-                     << message->trajectory_id
-                     << "` because receipt generation overflowed");
-    return;
-  }
   command.generation = generation;
   if (!trajectory_mailbox_.submit(std::move(command))) {
     ROS_WARN_STREAM("ControllerRuntime: rejected trajectory `"

@@ -1,6 +1,5 @@
 #pragma once
 
-#include <atomic>
 #include <geometry_msgs/WrenchStamped.h>
 #include <memory>
 #include <realtime_tools/realtime_buffer.h>
@@ -202,7 +201,7 @@ private:
 
   TrajectoryValidationLimits trajectory_validation_limits_;
   TrajectoryContinuityLimits trajectory_continuity_limits_;
-  std::atomic<std::uint64_t> receipt_generation_{0};
+  TrajectoryReceiptCounter receipt_counter_;
   TrajectoryCommandMailbox trajectory_mailbox_;
   realtime_tools::RealtimeBuffer<ExternalWrenchSample> external_wrench_buffer_;
   ros::Subscriber trajectory_subscriber_;

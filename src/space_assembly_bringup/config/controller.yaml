@@ -13,9 +13,11 @@ space_assembly_controller:
 
   # 硬件接口配置说明：
   # - arm_id: Franka ROS 名称前缀，通常为 panda。
+  # - base_frame_id: trajectory 必须精确匹配的机器人基座 frame。
   # - joint_names: 7 个关节名称，顺序必须与 Franka state/model 接口一致。
   hardware:
     arm_id: $(arg arm_id)
+    base_frame_id: $(arg arm_id)_link0
     joint_names:
       - $(arg arm_id)_joint1
       - $(arg arm_id)_joint2
