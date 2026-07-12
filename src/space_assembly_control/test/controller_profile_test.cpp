@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include <Eigen/Eigenvalues>
 #include <gtest/gtest.h>
 
 #ifdef SPACE_ASSEMBLY_CONTROL_STANDALONE_TEST
@@ -804,6 +805,58 @@ TEST(ImpedanceAlgorithmFactory, RejectsInvalidSe3InertiaBeforeConstruction) {
   profile.controller_type = control::ControllerType::kSe3Impedance;
   profile.native_apparent_inertia(5, 5) = 9.0e-11;
   expect_invalid(profile);
+}
+
+TEST(ImpedanceAlgorithmFactory,
+     RejectsCoupledSe3InertiaWithIllConditionedEigenSpectrum) {
+  control::AlgorithmProfile profile;
+  profile.controller_type = control::ControllerType::kSe3Impedance;
+  constexpr double minimum_eigenvalue = 8.0e-11;
+  constexpr double diagonal = 0.5 * (1.0 + minimum_eigenvalue);
+  constexpr double coupling = 0.5 * (1.0 - minimum_eigenvalue);
+  profile.native_apparent_inertia.setIdentity();
+  profile.native_apparent_inertia(0, 0) = diagonal;
+  profile.native_apparent_inertia(0, 1) = coupling;
+  profile.native_apparent_inertia(1, 0) = coupling;
+  profile.native_apparent_inertia(1, 1) = diagonal;
+
+  const Eigen::SelfAdjointEigenSolver<control::math::Matrix6d> solver(
+      profile.native_apparent_inertia, Eigen::EigenvaluesOnly);
+  ASSERT_EQ(solver.info(), Eigen::Success);
+  ASSERT_GT(solver.eigenvalues().minCoeff(), 0.0);
+  ASSERT_LT(solver.eigenvalues().minCoeff() /
+                solver.eigenvalues().maxCoeff(),
+            1.0e-10);
+
+  std::string detail;
+  EXPECT_EQ(control::makeImpedanceAlgorithm(profile, &detail), nullptr);
+  EXPECT_NE(detail.find("native_apparent_inertia"), std::string::npos)
+      << detail;
+}
+
+TEST(ImpedanceAlgorithmFactory,
+     AcceptsCoupledSe3InertiaAboveEigenConditioningBoundary) {
+  control::AlgorithmProfile profile;
+  profile.controller_type = control::ControllerType::kSe3Impedance;
+  constexpr double minimum_diagonal = 1.01e-10;
+  constexpr double coupling = 1.0e-11;
+  profile.native_apparent_inertia.setIdentity();
+  profile.native_apparent_inertia(0, 0) = minimum_diagonal;
+  profile.native_apparent_inertia(0, 1) = coupling;
+  profile.native_apparent_inertia(1, 0) = coupling;
+
+  const Eigen::SelfAdjointEigenSolver<control::math::Matrix6d> solver(
+      profile.native_apparent_inertia, Eigen::EigenvaluesOnly);
+  ASSERT_EQ(solver.info(), Eigen::Success);
+  ASSERT_GT(solver.eigenvalues().minCoeff(), 0.0);
+  ASSERT_GE(solver.eigenvalues().minCoeff() /
+                solver.eigenvalues().maxCoeff(),
+            1.0e-10);
+
+  std::string detail;
+  EXPECT_NE(control::makeImpedanceAlgorithm(profile, &detail), nullptr)
+      << detail;
+  EXPECT_TRUE(detail.empty());
 }
 
 TEST(ImpedanceAlgorithmFactory, ValidatesOnlyRequestedConcreteScalarConfig) {

@@ -13,6 +13,8 @@
 namespace space_assembly_control {
 namespace {
 
+constexpr double kMinimumInertiaEigenvalueRatio = 1.0e-10;
+
 std::unique_ptr<ImpedanceAlgorithm> fail(std::string *detail,
                                          const std::string &message) {
   if (detail != nullptr) {
@@ -101,6 +103,21 @@ bool validSe3Config(const Se3AlgorithmConfig &config, std::string *detail) {
           config.native_apparent_inertia.transpose(), 1.0e-12)) {
     if (detail != nullptr) {
       *detail = "native_apparent_inertia: expected finite symmetric SPD matrix";
+    }
+    return false;
+  }
+  Eigen::SelfAdjointEigenSolver<math::Matrix6d> eigen_solver(
+      config.native_apparent_inertia, Eigen::EigenvaluesOnly);
+  if (eigen_solver.info() != Eigen::Success ||
+      !eigen_solver.eigenvalues().allFinite() ||
+      eigen_solver.eigenvalues().minCoeff() <= 0.0 ||
+      eigen_solver.eigenvalues().maxCoeff() <= 0.0 ||
+      eigen_solver.eigenvalues().minCoeff() /
+              eigen_solver.eigenvalues().maxCoeff() <
+          kMinimumInertiaEigenvalueRatio) {
+    if (detail != nullptr) {
+      *detail =
+          "native_apparent_inertia: eigen min/max must be at least 1e-10";
     }
     return false;
   }
