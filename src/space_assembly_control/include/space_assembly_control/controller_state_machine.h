@@ -47,7 +47,7 @@ struct ReferenceDesiredState {
       Eigen::Matrix<double, 6, 1>::Zero();
   Eigen::Matrix<double, 6, 1> body_acceleration =
       Eigen::Matrix<double, 6, 1>::Zero();
-  Eigen::Matrix<double, 6, 1> external_wrench =
+  Eigen::Matrix<double, 6, 1> feedforward_wrench_desired_tool =
       Eigen::Matrix<double, 6, 1>::Zero();
   Eigen::Matrix<double, 7, 1> q_nominal =
       Eigen::Matrix<double, 7, 1>::Zero();

@@ -254,8 +254,10 @@ ReferenceSelectionResult ControllerRuntime::selectReferenceAtSteadyTime(
   result.desired.transform = sample.transform;
   result.desired.body_twist = sample.body_twist;
   result.desired.body_acceleration = sample.body_acceleration;
-  result.desired.external_wrench =
-      sample.has_wrench ? sample.wrench : math::Vector6d::Zero();
+  result.desired.feedforward_wrench_desired_tool =
+      sample.has_feedforward_wrench
+          ? sample.feedforward_wrench_desired_tool
+          : math::Vector6d::Zero();
   result.desired.q_nominal = nominalJointPosition();
   result.desired.trajectory_elapsed_time = elapsed;
 
@@ -341,8 +343,9 @@ void ControllerRuntime::publishStatus(
   for (std::size_t index = 0; index < math::kTaskDof; ++index) {
     message.error[index] = error[static_cast<Eigen::Index>(index)];
     message.error_dot[index] = error_dot[static_cast<Eigen::Index>(index)];
-    message.external_wrench[index] =
-        selection.desired.external_wrench[static_cast<Eigen::Index>(index)];
+    message.feedforward_wrench_desired_tool[index] =
+        selection.desired.feedforward_wrench_desired_tool[
+            static_cast<Eigen::Index>(index)];
   }
   for (std::size_t index = 0; index < math::kJointDof; ++index) {
     message.commanded_torque[index] =

@@ -468,7 +468,8 @@ bool Controller::computeImpedanceCommand(
   input.desired_body_acceleration = desired.body_acceleration;
   input.native_stiffness = native_stiffness_;
   input.native_damping = native_damping_;
-  input.native_feedforward_wrench = desired.external_wrench;
+  input.native_feedforward_wrench =
+      desired.feedforward_wrench_desired_tool;
   input.q_nominal = desired.q_nominal;
   input.dt = period.toSec();
 

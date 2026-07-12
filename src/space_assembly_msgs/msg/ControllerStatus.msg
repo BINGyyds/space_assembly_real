@@ -34,7 +34,8 @@ bool active_reference
 string detail
 float64[6] error
 float64[6] error_dot
-float64[6] external_wrench
+# Sampled desired-tool feedforward command; not a measured FT wrench.
+float64[6] feedforward_wrench_desired_tool
 float64[7] commanded_torque
 float64[7] measured_external_torque
 bool torque_rate_saturated

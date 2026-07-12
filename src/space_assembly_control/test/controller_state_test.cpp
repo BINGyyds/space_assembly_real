@@ -103,12 +103,12 @@ TEST(ControllerStateMachine, TerminalHoldForcesMotionAndWrenchToZero) {
   desired.body_twist = decltype(desired.body_twist)::Ones();
   desired.body_acceleration =
       decltype(desired.body_acceleration)::Constant(2.0);
-  desired.external_wrench =
-      decltype(desired.external_wrench)::Constant(3.0);
+  desired.feedforward_wrench_desired_tool =
+      decltype(desired.feedforward_wrench_desired_tool)::Constant(3.0);
   control::forceTrackingHoldEndpoint(&desired);
   EXPECT_TRUE(desired.body_twist.isZero());
   EXPECT_TRUE(desired.body_acceleration.isZero());
-  EXPECT_TRUE(desired.external_wrench.isZero());
+  EXPECT_TRUE(desired.feedforward_wrench_desired_tool.isZero());
 }
 
 TEST(ControllerStateMachine, FaultsRemainLatchedUntilRestart) {
@@ -159,7 +159,8 @@ TEST(ReferenceDesiredState, FiniteHelperChecksEveryField) {
       std::numeric_limits<double>::quiet_NaN();
   EXPECT_FALSE(control::allFinite(desired));
   desired = control::ReferenceDesiredState{};
-  desired.external_wrench[0] = std::numeric_limits<double>::infinity();
+  desired.feedforward_wrench_desired_tool[0] =
+      std::numeric_limits<double>::infinity();
   EXPECT_FALSE(control::allFinite(desired));
   desired = control::ReferenceDesiredState{};
   desired.q_nominal[0] = std::numeric_limits<double>::quiet_NaN();

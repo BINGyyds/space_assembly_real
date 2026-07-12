@@ -41,9 +41,10 @@ pointFromMessage(const space_assembly_msgs::ReferenceTrajectoryPoint &point) {
   sample.body_twist = transformations::vectorFromTwist(point.body_twist);
   sample.body_acceleration =
       transformations::vectorFromAccel(point.body_acceleration);
-  sample.has_wrench = point.has_wrench;
-  if (sample.has_wrench) {
-    sample.wrench = transformations::vectorFromWrench(point.wrench);
+  sample.has_feedforward_wrench = point.has_wrench;
+  if (sample.has_feedforward_wrench) {
+    sample.feedforward_wrench_desired_tool =
+        transformations::vectorFromWrench(point.wrench);
   }
   return sample;
 }
@@ -102,9 +103,12 @@ bool sample(const space_assembly_msgs::ReferenceTrajectory &trajectory,
       (1.0 - alpha) * lower_sample.body_twist + alpha * upper_sample.body_twist;
   result.body_acceleration = (1.0 - alpha) * lower_sample.body_acceleration +
                              alpha * upper_sample.body_acceleration;
-  result.has_wrench = interpolateOptional(
-      lower_sample.has_wrench, lower_sample.wrench, upper_sample.has_wrench,
-      upper_sample.wrench, alpha, &result.wrench);
+  result.has_feedforward_wrench = interpolateOptional(
+      lower_sample.has_feedforward_wrench,
+      lower_sample.feedforward_wrench_desired_tool,
+      upper_sample.has_feedforward_wrench,
+      upper_sample.feedforward_wrench_desired_tool, alpha,
+      &result.feedforward_wrench_desired_tool);
   *output = result;
   return true;
 }

@@ -52,6 +52,55 @@ TEST(ReferenceTrajectorySampler, HoldsLastPointWhenRequested) {
   EXPECT_NEAR(sample.transform(0, 3), 2.0, 1.0e-12);
 }
 
+TEST(ReferenceTrajectorySampler,
+     InterpolatesDesiredToolFeedforwardWrenchWhenBothPointsProvideIt) {
+  auto trajectory = makeTrajectory();
+  trajectory.points[0].has_wrench = true;
+  trajectory.points[0].wrench.force.x = 2.0;
+  trajectory.points[0].wrench.force.y = -4.0;
+  trajectory.points[0].wrench.torque.z = 6.0;
+  trajectory.points[1].has_wrench = true;
+  trajectory.points[1].wrench.force.x = 6.0;
+  trajectory.points[1].wrench.force.y = 4.0;
+  trajectory.points[1].wrench.torque.z = -2.0;
+
+  sampler::ReferenceTrajectorySample sample;
+  ASSERT_TRUE(sampler::sample(trajectory, ros::Time(11.0), 0.25, &sample));
+  ASSERT_TRUE(sample.has_feedforward_wrench);
+  EXPECT_NEAR(sample.feedforward_wrench_desired_tool[0], 4.0, 1.0e-12);
+  EXPECT_NEAR(sample.feedforward_wrench_desired_tool[1], 0.0, 1.0e-12);
+  EXPECT_NEAR(sample.feedforward_wrench_desired_tool[5], 2.0, 1.0e-12);
+}
+
+TEST(ReferenceTrajectorySampler,
+     SelectsTheAvailableDesiredToolFeedforwardWrenchAtOneSidedSegments) {
+  auto start_only = makeTrajectory();
+  start_only.points[0].has_wrench = true;
+  start_only.points[0].wrench.force.z = 3.0;
+
+  sampler::ReferenceTrajectorySample sample;
+  ASSERT_TRUE(
+      sampler::sample(start_only, ros::Time(11.5), 0.25, &sample));
+  ASSERT_TRUE(sample.has_feedforward_wrench);
+  EXPECT_NEAR(sample.feedforward_wrench_desired_tool[2], 3.0, 1.0e-12);
+
+  auto end_only = makeTrajectory();
+  end_only.points[1].has_wrench = true;
+  end_only.points[1].wrench.torque.y = -5.0;
+  ASSERT_TRUE(sampler::sample(end_only, ros::Time(10.5), 0.25, &sample));
+  ASSERT_TRUE(sample.has_feedforward_wrench);
+  EXPECT_NEAR(sample.feedforward_wrench_desired_tool[4], -5.0, 1.0e-12);
+}
+
+TEST(ReferenceTrajectorySampler,
+     ReturnsZeroWhenNoDesiredToolFeedforwardWrenchIsPresent) {
+  const auto trajectory = makeTrajectory();
+  sampler::ReferenceTrajectorySample sample;
+  ASSERT_TRUE(sampler::sample(trajectory, ros::Time(11.0), 0.25, &sample));
+  EXPECT_FALSE(sample.has_feedforward_wrench);
+  EXPECT_TRUE(sample.feedforward_wrench_desired_tool.isZero());
+}
+
 int main(int argc, char **argv) {
   testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

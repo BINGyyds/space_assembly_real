@@ -14,8 +14,9 @@ struct ReferenceTrajectorySample {
   Eigen::Matrix4d transform = Eigen::Matrix4d::Identity();
   lie_group::Vector6d body_twist = lie_group::Vector6d::Zero();
   lie_group::Vector6d body_acceleration = lie_group::Vector6d::Zero();
-  bool has_wrench = false;
-  lie_group::Vector6d wrench = lie_group::Vector6d::Zero();
+  bool has_feedforward_wrench = false;
+  lie_group::Vector6d feedforward_wrench_desired_tool =
+      lie_group::Vector6d::Zero();
 };
 
 bool sample(const space_assembly_msgs::ReferenceTrajectory &trajectory,
