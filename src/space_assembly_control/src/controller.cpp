@@ -9,6 +9,10 @@
 #include <space_assembly_common/ros_params.h>
 #include <space_assembly_common/tcp_frame.h>
 
+#include "space_assembly_control/classical_impedance_algorithm.h"
+#include "space_assembly_control/fixed_size_solver_checks.h"
+#include "space_assembly_control/se3_impedance_algorithm.h"
+
 namespace space_assembly_control {
 
 namespace math_utils = space_assembly_common::math_utils;
@@ -80,6 +84,7 @@ void Controller::starting(const ros::Time &time) {
   robot_health_gate_.reset();
   runtime_.starting(time, model_data);
   controller_core_->restart(model_data.tau_commanded);
+  resetSelectedAlgorithm();
   if (!math::allFinite(model_data)) {
     controller_core_->latchHardFault(ControllerFaultCode::kInvalidModel);
   }
@@ -234,9 +239,9 @@ bool Controller::loadParameters(ros::NodeHandle &node_handle) {
   std::string impedance_type = "classical";
   impedance_nh.param<std::string>("type", impedance_type, impedance_type);
   if (impedance_type == "classical") {
-    impedance_type_ = ImpedanceType::kClassical;
+    impedance_type_ = ControllerType::kClassicalImpedance;
   } else if (impedance_type == "se3") {
-    impedance_type_ = ImpedanceType::kSe3;
+    impedance_type_ = ControllerType::kSe3Impedance;
   } else {
     ROS_ERROR_STREAM("Controller: unsupported algorithm/impedance/type `"
                      << impedance_type << "`; expected `classical` or `se3`");
@@ -271,40 +276,77 @@ bool Controller::loadParameters(ros::NodeHandle &node_handle) {
   }
 
   // 阻抗算法参数。
-  impedance_parameters_nh.param(
-      "nullspace_stiffness",
-      classical_impedance_parameters_.nullspace_stiffness,
-      classical_impedance_parameters_.nullspace_stiffness);
-  impedance_parameters_nh.param(
-      "nullspace_damping", classical_impedance_parameters_.nullspace_damping,
-      classical_impedance_parameters_.nullspace_damping);
-  impedance_parameters_nh.param(
-      "pseudoinverse_damping",
-      classical_impedance_parameters_.pseudoinverse_damping,
-      classical_impedance_parameters_.pseudoinverse_damping);
+  NullspaceParameters nullspace;
+  double pseudoinverse_damping = 1.0e-4;
   double operational_space_damping = 1.0e-4;
   double jacobian_dot_filter_cutoff_hz = 10.0;
+  double wrench_feedforward_scale = 1.0;
+  double translational_error_clip = 0.05;
+  double rotational_error_clip = 0.35;
+  impedance_parameters_nh.param("nullspace_stiffness", nullspace.stiffness,
+                                nullspace.stiffness);
+  impedance_parameters_nh.param("nullspace_damping", nullspace.damping,
+                                nullspace.damping);
+  impedance_parameters_nh.param("pseudoinverse_damping",
+                                pseudoinverse_damping,
+                                pseudoinverse_damping);
   impedance_parameters_nh.param("operational_space_damping",
                                 operational_space_damping,
                                 operational_space_damping);
   impedance_parameters_nh.param("jacobian_dot_filter_cutoff_hz",
                                 jacobian_dot_filter_cutoff_hz,
                                 jacobian_dot_filter_cutoff_hz);
-  impedance_parameters_nh.param(
-      "wrench_feedforward_scale",
-      classical_impedance_parameters_.wrench_feedforward_scale,
-      classical_impedance_parameters_.wrench_feedforward_scale);
-  impedance_parameters_nh.param(
-      "translational_error_clip",
-      classical_impedance_parameters_.translational_error_clip,
-      classical_impedance_parameters_.translational_error_clip);
-  impedance_parameters_nh.param(
-      "rotational_error_clip",
-      classical_impedance_parameters_.rotational_error_clip,
-      classical_impedance_parameters_.rotational_error_clip);
-  if (operational_space_damping < 0.0 || jacobian_dot_filter_cutoff_hz < 0.0) {
-    ROS_ERROR_STREAM("Controller: operational_space_damping and "
-                     "jacobian_dot_filter_cutoff_hz must be non-negative");
+  impedance_parameters_nh.param("wrench_feedforward_scale",
+                                wrench_feedforward_scale,
+                                wrench_feedforward_scale);
+  impedance_parameters_nh.param("translational_error_clip",
+                                translational_error_clip,
+                                translational_error_clip);
+  impedance_parameters_nh.param("rotational_error_clip",
+                                rotational_error_clip,
+                                rotational_error_clip);
+  double max_position_error = 0.05;
+  double max_orientation_error = 0.35;
+  safety_nh.param("max_position_error", max_position_error,
+                  max_position_error);
+  safety_nh.param("max_orientation_error", max_orientation_error,
+                  max_orientation_error);
+  const bool scalar_parameters_valid =
+      std::isfinite(nullspace.stiffness) && nullspace.stiffness >= 0.0 &&
+      std::isfinite(nullspace.damping) && nullspace.damping >= 0.0 &&
+      std::isfinite(pseudoinverse_damping) &&
+      pseudoinverse_damping >= 0.0 &&
+      std::isfinite(operational_space_damping) &&
+      operational_space_damping >= 0.0 &&
+      std::isfinite(jacobian_dot_filter_cutoff_hz) &&
+      jacobian_dot_filter_cutoff_hz >= 0.0 &&
+      std::isfinite(wrench_feedforward_scale) &&
+      std::isfinite(translational_error_clip) &&
+      std::isfinite(rotational_error_clip) &&
+      std::isfinite(max_position_error) &&
+      std::isfinite(max_orientation_error);
+  if (!scalar_parameters_valid) {
+    ROS_ERROR_STREAM("Controller: impedance and runtime error-limit scalars "
+                     "must be finite and algorithm settings non-negative");
+    return false;
+  }
+  if (wrench_feedforward_scale != 1.0) {
+    ROS_ERROR_STREAM("Controller: legacy wrench_feedforward_scale must equal "
+                     "1.0 for normalized feedforward semantics");
+    return false;
+  }
+  const bool translational_clip_redundant =
+      translational_error_clip <= 0.0 ||
+      (max_position_error > 0.0 &&
+       translational_error_clip >= max_position_error);
+  const bool rotational_clip_redundant =
+      rotational_error_clip <= 0.0 ||
+      (max_orientation_error > 0.0 &&
+       rotational_error_clip >= max_orientation_error);
+  if (!translational_clip_redundant || !rotational_clip_redundant) {
+    ROS_ERROR_STREAM(
+        "Controller: legacy component error clips would change behavior "
+        "relative to the runtime norm limits and cannot be migrated");
     return false;
   }
 
@@ -319,7 +361,7 @@ bool Controller::loadParameters(ros::NodeHandle &node_handle) {
                                     &damping_diag)) {
     return false;
   }
-  if (impedance_type_ == ImpedanceType::kSe3 &&
+  if (impedance_type_ == ControllerType::kSe3Impedance &&
       !ros_params::readVector6Param(impedance_parameters_nh, "apparent_inertia",
                                     math_utils::taskVector(2.0, 0.15),
                                     &apparent_inertia_diag)) {
@@ -328,47 +370,49 @@ bool Controller::loadParameters(ros::NodeHandle &node_handle) {
 
   // 参数合法性检查。
   for (Eigen::Index index = 0; index < stiffness_diag.size(); ++index) {
-    if (stiffness_diag[index] < 0.0 || damping_diag[index] < 0.0) {
-      ROS_ERROR_STREAM("Controller: stiffness/damping must be non-negative");
+    if (!std::isfinite(stiffness_diag[index]) ||
+        !std::isfinite(damping_diag[index]) || stiffness_diag[index] < 0.0 ||
+        damping_diag[index] < 0.0) {
+      ROS_ERROR_STREAM(
+          "Controller: stiffness/damping must be finite and non-negative");
       return false;
     }
-    if (impedance_type_ == ImpedanceType::kSe3 &&
-        apparent_inertia_diag[index] <= 0.0) {
-      ROS_ERROR_STREAM("Controller: apparent_inertia must be positive");
+    if (impedance_type_ == ControllerType::kSe3Impedance &&
+        (!std::isfinite(apparent_inertia_diag[index]) ||
+         apparent_inertia_diag[index] <= 0.0)) {
+      ROS_ERROR_STREAM(
+          "Controller: apparent_inertia must be finite and positive");
       return false;
     }
+  }
+  if (impedance_type_ == ControllerType::kSe3Impedance &&
+      apparent_inertia_diag.minCoeff() / apparent_inertia_diag.maxCoeff() <
+          fixed_size_solver_checks::kMinimumPivotRatio) {
+    ROS_ERROR_STREAM(
+        "Controller: apparent_inertia is too ill-conditioned for checked "
+        "fixed-size solves");
+    return false;
   }
 
-  classical_impedance_parameters_.stiffness =
-      math_utils::diagonalMatrix(stiffness_diag);
-  classical_impedance_parameters_.damping =
-      math_utils::diagonalMatrix(damping_diag);
-  classical_impedance_parameters_.jacobian_dot_filter_cutoff_hz =
-      jacobian_dot_filter_cutoff_hz;
-  se3_impedance_parameters_ = Se3ImpedanceParameters{};
-  if (impedance_type_ == ImpedanceType::kSe3) {
-    se3_impedance_parameters_.apparent_inertia =
+  native_stiffness_ = math_utils::diagonalMatrix(stiffness_diag);
+  native_damping_ = math_utils::diagonalMatrix(damping_diag);
+  if (impedance_type_ == ControllerType::kClassicalImpedance) {
+    ClassicalAlgorithmConfig config;
+    config.nullspace = nullspace;
+    config.pseudoinverse_damping = pseudoinverse_damping;
+    config.jacobian_dot_cutoff_hz = jacobian_dot_filter_cutoff_hz;
+    impedance_algorithm_ =
+        std::make_unique<ClassicalImpedanceAlgorithm>(config);
+  } else {
+    Se3AlgorithmConfig config;
+    config.native_apparent_inertia =
         math_utils::diagonalMatrix(apparent_inertia_diag);
+    config.nullspace = nullspace;
+    config.pseudoinverse_damping = pseudoinverse_damping;
+    config.operational_space_damping = operational_space_damping;
+    config.jacobian_dot_cutoff_hz = jacobian_dot_filter_cutoff_hz;
+    impedance_algorithm_ = std::make_unique<Se3ImpedanceAlgorithm>(config);
   }
-  se3_impedance_parameters_.stiffness =
-      classical_impedance_parameters_.stiffness;
-  se3_impedance_parameters_.damping = classical_impedance_parameters_.damping;
-  se3_impedance_parameters_.nullspace_stiffness =
-      classical_impedance_parameters_.nullspace_stiffness;
-  se3_impedance_parameters_.nullspace_damping =
-      classical_impedance_parameters_.nullspace_damping;
-  se3_impedance_parameters_.pseudoinverse_damping =
-      classical_impedance_parameters_.pseudoinverse_damping;
-  se3_impedance_parameters_.operational_space_damping =
-      operational_space_damping;
-  se3_impedance_parameters_.jacobian_dot_filter_cutoff_hz =
-      jacobian_dot_filter_cutoff_hz;
-  se3_impedance_parameters_.wrench_feedforward_scale =
-      classical_impedance_parameters_.wrench_feedforward_scale;
-  se3_impedance_parameters_.translational_error_clip =
-      classical_impedance_parameters_.translational_error_clip;
-  se3_impedance_parameters_.rotational_error_clip =
-      classical_impedance_parameters_.rotational_error_clip;
   return true;
 }
 
@@ -412,75 +456,46 @@ bool Controller::computeImpedanceCommand(
       !allFinite(desired)) {
     return false;
   }
+  if (impedance_algorithm_ == nullptr) {
+    return false;
+  }
   *result = CommandResult{};
 
-  switch (impedance_type_) {
-  case ImpedanceType::kClassical: {
-    ClassicalImpedanceInput input;
-    input.model = model_data;
-    input.desired_transform = desired.transform;
-    input.desired_body_twist = desired.body_twist;
-    input.desired_body_acceleration = desired.body_acceleration;
-    input.desired_external_wrench = desired.external_wrench;
-    input.q_nominal = desired.q_nominal;
-    input.parameters = classical_impedance_parameters_;
-    input.dt = period.toSec();
+  ImpedanceInput input;
+  input.model = model_data;
+  input.desired_transform = desired.transform;
+  input.desired_body_twist = desired.body_twist;
+  input.desired_body_acceleration = desired.body_acceleration;
+  input.native_stiffness = native_stiffness_;
+  input.native_damping = native_damping_;
+  input.native_feedforward_wrench = desired.external_wrench;
+  input.q_nominal = desired.q_nominal;
+  input.dt = period.toSec();
 
-    ClassicalImpedanceOutput output;
-    if (!classical_impedance_algorithm_.update(input, output)) {
-      return false;
-    }
-    result->torque = output.torque;
-    result->error = output.error;
-    result->error_dot = output.error_dot;
-    result->task_torque = output.tau_task;
-    result->nullspace_torque = output.tau_null;
-    result->jacobian_dot_q_dot = output.jacobian_dot_q_dot;
-    return true;
+  ImpedanceOutput output;
+  if (!impedance_algorithm_->update(input, &output)) {
+    return false;
   }
-  case ImpedanceType::kSe3: {
-    Se3ImpedanceInput input;
-    input.model = model_data;
-    input.desired_transform = desired.transform;
-    input.desired_body_twist = desired.body_twist;
-    input.desired_body_acceleration = desired.body_acceleration;
-    input.desired_external_wrench = desired.external_wrench;
-    input.q_nominal = desired.q_nominal;
-    input.parameters = se3_impedance_parameters_;
-    input.dt = period.toSec();
-
-    Se3ImpedanceOutput output;
-    if (!se3_impedance_algorithm_.update(input, output)) {
-      return false;
-    }
-    result->torque = output.torque;
-    result->error = output.error;
-    result->error_dot = output.error_dot;
-    result->task_torque = output.tau_task;
-    result->nullspace_torque = output.tau_null;
-    result->jacobian_dot_q_dot = output.jacobian_dot_q_dot;
-    return true;
-  }
-  }
-  return false;
+  result->torque = output.torque;
+  result->error = output.error;
+  result->error_dot = output.error_dot;
+  result->task_torque = output.task_torque;
+  result->nullspace_torque = output.nullspace_torque;
+  result->jacobian_dot_q_dot = output.jacobian_dot_q_dot;
+  return true;
 }
 
 void Controller::resetSelectedAlgorithm() {
-  switch (impedance_type_) {
-  case ImpedanceType::kClassical:
-    classical_impedance_algorithm_.reset();
-    break;
-  case ImpedanceType::kSe3:
-    se3_impedance_algorithm_.reset();
-    break;
+  if (impedance_algorithm_ != nullptr) {
+    impedance_algorithm_->reset();
   }
 }
 
 const char *Controller::impedanceTypeName() const {
   switch (impedance_type_) {
-  case ImpedanceType::kClassical:
+  case ControllerType::kClassicalImpedance:
     return "classical";
-  case ImpedanceType::kSe3:
+  case ControllerType::kSe3Impedance:
     return "se3";
   }
   return "unknown";

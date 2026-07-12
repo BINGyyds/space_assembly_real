@@ -88,6 +88,25 @@ if(CATKIN_ENABLE_TESTING)
     )
   endif()
 
+  catkin_add_gtest(impedance_algorithm_interface_test
+    test/impedance_algorithm_interface_test.cpp
+    src/classical_impedance_algorithm.cpp
+    src/franka_model.cpp
+    src/se3_impedance_algorithm.cpp
+  )
+  if(TARGET impedance_algorithm_interface_test)
+    target_compile_features(impedance_algorithm_interface_test
+      PRIVATE cxx_std_17
+    )
+    target_compile_definitions(impedance_algorithm_interface_test
+      PRIVATE EIGEN_RUNTIME_NO_MALLOC
+    )
+    target_link_libraries(impedance_algorithm_interface_test
+      ${catkin_LIBRARIES}
+      Franka::Franka
+    )
+  endif()
+
   catkin_add_gtest(control_algorithm_test
     test/control_algorithm_test.cpp
     src/classical_impedance_algorithm.cpp

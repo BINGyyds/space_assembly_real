@@ -12,12 +12,11 @@
 #include <ros/node_handle.h>
 
 #include "space_assembly_common/tcp_frame.h"
-#include "space_assembly_control/classical_impedance_algorithm.h"
 #include "space_assembly_control/controller_core.h"
 #include "space_assembly_control/controller_runtime.h"
 #include "space_assembly_control/franka_model.h"
+#include "space_assembly_control/impedance_algorithm.h"
 #include "space_assembly_control/robot_health_gate.h"
-#include "space_assembly_control/se3_impedance_algorithm.h"
 
 namespace space_assembly_control {
 
@@ -41,11 +40,6 @@ public:
   void stopping(const ros::Time &time) override;
 
 private:
-  enum class ImpedanceType {
-    kClassical,
-    kSe3,
-  };
-
   struct CommandResult {
     EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
@@ -68,16 +62,15 @@ private:
   const char *impedanceTypeName() const;
 
   std::string arm_id_;
-  ImpedanceType impedance_type_{ImpedanceType::kClassical};
+  ControllerType impedance_type_{ControllerType::kClassicalImpedance};
   space_assembly_common::tcp_frame::TcpFrameConfig tcp_frame_;
   TorqueSafetyLimits torque_safety_limits_;
-  ClassicalImpedanceParameters classical_impedance_parameters_;
-  Se3ImpedanceParameters se3_impedance_parameters_;
+  math::Matrix6d native_stiffness_ = math::Matrix6d::Identity();
+  math::Matrix6d native_damping_ = math::Matrix6d::Identity();
 
   ControllerRuntime runtime_;
   std::unique_ptr<ControllerCore> controller_core_;
-  ClassicalImpedanceAlgorithm classical_impedance_algorithm_;
-  Se3ImpedanceAlgorithm se3_impedance_algorithm_;
+  std::unique_ptr<ImpedanceAlgorithm> impedance_algorithm_;
   RobotHealthGate robot_health_gate_;
 
   std::vector<hardware_interface::JointHandle> joint_handles_;

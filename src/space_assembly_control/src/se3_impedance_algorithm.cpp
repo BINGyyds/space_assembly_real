@@ -16,52 +16,69 @@ namespace {
 
 constexpr double kMaximumControlPeriod = 0.005;
 
-bool parametersAllFinite(const Se3ImpedanceParameters &parameters) noexcept {
-  return parameters.apparent_inertia.allFinite() &&
-         parameters.stiffness.allFinite() && parameters.damping.allFinite() &&
-         std::isfinite(parameters.nullspace_stiffness) &&
-         std::isfinite(parameters.nullspace_damping) &&
-         std::isfinite(parameters.pseudoinverse_damping) &&
-         std::isfinite(parameters.operational_space_damping) &&
-         std::isfinite(parameters.jacobian_dot_filter_cutoff_hz) &&
-         std::isfinite(parameters.wrench_feedforward_scale) &&
-         std::isfinite(parameters.translational_error_clip) &&
-         std::isfinite(parameters.rotational_error_clip);
+bool configValid(const Se3AlgorithmConfig &config) noexcept {
+  if (!config.native_apparent_inertia.allFinite() ||
+      !config.native_apparent_inertia.isApprox(
+          config.native_apparent_inertia.transpose(), 1.0e-12) ||
+      !std::isfinite(config.nullspace.stiffness) ||
+      config.nullspace.stiffness < 0.0 ||
+      !std::isfinite(config.nullspace.damping) ||
+      config.nullspace.damping < 0.0 ||
+      !std::isfinite(config.pseudoinverse_damping) ||
+      config.pseudoinverse_damping < 0.0 ||
+      !std::isfinite(config.operational_space_damping) ||
+      config.operational_space_damping < 0.0 ||
+      !std::isfinite(config.jacobian_dot_cutoff_hz) ||
+      config.jacobian_dot_cutoff_hz < 0.0) {
+    return false;
+  }
+  const math::Matrix6d identity = math::Matrix6d::Identity();
+  math::Matrix6d inverse;
+  return solver_checks::solvePositiveDefinite(config.native_apparent_inertia,
+                                              identity, &inverse);
+}
+
+bool inputAllFinite(const ImpedanceInput &input) noexcept {
+  return math::allFinite(input.model) && input.desired_transform.allFinite() &&
+         input.desired_body_twist.allFinite() &&
+         input.desired_body_acceleration.allFinite() &&
+         input.native_stiffness.allFinite() &&
+         input.native_damping.allFinite() &&
+         input.native_feedforward_wrench.allFinite() &&
+         input.q_nominal.allFinite() && std::isfinite(input.dt);
+}
+
+bool outputAllFinite(const ImpedanceOutput &output) noexcept {
+  return output.torque.allFinite() && output.error.allFinite() &&
+         output.error_dot.allFinite() && output.task_torque.allFinite() &&
+         output.nullspace_torque.allFinite() &&
+         output.jacobian_dot_q_dot.allFinite();
 }
 
 } // namespace
 
-bool allFinite(const Se3ImpedanceInput &input) noexcept {
-  return math::allFinite(input.model) && input.desired_transform.allFinite() &&
-         input.desired_body_twist.allFinite() &&
-         input.desired_body_acceleration.allFinite() &&
-         input.desired_external_wrench.allFinite() &&
-         input.q_nominal.allFinite() && parametersAllFinite(input.parameters) &&
-         std::isfinite(input.dt);
+Se3ImpedanceAlgorithm::Se3ImpedanceAlgorithm(
+    const Se3AlgorithmConfig &config) noexcept
+    : config_(config), config_valid_(configValid(config_)) {}
+
+ControllerType Se3ImpedanceAlgorithm::type() const noexcept {
+  return ControllerType::kSe3Impedance;
 }
 
-bool allFinite(const Se3ImpedanceOutput &output) noexcept {
-  return output.torque.allFinite() && output.error.allFinite() &&
-         output.error_dot.allFinite() && output.tau_task.allFinite() &&
-         output.tau_null.allFinite() &&
-         output.jacobian_dot_q_dot.allFinite();
-}
-
-void Se3ImpedanceAlgorithm::reset() {
+void Se3ImpedanceAlgorithm::reset() noexcept {
   state_.previous_body_jacobian.setZero();
   state_.filtered_body_jacobian_dot.setZero();
   state_.has_previous_body_jacobian = false;
 }
 
-bool Se3ImpedanceAlgorithm::update(const Se3ImpedanceInput &input,
-                                   Se3ImpedanceOutput &output) {
-  output = Se3ImpedanceOutput{};
-  if (!allFinite(input) || input.dt <= 0.0 ||
-      input.dt > kMaximumControlPeriod) {
+bool Se3ImpedanceAlgorithm::update(const ImpedanceInput &input,
+                                   ImpedanceOutput *output) noexcept {
+  if (output == nullptr || !config_valid_ || !inputAllFinite(input) ||
+      input.dt <= 0.0 || input.dt > kMaximumControlPeriod) {
     return false;
   }
 
-  Se3ImpedanceOutput candidate;
+  ImpedanceOutput candidate;
   const math::Matrix6x7d &body_jacobian = input.model.body_jacobian;
   math::Matrix6x7d next_filtered_body_jacobian_dot =
       math::Matrix6x7d::Zero();
@@ -72,12 +89,10 @@ bool Se3ImpedanceAlgorithm::update(const Se3ImpedanceInput &input,
     if (!raw_body_jacobian_dot.allFinite()) {
       return false;
     }
-    if (input.parameters.jacobian_dot_filter_cutoff_hz > 0.0) {
+    if (config_.jacobian_dot_cutoff_hz > 0.0) {
       constexpr double kTwoPi = 6.28318530717958647692;
       const double alpha = std::clamp(
-          1.0 - std::exp(-kTwoPi *
-                         input.parameters.jacobian_dot_filter_cutoff_hz *
-                         input.dt),
+          1.0 - std::exp(-kTwoPi * config_.jacobian_dot_cutoff_hz * input.dt),
           0.0, 1.0);
       next_filtered_body_jacobian_dot =
           alpha * raw_body_jacobian_dot +
@@ -115,18 +130,15 @@ bool Se3ImpedanceAlgorithm::update(const Se3ImpedanceInput &input,
   }
 
   const math::Matrix6d inertia_error =
-      dexp.transpose() * input.parameters.apparent_inertia * dexp;
+      dexp.transpose() * config_.native_apparent_inertia * dexp;
   const math::Matrix6d damping_error =
-      dexp.transpose() * input.parameters.damping * dexp +
-      dexp.transpose() * input.parameters.apparent_inertia * dexp_dot;
-  const math::Vector6d generalized_force =
-      dexp.transpose() * (-input.desired_external_wrench);
+      dexp.transpose() * input.native_damping * dexp +
+      dexp.transpose() * config_.native_apparent_inertia * dexp_dot;
   const math::Vector6d error_acceleration_rhs =
-      generalized_force - damping_error * candidate.error_dot -
-      input.parameters.stiffness * candidate.error;
+      -damping_error * candidate.error_dot -
+      input.native_stiffness * candidate.error;
   math::Vector6d error_ddot_reference;
   if (!inertia_error.allFinite() || !damping_error.allFinite() ||
-      !generalized_force.allFinite() ||
       !error_acceleration_rhs.allFinite() ||
       !solver_checks::solvePositiveDefinite(
           inertia_error, error_acceleration_rhs, &error_ddot_reference)) {
@@ -142,59 +154,74 @@ bool Se3ImpedanceAlgorithm::update(const Se3ImpedanceInput &input,
     return false;
   }
 
-  const math::Matrix7d regularized_mass =
+  const math::Matrix7d mass =
       0.5 * (input.model.mass + input.model.mass.transpose());
   const math::Matrix7d joint_identity = math::Matrix7d::Identity();
   math::Matrix7d mass_inverse;
-  if (!solver_checks::solvePositiveDefinite(
-          regularized_mass, joint_identity, &mass_inverse)) {
+  if (!solver_checks::solvePositiveDefinite(mass, joint_identity,
+                                            &mass_inverse)) {
     return false;
   }
-  const math::Matrix6d task_inertia_inverse =
+  const math::Matrix6d unregularized_task_inertia_inverse =
       body_jacobian * mass_inverse * body_jacobian.transpose();
-  const math::Matrix6d regularized_task_inertia_inverse =
-      task_inertia_inverse +
-      input.parameters.operational_space_damping * math::Matrix6d::Identity();
+  const math::Matrix6d operational_task_inertia_inverse =
+      unregularized_task_inertia_inverse +
+      config_.operational_space_damping * math::Matrix6d::Identity();
+  const math::Matrix6d pseudoinverse_task_inertia_inverse =
+      unregularized_task_inertia_inverse +
+      config_.pseudoinverse_damping * math::Matrix6d::Identity();
   const math::Matrix6d task_identity = math::Matrix6d::Identity();
-  math::Matrix6d task_inertia;
-  if (!task_inertia_inverse.allFinite() ||
-      !regularized_task_inertia_inverse.allFinite() ||
-      !solver_checks::solvePositiveDefinite(regularized_task_inertia_inverse,
-                                            task_identity, &task_inertia)) {
+  math::Matrix6d operational_task_inertia;
+  math::Matrix6d pseudoinverse_task_inertia;
+  if (!unregularized_task_inertia_inverse.allFinite() ||
+      !operational_task_inertia_inverse.allFinite() ||
+      !pseudoinverse_task_inertia_inverse.allFinite() ||
+      !solver_checks::solvePositiveDefinite(operational_task_inertia_inverse,
+                                            task_identity,
+                                            &operational_task_inertia)) {
+    return false;
+  }
+  if (config_.pseudoinverse_damping ==
+      config_.operational_space_damping) {
+    pseudoinverse_task_inertia = operational_task_inertia;
+  } else if (!solver_checks::solvePositiveDefinite(
+                 pseudoinverse_task_inertia_inverse, task_identity,
+                 &pseudoinverse_task_inertia)) {
     return false;
   }
   const math::Matrix7x6d dynamic_pseudo_inverse =
-      mass_inverse * body_jacobian.transpose() * task_inertia;
+      mass_inverse * body_jacobian.transpose() *
+      pseudoinverse_task_inertia;
   candidate.jacobian_dot_q_dot = body_jacobian_dot * input.model.dq;
   if (!dynamic_pseudo_inverse.allFinite() ||
       !candidate.jacobian_dot_q_dot.allFinite()) {
     return false;
   }
 
-  candidate.tau_task =
-      body_jacobian.transpose() * task_inertia *
-          (twist_reference_dot - candidate.jacobian_dot_q_dot) +
-      input.model.coriolis -
-      body_jacobian.transpose() * input.desired_external_wrench;
+  const math::Vector7d motion_torque =
+      body_jacobian.transpose() * operational_task_inertia *
+      (twist_reference_dot - candidate.jacobian_dot_q_dot);
+  candidate.task_torque =
+      motion_torque +
+      body_jacobian.transpose() * input.native_feedforward_wrench;
   const math::Matrix7d null_projector =
       math::Matrix7d::Identity() -
       body_jacobian.transpose() * dynamic_pseudo_inverse.transpose();
-  const math::Vector7d tau_null_base =
-      -input.parameters.nullspace_stiffness *
-          (input.model.q - input.q_nominal) -
-      input.parameters.nullspace_damping * input.model.dq;
-  candidate.tau_null = null_projector * tau_null_base;
-  candidate.torque = candidate.tau_task + candidate.tau_null;
-  if (!null_projector.allFinite() || !tau_null_base.allFinite() ||
-      !allFinite(candidate)) {
+  const math::Vector7d nullspace_torque_base =
+      config_.nullspace.stiffness * (input.q_nominal - input.model.q) -
+      config_.nullspace.damping * input.model.dq;
+  candidate.nullspace_torque = null_projector * nullspace_torque_base;
+  candidate.torque = candidate.task_torque + candidate.nullspace_torque +
+                     input.model.coriolis;
+  if (!motion_torque.allFinite() || !null_projector.allFinite() ||
+      !nullspace_torque_base.allFinite() || !outputAllFinite(candidate)) {
     return false;
   }
 
   state_.previous_body_jacobian = body_jacobian;
-  state_.filtered_body_jacobian_dot =
-      next_filtered_body_jacobian_dot;
+  state_.filtered_body_jacobian_dot = next_filtered_body_jacobian_dot;
   state_.has_previous_body_jacobian = true;
-  output = candidate;
+  *output = candidate;
   return true;
 }
 
