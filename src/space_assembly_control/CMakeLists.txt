@@ -20,6 +20,7 @@ find_package(catkin REQUIRED COMPONENTS
   space_assembly_common
   space_assembly_msgs
   std_msgs
+  xmlrpcpp
 )
 
 find_package(Eigen3 REQUIRED)
@@ -39,6 +40,7 @@ catkin_package(
     space_assembly_common
     space_assembly_msgs
     std_msgs
+    xmlrpcpp
   DEPENDS Franka
 )
 
@@ -53,10 +55,12 @@ add_library(${PROJECT_NAME}_controllers
   src/compliance_frame_adapter.cpp
   src/controller.cpp
   src/controller_core.cpp
+  src/controller_profile.cpp
   src/controller_runtime.cpp
   src/controller_status_publish_gate.cpp
   src/controller_state_machine.cpp
   src/franka_model.cpp
+  src/impedance_algorithm_factory.cpp
   src/robot_health_gate.cpp
   src/se3_impedance_algorithm.cpp
   src/torque_safety_guard.cpp
@@ -85,6 +89,18 @@ if(CATKIN_ENABLE_TESTING)
     target_compile_features(compliance_frame_adapter_test PRIVATE cxx_std_17)
     target_compile_definitions(compliance_frame_adapter_test
       PRIVATE EIGEN_RUNTIME_NO_MALLOC
+    )
+  endif()
+
+  catkin_add_gtest(controller_profile_test
+    test/controller_profile_test.cpp
+  )
+  if(TARGET controller_profile_test)
+    target_compile_features(controller_profile_test PRIVATE cxx_std_17)
+    target_link_libraries(controller_profile_test
+      ${PROJECT_NAME}_controllers
+      ${catkin_LIBRARIES}
+      Franka::Franka
     )
   endif()
 
