@@ -1,276 +1,279 @@
+#include <algorithm>
+#include <array>
+#include <cstdint>
 #include <string>
+#include <utility>
 
-#include <controller_manager_msgs/LoadController.h>
-#include <controller_manager_msgs/SwitchController.h>
 #include <franka_msgs/SetFullCollisionBehavior.h>
 #include <franka_msgs/SetLoad.h>
 #include <ros/ros.h>
+#include <space_assembly_common/interface_names.h>
 #include <space_assembly_common/robot_profile.h>
+#include <space_assembly_msgs/HardwareSafetyStatus.h>
+#include <space_assembly_runtime/collision_profile.h>
 #include <space_assembly_runtime/franka_bringup_config.h>
 
 namespace {
 
-/**
- * @brief 等待指定 ROS service 可用。
- * @param service_name service 名称。
- * @param wait_timeout 等待超时时间，单位为秒。
- * @return service 可用返回 true。
- */
+constexpr const char *kSetLoadService = "/franka_control/set_load";
+
 bool waitForService(const std::string &service_name, double wait_timeout) {
   ROS_INFO_STREAM("set_franka_load: waiting for service `" << service_name
-                                                           << "`");
+                                                            << "`");
   if (!ros::service::waitForService(service_name,
                                     ros::Duration(wait_timeout))) {
     ROS_FATAL_STREAM("set_franka_load: service `" << service_name
-                                                  << "` is not available");
+                                                   << "` is not available");
     return false;
   }
   return true;
 }
 
-template <typename ArrayType> void fillArray(ArrayType *values, double value) {
-  for (auto &item : *values) {
-    item = value;
+bool namespaceSelectsRobotProfile(
+    const std::string &robot_config_ns,
+    const space_assembly_common::RobotKinematicsProfile &profile,
+    std::string *detail) {
+  const std::size_t separator = robot_config_ns.find_last_of('/');
+  const std::string selected_name = robot_config_ns.substr(separator + 1U);
+  if (selected_name != profile.profile_name) {
+    if (detail != nullptr) {
+      *detail = "robot profile namespace leaf `" + selected_name +
+                "` does not match profile_name `" + profile.profile_name +
+                "`";
+    }
+    return false;
   }
+  return true;
 }
 
-bool configureCollisionBehavior(ros::NodeHandle &private_nh) {
-  ros::NodeHandle collision_nh(private_nh, "collision_behavior");
+bool namespaceSelectsCollisionProfile(
+    const std::string &collision_config_ns,
+    const space_assembly_runtime::CollisionProfile &profile,
+    std::string *detail) {
+  const std::size_t separator = collision_config_ns.find_last_of('/');
+  const std::string selected_name =
+      collision_config_ns.substr(separator + 1U);
+  const std::string expected_name =
+      profile.profile_id + "_v" + std::to_string(profile.profile_version);
+  if (selected_name != expected_name) {
+    if (detail != nullptr) {
+      *detail = "collision profile namespace leaf `" + selected_name +
+                "` does not match identity `" + expected_name + "`";
+    }
+    return false;
+  }
+  return true;
+}
 
-  bool configure = false;
-  std::string service_name = "/franka_control/set_full_collision_behavior";
-  double wait_timeout = 5.0;
-  double torque_threshold = 50.0;
-  double force_threshold = 50.0;
+template <typename Source, typename Destination>
+void copyArray(const Source &source, Destination *destination) {
+  std::copy(source.begin(), source.end(), destination->begin());
+}
 
-  collision_nh.param("configure", configure, configure);
-  if (!configure) {
+bool applyFrankaLoad(
+    ros::NodeHandle &node_handle,
+    const space_assembly_runtime::FrankaLoadConfig &config,
+    double wait_timeout) {
+  if (!waitForService(kSetLoadService, wait_timeout)) {
+    return false;
+  }
+
+  const space_assembly_runtime::FrankaLoadServicePayload payload =
+      space_assembly_runtime::makeFrankaLoadServicePayload(config);
+  franka_msgs::SetLoad service;
+  service.request.mass = payload.mass;
+  copyArray(payload.center_of_mass, &service.request.F_x_center_load);
+  copyArray(payload.inertia_column_major, &service.request.load_inertia);
+
+  ros::ServiceClient client =
+      node_handle.serviceClient<franka_msgs::SetLoad>(kSetLoadService);
+  if (!client.call(service)) {
+    ROS_FATAL_STREAM("set_franka_load: transport failure calling `"
+                     << kSetLoadService << "`");
+    return false;
+  }
+  if (!service.response.success) {
+    ROS_FATAL_STREAM("set_franka_load: set-load service rejected request: "
+                     << service.response.error);
+    return false;
+  }
+  ROS_INFO_STREAM("set_franka_load: applied mass=" << config.mass
+                                                    << " kg, COM_EE=["
+                                                    << config.center_of_mass_ee[0]
+                                                    << ", "
+                                                    << config.center_of_mass_ee[1]
+                                                    << ", "
+                                                    << config.center_of_mass_ee[2]
+                                                    << "] m");
+  return true;
+}
+
+bool applyCollisionProfile(
+    ros::NodeHandle &node_handle,
+    const space_assembly_runtime::CollisionProfile &profile) {
+  if (!waitForService(profile.service.name, profile.service.wait_timeout)) {
+    return false;
+  }
+
+  franka_msgs::SetFullCollisionBehavior service;
+  copyArray(profile.lower_torque_acceleration,
+            &service.request.lower_torque_thresholds_acceleration);
+  copyArray(profile.upper_torque_acceleration,
+            &service.request.upper_torque_thresholds_acceleration);
+  copyArray(profile.lower_torque_nominal,
+            &service.request.lower_torque_thresholds_nominal);
+  copyArray(profile.upper_torque_nominal,
+            &service.request.upper_torque_thresholds_nominal);
+  copyArray(profile.lower_force_acceleration,
+            &service.request.lower_force_thresholds_acceleration);
+  copyArray(profile.upper_force_acceleration,
+            &service.request.upper_force_thresholds_acceleration);
+  copyArray(profile.lower_force_nominal,
+            &service.request.lower_force_thresholds_nominal);
+  copyArray(profile.upper_force_nominal,
+            &service.request.upper_force_thresholds_nominal);
+
+  ros::ServiceClient client =
+      node_handle.serviceClient<franka_msgs::SetFullCollisionBehavior>(
+          profile.service.name);
+  if (!client.call(service)) {
+    ROS_FATAL_STREAM("set_franka_load: transport failure calling `"
+                     << profile.service.name << "`");
+    return false;
+  }
+  if (!service.response.success) {
+    ROS_FATAL_STREAM(
+        "set_franka_load: collision service rejected approved profile: "
+        << service.response.error);
+    return false;
+  }
+  ROS_INFO_STREAM("set_franka_load: applied approved collision profile `"
+                  << profile.profile_id << "` version "
+                  << profile.profile_version);
+  return true;
+}
+
+class HardwareSafetyStatusProvider {
+ public:
+  HardwareSafetyStatusProvider(std::string robot_profile_id,
+                               std::string collision_profile_id,
+                               std::int32_t collision_profile_version)
+      : robot_profile_id_(std::move(robot_profile_id)),
+        collision_profile_id_(std::move(collision_profile_id)),
+        collision_profile_version_(collision_profile_version) {}
+
+  bool handle(space_assembly_msgs::HardwareSafetyStatus::Request &,
+              space_assembly_msgs::HardwareSafetyStatus::Response &response) {
+    response.ready = true;
+    response.robot_profile_id = robot_profile_id_;
+    response.collision_profile_id = collision_profile_id_;
+    response.collision_profile_version = collision_profile_version_;
+    response.detail =
+        "Franka load and approved collision profile are applied";
     return true;
   }
 
-  collision_nh.param<std::string>("service", service_name, service_name);
-  collision_nh.param("wait_timeout", wait_timeout, wait_timeout);
-  collision_nh.param("torque_threshold", torque_threshold, torque_threshold);
-  collision_nh.param("force_threshold", force_threshold, force_threshold);
+ private:
+  const std::string robot_profile_id_;
+  const std::string collision_profile_id_;
+  const std::int32_t collision_profile_version_;
+};
 
-  if (service_name.empty()) {
-    ROS_FATAL("set_franka_load: collision_behavior/service is empty");
-    return false;
-  }
-  if (torque_threshold <= 0.0 || force_threshold <= 0.0) {
-    ROS_FATAL_STREAM(
-        "set_franka_load: collision thresholds must be positive, torque="
-        << torque_threshold << ", force=" << force_threshold);
-    return false;
-  }
-  if (torque_threshold >= 70.0 || force_threshold >= 70.0) {
-    ROS_WARN_STREAM(
-        "set_franka_load: high collision thresholds requested, torque="
-        << torque_threshold << ", force=" << force_threshold
-        << "; this weakens Franka contact protection");
-  }
+}  // namespace
 
-  if (!waitForService(service_name, wait_timeout)) {
-    return false;
-  }
-
-  franka_msgs::SetFullCollisionBehavior request;
-  fillArray(&request.request.lower_torque_thresholds_acceleration,
-            torque_threshold);
-  fillArray(&request.request.upper_torque_thresholds_acceleration,
-            torque_threshold);
-  fillArray(&request.request.lower_torque_thresholds_nominal, torque_threshold);
-  fillArray(&request.request.upper_torque_thresholds_nominal, torque_threshold);
-  fillArray(&request.request.lower_force_thresholds_acceleration,
-            force_threshold);
-  fillArray(&request.request.upper_force_thresholds_acceleration,
-            force_threshold);
-  fillArray(&request.request.lower_force_thresholds_nominal, force_threshold);
-  fillArray(&request.request.upper_force_thresholds_nominal, force_threshold);
-
-  ros::ServiceClient client =
-      private_nh.serviceClient<franka_msgs::SetFullCollisionBehavior>(
-          service_name);
-  ROS_INFO_STREAM("set_franka_load: setting collision thresholds, torque="
-                  << torque_threshold << " Nm, force=" << force_threshold
-                  << " N");
-  if (!client.call(request)) {
-    ROS_FATAL_STREAM("set_franka_load: failed to call `" << service_name
-                                                         << "`");
-    return false;
-  }
-  if (!request.response.success) {
-    ROS_FATAL_STREAM(
-        "set_franka_load: collision behavior service returned failure: "
-        << request.response.error);
-    return false;
-  }
-
-  ROS_INFO("set_franka_load: Franka collision behavior updated");
-  return true;
-}
-
-} // namespace
-
-/**
- * @brief 设置 Franka Control 中的末端负载模型。
- *
- * 节点读取质量、质心和惯量参数，调用 /franka_control/set_load 服务。
- * 如果 start_controller=true，则设置成功后通过 controller_manager
- * 加载并启动控制器。 该节点只在非实时启动路径中运行一次，完成后退出。
- *
- * @param argc 命令行参数数量。
- * @param argv 命令行参数数组。
- * @return 成功返回 0，参数错误或服务调用失败返回非零。
- */
 int main(int argc, char **argv) {
   ros::init(argc, argv, "set_franka_load");
-  ros::NodeHandle private_nh("~");
+  ros::NodeHandle node_handle;
+  ros::NodeHandle private_node_handle("~");
 
-  std::string service_name;
   std::string robot_config_ns;
-  std::string controller_name;
-  std::string controller_manager_ns;
-  double wait_timeout = 5.0;
-  double controller_switch_timeout = 5.0;
-  bool start_controller = true;
-
-  ros::NodeHandle service_nh(private_nh, "service");
-  ros::NodeHandle controller_nh(private_nh, "controller");
-
-  if (!private_nh.getParam("robot_config_ns", robot_config_ns)) {
-    ROS_FATAL("set_franka_load: required private parameter `robot_config_ns` is missing");
+  std::string collision_config_ns;
+  std::string interface_namespace;
+  if (!private_node_handle.getParam("robot_config_ns", robot_config_ns) ||
+      !private_node_handle.getParam("collision_config_ns",
+                                   collision_config_ns)) {
+    ROS_FATAL("set_franka_load: robot_config_ns and collision_config_ns are "
+              "required");
     return 1;
   }
+  private_node_handle.param<std::string>(
+      "interface_namespace", interface_namespace, "/space_assembly");
+
   std::string detail;
   if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
           robot_config_ns, &detail)) {
-    ROS_FATAL_STREAM("set_franka_load: invalid `robot_config_ns`: " << detail);
+    ROS_FATAL_STREAM("set_franka_load: invalid robot_config_ns: " << detail);
     return 1;
   }
-  ros::NodeHandle robot_nh(robot_config_ns);
+  if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
+          collision_config_ns, &detail)) {
+    ROS_FATAL_STREAM("set_franka_load: invalid collision_config_ns: "
+                     << detail);
+    return 1;
+  }
+  space_assembly_common::InterfaceNames interface_names;
+  if (!space_assembly_common::makeInterfaceNames(
+          interface_namespace, &interface_names, &detail)) {
+    ROS_FATAL_STREAM("set_franka_load: invalid interface_namespace: "
+                     << detail);
+    return 1;
+  }
+
+  XmlRpc::XmlRpcValue robot_root;
+  ros::NodeHandle robot_node_handle(robot_config_ns);
+  if (!robot_node_handle.getParam("", robot_root)) {
+    ROS_FATAL_STREAM("set_franka_load: robot profile namespace `"
+                     << robot_config_ns << "` is missing");
+    return 1;
+  }
+  space_assembly_common::RobotKinematicsProfile robot_profile;
   space_assembly_runtime::FrankaLoadConfig load_config;
-  if (!space_assembly_runtime::loadFrankaLoadConfig(robot_nh, &load_config,
-                                                     &detail)) {
-    ROS_FATAL_STREAM("set_franka_load: failed to load Franka model from `"
-                     << robot_config_ns << "`: " << detail);
+  if (!space_assembly_common::parseRobotKinematicsProfile(
+          robot_root, &robot_profile, &detail) ||
+      !space_assembly_runtime::parseFrankaLoadConfig(
+          robot_root, &load_config, &detail) ||
+      !namespaceSelectsRobotProfile(robot_config_ns, robot_profile, &detail)) {
+    ROS_FATAL_STREAM("set_franka_load: invalid robot profile snapshot: "
+                     << detail);
     return 1;
   }
 
-  service_nh.param<std::string>("name", service_name,
-                                "/franka_control/set_load");
-  controller_nh.param<std::string>("name", controller_name,
-                                   "space_assembly_controller");
-  controller_nh.param<std::string>("manager_ns", controller_manager_ns,
-                                   "/controller_manager");
-  service_nh.param("wait_timeout", wait_timeout, wait_timeout);
-  controller_nh.param("switch_timeout", controller_switch_timeout,
-                      controller_switch_timeout);
-  controller_nh.param("start", start_controller, start_controller);
-
-  if (service_name.empty()) {
-    ROS_FATAL("set_franka_load: `service_name` is empty");
+  XmlRpc::XmlRpcValue collision_root;
+  ros::NodeHandle collision_node_handle(collision_config_ns);
+  if (!collision_node_handle.getParam("", collision_root)) {
+    ROS_FATAL_STREAM("set_franka_load: collision profile namespace `"
+                     << collision_config_ns << "` is missing");
     return 1;
   }
-  if (start_controller && controller_name.empty()) {
-    ROS_FATAL("set_franka_load: `controller_name` is empty");
-    return 1;
-  }
-  if (start_controller && controller_manager_ns.empty()) {
-    ROS_FATAL("set_franka_load: `controller_manager_ns` is empty");
-    return 1;
-  }
-  if (!waitForService(service_name, wait_timeout)) {
+  space_assembly_runtime::CollisionProfile collision_profile;
+  if (!space_assembly_runtime::parseCollisionProfile(
+          collision_root, &collision_profile, &detail) ||
+      !namespaceSelectsCollisionProfile(
+          collision_config_ns, collision_profile, &detail)) {
+    ROS_FATAL_STREAM("set_franka_load: invalid collision profile snapshot: "
+                     << detail);
     return 1;
   }
 
-  const space_assembly_runtime::FrankaLoadServicePayload load_payload =
-      space_assembly_runtime::makeFrankaLoadServicePayload(load_config);
-  franka_msgs::SetLoad request;
-  request.request.mass = load_payload.mass;
-  for (std::size_t index = 0; index < load_payload.center_of_mass.size();
-       ++index) {
-    request.request.F_x_center_load[index] =
-        load_payload.center_of_mass[index];
-  }
-  for (std::size_t index = 0; index < load_payload.inertia_column_major.size();
-       ++index) {
-    request.request.load_inertia[index] =
-        load_payload.inertia_column_major[index];
-  }
-
-  ros::ServiceClient client =
-      private_nh.serviceClient<franka_msgs::SetLoad>(service_name);
-  ROS_INFO_STREAM("set_franka_load: mass = "
-                  << load_config.mass << " kg, center_of_mass = ["
-                  << load_config.center_of_mass_ee[0] << ", "
-                  << load_config.center_of_mass_ee[1] << ", "
-                  << load_config.center_of_mass_ee[2]
-                  << "] m");
-
-  if (!client.call(request)) {
-    ROS_FATAL_STREAM("set_franka_load: failed to call `" << service_name
-                                                         << "`");
-    return 1;
-  }
-  if (!request.response.success) {
-    ROS_FATAL_STREAM("set_franka_load: service returned failure: "
-                     << request.response.error);
+  if (!applyFrankaLoad(node_handle, load_config,
+                       collision_profile.service.wait_timeout) ||
+      !applyCollisionProfile(node_handle, collision_profile)) {
     return 1;
   }
 
-  ROS_INFO("set_franka_load: Franka load model updated");
-
-  if (!configureCollisionBehavior(private_nh)) {
+  HardwareSafetyStatusProvider provider(
+      robot_profile.profile_name, collision_profile.profile_id,
+      static_cast<std::int32_t>(collision_profile.profile_version));
+  ros::ServiceServer status_server = node_handle.advertiseService(
+      interface_names.hardware_safety_status,
+      &HardwareSafetyStatusProvider::handle, &provider);
+  if (!status_server) {
+    ROS_FATAL_STREAM("set_franka_load: failed to advertise live status `"
+                     << interface_names.hardware_safety_status << "`");
     return 1;
   }
-
-  if (!start_controller) {
-    return 0;
-  }
-
-  const std::string load_controller_service =
-      controller_manager_ns + "/load_controller";
-  const std::string switch_controller_service =
-      controller_manager_ns + "/switch_controller";
-  if (!waitForService(load_controller_service, wait_timeout) ||
-      !waitForService(switch_controller_service, wait_timeout)) {
-    return 1;
-  }
-
-  ros::ServiceClient load_controller_client =
-      private_nh.serviceClient<controller_manager_msgs::LoadController>(
-          load_controller_service);
-  controller_manager_msgs::LoadController load_controller;
-  load_controller.request.name = controller_name;
-  ROS_INFO_STREAM("set_franka_load: loading controller `" << controller_name
-                                                          << "`");
-  if (!load_controller_client.call(load_controller) ||
-      !load_controller.response.ok) {
-    ROS_FATAL_STREAM("set_franka_load: failed to load controller `"
-                     << controller_name << "`");
-    return 1;
-  }
-
-  ros::ServiceClient switch_controller_client =
-      private_nh.serviceClient<controller_manager_msgs::SwitchController>(
-          switch_controller_service);
-  controller_manager_msgs::SwitchController switch_controller;
-  switch_controller.request.start_controllers.push_back(controller_name);
-  switch_controller.request.strictness =
-      controller_manager_msgs::SwitchController::Request::STRICT;
-  switch_controller.request.start_asap = false;
-  switch_controller.request.timeout = controller_switch_timeout;
-  ROS_INFO_STREAM("set_franka_load: starting controller `" << controller_name
-                                                           << "`");
-  if (!switch_controller_client.call(switch_controller) ||
-      !switch_controller.response.ok) {
-    ROS_FATAL_STREAM("set_franka_load: failed to start controller `"
-                     << controller_name << "`");
-    return 1;
-  }
-
-  ROS_INFO_STREAM("set_franka_load: controller `" << controller_name
-                                                  << "` is running");
+  ROS_INFO_STREAM("set_franka_load: hardware safety ready on `"
+                  << interface_names.hardware_safety_status << "`");
+  ros::spin();
   return 0;
 }

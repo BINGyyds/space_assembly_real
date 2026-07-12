@@ -57,6 +57,12 @@ tools/send_hold_command.sh
 tools/send_trajectory_command.sh profile_name:=single_test
 ```
 
+`hardware.launch` 会从 robot profile 应用 Franka load，并从已审批的
+`collision_profile` 逐项应用八组碰撞数组；两步都成功后才常驻发布
+`/space_assembly/hardware/safety_status`。控制器只在该 live service 的 robot / collision
+身份与本次启动选择完全一致时初始化。若显式选择非默认碰撞 profile，hardware 与
+control stack 两个启动命令必须传入同一个 `collision_profile:=...`。
+
 可选记录：
 
 ```bash

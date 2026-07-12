@@ -22,6 +22,7 @@ common::InterfaceNames sentinelNames() {
   names.contact_wrench = "sentinel_contact_wrench";
   names.contact_state = "sentinel_contact_state";
   names.trajectory_error = "sentinel_trajectory_error";
+  names.hardware_safety_status = "sentinel_hardware_safety_status";
   return names;
 }
 
@@ -36,6 +37,8 @@ void expectSentinel(const common::InterfaceNames &names) {
   EXPECT_EQ("sentinel_contact_wrench", names.contact_wrench);
   EXPECT_EQ("sentinel_contact_state", names.contact_state);
   EXPECT_EQ("sentinel_trajectory_error", names.trajectory_error);
+  EXPECT_EQ("sentinel_hardware_safety_status",
+            names.hardware_safety_status);
 }
 
 void expectExactNames(const std::string &root,
@@ -50,6 +53,8 @@ void expectExactNames(const std::string &root,
   EXPECT_EQ(root + "/ft_sensor/contact_wrench", names.contact_wrench);
   EXPECT_EQ(root + "/data/contact_state", names.contact_state);
   EXPECT_EQ(root + "/data/trajectory_error", names.trajectory_error);
+  EXPECT_EQ(root + "/hardware/safety_status",
+            names.hardware_safety_status);
 }
 
 static_assert(std::is_same_v<
@@ -57,7 +62,7 @@ static_assert(std::is_same_v<
               bool(const std::string &, common::InterfaceNames *,
                    std::string *)>);
 
-TEST(InterfaceNames, ResolvesAllTenDefaultNamespaceEndpoints) {
+TEST(InterfaceNames, ResolvesAllElevenDefaultNamespaceEndpoints) {
   common::InterfaceNames names;
   std::string detail = "sentinel";
 
@@ -67,7 +72,7 @@ TEST(InterfaceNames, ResolvesAllTenDefaultNamespaceEndpoints) {
   expectExactNames("/space_assembly", names);
 }
 
-TEST(InterfaceNames, ResolvesAllTenNestedNamespaceEndpoints) {
+TEST(InterfaceNames, ResolvesAllElevenNestedNamespaceEndpoints) {
   common::InterfaceNames names;
   std::string detail;
 

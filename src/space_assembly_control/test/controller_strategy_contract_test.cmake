@@ -187,11 +187,24 @@ else()
       "ROS_(ERROR|WARN|INFO|DEBUG|FATAL)"
       "std::string"
       "controller_config_ns"
-      "advanced_config_ns")
+      "advanced_config_ns"
+      "collision_config_ns"
+      "HardwareSafetyStatus"
+      "waitForService"
+      "serviceClient"
+      "matchHardwareSafetyStatus")
     forbid_contract_match("${UPDATE_PATH}" "${FORBIDDEN_UPDATE_TOKEN}"
       "realtime update token ${FORBIDDEN_UPDATE_TOKEN}"
     )
   endforeach()
+  string(REGEX MATCHALL "[+][+]deadline_overrun_count_"
+    DEADLINE_OVERRUN_INCREMENTS "${UPDATE_PATH}")
+  list(LENGTH DEADLINE_OVERRUN_INCREMENTS DEADLINE_OVERRUN_INCREMENT_COUNT)
+  if(NOT DEADLINE_OVERRUN_INCREMENT_COUNT EQUAL 1)
+    list(APPEND VIOLATIONS
+      "Controller::update must count one deadline overrun per invalid period; found ${DEADLINE_OVERRUN_INCREMENT_COUNT} increments"
+    )
+  endif()
 endif()
 
 require_contract_match("${ADAPTER_HEADER}" "AdaptFunction"
@@ -298,18 +311,13 @@ require_contract_match("${CONTROL_LAUNCH}"
   "<arg name=\"control_frame\" default=\"\"[ \t]*/>"
   "empty control_frame launch arg"
 )
-string(FIND "${CONTROL_LAUNCH}"
-  "/space_assembly/profiles/controllers/$(arg controller_profile)"
-  SELECTED_PROFILE_NAMESPACE_OFFSET
-)
-if(SELECTED_PROFILE_NAMESPACE_OFFSET LESS 0)
-  list(APPEND VIOLATIONS
-    "missing selected absolute controller profile namespace"
-  )
-endif()
 require_contract_match("${CONTROL_LAUNCH}"
-  "/space_assembly/profiles/advanced/controller_numerics"
-  "absolute advanced-controller namespace"
+  "<arg name=\"controller_config_ns\"[ \\t\\r\\n]+value=\"[$][(]eval[^\"]*/controllers/[^\"]*validated_controller_profile"
+  "validated absolute controller-profile namespace"
+)
+require_contract_match("${CONTROL_LAUNCH}"
+  "<arg name=\"advanced_config_ns\"[ \\t\\r\\n]+value=\"[$][(]eval[^\"]*/advanced/controller_numerics"
+  "validated absolute advanced-controller namespace"
 )
 require_contract_match("${CONTROL_LAUNCH}"
   "/space_assembly/overrides/space_assembly_controller/control_frame"
@@ -374,14 +382,17 @@ foreach(PROFILE_CONTENT CLASSICAL_PROFILE SE3_PROFILE)
   )
 endforeach()
 
-string(REGEX MATCHALL "config/controllers/" SELECTED_PROFILE_LOADS
+string(REGEX MATCHALL "load_control_profiles[.]launch" SELECTED_PROFILE_LOADS
   "${CONTROL_LAUNCH}")
 list(LENGTH SELECTED_PROFILE_LOADS SELECTED_PROFILE_LOAD_COUNT)
 if(NOT SELECTED_PROFILE_LOAD_COUNT EQUAL 1)
   list(APPEND VIOLATIONS
-    "expected exactly one selected controller-profile load, found ${SELECTED_PROFILE_LOAD_COUNT}"
+    "expected exactly one canonical control-profile loader, found ${SELECTED_PROFILE_LOAD_COUNT}"
   )
 endif()
+forbid_contract_match("${CONTROL_LAUNCH}" "config/controllers/"
+  "direct controller-profile file loading outside canonical loader"
+)
 
 string(REGEX MATCHALL "<class[ \t\r\n]" PLUGIN_CLASSES "${PLUGIN_XML}")
 list(LENGTH PLUGIN_CLASSES PLUGIN_CLASS_COUNT)

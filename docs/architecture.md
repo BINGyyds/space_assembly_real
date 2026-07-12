@@ -162,8 +162,8 @@ controller、planner、FT 补偿和 recorder 必须加载一致的 `rotation_ee_
 
 | Launch | 职责 |
 | --- | --- |
-| `hardware.launch` | 启动 `franka_control`，设置 load/collision |
-| `control_stack.launch` | 启动 torque controller 和常驻 Cartesian planner |
+| `hardware.launch` | 启动 `franka_control`，强制应用 robot load 与已审批 collision arrays，并提供 live safety status |
+| `control_stack.launch` | 选择启动期 controller/frame/collision profiles；live safety identity 匹配后启动 torque controller 和常驻 Cartesian planner |
 | `planner_command.launch` | 等待 controller/planner 后发送一次命令 |
 | `experiment_recording.launch` | 接触检测与实验 CSV 记录 |
 | `trajectory_tracking_recording.launch` | 期望/实际/误差轨迹记录 |

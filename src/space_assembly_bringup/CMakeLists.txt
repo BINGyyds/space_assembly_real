@@ -35,6 +35,10 @@ if(CATKIN_ENABLE_TESTING)
       COMMAND ${RUBY_EXECUTABLE}
               ${CMAKE_CURRENT_SOURCE_DIR}/test/public_interface_contract_test.rb
     )
+    add_test(NAME hardware_safety_launch_contract
+      COMMAND ${RUBY_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/test/hardware_safety_launch_test.rb
+    )
   endif()
 
   add_rostest_gtest(profile_namespace_rostest

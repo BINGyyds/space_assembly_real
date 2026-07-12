@@ -1,0 +1,7 @@
+# Read-only live status for the hardware safety startup gate.
+---
+bool ready
+string robot_profile_id
+string collision_profile_id
+int32 collision_profile_version
+string detail

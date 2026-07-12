@@ -598,7 +598,10 @@ require_single_robot_profile_load(TRACKING_RECORDER_SOURCE
 foreach(REQUIRED_TOKEN
     robot_config_ns
     validateAbsoluteRobotConfigNamespace
-    loadFrankaLoadConfig)
+    parseRobotKinematicsProfile
+    parseFrankaLoadConfig
+    collision_config_ns
+    parseCollisionProfile)
   require_contract_match("${SET_LOAD_SOURCE}" "${REQUIRED_TOKEN}"
     "set_franka_load startup token ${REQUIRED_TOKEN}"
   )
@@ -626,15 +629,15 @@ require_contract_match("${SET_LOAD_SOURCE}" "makeFrankaLoadServicePayload"
   "set_franka_load service-payload helper use"
 )
 require_contract_match("${SET_LOAD_SOURCE}"
-  "request[.]request[.]mass[ \\t]*=[ \\t]*load_payload[.]mass"
+  "service[.]request[.]mass[ \\t]*=[ \\t]*payload[.]mass"
   "set_franka_load mass assignment from pure payload"
 )
 require_contract_match("${SET_LOAD_SOURCE}"
-  "request[.]request[.]F_x_center_load[^=]*=[ \\t\\r\\n]*load_payload[.]center_of_mass"
+  "copyArray[ \\t\\r\\n]*[(][ \\t\\r\\n]*payload[.]center_of_mass[^;]*service[.]request[.]F_x_center_load"
   "set_franka_load COM assignment from pure payload"
 )
 require_contract_match("${SET_LOAD_SOURCE}"
-  "request[.]request[.]load_inertia[^=]*=[ \\t\\r\\n]*load_payload[.]inertia_column_major"
+  "copyArray[ \\t\\r\\n]*[(][ \\t\\r\\n]*payload[.]inertia_column_major[^;]*service[.]request[.]load_inertia"
   "set_franka_load inertia assignment from pure payload"
 )
 forbid_contract_match("${FRANKA_CONFIG_TEST}" "ros/node_handle[.]h"

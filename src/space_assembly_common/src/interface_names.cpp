@@ -60,6 +60,8 @@ bool makeInterfaceNames(const std::string &interface_namespace,
       joinInterface(canonical_namespace, "data/contact_state");
   candidate.trajectory_error =
       joinInterface(canonical_namespace, "data/trajectory_error");
+  candidate.hardware_safety_status =
+      joinInterface(canonical_namespace, "hardware/safety_status");
 
   *names = std::move(candidate);
   if (detail != nullptr) {

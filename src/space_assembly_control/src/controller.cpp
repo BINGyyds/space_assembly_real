@@ -1,18 +1,55 @@
 #include "space_assembly_control/controller.h"
 
 #include <cmath>
+#include <cstdint>
 #include <utility>
 
 #include <pluginlib/class_list_macros.h>
 #include <ros/console.h>
+#include <ros/service.h>
+#include <space_assembly_msgs/HardwareSafetyStatus.h>
 
 #include "space_assembly_control/controller_startup_validation.h"
+#include "space_assembly_control/hardware_safety_status_matcher.h"
 #include "space_assembly_control/impedance_algorithm_factory.h"
 #include "space_assembly_control/impedance_input_builder.h"
 
 namespace space_assembly_control {
 
 namespace {
+
+constexpr double kHardwareSafetyStatusWaitTimeoutSeconds = 5.0;
+
+[[maybe_unused]] const char *
+hardwareSafetyStatusName(HardwareSafetyMatchStatus status) {
+  switch (status) {
+  case HardwareSafetyMatchStatus::kReady:
+    return "ready";
+  case HardwareSafetyMatchStatus::kInvalidExpectedRobotProfileId:
+    return "invalid_expected_robot_profile_id";
+  case HardwareSafetyMatchStatus::kInvalidExpectedCollisionProfileId:
+    return "invalid_expected_collision_profile_id";
+  case HardwareSafetyMatchStatus::kInvalidExpectedCollisionProfileVersion:
+    return "invalid_expected_collision_profile_version";
+  case HardwareSafetyMatchStatus::kServiceUnavailable:
+    return "service_unavailable";
+  case HardwareSafetyMatchStatus::kTransportFailure:
+    return "transport_failure";
+  case HardwareSafetyMatchStatus::kHardwareNotReady:
+    return "hardware_not_ready";
+  case HardwareSafetyMatchStatus::kEmptyObservedRobotProfileId:
+    return "empty_observed_robot_profile_id";
+  case HardwareSafetyMatchStatus::kRobotProfileIdMismatch:
+    return "robot_profile_id_mismatch";
+  case HardwareSafetyMatchStatus::kEmptyObservedCollisionProfileId:
+    return "empty_observed_collision_profile_id";
+  case HardwareSafetyMatchStatus::kCollisionProfileIdMismatch:
+    return "collision_profile_id_mismatch";
+  case HardwareSafetyMatchStatus::kCollisionProfileVersionMismatch:
+    return "collision_profile_version_mismatch";
+  }
+  return "unknown";
+}
 
 ControllerFaultCode faultForRobotHealth(RobotHealthFault fault) noexcept {
   switch (fault) {
@@ -71,6 +108,9 @@ bool Controller::init(hardware_interface::RobotHW *robot_hw,
   if (!loadParameters(node_handle)) {
     return false;
   }
+  if (!verifyHardwareSafetyStatus(node_handle)) {
+    return false;
+  }
   ros::NodeHandle public_node_handle(interface_namespace_);
   controller_core_ =
       std::make_unique<ControllerCore>(torque_safety_limits_);
@@ -108,6 +148,8 @@ bool Controller::init(hardware_interface::RobotHW *robot_hw,
                               << controller_config_ns_
                               << ", advanced_config_ns="
                               << advanced_config_ns_
+                              << ", collision_config_ns="
+                              << collision_config_ns_
                               << ", robot_config_ns=" << robot_config_ns_
                               << ", TCP frame=" << robot_profile_.tcp.frame_id);
   ROS_INFO_STREAM("Controller: listening on " << runtime_.trajectoryTopic()
@@ -340,6 +382,31 @@ bool Controller::loadParameters(ros::NodeHandle &node_handle) {
         << advanced_config_ns_ << "`: " << namespace_detail);
     return false;
   }
+  std::string candidate_collision_config_ns;
+  if (!node_handle.getParam("collision_config_ns",
+                            candidate_collision_config_ns)) {
+    ROS_ERROR_STREAM(
+        "Controller: required string parameter collision_config_ns is "
+        "missing");
+    return false;
+  }
+  if (!validateAbsoluteControllerNamespace(candidate_collision_config_ns,
+                                           &namespace_detail)) {
+    ROS_ERROR_STREAM(
+        "Controller: collision_config_ns must be a valid absolute profile "
+        "namespace; received `"
+        << candidate_collision_config_ns << "`: " << namespace_detail);
+    return false;
+  }
+  HardwareSafetyExpectation candidate_hardware_safety_expectation;
+  if (!makeHardwareSafetyExpectationFromSelection(
+          candidate_robot_profile.profile_name,
+          candidate_collision_config_ns,
+          &candidate_hardware_safety_expectation, &detail)) {
+    ROS_ERROR_STREAM("Controller: invalid collision selection `"
+                     << candidate_collision_config_ns << "`: " << detail);
+    return false;
+  }
 
   ros::NodeHandle controller_config_nh(controller_config_ns_);
   ros::NodeHandle advanced_config_nh(advanced_config_ns_);
@@ -381,11 +448,53 @@ bool Controller::loadParameters(ros::NodeHandle &node_handle) {
       candidate_configuration.compliance_frame);
 
   robot_profile_ = std::move(candidate_robot_profile);
+  collision_config_ns_ = std::move(candidate_collision_config_ns);
   interface_namespace_ = std::move(candidate_interface_namespace);
   interface_names_ = std::move(candidate_interface_names);
   configuration_ = std::move(candidate_configuration);
+  hardware_safety_expectation_ =
+      std::move(candidate_hardware_safety_expectation);
   frame_adapter_ = std::move(selected_frame_adapter);
   impedance_algorithm_ = std::move(selected_algorithm);
+  return true;
+}
+
+bool Controller::verifyHardwareSafetyStatus(ros::NodeHandle &node_handle) {
+  HardwareSafetyObservation observation;
+  const std::string &service_name =
+      interface_names_.hardware_safety_status;
+  observation.service_available = ros::service::waitForService(
+      service_name, ros::Duration(kHardwareSafetyStatusWaitTimeoutSeconds));
+
+  space_assembly_msgs::HardwareSafetyStatus service;
+  if (observation.service_available) {
+    ros::ServiceClient client =
+        node_handle.serviceClient<space_assembly_msgs::HardwareSafetyStatus>(
+            service_name);
+    observation.transport_ok = client.call(service);
+    if (observation.transport_ok) {
+      observation.ready = service.response.ready;
+      observation.robot_profile_id = service.response.robot_profile_id;
+      observation.collision_profile_id =
+          service.response.collision_profile_id;
+      observation.collision_profile_version =
+          service.response.collision_profile_version;
+    }
+  }
+
+  const HardwareSafetyMatchResult result = matchHardwareSafetyStatus(
+      hardware_safety_expectation_, observation);
+  if (!result.ready()) {
+    ROS_ERROR_STREAM(
+        "Controller: live hardware safety gate rejected startup (status="
+        << hardwareSafetyStatusName(result.status) << ", service=`"
+        << service_name << "`, detail=`" << service.response.detail << "`)");
+    return false;
+  }
+  ROS_INFO_STREAM("Controller: live hardware safety gate matched robot `"
+                  << observation.robot_profile_id << "` and collision `"
+                  << observation.collision_profile_id << "` v"
+                  << observation.collision_profile_version);
   return true;
 }
 

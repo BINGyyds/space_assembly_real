@@ -25,6 +25,7 @@ catkin_package(
   INCLUDE_DIRS include
   LIBRARIES
     space_assembly_runtime_bringup
+    space_assembly_runtime_collision
     space_assembly_runtime_contact
     space_assembly_runtime_joint_pose_calibration
     space_assembly_runtime_trajectory
@@ -65,6 +66,10 @@ add_library(space_assembly_runtime_bringup
   src/bringup/franka_bringup_config.cpp
 )
 
+add_library(space_assembly_runtime_collision
+  src/bringup/collision_profile.cpp
+)
+
 add_library(space_assembly_runtime_recording
   src/recording/recording_utils.cpp
 )
@@ -96,6 +101,7 @@ add_executable(ft_sensor_joint_pose_calibrator src/tools/ft_sensor_joint_pose_ca
 
 set(runtime_targets
   space_assembly_runtime_bringup
+  space_assembly_runtime_collision
   space_assembly_runtime_contact
   space_assembly_runtime_joint_pose_calibration
   space_assembly_runtime_trajectory
@@ -126,6 +132,7 @@ endforeach()
 
 target_link_libraries(space_assembly_runtime_trajectory ${catkin_LIBRARIES} yaml-cpp)
 target_link_libraries(space_assembly_runtime_bringup ${catkin_LIBRARIES})
+target_link_libraries(space_assembly_runtime_collision ${catkin_LIBRARIES})
 target_link_libraries(space_assembly_runtime_recording ${catkin_LIBRARIES})
 target_link_libraries(space_assembly_runtime_contact ${catkin_LIBRARIES})
 target_link_libraries(space_assembly_runtime_joint_pose_calibration
@@ -146,7 +153,11 @@ target_link_libraries(robot_profile_static_tf_publisher ${catkin_LIBRARIES})
 target_link_libraries(experiment_recorder space_assembly_runtime_recording ${catkin_LIBRARIES})
 target_link_libraries(trajectory_tracking_recorder space_assembly_runtime_recording ${catkin_LIBRARIES})
 target_link_libraries(reset_home ${catkin_LIBRARIES} Franka::Franka)
-target_link_libraries(set_franka_load space_assembly_runtime_bringup ${catkin_LIBRARIES})
+target_link_libraries(set_franka_load
+  space_assembly_runtime_bringup
+  space_assembly_runtime_collision
+  ${catkin_LIBRARIES}
+)
 target_link_libraries(ft_sensor_joint_pose_calibrator
   space_assembly_runtime_joint_pose_calibration
   space_assembly_runtime_recording
@@ -167,6 +178,12 @@ if(CATKIN_ENABLE_TESTING)
       -P ${CMAKE_CURRENT_SOURCE_DIR}/test/joint_pose_calibrator_control_period_contract_test.cmake
   )
 
+  add_test(NAME hardware_safety_startup_contract_test
+    COMMAND ${CMAKE_COMMAND}
+      -DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/test/hardware_safety_startup_contract_test.cmake
+  )
+
   catkin_add_gtest(franka_bringup_config_test
     test/franka_bringup_config_test.cpp
   )
@@ -174,6 +191,17 @@ if(CATKIN_ENABLE_TESTING)
     target_compile_features(franka_bringup_config_test PRIVATE cxx_std_17)
     target_link_libraries(franka_bringup_config_test
       space_assembly_runtime_bringup
+      ${catkin_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(collision_profile_test
+    test/collision_profile_test.cpp
+  )
+  if(TARGET collision_profile_test)
+    target_compile_features(collision_profile_test PRIVATE cxx_std_17)
+    target_link_libraries(collision_profile_test
+      space_assembly_runtime_collision
       ${catkin_LIBRARIES}
     )
   endif()

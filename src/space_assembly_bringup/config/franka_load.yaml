@@ -1,4 +1,8 @@
-# Franka 负载和碰撞阈值配置说明：
+# Legacy Franka 启动配置；canonical hardware.launch 不再加载本文件。
+# 真实负载来自 robot profile，碰撞数组来自已审批的 config/collision/<profile>.yaml。
+# configure/scalar 阈值不能绕过 hardware safety gate；Task 7 仅保留显式迁移诊断。
+#
+# 历史字段说明：
 # - service: Franka set_load 服务名称和等待时间。
 # - Franka mass/COM/inertia 只来自选中的 robot profile/franka_load。
 # - collision_behavior: Franka 内部碰撞/接触 reflex 阈值，启动 torque controller 前设置。

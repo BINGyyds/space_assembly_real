@@ -19,6 +19,7 @@
 #include "space_assembly_control/controller_profile.h"
 #include "space_assembly_control/controller_runtime.h"
 #include "space_assembly_control/franka_model.h"
+#include "space_assembly_control/hardware_safety_status_matcher.h"
 #include "space_assembly_control/impedance_algorithm.h"
 #include "space_assembly_control/robot_health_gate.h"
 
@@ -56,6 +57,7 @@ private:
   };
 
   bool loadParameters(ros::NodeHandle &node_handle);
+  bool verifyHardwareSafetyStatus(ros::NodeHandle &node_handle);
   bool initHandles(hardware_interface::RobotHW *robot_hw,
                    const std::array<std::string, 7> &joint_names);
   bool computeImpedanceCommand(const math::ModelData &model_data,
@@ -67,11 +69,13 @@ private:
   std::string robot_config_ns_;
   std::string controller_config_ns_;
   std::string advanced_config_ns_;
+  std::string collision_config_ns_;
   std::string interface_namespace_;
   space_assembly_common::InterfaceNames interface_names_;
   space_assembly_common::RobotKinematicsProfile robot_profile_;
   TorqueSafetyLimits torque_safety_limits_;
   ResolvedControllerConfiguration configuration_;
+  HardwareSafetyExpectation hardware_safety_expectation_;
 
   ControllerRuntime runtime_;
   std::unique_ptr<ControllerCore> controller_core_;

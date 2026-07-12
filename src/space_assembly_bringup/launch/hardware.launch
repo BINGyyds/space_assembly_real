@@ -4,16 +4,28 @@
   <arg name="arm_id" default="$(arg robot)" />
   <arg name="load_gripper" default="false" />
   <arg name="xacro_args" default="" />
-  <arg name="set_franka_load" default="true" />
-  <arg name="franka_load_config" default="$(find space_assembly_bringup)/config/franka_load.yaml" />
+  <arg name="interface_namespace" default="/space_assembly" />
+  <arg name="profile_root_ns" default="/space_assembly/profiles" />
+  <arg name="validated_profile_root_ns"
+       value="$(eval arg('profile_root_ns').rstrip('/') if arg('profile_root_ns').startswith('/') and arg('profile_root_ns').rstrip('/') else 1 / 0)" />
   <arg name="robot_profile" default="panda_attachment_v1" />
   <arg name="robot_config_ns" default="/space_assembly/profiles/robots/$(arg robot_profile)" />
   <arg name="load_robot_profile" default="true" />
+  <arg name="collision_profile" default="panda_conservative_v1" />
+  <arg name="validated_collision_profile"
+       value="$(eval arg('collision_profile') if arg('collision_profile') and arg('collision_profile').isascii() and arg('collision_profile')[0].isalpha() and arg('collision_profile').replace('_', '').isalnum() else 1 / 0)" />
+  <arg name="collision_config_ns"
+       value="$(eval arg('validated_profile_root_ns') + '/collision/' + arg('validated_collision_profile'))" />
 
   <include if="$(arg load_robot_profile)"
            file="$(find space_assembly_bringup)/launch/load_robot_profile.launch">
     <arg name="profile_name" value="$(arg robot_profile)" />
     <arg name="robot_config_ns" value="$(arg robot_config_ns)" />
+  </include>
+
+  <include file="$(find space_assembly_bringup)/launch/load_control_profiles.launch">
+    <arg name="profile_root_ns" value="$(arg validated_profile_root_ns)" />
+    <arg name="collision_profile" value="$(arg validated_collision_profile)" />
   </include>
 
   <include file="$(find franka_control)/launch/franka_control.launch">
@@ -24,15 +36,13 @@
     <arg name="xacro_args" value="$(arg xacro_args)" />
   </include>
 
-  <group if="$(arg set_franka_load)">
-    <rosparam file="$(arg franka_load_config)" command="load" />
-    <param name="set_franka_load/controller/start" value="false" />
-
-    <node pkg="space_assembly_runtime"
-          type="set_franka_load"
-          name="set_franka_load"
-          output="screen">
-      <param name="robot_config_ns" value="$(arg robot_config_ns)" />
-    </node>
-  </group>
+  <node pkg="space_assembly_runtime"
+        type="set_franka_load"
+        name="set_franka_load"
+        output="screen"
+        required="true">
+    <param name="robot_config_ns" value="$(arg robot_config_ns)" />
+    <param name="collision_config_ns" value="$(arg collision_config_ns)" />
+    <param name="interface_namespace" value="$(arg interface_namespace)" />
+  </node>
 </launch>

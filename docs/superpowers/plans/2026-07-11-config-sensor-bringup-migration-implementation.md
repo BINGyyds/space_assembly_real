@@ -215,7 +215,7 @@ Add `sensor_id`, `calibration_version`, `valid`, `approved`, force RMSE, torque 
 
 Franka load requires positive finite mass, finite COM and symmetric PSD inertia satisfying rigid-body triangle inequalities. FT publisher requires approved+valid calibration, matching nonempty sensor id/version, finite values and RMSE/condition within immutable code bounds or a more conservative advanced profile. Missing/bad FT calibration blocks only the compensated-wrench publisher, not hardware/controller startup.
 
-- [ ] **Step 4: Confirm GREEN and commit**
+- [x] **Step 4: Confirm GREEN and commit**
 
 ```bash
 git add src/space_assembly_runtime src/space_assembly_sensor src/space_assembly_bringup/config/robots
@@ -394,11 +394,19 @@ git commit -m "fix: prevent stale FT wrench reuse"
 - Create: `src/space_assembly_runtime/src/bringup/collision_profile.cpp`
 - Create: `src/space_assembly_runtime/test/collision_profile_test.cpp`
 - Create: `src/space_assembly_msgs/srv/HardwareSafetyStatus.srv`
+- Create: `src/space_assembly_control/include/space_assembly_control/hardware_safety_status_matcher.h`
+- Create: `src/space_assembly_control/src/hardware_safety_status_matcher.cpp`
+- Create: `src/space_assembly_control/test/hardware_safety_status_matcher_test.cpp`
+- Create: `src/space_assembly_runtime/test/hardware_safety_startup_contract_test.cmake`
+- Create: `src/space_assembly_bringup/test/hardware_safety_launch_test.rb`
 - Modify: `src/space_assembly_msgs/CMakeLists.txt`
-- Modify: `src/space_assembly_msgs/package.xml`
 - Modify: `src/space_assembly_runtime/src/tools/set_franka_load.cpp`
 - Modify: `src/space_assembly_runtime/CMakeLists.txt`
+- Modify: `src/space_assembly_common/include/space_assembly_common/interface_names.h`
+- Modify: `src/space_assembly_common/src/interface_names.cpp`
+- Modify: `src/space_assembly_control/include/space_assembly_control/controller.h`
 - Modify: `src/space_assembly_control/src/controller.cpp`
+- Modify: `src/space_assembly_control/CMakeLists.txt`
 - Modify: `src/space_assembly_bringup/launch/hardware.launch`
 - Modify: `src/space_assembly_bringup/launch/control_stack.launch`
 
@@ -419,15 +427,15 @@ struct CollisionProfile {
 };
 ```
 
-- [ ] **Step 1: Write failing parser and startup-gate tests**
+- [x] **Step 1: Write failing parser and startup-gate tests**
 
 Reject wrong lengths, non-finite/non-positive values, lower > upper, unapproved profile, unknown schema and legacy scalar threshold input. Enforce immutable code caps `[20,20,18,18,16,14,12]` for every torque array and `[20,20,20,25,25,25]` for every Cartesian array; YAML approval can only choose equal or more conservative values. With fake service clients, assert the safety-status gate is never ready when set-load fails, collision service is missing, transport fails, response success is false or profile ids mismatch.
 
-- [ ] **Step 2: Confirm RED**
+- [x] **Step 2: Confirm RED**
 
 Expected: current tool accepts scalar thresholds and can preserve an unknown prior configuration when disabled.
 
-- [ ] **Step 3: Replace scalar fill with exact arrays and a strict gate**
+- [x] **Step 3: Replace scalar fill with exact arrays and a strict gate**
 
 Read `robot_config_ns/franka_load` and `collision_config_ns`. Require approved collision profile every hardware bringup. Fill all eight `SetFullCollisionBehavior` arrays exactly, call set-load and collision, and confirm both responses. There is no canonical `configure:false` bypass.
 
@@ -436,7 +444,7 @@ After success, keep the bringup process alive and advertise `HardwareSafetyStatu
 - [ ] **Step 4: Confirm GREEN and commit**
 
 ```bash
-git add src/space_assembly_runtime src/space_assembly_bringup
+git add README.md docs src tools
 git commit -m "fix: gate torque startup on approved collision profile"
 ```
 

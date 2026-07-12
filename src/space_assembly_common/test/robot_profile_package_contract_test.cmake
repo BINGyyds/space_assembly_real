@@ -46,6 +46,7 @@ foreach(REQUIRED_TOKEN IN ITEMS
     contact_wrench
     contact_state
     trajectory_error
+    hardware_safety_status
     makeInterfaceNames)
   if(NOT INTERFACE_HEADER_CONTENT MATCHES "${REQUIRED_TOKEN}")
     list(APPEND VIOLATIONS

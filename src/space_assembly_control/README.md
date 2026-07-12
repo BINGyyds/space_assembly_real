@@ -25,6 +25,10 @@ tools/start_control_stack.sh \
   默认值：classical 为 `base`，SE(3) 为 `tool`。
 - 两项只在 controller 初始化时解析；没有 service、dynamic reconfigure 或
   运行中切换接口。切换必须重启 controller。
+- controller 初始化还会等待 canonical hardware safety service，并核对
+  `robot_profile_id`、`collision_profile_id` 和版本；service 缺失、transport
+  失败、`ready=false` 或任一身份不一致都会拒绝加载。该检查只发生在
+  `init()`，不进入 1 kHz `update()`。
 - `control_frame` 只定义 K/D 的柔顺轴。classical 的 error/native frame 始终
   为 base，SE(3) 的 error/native frame 始终为 current TCP；两者不会混为一谈。
 - tool 柔顺轴与 trajectory wrench 都跟随期望 TCP 姿态。trajectory wrench

@@ -61,6 +61,7 @@ add_library(${PROJECT_NAME}_controllers
   src/controller_status_publish_gate.cpp
   src/controller_state_machine.cpp
   src/franka_model.cpp
+  src/hardware_safety_status_matcher.cpp
   src/impedance_algorithm_factory.cpp
   src/impedance_input_builder.cpp
   src/robot_health_gate.cpp
@@ -166,6 +167,16 @@ if(CATKIN_ENABLE_TESTING)
     )
     target_link_libraries(controller_startup_validation_test
       ${catkin_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(hardware_safety_status_matcher_test
+    test/hardware_safety_status_matcher_test.cpp
+    src/hardware_safety_status_matcher.cpp
+  )
+  if(TARGET hardware_safety_status_matcher_test)
+    target_compile_features(hardware_safety_status_matcher_test
+      PRIVATE cxx_std_17
     )
   endif()
 

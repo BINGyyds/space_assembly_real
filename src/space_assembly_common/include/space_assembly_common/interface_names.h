@@ -18,6 +18,7 @@ struct InterfaceNames {
   std::string contact_wrench;
   std::string contact_state;
   std::string trajectory_error;
+  std::string hardware_safety_status;
 };
 
 /**

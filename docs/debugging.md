@@ -97,10 +97,11 @@ tools/send_hold_command.sh
 tools/send_trajectory_command.sh
 ```
 
-如果需要逐层排查，可以通过 launch 参数隔离：
+hardware safety 配置不可跳过；可以显式重选已审批 profile，再通过 control launch
+参数隔离上层组件：
 
 ```bash
-roslaunch space_assembly_bringup hardware.launch set_franka_load:=false
+roslaunch space_assembly_bringup hardware.launch collision_profile:=panda_conservative_v1
 roslaunch space_assembly_bringup control_stack.launch start_controller:=false
 roslaunch space_assembly_bringup control_stack.launch start_planner:=false
 ```
@@ -109,6 +110,7 @@ roslaunch space_assembly_bringup control_stack.launch start_planner:=false
 
 ```bash
 rostopic echo -n1 /franka_state_controller/franka_states
+rosservice call /space_assembly/hardware/safety_status "{}"
 rosservice call /controller_manager/list_controllers
 rostopic echo -n1 /space_assembly/planner/status
 rostopic echo -n1 /space_assembly/control/trajectory

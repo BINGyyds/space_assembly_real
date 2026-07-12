@@ -5,8 +5,9 @@
 # - safety: 控制器侧力矩限幅和 reference 偏差保护；不是 Franka 内部 collision/reflex 阈值。
 # - 阻抗类型、增益和默认柔顺坐标由 config/controllers/<profile>.yaml 提供。
 # - arm_id、基座 frame、关节名称、home 位姿和 TCP 外参由 robot profile 唯一提供。
-# controller_config_ns / advanced_config_ns 由 control_stack.launch 显式写入。
-# Franka 内部 collision/reflex 阈值见 franka_load.yaml 的 set_franka_load.collision_behavior。
+# controller_config_ns / advanced_config_ns / collision_config_ns 由 control_stack.launch 显式写入。
+# Franka 内部 collision/reflex 阈值来自已审批的 config/collision/<profile>.yaml；
+# hardware.launch 应用成功并发布 live safety status 后控制器才允许初始化。
 space_assembly_controller:
   type: space_assembly_control/Controller
 
@@ -38,7 +39,7 @@ space_assembly_controller:
   # - absolute_torque_limit: 七关节输出力矩绝对值限幅，单位 N*m。
   # - max_position_error: trajectory 和当前 TCP 平移偏差上限，单位 m；超过后退回 joint hold。
   # - max_orientation_error: trajectory 和当前 TCP 姿态偏差上限，单位 rad；超过后退回 joint hold。
-  # - 这些不是 Franka 内部 cartesian_reflex 阈值；后者见 franka_load.yaml。
+  # - 这些不是 Franka 内部 cartesian_reflex 阈值；后者见已审批 collision profile。
   safety:
     absolute_torque_limit: [60, 60, 60, 60, 10, 10, 10]
     max_torque_rate: [800, 800, 800, 800, 800, 800, 800]

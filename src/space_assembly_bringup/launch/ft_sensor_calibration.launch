@@ -28,6 +28,7 @@
     <arg name="xacro_args" value="$(arg xacro_args)" />
     <arg name="robot_profile" value="$(arg robot_profile)" />
     <arg name="robot_config_ns" value="$(arg robot_config_ns)" />
+    <arg name="interface_namespace" value="$(arg interface_namespace)" />
     <arg name="load_robot_profile" value="false" />
   </include>
 
