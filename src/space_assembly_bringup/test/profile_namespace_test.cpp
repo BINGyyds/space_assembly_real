@@ -26,6 +26,48 @@ const std::set<std::string> kRobotProfileKeys = {
     "tcp",
 };
 
+const std::set<std::string> kFixtureNames = {
+    "fixture_a",
+    "fixture_b",
+};
+
+const std::set<std::string> kTcpKeys = {
+    "position_ee_tcp",
+    "rotation_ee_tcp",
+    "tcp_frame_id",
+};
+
+const std::set<std::string> kSensorExtrinsicKeys = {
+    "position_tcp_sensor",
+    "rotation_tcp_sensor",
+    "sensor_frame_id",
+};
+
+const std::set<std::string> kGravityKeys = {
+    "base",
+};
+
+const std::set<std::string> kFrankaLoadKeys = {
+    "center_of_mass_ee",
+    "inertia_com_ee",
+    "mass",
+};
+
+const std::set<std::string> kFtCalibrationKeys = {
+    "approved",
+    "center_of_mass_tcp",
+    "force_bias_tcp",
+    "mass",
+    "source",
+    "torque_bias_tcp",
+    "valid",
+};
+
+const std::set<std::string> kSoftwareTorqueLimitKeys = {
+    "absolute_torque_limit",
+    "max_torque_rate",
+};
+
 std::set<std::string> structKeys(const XmlValue &value) {
   std::set<std::string> keys;
   for (auto iterator = value.begin(); iterator != value.end(); ++iterator) {
@@ -117,7 +159,9 @@ void expectFixtureA(const XmlValue &profile) {
   EXPECT_EQ(kRobotProfileKeys, structKeys(profile));
   expectInteger(profile, "schema_version", 1);
   expectString(profile, "profile_name", "fixture_a");
+  expectString(profile, "arm_id", "fixture_a_arm");
   expectString(profile, "base_frame_id", "fixture_a_base");
+  expectString(profile, "ee_frame_id", "fixture_a_ee");
   expectStringArray(profile, "joint_names",
                     {"fixture_a_joint1", "fixture_a_joint2",
                      "fixture_a_joint3", "fixture_a_joint4",
@@ -128,34 +172,59 @@ void expectFixtureA(const XmlValue &profile) {
 
   const XmlValue &tcp = profile["tcp"];
   ASSERT_EQ(XmlValue::TypeStruct, tcp.getType());
+  EXPECT_EQ(kTcpKeys, structKeys(tcp));
   expectString(tcp, "tcp_frame_id", "fixture_a_tcp");
+  expectNumberArray(tcp, "rotation_ee_tcp",
+                    {1.0, 0.0, 0.0,
+                     0.0, 1.0, 0.0,
+                     0.0, 0.0, 1.0});
   expectNumberArray(tcp, "position_ee_tcp", {0.10, 0.20, 0.30});
 
   const XmlValue &sensor = profile["sensor_extrinsics"];
   ASSERT_EQ(XmlValue::TypeStruct, sensor.getType());
+  EXPECT_EQ(kSensorExtrinsicKeys, structKeys(sensor));
   expectString(sensor, "sensor_frame_id", "fixture_a_sensor");
+  expectNumberArray(sensor, "rotation_tcp_sensor",
+                    {1.0, 0.0, 0.0,
+                     0.0, 1.0, 0.0,
+                     0.0, 0.0, 1.0});
   expectNumberArray(sensor, "position_tcp_sensor", {0.01, 0.02, 0.03});
 
   const XmlValue &gravity = profile["gravity"];
   ASSERT_EQ(XmlValue::TypeStruct, gravity.getType());
+  EXPECT_EQ(kGravityKeys, structKeys(gravity));
   expectNumberArray(gravity, "base", {0.0, 0.0, -9.70});
 
   const XmlValue &load = profile["franka_load"];
   ASSERT_EQ(XmlValue::TypeStruct, load.getType());
+  EXPECT_EQ(kFrankaLoadKeys, structKeys(load));
   expectNumber(load, "mass", 1.10);
   expectNumberArray(load, "center_of_mass_ee", {0.01, 0.02, 0.03});
+  expectNumberArray(load, "inertia_com_ee",
+                    {0.010, 0.0, 0.0,
+                     0.0, 0.011, 0.0,
+                     0.0, 0.0, 0.012});
 
   const XmlValue &calibration = profile["ft_compensation_calibration"];
   ASSERT_EQ(XmlValue::TypeStruct, calibration.getType());
+  EXPECT_EQ(kFtCalibrationKeys, structKeys(calibration));
   expectBool(calibration, "approved", false);
   expectBool(calibration, "valid", false);
   expectString(calibration, "source", "fixture_a_only");
   expectNumber(calibration, "mass", 0.11);
+  expectNumberArray(calibration, "center_of_mass_tcp",
+                    {0.011, 0.012, 0.013});
+  expectNumberArray(calibration, "force_bias_tcp", {0.11, 0.12, 0.13});
+  expectNumberArray(calibration, "torque_bias_tcp",
+                    {0.011, 0.012, 0.013});
 
   const XmlValue &limits = profile["software_torque_limits"];
   ASSERT_EQ(XmlValue::TypeStruct, limits.getType());
+  EXPECT_EQ(kSoftwareTorqueLimitKeys, structKeys(limits));
   expectNumberArray(limits, "absolute_torque_limit",
                     {11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0});
+  expectNumberArray(limits, "max_torque_rate",
+                    {101.0, 102.0, 103.0, 104.0, 105.0, 106.0, 107.0});
 }
 
 void expectFixtureB(const XmlValue &profile) {
@@ -163,7 +232,9 @@ void expectFixtureB(const XmlValue &profile) {
   EXPECT_EQ(kRobotProfileKeys, structKeys(profile));
   expectInteger(profile, "schema_version", 1);
   expectString(profile, "profile_name", "fixture_b");
+  expectString(profile, "arm_id", "fixture_b_arm");
   expectString(profile, "base_frame_id", "fixture_b_base");
+  expectString(profile, "ee_frame_id", "fixture_b_ee");
   expectStringArray(profile, "joint_names",
                     {"fixture_b_joint1", "fixture_b_joint2",
                      "fixture_b_joint3", "fixture_b_joint4",
@@ -174,34 +245,59 @@ void expectFixtureB(const XmlValue &profile) {
 
   const XmlValue &tcp = profile["tcp"];
   ASSERT_EQ(XmlValue::TypeStruct, tcp.getType());
+  EXPECT_EQ(kTcpKeys, structKeys(tcp));
   expectString(tcp, "tcp_frame_id", "fixture_b_tcp");
+  expectNumberArray(tcp, "rotation_ee_tcp",
+                    {0.0, -1.0, 0.0,
+                     1.0, 0.0, 0.0,
+                     0.0, 0.0, 1.0});
   expectNumberArray(tcp, "position_ee_tcp", {-0.40, -0.50, -0.60});
 
   const XmlValue &sensor = profile["sensor_extrinsics"];
   ASSERT_EQ(XmlValue::TypeStruct, sensor.getType());
+  EXPECT_EQ(kSensorExtrinsicKeys, structKeys(sensor));
   expectString(sensor, "sensor_frame_id", "fixture_b_sensor");
+  expectNumberArray(sensor, "rotation_tcp_sensor",
+                    {-1.0, 0.0, 0.0,
+                     0.0, -1.0, 0.0,
+                     0.0, 0.0, 1.0});
   expectNumberArray(sensor, "position_tcp_sensor", {-0.04, -0.05, -0.06});
 
   const XmlValue &gravity = profile["gravity"];
   ASSERT_EQ(XmlValue::TypeStruct, gravity.getType());
+  EXPECT_EQ(kGravityKeys, structKeys(gravity));
   expectNumberArray(gravity, "base", {0.0, 0.0, -9.81});
 
   const XmlValue &load = profile["franka_load"];
   ASSERT_EQ(XmlValue::TypeStruct, load.getType());
+  EXPECT_EQ(kFrankaLoadKeys, structKeys(load));
   expectNumber(load, "mass", 2.20);
   expectNumberArray(load, "center_of_mass_ee", {-0.04, -0.05, -0.06});
+  expectNumberArray(load, "inertia_com_ee",
+                    {0.020, 0.0, 0.0,
+                     0.0, 0.021, 0.0,
+                     0.0, 0.0, 0.022});
 
   const XmlValue &calibration = profile["ft_compensation_calibration"];
   ASSERT_EQ(XmlValue::TypeStruct, calibration.getType());
+  EXPECT_EQ(kFtCalibrationKeys, structKeys(calibration));
   expectBool(calibration, "approved", false);
   expectBool(calibration, "valid", false);
   expectString(calibration, "source", "fixture_b_only");
   expectNumber(calibration, "mass", 0.22);
+  expectNumberArray(calibration, "center_of_mass_tcp",
+                    {-0.021, -0.022, -0.023});
+  expectNumberArray(calibration, "force_bias_tcp", {-0.21, -0.22, -0.23});
+  expectNumberArray(calibration, "torque_bias_tcp",
+                    {-0.021, -0.022, -0.023});
 
   const XmlValue &limits = profile["software_torque_limits"];
   ASSERT_EQ(XmlValue::TypeStruct, limits.getType());
+  EXPECT_EQ(kSoftwareTorqueLimitKeys, structKeys(limits));
   expectNumberArray(limits, "absolute_torque_limit",
                     {21.0, 22.0, 23.0, 24.0, 25.0, 26.0, 27.0});
+  expectNumberArray(limits, "max_torque_rate",
+                    {201.0, 202.0, 203.0, 204.0, 205.0, 206.0, 207.0});
 }
 
 TEST(ProfileNamespace, LoadsCompleteProfilesWithoutCrossNamespaceLeakage) {
@@ -212,10 +308,14 @@ TEST(ProfileNamespace, LoadsCompleteProfilesWithoutCrossNamespaceLeakage) {
   ASSERT_FALSE(profile_root_ns.empty());
   ASSERT_EQ('/', profile_root_ns.front());
 
-  XmlValue fixture_a;
-  XmlValue fixture_b;
-  ASSERT_TRUE(node_handle.getParam(profile_root_ns + "/fixture_a", fixture_a));
-  ASSERT_TRUE(node_handle.getParam(profile_root_ns + "/fixture_b", fixture_b));
+  XmlValue profile_root;
+  ASSERT_TRUE(node_handle.getParam(profile_root_ns, profile_root));
+  ASSERT_EQ(XmlValue::TypeStruct, profile_root.getType());
+  EXPECT_EQ(kFixtureNames, structKeys(profile_root));
+  ASSERT_TRUE(profile_root.hasMember("fixture_a"));
+  ASSERT_TRUE(profile_root.hasMember("fixture_b"));
+  const XmlValue &fixture_a = profile_root["fixture_a"];
+  const XmlValue &fixture_b = profile_root["fixture_b"];
   expectFixtureA(fixture_a);
   expectFixtureB(fixture_b);
 
