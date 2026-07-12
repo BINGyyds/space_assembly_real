@@ -13,7 +13,7 @@
 #include <space_assembly_msgs/ReferenceTrajectory.h>
 #include <std_msgs/Empty.h>
 
-#include "space_assembly_common/tcp_frame.h"
+#include "space_assembly_common/robot_profile.h"
 #include "space_assembly_control/controller_core.h"
 #include "space_assembly_control/controller_profile.h"
 #include "space_assembly_control/controller_status_publish_gate.h"
@@ -50,7 +50,7 @@ public:
   };
 
   bool init(ros::NodeHandle &node_handle,
-            const space_assembly_common::tcp_frame::TcpFrameConfig &tcp_frame,
+            const space_assembly_common::RobotKinematicsProfile &robot_profile,
             const ControllerIdentity &identity);
   void starting(const ros::Time &time, const math::ModelData &model_data);
 
@@ -100,11 +100,9 @@ private:
   std::string diagnostics_topic_{"/space_assembly/control/diagnostics"};
   double diagnostics_publish_rate_{100.0};
 
-  math::Vector7d startup_joint_position_ = math::Vector7d::Zero();
   math::Vector7d home_joint_position_ = math::Vector7d::Zero();
   math::Vector7d hold_joint_position_ = math::Vector7d::Zero();
   Eigen::Matrix4d startup_transform_ = Eigen::Matrix4d::Identity();
-  bool has_home_joint_position_{false};
 
   TrajectoryValidationLimits trajectory_validation_limits_;
   TrajectoryContinuityLimits trajectory_continuity_limits_;

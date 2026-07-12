@@ -5,6 +5,7 @@
 
 #include <franka_msgs/FrankaState.h>
 #include <ros/ros.h>
+#include <space_assembly_common/robot_profile.h>
 #include <space_assembly_common/tcp_frame.h>
 #include <space_assembly_common/transformations.h>
 #include <space_assembly_msgs/PlannerStatus.h>
@@ -22,7 +23,9 @@ public:
   CartesianPlannerNode(ros::NodeHandle node_handle,
                        ros::NodeHandle private_node_handle)
       : node_handle_(std::move(node_handle)),
-        private_node_handle_(std::move(private_node_handle)) {
+        private_node_handle_(std::move(private_node_handle)),
+        robot_profile_(
+            loadRobotProfile(private_node_handle_, &robot_config_ns_)) {
     loadParameters();
     state_subscriber_ = node_handle_.subscribe(
         state_topic_, 1, &CartesianPlannerNode::stateCallback, this);
@@ -44,10 +47,34 @@ public:
   }
 
 private:
+  static space_assembly_common::RobotKinematicsProfile
+  loadRobotProfile(const ros::NodeHandle &private_node_handle,
+                   std::string *robot_config_ns) {
+    if (!private_node_handle.getParam("robot_config_ns", *robot_config_ns)) {
+      throw std::runtime_error(
+          "cartesian_planner requires private parameter robot_config_ns");
+    }
+
+    std::string detail;
+    if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
+            *robot_config_ns, &detail)) {
+      throw std::runtime_error(
+          "cartesian_planner robot_config_ns is invalid: " + detail);
+    }
+
+    ros::NodeHandle robot_profile_nh(*robot_config_ns);
+    space_assembly_common::RobotKinematicsProfile robot_profile;
+    if (!space_assembly_common::loadRobotKinematicsProfile(
+            robot_profile_nh, &robot_profile, &detail)) {
+      throw std::runtime_error(
+          "cartesian_planner failed to load robot profile from `" +
+          *robot_config_ns + "`: " + detail);
+    }
+    return robot_profile;
+  }
+
   void loadParameters() {
     ros::NodeHandle topics_node(private_node_handle_, "topics");
-    ros::NodeHandle frames_node(private_node_handle_, "frames");
-    ros::NodeHandle tcp_node(private_node_handle_, "tcp");
     ros::NodeHandle planner_node(private_node_handle_, "planner");
 
     topics_node.param<std::string>("state", state_topic_,
@@ -58,12 +85,6 @@ private:
                                    "/space_assembly/control/trajectory");
     topics_node.param<std::string>("status", status_topic_,
                                    "/space_assembly/planner/status");
-    frames_node.param<std::string>("base_frame_id", base_frame_id_,
-                                   "panda_link0");
-    if (!tcp_frame::readTcpFrameParameters(tcp_node, &tcp_config_)) {
-      throw std::runtime_error(
-          "cartesian_planner failed to read TCP frame parameters");
-    }
 
     planner_node.param<std::string>("backend", builder_config_.backend,
                                     "decoupled");
@@ -92,8 +113,7 @@ private:
     planner_node.getParam("default_segment_durations",
                           builder_config_.default_segment_durations);
 
-    builder_config_.base_frame_id = base_frame_id_;
-    builder_config_.tcp_frame_id = tcp_config_.frame_id;
+    builder_config_.base_frame_id = robot_profile_.base_frame_id;
     status_publish_rate_ = std::max(0.1, status_publish_rate_);
     profiles_ = space_assembly_runtime::readYamlParameter(private_node_handle_,
                                                           "profiles");
@@ -151,7 +171,7 @@ private:
     const Eigen::Matrix4d transform_base_ee =
         transformations::transformFromFrankaArray(latest_state_.O_T_EE);
     return tcp_frame::transformBaseTcp(transform_base_ee,
-                                       tcp_config_.transform_ee_tcp);
+                                       robot_profile_.tcp.transform_ee_tcp);
   }
 
   void statusTimerCallback(const ros::TimerEvent &) {
@@ -178,10 +198,10 @@ private:
   std::string command_topic_;
   std::string trajectory_topic_;
   std::string status_topic_;
-  std::string base_frame_id_;
+  std::string robot_config_ns_;
+  const space_assembly_common::RobotKinematicsProfile robot_profile_;
   std::string default_profile_;
   double status_publish_rate_ = 2.0;
-  tcp_frame::TcpFrameConfig tcp_config_;
   space_assembly_runtime::CartesianTrajectoryBuilderConfig builder_config_;
   YAML::Node profiles_;
   franka_msgs::FrankaState latest_state_;

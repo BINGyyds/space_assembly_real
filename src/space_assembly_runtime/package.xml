@@ -19,6 +19,7 @@
   <depend>space_assembly_msgs</depend>
   <depend>space_assembly_sensor</depend>
   <depend>std_msgs</depend>
+  <depend>tf2_ros</depend>
 
   <build_depend>yaml-cpp</build_depend>
   <build_export_depend>yaml-cpp</build_export_depend>

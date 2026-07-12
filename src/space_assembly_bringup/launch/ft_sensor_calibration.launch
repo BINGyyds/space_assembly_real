@@ -5,9 +5,16 @@
   <arg name="load_gripper" default="false" />
   <arg name="xacro_args" default="" />
   <arg name="start_franka_control" default="false" />
+  <arg name="robot_profile" default="panda_attachment_v1" />
+  <arg name="robot_config_ns" default="/space_assembly/profiles/robots/$(arg robot_profile)" />
 
   <arg name="config" default="$(find space_assembly_bringup)/config/ft_sensor_calibration.yaml" />
   <arg name="mode" default="collect_static_sample" />
+
+  <include file="$(find space_assembly_bringup)/launch/load_robot_profile.launch">
+    <arg name="profile_name" value="$(arg robot_profile)" />
+    <arg name="robot_config_ns" value="$(arg robot_config_ns)" />
+  </include>
 
   <include if="$(arg start_franka_control)" file="$(find space_assembly_bringup)/launch/hardware.launch">
     <arg name="robot_ip" value="$(arg robot_ip)" />
@@ -24,5 +31,6 @@
         name="ft_sensor_calibrator"
         output="screen">
     <param name="operation/mode" value="$(arg mode)" />
+    <param name="robot_config_ns" value="$(arg robot_config_ns)" />
   </node>
 </launch>

@@ -13,6 +13,7 @@ find_package(catkin REQUIRED COMPONENTS
   space_assembly_msgs
   space_assembly_sensor
   std_msgs
+  tf2_ros
 )
 
 find_package(Eigen3 REQUIRED)
@@ -35,6 +36,7 @@ catkin_package(
     space_assembly_msgs
     space_assembly_sensor
     std_msgs
+    tf2_ros
   DEPENDS Franka
 )
 
@@ -66,6 +68,9 @@ add_executable(cartesian_planner src/nodes/cartesian_planner.cpp)
 add_executable(planner_command_sender src/nodes/planner_command_sender.cpp)
 add_executable(contact_detector src/nodes/contact_detector.cpp)
 add_executable(controller_watchdog src/nodes/controller_watchdog.cpp)
+add_executable(robot_profile_static_tf_publisher
+  src/nodes/robot_profile_static_tf_publisher.cpp
+)
 add_executable(experiment_recorder src/nodes/experiment_recorder.cpp)
 add_executable(trajectory_tracking_recorder src/nodes/trajectory_tracking_recorder.cpp)
 add_executable(reset_home src/tools/reset_home.cpp)
@@ -80,6 +85,7 @@ set(runtime_targets
   planner_command_sender
   contact_detector
   controller_watchdog
+  robot_profile_static_tf_publisher
   experiment_recorder
   trajectory_tracking_recorder
   reset_home
@@ -106,6 +112,7 @@ target_link_libraries(controller_watchdog
   space_assembly_runtime_watchdog
   ${catkin_LIBRARIES}
 )
+target_link_libraries(robot_profile_static_tf_publisher ${catkin_LIBRARIES})
 target_link_libraries(experiment_recorder space_assembly_runtime_recording ${catkin_LIBRARIES})
 target_link_libraries(trajectory_tracking_recorder space_assembly_runtime_recording ${catkin_LIBRARIES})
 target_link_libraries(reset_home ${catkin_LIBRARIES} Franka::Franka)
@@ -113,6 +120,12 @@ target_link_libraries(set_franka_load ${catkin_LIBRARIES})
 target_link_libraries(ft_sensor_joint_pose_calibrator ${catkin_LIBRARIES} Franka::Franka)
 
 if(CATKIN_ENABLE_TESTING)
+  add_test(NAME space_assembly_runtime_robot_profile_consumer_contract_test
+    COMMAND ${CMAKE_COMMAND}
+      -DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/test/robot_profile_consumer_contract_test.cmake
+  )
+
   catkin_add_gtest(controller_watchdog_policy_test
     test/controller_watchdog_test.cpp
   )
@@ -138,6 +151,21 @@ if(CATKIN_ENABLE_TESTING)
       ${catkin_EXPORTED_TARGETS}
     )
     target_link_libraries(controller_watchdog_rostest
+      ${catkin_LIBRARIES}
+    )
+  endif()
+
+  add_rostest_gtest(robot_profile_static_tf_rostest
+    test/robot_profile_static_tf.test
+    test/robot_profile_static_tf_test.cpp
+  )
+  if(TARGET robot_profile_static_tf_rostest)
+    target_compile_features(robot_profile_static_tf_rostest PRIVATE cxx_std_17)
+    add_dependencies(robot_profile_static_tf_rostest
+      robot_profile_static_tf_publisher
+      ${catkin_EXPORTED_TARGETS}
+    )
+    target_link_libraries(robot_profile_static_tf_rostest
       ${catkin_LIBRARIES}
     )
   endif()

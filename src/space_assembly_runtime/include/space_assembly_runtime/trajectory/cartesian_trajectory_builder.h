@@ -19,8 +19,7 @@ namespace space_assembly_runtime {
  * Franka。
  */
 struct CartesianTrajectoryBuilderConfig {
-  std::string base_frame_id = "panda_link0";
-  std::string tcp_frame_id = "attachment";
+  std::string base_frame_id;
   std::string backend = "decoupled";
   double trajectory_dt = 0.001;
   double trajectory_start_delay = 0.1;

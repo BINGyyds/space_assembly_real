@@ -1,7 +1,12 @@
 <launch>
-  <arg name="robot" default="panda" />
-  <arg name="arm_id" default="$(arg robot)" />
+  <arg name="robot_profile" default="panda_attachment_v1" />
+  <arg name="robot_config_ns" default="/space_assembly/profiles/robots/$(arg robot_profile)" />
   <arg name="config" default="$(find space_assembly_bringup)/config/trajectory_tracking_recording.yaml" />
+
+  <include file="$(find space_assembly_bringup)/launch/load_robot_profile.launch">
+    <arg name="profile_name" value="$(arg robot_profile)" />
+    <arg name="robot_config_ns" value="$(arg robot_config_ns)" />
+  </include>
 
   <rosparam file="$(arg config)"
             command="load"
@@ -11,5 +16,7 @@
   <node pkg="space_assembly_runtime"
         type="trajectory_tracking_recorder"
         name="trajectory_tracking_recorder"
-        output="screen" />
+        output="screen">
+    <param name="robot_config_ns" value="$(arg robot_config_ns)" />
+  </node>
 </launch>

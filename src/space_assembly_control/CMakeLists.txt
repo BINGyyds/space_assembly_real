@@ -95,6 +95,12 @@ if(CATKIN_ENABLE_TESTING)
       -P "${CMAKE_CURRENT_SOURCE_DIR}/test/controller_strategy_contract_test.cmake"
   )
 
+  add_test(NAME controller_robot_profile_contract_static_test
+    COMMAND "${CMAKE_COMMAND}"
+      "-DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/test/controller_robot_profile_contract_test.cmake"
+  )
+
   catkin_add_gtest(impedance_input_builder_test
     test/impedance_input_builder_test.cpp
   )

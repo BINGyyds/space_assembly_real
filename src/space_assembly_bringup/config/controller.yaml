@@ -1,37 +1,19 @@
 # Franka 1 kHz torque controller 配置说明：
 # - type: ros_control 插件类型，当前为 space_assembly_control/Controller。
-# - hardware: Franka arm_id 和 7 个关节名称。
 # - controller: reference topic、status topic、无 reference 时的关节 hold 增益。
-# - tcp: Franka EE 到 attachment TCP 的固定外参。
 # - external_wrench_feedback: legacy safety switch; true is rejected.
 # - safety: 控制器侧力矩限幅和 reference 偏差保护；不是 Franka 内部 collision/reflex 阈值。
 # - 阻抗类型、增益和默认柔顺坐标由 config/controllers/<profile>.yaml 提供。
+# - arm_id、基座 frame、关节名称、home 位姿和 TCP 外参由 robot profile 唯一提供。
 # controller_config_ns / advanced_config_ns 由 control_stack.launch 显式写入。
 # Franka 内部 collision/reflex 阈值见 franka_load.yaml 的 set_franka_load.collision_behavior。
 space_assembly_controller:
   type: space_assembly_control/Controller
 
-  # 硬件接口配置说明：
-  # - arm_id: Franka ROS 名称前缀，通常为 panda。
-  # - base_frame_id: trajectory 必须精确匹配的机器人基座 frame。
-  # - joint_names: 7 个关节名称，顺序必须与 Franka state/model 接口一致。
-  hardware:
-    arm_id: $(arg arm_id)
-    base_frame_id: $(arg arm_id)_link0
-    joint_names:
-      - $(arg arm_id)_joint1
-      - $(arg arm_id)_joint2
-      - $(arg arm_id)_joint3
-      - $(arg arm_id)_joint4
-      - $(arg arm_id)_joint5
-      - $(arg arm_id)_joint6
-      - $(arg arm_id)_joint7
-
   # 控制器通用配置说明：
   # - trajectory_topic: 整段 ReferenceTrajectory 输入 topic；收到有效轨迹后进入笛卡尔阻抗。
   # - status_topic / status_publish_rate: 低频调试状态输出，不参与控制律。
   # - command_timeout: hold_last_point=false 时，轨迹结束后允许继续使用最后一点的时间。
-  # - homepos: trajectory 未显式给 joint nominal 时使用的零空间目标关节角。
   # - no_reference_joint_stiffness / damping: 没有有效 trajectory 时的关节空间 hold 增益。
   controller:
     trajectory_topic: /space_assembly/control/trajectory
@@ -39,23 +21,8 @@ space_assembly_controller:
     cancel_topic: /space_assembly/control/cancel
     command_timeout: 0.25
     status_publish_rate: 50.0
-    homepos: [0.0, -0.7853981633974483, 0.0,
-              -2.356194490192345, 0.0, 1.5707963267948966,
-              0.7853981633974483]
     no_reference_joint_stiffness: 20.0
     no_reference_joint_damping: 5.0
-
-  # TCP frame 配置说明：
-  # - tcp_frame_id: 末端控制点 frame 名称。
-  # - rotation_ee_tcp: 从 TCP/attachment 向量转到 Franka EE frame 的 3x3 旋转矩阵，行主序。
-  # - position_ee_tcp: TCP/attachment 原点相对 Franka EE 原点的位置，表达在 EE frame 中，单位 m。
-  # - 控制器会把 Franka EE pose/Jacobian 转换到该 TCP 后再计算阻抗。
-  tcp:
-    tcp_frame_id: attachment
-    rotation_ee_tcp: [-0.70710678, -0.70710678, 0.0,
-                       0.70710678, -0.70710678, 0.0,
-                       0.0, 0.0, 1.0]
-    position_ee_tcp: [0.0, 0.0, 0.107]
 
   # Legacy measured-wrench torque feedback is unsupported. Keep this false;
   # setting it true makes controller initialization fail closed.

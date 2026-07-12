@@ -26,18 +26,10 @@ ft_sensor_joint_pose_calibrator:
     output: /space_assembly/ft_sensor/contact_wrench
 
   # Frame 配置说明：
-  # - output_frame_id: 标定和补偿统一使用的 TCP frame，当前为 attachment。
-  # - tcp.rotation_ee_tcp / position_ee_tcp: Franka O_T_EE 到 attachment 的固定外参。
+  # - TCP 和输出 frame 由 robot profile 唯一提供。
   # - sensor.rotation_tcp_sensor: 将传感器 frame {S} 中的向量转到 TCP frame {T} 的 3x3 旋转矩阵，行主序。
   # - sensor.position_tcp_sensor: 传感器测量原点相对 {T} 原点的位置，表达在 {T} 中，单位 m。
   frames:
-    output_frame_id: attachment
-    tcp:
-      tcp_frame_id: attachment
-      rotation_ee_tcp: [-0.70710678, -0.70710678, 0.0,
-                         0.70710678, -0.70710678, 0.0,
-                         0.0, 0.0, 1.0]
-      position_ee_tcp: [0.0, 0.0, 0.107]
     sensor:
       rotation_tcp_sensor: [-1.0, 0.0, 0.0,
                              0.0, -1.0, 0.0,

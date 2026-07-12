@@ -97,6 +97,12 @@ set_target_properties(ft_sensor_raw_publisher PROPERTIES
 )
 
 if(CATKIN_ENABLE_TESTING)
+  add_test(NAME space_assembly_sensor_robot_profile_consumer_contract_test
+    COMMAND ${CMAKE_COMMAND}
+      -DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/test/robot_profile_consumer_contract_test.cmake
+  )
+
   catkin_add_gtest(ft_sensor_calibration_test
     test/ft_sensor_calibration_test.cpp
   )

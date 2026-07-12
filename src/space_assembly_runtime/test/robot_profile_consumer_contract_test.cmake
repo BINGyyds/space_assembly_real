@@ -1,0 +1,235 @@
+cmake_minimum_required(VERSION 3.10)
+
+if(NOT DEFINED SOURCE_ROOT)
+  get_filename_component(TEST_DIRECTORY "${CMAKE_CURRENT_LIST_FILE}" DIRECTORY)
+  get_filename_component(SOURCE_ROOT "${TEST_DIRECTORY}" DIRECTORY)
+endif()
+get_filename_component(SOURCE_ROOT "${SOURCE_ROOT}" ABSOLUTE)
+
+set(VIOLATIONS "")
+
+macro(read_contract_file VARIABLE PATH DETAIL)
+  if(EXISTS "${PATH}")
+    file(READ "${PATH}" ${VARIABLE})
+  else()
+    set(${VARIABLE} "")
+    list(APPEND VIOLATIONS "missing ${DETAIL}: ${PATH}")
+  endif()
+endmacro()
+
+macro(require_contract_match CONTENT PATTERN DETAIL)
+  if(NOT "${CONTENT}" MATCHES "${PATTERN}")
+    list(APPEND VIOLATIONS "missing ${DETAIL}")
+  endif()
+endmacro()
+
+macro(forbid_contract_match CONTENT PATTERN DETAIL)
+  if("${CONTENT}" MATCHES "${PATTERN}")
+    list(APPEND VIOLATIONS "forbidden ${DETAIL}")
+  endif()
+endmacro()
+
+macro(require_single_robot_profile_load SOURCE_VARIABLE CONSUMER_NAME)
+  foreach(REQUIRED_TOKEN
+      robot_config_ns
+      validateAbsoluteRobotConfigNamespace
+      loadRobotKinematicsProfile)
+    require_contract_match("${${SOURCE_VARIABLE}}" "${REQUIRED_TOKEN}"
+      "${CONSUMER_NAME} startup token ${REQUIRED_TOKEN}"
+    )
+  endforeach()
+
+  string(REGEX MATCHALL "loadRobotKinematicsProfile[ \\t\\r\\n]*[(]"
+    PROFILE_LOADS "${${SOURCE_VARIABLE}}")
+  list(LENGTH PROFILE_LOADS PROFILE_LOAD_COUNT)
+  if(NOT PROFILE_LOAD_COUNT EQUAL 1)
+    list(APPEND VIOLATIONS
+      "expected exactly one ${CONSUMER_NAME} robot-profile load, found ${PROFILE_LOAD_COUNT}"
+    )
+  endif()
+
+  forbid_contract_match("${${SOURCE_VARIABLE}}"
+    "readTcpFrameParameters[ \\t\\r\\n]*[(]"
+    "${CONSUMER_NAME} deprecated TCP parameter reader"
+  )
+endmacro()
+
+read_contract_file(BUILDER_HEADER
+  "${SOURCE_ROOT}/include/space_assembly_runtime/trajectory/cartesian_trajectory_builder.h"
+  "CartesianTrajectoryBuilder header"
+)
+read_contract_file(BUILDER_SOURCE
+  "${SOURCE_ROOT}/src/trajectory/cartesian_trajectory_builder.cpp"
+  "CartesianTrajectoryBuilder source"
+)
+read_contract_file(PLANNER_SOURCE
+  "${SOURCE_ROOT}/src/nodes/cartesian_planner.cpp"
+  "Cartesian planner source"
+)
+read_contract_file(RESET_HOME_SOURCE
+  "${SOURCE_ROOT}/src/tools/reset_home.cpp"
+  "reset_home source"
+)
+read_contract_file(CALIBRATOR_SOURCE
+  "${SOURCE_ROOT}/src/tools/ft_sensor_joint_pose_calibrator.cpp"
+  "FT sensor joint-pose calibrator source"
+)
+read_contract_file(EXPERIMENT_RECORDER_SOURCE
+  "${SOURCE_ROOT}/src/nodes/experiment_recorder.cpp"
+  "experiment recorder source"
+)
+read_contract_file(TRACKING_RECORDER_SOURCE
+  "${SOURCE_ROOT}/src/nodes/trajectory_tracking_recorder.cpp"
+  "trajectory tracking recorder source"
+)
+read_contract_file(STATIC_TF_SOURCE
+  "${SOURCE_ROOT}/src/nodes/robot_profile_static_tf_publisher.cpp"
+  "robot-profile static-TF publisher source"
+)
+read_contract_file(RUNTIME_CMAKE
+  "${SOURCE_ROOT}/CMakeLists.txt"
+  "runtime CMakeLists"
+)
+read_contract_file(RUNTIME_PACKAGE
+  "${SOURCE_ROOT}/package.xml"
+  "runtime package manifest"
+)
+
+# The builder receives a canonical base frame from its caller. It must neither
+# invent a robot-specific default nor retain an unused second TCP-frame source.
+require_contract_match("${BUILDER_HEADER}"
+  "std::string[ \\t]+base_frame_id[ \\t]*;"
+  "builder base_frame_id without a robot-specific default"
+)
+forbid_contract_match("${BUILDER_HEADER}" "panda_link0"
+  "builder panda-specific base-frame default"
+)
+forbid_contract_match("${BUILDER_HEADER};${BUILDER_SOURCE}" "tcp_frame_id"
+  "builder TCP frame field"
+)
+require_contract_match("${BUILDER_SOURCE}"
+  "config_[.]base_frame_id[.]empty[ \\t\\r\\n]*[(]"
+  "builder rejection of an empty base_frame_id"
+)
+
+require_single_robot_profile_load(PLANNER_SOURCE "cartesian_planner")
+require_single_robot_profile_load(RESET_HOME_SOURCE "reset_home")
+require_single_robot_profile_load(CALIBRATOR_SOURCE
+  "ft_sensor_joint_pose_calibrator")
+require_single_robot_profile_load(EXPERIMENT_RECORDER_SOURCE
+  "experiment_recorder")
+require_single_robot_profile_load(TRACKING_RECORDER_SOURCE
+  "trajectory_tracking_recorder")
+
+# Every value below must be consumed from the typed profile, rather than read
+# again from legacy frames/tcp/motion namespaces.
+require_contract_match("${PLANNER_SOURCE}"
+  "robot_profile_?[.]base_frame_id"
+  "planner base frame from typed robot profile"
+)
+require_contract_match("${PLANNER_SOURCE}"
+  "robot_profile_?[.]tcp[.]transform_ee_tcp"
+  "planner TCP transform from typed robot profile"
+)
+require_contract_match("${RESET_HOME_SOURCE}"
+  "robot_profile_?[.]home_joint_position"
+  "reset_home target from typed robot profile"
+)
+require_contract_match("${CALIBRATOR_SOURCE}"
+  "robot_profile_?[.]tcp[.]transform_ee_tcp"
+  "calibrator TCP transform from typed robot profile"
+)
+require_contract_match("${CALIBRATOR_SOURCE}"
+  "output_frame_id[ \\t\\r\\n]*=[ \\t\\r\\n]*robot_profile_?[.]tcp[.]frame_id"
+  "calibrator output frame from typed robot profile"
+)
+foreach(RECORDER_SOURCE_VARIABLE
+    EXPERIMENT_RECORDER_SOURCE TRACKING_RECORDER_SOURCE)
+  require_contract_match("${${RECORDER_SOURCE_VARIABLE}}"
+    "robot_profile_?[.]base_frame_id"
+    "${RECORDER_SOURCE_VARIABLE} base frame from typed robot profile"
+  )
+  require_contract_match("${${RECORDER_SOURCE_VARIABLE}}"
+    "robot_profile_?[.]tcp[.]transform_ee_tcp"
+    "${RECORDER_SOURCE_VARIABLE} TCP transform from typed robot profile"
+  )
+endforeach()
+
+# Exactly one runtime node owns the canonical E -> TCP static transform. The
+# source and production dependency/target wiring intentionally enter RED
+# before the publisher implementation is added.
+foreach(REQUIRED_STATIC_TF_TOKEN
+    robot_config_ns
+    validateAbsoluteRobotConfigNamespace
+    loadRobotKinematicsProfile
+    tf2_ros::StaticTransformBroadcaster
+    geometry_msgs::TransformStamped
+    sendTransform)
+  require_contract_match("${STATIC_TF_SOURCE}" "${REQUIRED_STATIC_TF_TOKEN}"
+    "static-TF publisher token ${REQUIRED_STATIC_TF_TOKEN}"
+  )
+endforeach()
+string(REGEX MATCHALL "loadRobotKinematicsProfile[ \\t\\r\\n]*[(]"
+  STATIC_TF_PROFILE_LOADS "${STATIC_TF_SOURCE}")
+list(LENGTH STATIC_TF_PROFILE_LOADS STATIC_TF_PROFILE_LOAD_COUNT)
+if(NOT STATIC_TF_PROFILE_LOAD_COUNT EQUAL 1)
+  list(APPEND VIOLATIONS
+    "expected exactly one static-TF publisher robot-profile load, found ${STATIC_TF_PROFILE_LOAD_COUNT}"
+  )
+endif()
+require_contract_match("${STATIC_TF_SOURCE}"
+  "robot_profile[.]ee_frame_id"
+  "static-TF parent frame from typed robot profile"
+)
+require_contract_match("${STATIC_TF_SOURCE}"
+  "robot_profile[.]tcp[.]frame_id"
+  "static-TF child frame from typed robot profile"
+)
+require_contract_match("${STATIC_TF_SOURCE}"
+  "robot_profile[.]tcp[.]transform_ee_tcp"
+  "static-TF transform from typed robot profile"
+)
+require_contract_match("${RUNTIME_CMAKE}"
+  "add_executable[ \\t\\r\\n]*[(][ \\t\\r\\n]*robot_profile_static_tf_publisher"
+  "robot_profile_static_tf_publisher executable target"
+)
+require_contract_match("${RUNTIME_CMAKE}"
+  "src/nodes/robot_profile_static_tf_publisher[.]cpp"
+  "robot_profile_static_tf_publisher target source"
+)
+require_contract_match("${RUNTIME_CMAKE}" "tf2_ros"
+  "runtime CMake tf2_ros dependency"
+)
+require_contract_match("${RUNTIME_PACKAGE}"
+  "<depend>tf2_ros</depend>"
+  "runtime package tf2_ros dependency"
+)
+
+forbid_contract_match("${PLANNER_SOURCE}"
+  "frames_node[.]param[^;]*base_frame_id"
+  "planner frames/base_frame_id parameter read"
+)
+forbid_contract_match("${RESET_HOME_SOURCE}"
+  "motion_nh[.]getParam[^;]*home_joint_position"
+  "reset_home motion/home_joint_position parameter read"
+)
+forbid_contract_match("${CALIBRATOR_SOURCE}"
+  "frames_nh[.]param[^;]*output_frame_id"
+  "calibrator frames/output_frame_id parameter read"
+)
+foreach(RECORDER_SOURCE_VARIABLE
+    EXPERIMENT_RECORDER_SOURCE TRACKING_RECORDER_SOURCE)
+  forbid_contract_match("${${RECORDER_SOURCE_VARIABLE}}"
+    "frames_nh[.]param[^;]*base_frame_id"
+    "${RECORDER_SOURCE_VARIABLE} frames/base_frame_id parameter read"
+  )
+endforeach()
+
+if(VIOLATIONS)
+  list(JOIN VIOLATIONS "\n  - " VIOLATION_TEXT)
+  message(FATAL_ERROR
+    "Runtime robot-profile consumer contract violations:\n  - ${VIOLATION_TEXT}"
+  )
+endif()
+
+message(STATUS "Runtime robot-profile consumer contract passed")

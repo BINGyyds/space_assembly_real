@@ -15,6 +15,7 @@
 #include <franka/robot.h>
 #include <geometry_msgs/WrenchStamped.h>
 #include <ros/ros.h>
+#include <space_assembly_common/robot_profile.h>
 #include <space_assembly_common/ros_params.h>
 #include <space_assembly_common/tcp_frame.h>
 #include <space_assembly_common/transformations.h>
@@ -280,6 +281,7 @@ int main(int argc, char **argv) {
   ros::NodeHandle private_nh("~");
 
   std::string robot_ip;
+  std::string robot_config_ns;
   std::string raw_wrench_topic;
   std::string state_topic;
   std::string output_topic;
@@ -294,10 +296,36 @@ int main(int argc, char **argv) {
   std::vector<JointTarget> joint_targets;
 
   private_nh.param<std::string>("robot_ip", robot_ip, "");
+  if (!private_nh.getParam("robot_config_ns", robot_config_ns)) {
+    ROS_FATAL("ft_sensor_joint_pose_calibrator: required parameter "
+              "`robot_config_ns` is missing");
+    return 1;
+  }
+  std::string detail;
+  if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
+          robot_config_ns, &detail)) {
+    ROS_FATAL_STREAM(
+        "ft_sensor_joint_pose_calibrator: invalid `robot_config_ns`: "
+        << detail);
+    return 1;
+  }
+  ros::NodeHandle robot_profile_nh(robot_config_ns);
+  space_assembly_common::RobotKinematicsProfile robot_profile;
+  if (!space_assembly_common::loadRobotKinematicsProfile(
+          robot_profile_nh, &robot_profile, &detail)) {
+    ROS_FATAL_STREAM(
+        "ft_sensor_joint_pose_calibrator: failed to load robot profile from `"
+        << robot_config_ns << "`: " << detail);
+    return 1;
+  }
+  tcp_frame::TcpFrameConfig tcp_config;
+  tcp_config.frame_id = robot_profile.tcp.frame_id;
+  tcp_config.transform_ee_tcp = robot_profile.tcp.transform_ee_tcp;
+  output_frame_id = robot_profile.tcp.frame_id;
+
   ros::NodeHandle motion_nh(private_nh, "motion");
   ros::NodeHandle topics_nh(private_nh, "topics");
   ros::NodeHandle frames_nh(private_nh, "frames");
-  ros::NodeHandle tcp_nh(frames_nh, "tcp");
   ros::NodeHandle sensor_nh(frames_nh, "sensor");
   ros::NodeHandle gravity_nh(private_nh, "gravity");
   ros::NodeHandle sampling_nh(private_nh, "sampling");
@@ -310,8 +338,6 @@ int main(int argc, char **argv) {
                                "/franka_state_controller/franka_states");
   topics_nh.param<std::string>("output", output_topic,
                                "/space_assembly/ft_sensor/contact_wrench");
-  frames_nh.param<std::string>("output_frame_id", output_frame_id,
-                               "attachment");
   sampling_nh.param("settle_time", settle_time, settle_time);
   sampling_nh.param("sample_count", sample_count, sample_count);
   sampling_nh.param("sample_rate", sample_rate, sample_rate);
@@ -342,9 +368,7 @@ int main(int argc, char **argv) {
   }
 
   FtSensorCalibrationConfig config;
-  tcp_frame::TcpFrameConfig tcp_config;
-  if (!tcp_frame::readTcpFrameParameters(tcp_nh, &tcp_config) ||
-      !ros_params::readMatrix3Param(sensor_nh, "rotation_tcp_sensor",
+  if (!ros_params::readMatrix3Param(sensor_nh, "rotation_tcp_sensor",
                                     Eigen::Matrix3d::Identity(),
                                     &config.rotation_tcp_sensor) ||
       !ros_params::readVector3Param(sensor_nh, "position_tcp_sensor",

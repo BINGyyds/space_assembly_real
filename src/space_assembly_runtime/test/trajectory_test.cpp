@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <stdexcept>
+
 #include <space_assembly_common/transformations.h>
 #include <space_assembly_runtime/trajectory/cartesian_trajectory_builder.h>
 #include <space_assembly_runtime/trajectory/decoupled_trajectory.h>
@@ -39,6 +41,7 @@ TEST(CartesianTrajectoryBuilder,
      AddsConfiguredStartDelayAndStartsAtCurrentPose) {
   ros::Time::init();
   runtime::CartesianTrajectoryBuilderConfig config;
+  config.base_frame_id = "test_base";
   config.trajectory_start_delay = 0.1;
   config.default_segment_durations = {2.0};
 
@@ -63,6 +66,7 @@ TEST(CartesianTrajectoryBuilder,
 TEST(CartesianTrajectoryBuilder, SpiralStartsAndReturnsAtRestAtCurrentPose) {
   ros::Time::init();
   runtime::CartesianTrajectoryBuilderConfig config;
+  config.base_frame_id = "test_base";
   config.trajectory_dt = 0.01;
 
   runtime::CartesianTrajectoryRequest request;
@@ -115,6 +119,7 @@ spiral:
 
 TEST(CartesianTrajectoryBuilder, HoldKeepsCurrentPose) {
   runtime::CartesianTrajectoryBuilderConfig config;
+  config.base_frame_id = "test_base";
   runtime::CartesianTrajectoryRequest request;
   request.start_transform = Eigen::Matrix4d::Identity();
   request.start_transform(1, 3) = 0.25;
@@ -133,6 +138,7 @@ TEST(CartesianTrajectoryBuilder, HoldKeepsCurrentPose) {
 TEST(CartesianTrajectoryBuilder,
      MultiCartesianVisitsConfiguredRelativeWaypoints) {
   runtime::CartesianTrajectoryBuilderConfig config;
+  config.base_frame_id = "test_base";
   config.trajectory_dt = 0.01;
   runtime::CartesianTrajectoryRequest request;
   request.start_transform = Eigen::Matrix4d::Identity();
@@ -165,6 +171,7 @@ waypoints:
 
 TEST(CartesianTrajectoryBuilder, CircleStartsAndReturnsAtCurrentPose) {
   runtime::CartesianTrajectoryBuilderConfig config;
+  config.base_frame_id = "test_base";
   config.trajectory_dt = 0.01;
   runtime::CartesianTrajectoryRequest request;
   request.start_transform = Eigen::Matrix4d::Identity();
@@ -190,6 +197,13 @@ circle:
                   .isApprox(request.start_transform, 1.0e-9));
   EXPECT_NEAR(trajectory.points.front().body_twist.linear.x, 0.0, 1.0e-12);
   EXPECT_NEAR(trajectory.points.back().body_twist.linear.x, 0.0, 1.0e-12);
+}
+
+TEST(CartesianTrajectoryBuilder, RejectsEmptyBaseFrame) {
+  runtime::CartesianTrajectoryBuilderConfig config;
+  config.base_frame_id.clear();
+
+  EXPECT_THROW(runtime::CartesianTrajectoryBuilder{config}, std::runtime_error);
 }
 
 int main(int argc, char **argv) {

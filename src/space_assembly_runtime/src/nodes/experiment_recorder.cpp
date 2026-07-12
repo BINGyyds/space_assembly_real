@@ -9,6 +9,7 @@
 #include <geometry_msgs/WrenchStamped.h>
 #include <ros/ros.h>
 #include <space_assembly_common/reference_trajectory_sampler.h>
+#include <space_assembly_common/robot_profile.h>
 #include <space_assembly_common/tcp_frame.h>
 #include <space_assembly_common/transformations.h>
 #include <space_assembly_msgs/ContactState.h>
@@ -29,6 +30,8 @@ public:
                      ros::NodeHandle private_node_handle)
       : node_handle_(std::move(node_handle)),
         private_node_handle_(std::move(private_node_handle)),
+        robot_profile_(
+            loadRobotProfile(private_node_handle_, &robot_config_ns_)),
         run_start_time_(ros::Time::now()) {
     loadParameters();
     openRunDirectory();
@@ -53,10 +56,32 @@ public:
   }
 
 private:
+  static space_assembly_common::RobotKinematicsProfile
+  loadRobotProfile(const ros::NodeHandle &private_node_handle,
+                   std::string *robot_config_ns) {
+    if (!private_node_handle.getParam("robot_config_ns", *robot_config_ns)) {
+      throw std::runtime_error(
+          "experiment_recorder requires private parameter robot_config_ns");
+    }
+    std::string detail;
+    if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
+            *robot_config_ns, &detail)) {
+      throw std::runtime_error(
+          "experiment_recorder robot_config_ns is invalid: " + detail);
+    }
+    ros::NodeHandle robot_profile_nh(*robot_config_ns);
+    space_assembly_common::RobotKinematicsProfile robot_profile;
+    if (!space_assembly_common::loadRobotKinematicsProfile(
+            robot_profile_nh, &robot_profile, &detail)) {
+      throw std::runtime_error(
+          "experiment_recorder failed to load robot profile from `" +
+          *robot_config_ns + "`: " + detail);
+    }
+    return robot_profile;
+  }
+
   void loadParameters() {
     ros::NodeHandle topics_nh(private_node_handle_, "topics");
-    ros::NodeHandle frames_nh(private_node_handle_, "frames");
-    ros::NodeHandle tcp_nh(private_node_handle_, "tcp");
     ros::NodeHandle recorder_nh(private_node_handle_, "recorder");
 
     topics_nh.param<std::string>("state", state_topic_,
@@ -67,12 +92,6 @@ private:
                                  "/space_assembly/data/contact_state");
     topics_nh.param<std::string>("trajectory", trajectory_topic_,
                                  "/space_assembly/control/trajectory");
-    frames_nh.param<std::string>("base_frame_id", base_frame_id_,
-                                 "panda_link0");
-    if (!tcp_frame::readTcpFrameParameters(tcp_nh, &tcp_config_)) {
-      throw std::runtime_error(
-          "experiment_recorder failed to read TCP frame parameters");
-    }
 
     recorder_nh.param<std::string>("output_root", output_root_, output_root_);
     recorder_nh.param<std::string>("run_id", run_id_, run_id_);
@@ -107,8 +126,10 @@ private:
     metadata_stream_ << "run_id: " << run_id_ << '\n';
     metadata_stream_ << "created_at: " << recording::localTimestampString()
                      << '\n';
-    metadata_stream_ << "base_frame_id: " << base_frame_id_ << '\n';
-    metadata_stream_ << "tcp_frame_id: " << tcp_config_.frame_id << '\n';
+    metadata_stream_ << "base_frame_id: " << robot_profile_.base_frame_id
+                     << '\n';
+    metadata_stream_ << "tcp_frame_id: " << robot_profile_.tcp.frame_id
+                     << '\n';
     metadata_stream_ << "record_interval: " << record_interval_ << '\n';
     metadata_stream_ << "topics:\n";
     metadata_stream_ << "  state: " << state_topic_ << '\n';
@@ -198,7 +219,7 @@ private:
     const Eigen::Matrix4d transform_base_ee =
         transformations::transformFromFrankaArray(latest_state_.O_T_EE);
     sample.transform = tcp_frame::transformBaseTcp(
-        transform_base_ee, tcp_config_.transform_ee_tcp);
+        transform_base_ee, robot_profile_.tcp.transform_ee_tcp);
     if (has_contact_wrench_) {
       sample.wrench = recording::wrenchRowFromMessage(latest_contact_wrench_);
       sample.force_norm = recording::forceNorm(sample.wrench);
@@ -284,6 +305,8 @@ private:
 
   ros::NodeHandle node_handle_;
   ros::NodeHandle private_node_handle_;
+  std::string robot_config_ns_;
+  const space_assembly_common::RobotKinematicsProfile robot_profile_;
   ros::Subscriber state_subscriber_;
   ros::Subscriber contact_wrench_subscriber_;
   ros::Subscriber contact_state_subscriber_;
@@ -294,8 +317,6 @@ private:
   std::string contact_wrench_topic_;
   std::string contact_state_topic_;
   std::string trajectory_topic_;
-  std::string base_frame_id_;
-  tcp_frame::TcpFrameConfig tcp_config_;
 
   std::string output_root_{"/home/developer/catkin_ws/output/runs"};
   std::string run_id_{"experiment"};

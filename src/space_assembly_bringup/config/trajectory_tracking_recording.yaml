@@ -13,22 +13,7 @@ topics:
   state: /franka_state_controller/franka_states
   error: /space_assembly/data/trajectory_error
 
-# 坐标系配置：
-# - base_frame_id: CSV 中 xyz/rpy 所表达的世界/基座坐标系。
-frames:
-  base_frame_id: $(arg arm_id)_link0
-
-# TCP 配置：
-# - tcp_frame_id: 当前控制、规划和记录使用的正式末端 frame。
-# - rotation_ee_tcp: R_E_T，attachment/TCP 向量转到 Franka O_T_EE frame 的旋转，行主序。
-# - position_ee_tcp: p_E_T，attachment/TCP 原点相对 O_T_EE 原点的位置，表达在 {E} 中，单位 m。
-# - recorder 会先从 FrankaState::O_T_EE 得到 T_O_E，再计算实际 T_O_T = T_O_E * T_E_T。
-tcp:
-  tcp_frame_id: attachment
-  rotation_ee_tcp: [-0.70710678, -0.70710678, 0.0,
-                     0.70710678, -0.70710678, 0.0,
-                     0.0, 0.0, 1.0]
-  position_ee_tcp: [0.0, 0.0, 0.107]
+# CSV 中的基座 frame 与 TCP 外参由 robot profile 唯一提供。
 
 # CSV 记录配置：
 # - output_root: 容器内输出目录；当前仓库会把 output/ 暴露给宿主机查看。

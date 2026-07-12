@@ -15,6 +15,9 @@ namespace primitive = trajectory_internal;
 CartesianTrajectoryBuilder::CartesianTrajectoryBuilder(
     CartesianTrajectoryBuilderConfig config)
     : config_(std::move(config)) {
+  if (config_.base_frame_id.empty()) {
+    throw std::runtime_error("Cartesian trajectory base_frame_id is empty");
+  }
   if (config_.backend != "decoupled") {
     throw std::runtime_error("unsupported Cartesian trajectory backend: " +
                              config_.backend);

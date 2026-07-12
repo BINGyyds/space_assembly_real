@@ -200,13 +200,13 @@ class CanonicalProfileContractTest < Minitest::Test
 
     robot_xml = File.read(robot_loader)
     %w[profile_name validated_profile_name profile_file profile_root_ns
-       validated_profile_root_ns robot_config_ns].each do |arg|
+       validated_profile_root_ns robot_config_ns validated_robot_config_ns].each do |arg|
       assert_match(/<arg name=["']#{arg}["']/, robot_xml)
     end
     assert_includes(robot_xml, ".startswith('/')")
     assert_includes(robot_xml, ".rstrip('/')")
     refute_includes(robot_xml, 'command="delete"')
-    assert_match(/<group\s+ns="\$\(arg robot_config_ns\)"\s+clear_params="true">\s*<rosparam\s+command="load"/m,
+    assert_match(/<group\s+ns="\$\(arg validated_robot_config_ns\)"\s+clear_params="true">\s*<rosparam\s+command="load"/m,
                  robot_xml)
 
     robot_args = launch_args(robot_xml)
@@ -220,10 +220,18 @@ class CanonicalProfileContractTest < Minitest::Test
                     '$(arg validated_profile_name)')
     refute_includes(robot_args.fetch('profile_file').fetch('default'),
                     '$(arg profile_name)')
-    assert_includes(robot_args.fetch('robot_config_ns').fetch('value'),
+    assert_includes(robot_args.fetch('robot_config_ns').fetch('default'),
+                    'validated_profile_root_ns')
+    assert_includes(robot_args.fetch('robot_config_ns').fetch('default'),
                     "arg('validated_profile_name')")
-    refute_includes(robot_args.fetch('robot_config_ns').fetch('value'),
+    refute_includes(robot_args.fetch('robot_config_ns').fetch('default'),
                     "arg('profile_name')")
+    namespace_guard = robot_args.fetch('validated_robot_config_ns').fetch('value')
+    assert_includes(namespace_guard, "arg('robot_config_ns')")
+    assert_includes(namespace_guard, "arg('validated_profile_root_ns')")
+    assert_includes(namespace_guard, "arg('validated_profile_name')")
+    assert_includes(namespace_guard, '==')
+    assert_includes(namespace_guard, 'else 1 / 0')
 
     control_xml = File.read(control_loader)
     %w[profile_root_ns validated_profile_root_ns controller_profile

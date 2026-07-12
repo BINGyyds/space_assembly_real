@@ -5,15 +5,12 @@
 
 #include <pluginlib/class_list_macros.h>
 #include <ros/console.h>
-#include <space_assembly_common/tcp_frame.h>
 
 #include "space_assembly_control/controller_startup_validation.h"
 #include "space_assembly_control/impedance_algorithm_factory.h"
 #include "space_assembly_control/impedance_input_builder.h"
 
 namespace space_assembly_control {
-
-namespace tcp_frame = space_assembly_common::tcp_frame;
 
 namespace {
 
@@ -85,19 +82,11 @@ bool Controller::init(hardware_interface::RobotHW *robot_hw,
   identity.compliance_frame = configuration_.compliance_frame;
   identity.control_frame_source = configuration_.control_frame_source;
   identity.controller_profile_name = configuration_.profile_name;
-  if (!runtime_.init(node_handle, tcp_frame_, identity)) {
+  if (!runtime_.init(node_handle, robot_profile_, identity)) {
     return false;
   }
 
-  ros::NodeHandle hardware_nh(node_handle, "hardware");
-  std::vector<std::string> joint_names;
-  if (!hardware_nh.getParam("joint_names", joint_names) ||
-      joint_names.size() != math::kJointDof) {
-    ROS_ERROR_STREAM("Controller: expected 7 `joint_names` entries");
-    return false;
-  }
-
-  if (!initHandles(robot_hw, joint_names)) {
+  if (!initHandles(robot_hw, robot_profile_.joint_names)) {
     return false;
   }
 
@@ -117,7 +106,8 @@ bool Controller::init(hardware_interface::RobotHW *robot_hw,
                               << controller_config_ns_
                               << ", advanced_config_ns="
                               << advanced_config_ns_
-                              << ", TCP frame=" << tcp_frame_.frame_id);
+                              << ", robot_config_ns=" << robot_config_ns_
+                              << ", TCP frame=" << robot_profile_.tcp.frame_id);
   ROS_INFO_STREAM("Controller: listening on " << runtime_.trajectoryTopic()
                                               << ", status on "
                                               << runtime_.statusTopic()
@@ -130,7 +120,7 @@ void Controller::starting(const ros::Time &time) {
   const franka::RobotState robot_state = state_handle_->getRobotState();
   const math::ModelData model_data = math::transformModelDataToTcp(
       math::buildModelData(robot_state, *model_handle_),
-      tcp_frame_.transform_ee_tcp);
+      robot_profile_.tcp.transform_ee_tcp);
 
   robot_health_gate_.reset();
   runtime_.starting(time, model_data);
@@ -146,7 +136,7 @@ void Controller::update(const ros::Time &time, const ros::Duration &period) {
   const franka::RobotState robot_state = state_handle_->getRobotState();
   const math::ModelData model_data = math::transformModelDataToTcp(
       math::buildModelData(robot_state, *model_handle_),
-      tcp_frame_.transform_ee_tcp);
+      robot_profile_.tcp.transform_ee_tcp);
   const double steady_dt = period.toSec();
   if (!std::isfinite(steady_dt) || steady_dt <= 0.0 ||
       steady_dt > torque_safety_limits_.max_period) {
@@ -260,20 +250,32 @@ void Controller::update(const ros::Time &time, const ros::Duration &period) {
 void Controller::stopping(const ros::Time & /*time*/) {}
 
 bool Controller::loadParameters(ros::NodeHandle &node_handle) {
-  ros::NodeHandle hardware_nh(node_handle, "hardware");
-  ros::NodeHandle tcp_nh(node_handle, "tcp");
   ros::NodeHandle safety_nh(node_handle, "safety");
 
-  if (!hardware_nh.getParam("arm_id", arm_id_) || arm_id_.empty()) {
+  if (!node_handle.getParam("robot_config_ns", robot_config_ns_)) {
     ROS_ERROR_STREAM(
-        "Controller: missing required parameter `hardware/arm_id`");
+        "Controller: required string parameter robot_config_ns is missing");
+    return false;
+  }
+  std::string namespace_detail;
+  if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
+          robot_config_ns_, &namespace_detail)) {
+    ROS_ERROR_STREAM(
+        "Controller: required robot_config_ns must be a non-empty, "
+        "syntactically valid absolute ROS namespace; received `"
+        << robot_config_ns_ << "`: " << namespace_detail);
+    return false;
+  }
+  ros::NodeHandle robot_profile_nh(robot_config_ns_);
+  space_assembly_common::RobotKinematicsProfile candidate_robot_profile;
+  std::string detail;
+  if (!space_assembly_common::loadRobotKinematicsProfile(
+          robot_profile_nh, &candidate_robot_profile, &detail)) {
+    ROS_ERROR_STREAM("Controller: failed to load robot profile from `"
+                     << robot_config_ns_ << "`: " << detail);
     return false;
   }
 
-  if (!tcp_frame::readTcpFrameParameters(tcp_nh, &tcp_frame_)) {
-    ROS_ERROR_STREAM("Controller: failed to read `tcp` frame parameters");
-    return false;
-  }
   std::vector<double> absolute_torque_limit;
   std::vector<double> max_torque_rate;
   if (!safety_nh.getParam("absolute_torque_limit", absolute_torque_limit) ||
@@ -302,7 +304,6 @@ bool Controller::loadParameters(ros::NodeHandle &node_handle) {
         "missing");
     return false;
   }
-  std::string namespace_detail;
   if (!validateAbsoluteControllerNamespace(controller_config_ns_,
                                            &namespace_detail)) {
     ROS_ERROR_STREAM(
@@ -331,7 +332,6 @@ bool Controller::loadParameters(ros::NodeHandle &node_handle) {
   ros::NodeHandle override_nh(
       "/space_assembly/overrides/space_assembly_controller");
   ResolvedControllerConfiguration candidate_configuration;
-  std::string detail;
   if (!loadControllerConfiguration(
           controller_config_nh, advanced_config_nh, override_nh,
           &candidate_configuration, &detail)) {
@@ -366,6 +366,7 @@ bool Controller::loadParameters(ros::NodeHandle &node_handle) {
       candidate_configuration.algorithm_profile.controller_type,
       candidate_configuration.compliance_frame);
 
+  robot_profile_ = std::move(candidate_robot_profile);
   configuration_ = std::move(candidate_configuration);
   frame_adapter_ = std::move(selected_frame_adapter);
   impedance_algorithm_ = std::move(selected_algorithm);
@@ -373,7 +374,7 @@ bool Controller::loadParameters(ros::NodeHandle &node_handle) {
 }
 
 bool Controller::initHandles(hardware_interface::RobotHW *robot_hw,
-                             const std::vector<std::string> &joint_names) {
+                             const std::array<std::string, 7> &joint_names) {
   auto *model_interface = robot_hw->get<franka_hw::FrankaModelInterface>();
   auto *state_interface = robot_hw->get<franka_hw::FrankaStateInterface>();
   auto *effort_interface =
@@ -387,9 +388,9 @@ bool Controller::initHandles(hardware_interface::RobotHW *robot_hw,
 
   try {
     model_handle_ = std::make_unique<franka_hw::FrankaModelHandle>(
-        model_interface->getHandle(arm_id_ + "_model"));
+        model_interface->getHandle(robot_profile_.arm_id + "_model"));
     state_handle_ = std::make_unique<franka_hw::FrankaStateHandle>(
-        state_interface->getHandle(arm_id_ + "_robot"));
+        state_interface->getHandle(robot_profile_.arm_id + "_robot"));
     joint_handles_.clear();
     joint_handles_.reserve(joint_names.size());
     for (const auto &joint_name : joint_names) {

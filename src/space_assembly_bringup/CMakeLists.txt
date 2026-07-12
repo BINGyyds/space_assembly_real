@@ -23,6 +23,10 @@ if(CATKIN_ENABLE_TESTING)
       COMMAND ${RUBY_EXECUTABLE}
               ${CMAKE_CURRENT_SOURCE_DIR}/test/profile_files_test.rb
     )
+    add_test(NAME robot_profile_consumers
+      COMMAND ${RUBY_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/test/robot_profile_consumers_test.rb
+    )
   endif()
 
   add_rostest_gtest(profile_namespace_rostest

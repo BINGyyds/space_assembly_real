@@ -1,7 +1,7 @@
 # 力传感器静态标定配置说明：
 # - operation.mode: 标定程序模式，可选 collect_static_sample、solve_static_calibration、single_pose_bias。
 # - topics: raw wrench、Franka state 和补偿后 contact wrench 的 ROS topic。
-# - frames: TCP、传感器和输出 wrench frame 的外参；当前 {T}=attachment。
+# - frames.sensor: 传感器相对 TCP 的安装外参；TCP 与输出 frame 由 robot profile 提供。
 # - gravity.base: Franka base/world frame 中的重力加速度，单位 m/s^2。
 # - sampling: 多姿态静态采样参数，时间单位为 s，频率单位为 Hz。
 # - outputs: 标定结果 YAML 和样本 CSV 输出路径。
@@ -22,19 +22,10 @@ ft_sensor_calibrator:
     output: /space_assembly/ft_sensor/contact_wrench
 
   # Frame 配置说明：
-  # - output_frame_id: 输出 contact wrench 的 frame，当前为 attachment。
-  # - tcp.rotation_ee_tcp / position_ee_tcp: Franka EE 到 attachment TCP 的固定外参，位置单位 m。
   # - sensor.rotation_tcp_sensor: 将传感器 frame {S} 中的向量转到 TCP frame {T} 的 3x3 旋转矩阵，行主序。
   # - sensor.position_tcp_sensor: 传感器测量原点相对 {T} 原点的位置，表达在 {T} 中，单位 m。
   # 当前安装中，{S} 相对 {T} 绕 {T} 的 z 轴旋转 180 deg。
   frames:
-    output_frame_id: attachment
-    tcp:
-      tcp_frame_id: attachment
-      rotation_ee_tcp: [-0.70710678, -0.70710678, 0.0,
-                         0.70710678, -0.70710678, 0.0,
-                         0.0, 0.0, 1.0]
-      position_ee_tcp: [0.0, 0.0, 0.107]
     sensor:
       rotation_tcp_sensor: [-1.0, 0.0, 0.0,
                              0.0, -1.0, 0.0,
@@ -68,7 +59,7 @@ ft_sensor_calibrator:
 
 # 力传感器补偿发布配置说明：
 # - topics: raw wrench、Franka state 和补偿后 contact wrench 的 ROS topic。
-# - frames: 与标定阶段一致的 TCP 和传感器外参；frame 不一致会直接导致补偿方向错误。
+# - frames.sensor: 与标定阶段一致的传感器安装外参；frame 不一致会直接导致补偿方向错误。
 # - gravity.base: Franka base/world frame 中的重力加速度，单位 m/s^2。
 # - publisher: 输出频率和一阶低通滤波系数。
 # - calibration: 标定得到的负载质量、质心和等效 wrench 零偏。
@@ -83,18 +74,9 @@ ft_sensor_contact_wrench_publisher:
     output: /space_assembly/ft_sensor/contact_wrench
 
   # Frame 配置说明：
-  # - output_frame_id: 输出 contact wrench 的 frame，当前为 attachment。
-  # - tcp.rotation_ee_tcp / position_ee_tcp: Franka EE 到 attachment TCP 的固定外参，位置单位 m。
   # - sensor.rotation_tcp_sensor: 将传感器 frame {S} 中的向量转到 TCP frame {T} 的 3x3 旋转矩阵，行主序。
   # - sensor.position_tcp_sensor: 传感器测量原点相对 {T} 原点的位置，表达在 {T} 中，单位 m。
   frames:
-    output_frame_id: attachment
-    tcp:
-      tcp_frame_id: attachment
-      rotation_ee_tcp: [-0.70710678, -0.70710678, 0.0,
-                         0.70710678, -0.70710678, 0.0,
-                         0.0, 0.0, 1.0]
-      position_ee_tcp: [0.0, 0.0, 0.107]
     sensor:
       rotation_tcp_sensor: [-1.0, 0.0, 0.0,
                              0.0, -1.0, 0.0,

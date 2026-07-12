@@ -1,10 +1,15 @@
 <launch>
-  <arg name="robot" default="panda" />
-  <arg name="arm_id" default="$(arg robot)" />
+  <arg name="robot_profile" default="panda_attachment_v1" />
+  <arg name="robot_config_ns" default="/space_assembly/profiles/robots/$(arg robot_profile)" />
   <arg name="config" default="$(find space_assembly_bringup)/config/experiment_recording.yaml" />
   <arg name="run_id" default="experiment" />
   <arg name="start_contact_detector" default="true" />
   <arg name="start_experiment_recorder" default="true" />
+
+  <include file="$(find space_assembly_bringup)/launch/load_robot_profile.launch">
+    <arg name="profile_name" value="$(arg robot_profile)" />
+    <arg name="robot_config_ns" value="$(arg robot_config_ns)" />
+  </include>
 
   <rosparam file="$(arg config)"
             command="load"
@@ -28,5 +33,7 @@
         pkg="space_assembly_runtime"
         type="experiment_recorder"
         name="experiment_recorder"
-        output="screen" />
+        output="screen">
+    <param name="robot_config_ns" value="$(arg robot_config_ns)" />
+  </node>
 </launch>

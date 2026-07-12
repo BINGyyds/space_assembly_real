@@ -4,7 +4,11 @@
 
 #include <Eigen/Core>
 #include <Eigen/Geometry>
-#include <ros/node_handle.h>
+#include <xmlrpcpp/XmlRpcValue.h>
+
+namespace ros {
+class NodeHandle;
+}
 
 namespace space_assembly_common {
 namespace tcp_frame {
@@ -46,7 +50,30 @@ Eigen::Matrix4d defaultTransformEeTcp();
  * @param config 输出 TCP frame 配置。
  * @return 参数长度正确时返回 true。
  */
-bool readTcpFrameParameters(const ros::NodeHandle& node_handle, TcpFrameConfig* config);
+[[deprecated("legacy default-valued reader; canonical code must use the "
+             "required TCP/profile reader")]]
+bool readTcpFrameParameters(const ros::NodeHandle& node_handle,
+                            TcpFrameConfig* config);
+
+/**
+ * @brief Strictly parse the canonical tcp map without defaults.
+ *
+ * Requires exactly tcp_frame_id, rotation_ee_tcp and position_ee_tcp. Numeric
+ * entries must be finite and the rotation must satisfy the repository SO(3)
+ * tolerances. The output is unchanged on failure.
+ */
+bool parseRequiredTcpFrameParameters(const XmlRpc::XmlRpcValue& value,
+                                     TcpFrameConfig* config,
+                                     std::string* detail);
+
+/**
+ * @brief Read and strictly parse a canonical TCP namespace root once.
+ *
+ * The output is unchanged on missing or invalid parameters.
+ */
+bool readRequiredTcpFrameParameters(const ros::NodeHandle& node_handle,
+                                    TcpFrameConfig* config,
+                                    std::string* detail);
 
 /**
  * @brief 将 O_T_EE 转换为 O_T_TCP。

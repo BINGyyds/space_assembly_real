@@ -8,6 +8,7 @@
 #include <franka_msgs/FrankaState.h>
 #include <geometry_msgs/WrenchStamped.h>
 #include <ros/ros.h>
+#include <space_assembly_common/robot_profile.h>
 #include <space_assembly_common/ros_params.h>
 #include <space_assembly_common/tcp_frame.h>
 #include <space_assembly_common/transformations.h>
@@ -162,6 +163,7 @@ int main(int argc, char **argv) {
     ros::NodeHandle nh;
     ros::NodeHandle private_nh("~");
 
+    std::string robot_config_ns;
     std::string raw_wrench_topic;
     std::string state_topic;
     std::string output_topic;
@@ -169,9 +171,28 @@ int main(int argc, char **argv) {
     double publish_rate = 100.0;
     double filter_alpha = 0.2;
 
+    if (!private_nh.getParam("robot_config_ns", robot_config_ns)) {
+        ROS_FATAL("ft_sensor_contact_wrench_publisher: required private parameter "
+                  "`robot_config_ns` is missing");
+        return 1;
+    }
+    std::string detail;
+    if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(robot_config_ns, &detail)) {
+        ROS_FATAL_STREAM("ft_sensor_contact_wrench_publisher: invalid `robot_config_ns`: " << detail);
+        return 1;
+    }
+    ros::NodeHandle robot_profile_nh(robot_config_ns);
+    space_assembly_common::RobotKinematicsProfile robot_profile;
+    if (!space_assembly_common::loadRobotKinematicsProfile(robot_profile_nh, &robot_profile, &detail)) {
+        ROS_FATAL_STREAM("ft_sensor_contact_wrench_publisher: failed to load robot profile from `"
+                         << robot_config_ns << "`: " << detail);
+        return 1;
+    }
+    tcp_frame::TcpFrameConfig tcp_config = robot_profile.tcp;
+    output_frame_id = robot_profile.tcp.frame_id;
+
     ros::NodeHandle topics_nh(private_nh, "topics");
     ros::NodeHandle frames_nh(private_nh, "frames");
-    ros::NodeHandle tcp_nh(frames_nh, "tcp");
     ros::NodeHandle sensor_nh(frames_nh, "sensor");
     ros::NodeHandle gravity_nh(private_nh, "gravity");
     ros::NodeHandle publisher_nh(private_nh, "publisher");
@@ -180,17 +201,14 @@ int main(int argc, char **argv) {
     topics_nh.param<std::string>("raw_wrench", raw_wrench_topic, "/space_assembly/ft_sensor/raw");
     topics_nh.param<std::string>("state", state_topic, "/franka_state_controller/franka_states");
     topics_nh.param<std::string>("output", output_topic, "/space_assembly/ft_sensor/contact_wrench");
-    frames_nh.param<std::string>("output_frame_id", output_frame_id, "attachment");
     publisher_nh.param("publish_rate", publish_rate, publish_rate);
     publisher_nh.param("filter_alpha", filter_alpha, filter_alpha);
 
     FtSensorCalibrationConfig config;
     FtSensorCalibrationResult calibration;
-    tcp_frame::TcpFrameConfig tcp_config;
 
     // 这些参数通常由 ft_sensor_calibrator 的输出复制回 bringup 配置。
-    if (!tcp_frame::readTcpFrameParameters(tcp_nh, &tcp_config) ||
-        !ros_params::readMatrix3Param(sensor_nh, "rotation_tcp_sensor", Eigen::Matrix3d::Identity(),
+    if (!ros_params::readMatrix3Param(sensor_nh, "rotation_tcp_sensor", Eigen::Matrix3d::Identity(),
                                       &config.rotation_tcp_sensor) ||
         !ros_params::readVector3Param(sensor_nh, "position_tcp_sensor", Eigen::Vector3d::Zero(),
                                       &config.position_tcp_sensor) ||

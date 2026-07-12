@@ -3,11 +3,11 @@
 #include <cmath>
 #include <exception>
 #include <string>
-#include <vector>
 
 #include <franka/exception.h>
 #include <franka/robot.h>
 #include <ros/ros.h>
+#include <space_assembly_common/robot_profile.h>
 
 constexpr std::size_t kJointCount = 7;
 constexpr double kNominalMaxJointVelocity = 0.5;
@@ -28,14 +28,36 @@ int main(int argc, char **argv) {
   ros::NodeHandle private_nh("~");
 
   std::string robot_ip;
+  std::string robot_config_ns;
   double speed_factor = 0.10;
-  std::vector<double> home_joint_values;
   std::array<double, kJointCount> home_joint_position{};
 
   private_nh.param<std::string>("robot_ip", robot_ip, "");
+  if (!private_nh.getParam("robot_config_ns", robot_config_ns)) {
+    ROS_FATAL("reset_home: required parameter `robot_config_ns` is missing");
+    return 1;
+  }
+  std::string detail;
+  if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
+          robot_config_ns, &detail)) {
+    ROS_FATAL_STREAM("reset_home: invalid `robot_config_ns`: " << detail);
+    return 1;
+  }
+  ros::NodeHandle robot_profile_nh(robot_config_ns);
+  space_assembly_common::RobotKinematicsProfile robot_profile;
+  if (!space_assembly_common::loadRobotKinematicsProfile(
+          robot_profile_nh, &robot_profile, &detail)) {
+    ROS_FATAL_STREAM("reset_home: failed to load robot profile from `"
+                     << robot_config_ns << "`: " << detail);
+    return 1;
+  }
+  for (std::size_t index = 0; index < kJointCount; ++index) {
+    home_joint_position[index] =
+        robot_profile.home_joint_position[static_cast<Eigen::Index>(index)];
+  }
+
   ros::NodeHandle motion_nh(private_nh, "motion");
   motion_nh.param("speed_factor", speed_factor, speed_factor);
-  motion_nh.getParam("home_joint_position", home_joint_values);
 
   if (robot_ip.empty()) {
     ROS_FATAL("reset_home: `robot_ip` is empty");
@@ -46,14 +68,6 @@ int main(int argc, char **argv) {
                      << speed_factor);
     return 1;
   }
-  if (home_joint_values.size() != kJointCount) {
-    ROS_FATAL_STREAM("reset_home: `home_joint_position` must contain "
-                     << kJointCount << " values");
-    return 1;
-  }
-  std::copy(home_joint_values.begin(), home_joint_values.end(),
-            home_joint_position.begin());
-
   try {
     ROS_INFO_STREAM("reset_home: connecting to Franka at " << robot_ip);
     franka::Robot robot(robot_ip);

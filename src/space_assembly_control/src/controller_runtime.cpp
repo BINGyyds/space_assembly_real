@@ -4,7 +4,6 @@
 #include <chrono>
 #include <cmath>
 #include <utility>
-#include <vector>
 
 #include <ros/console.h>
 #include <space_assembly_common/lie_group.h>
@@ -112,9 +111,8 @@ bool validConfigSource(const ConfigSource source) noexcept {
 
 bool ControllerRuntime::init(
     ros::NodeHandle &node_handle,
-    const space_assembly_common::tcp_frame::TcpFrameConfig &tcp_frame,
+    const space_assembly_common::RobotKinematicsProfile &robot_profile,
     const ControllerIdentity &identity) {
-  (void)tcp_frame;
   if (!validControllerType(identity.controller_type) ||
       !validComplianceFrame(identity.compliance_frame) ||
       !validConfigSource(identity.control_frame_source) ||
@@ -122,18 +120,19 @@ bool ControllerRuntime::init(
     ROS_ERROR_STREAM("ControllerRuntime: invalid fixed controller identity");
     return false;
   }
-  ros::NodeHandle hardware_nh(node_handle, "hardware");
+  if (robot_profile.schema_version != 1 ||
+      robot_profile.base_frame_id.empty() ||
+      !robot_profile.home_joint_position.allFinite()) {
+    ROS_ERROR_STREAM("ControllerRuntime: invalid fixed robot profile");
+    return false;
+  }
+  base_frame_id_ = robot_profile.base_frame_id;
+  home_joint_position_ = robot_profile.home_joint_position;
+
   ros::NodeHandle controller_nh(node_handle, "controller");
   ros::NodeHandle safety_nh(node_handle, "safety");
   ros::NodeHandle diagnostics_nh(node_handle, "diagnostics");
   ros::NodeHandle legacy_wrench_nh(node_handle, "external_wrench_feedback");
-
-  if (!hardware_nh.getParam("base_frame_id", base_frame_id_) ||
-      base_frame_id_.empty()) {
-    ROS_ERROR_STREAM(
-        "ControllerRuntime: required hardware/base_frame_id is missing");
-    return false;
-  }
 
   controller_nh.param<std::string>("trajectory_topic", trajectory_topic_,
                                    trajectory_topic_);
@@ -163,25 +162,6 @@ bool ControllerRuntime::init(
     ROS_ERROR_STREAM("ControllerRuntime: external_wrench_feedback/enabled is "
                      "no longer supported");
     return false;
-  }
-
-  std::vector<double> home_position_values;
-  if (controller_nh.getParam("homepos", home_position_values)) {
-    if (home_position_values.size() != math::kJointDof) {
-      ROS_ERROR_STREAM("ControllerRuntime: controller/homepos must contain "
-                       << math::kJointDof << " values");
-      return false;
-    }
-    for (std::size_t index = 0; index < math::kJointDof; ++index) {
-      home_joint_position_[static_cast<Eigen::Index>(index)] =
-          home_position_values[index];
-    }
-    if (!home_joint_position_.allFinite()) {
-      ROS_ERROR_STREAM(
-          "ControllerRuntime: controller/homepos contains non-finite values");
-      return false;
-    }
-    has_home_joint_position_ = true;
   }
 
   safety_nh.param("max_position_error", max_position_error_,
@@ -242,11 +222,7 @@ bool ControllerRuntime::init(
 
 void ControllerRuntime::starting(const ros::Time &time,
                                  const math::ModelData &model_data) {
-  startup_joint_position_ = model_data.q;
-  if (!has_home_joint_position_) {
-    home_joint_position_ = startup_joint_position_;
-  }
-  hold_joint_position_ = startup_joint_position_;
+  hold_joint_position_ = model_data.q;
   startup_transform_ = model_data.transform;
   trajectory_mailbox_.markStarted(receipt_counter_.snapshot());
   cancel_requested_.store(false, std::memory_order_release);

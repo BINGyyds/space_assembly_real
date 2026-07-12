@@ -1,6 +1,4 @@
 <launch>
-  <arg name="robot" default="panda" />
-  <arg name="arm_id" default="$(arg robot)" />
   <arg name="planner_config" default="$(find space_assembly_bringup)/config/planner.yaml" />
   <arg name="controller_name" default="space_assembly_controller" />
   <arg name="controller_manager_ns" default="/controller_manager" />

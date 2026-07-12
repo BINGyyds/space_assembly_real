@@ -8,6 +8,7 @@ find_package(catkin REQUIRED COMPONENTS
   geometry_msgs
   roscpp
   space_assembly_msgs
+  xmlrpcpp
 )
 
 find_package(Eigen3 REQUIRED)
@@ -20,6 +21,8 @@ catkin_package(
     geometry_msgs
     roscpp
     space_assembly_msgs
+    xmlrpcpp
+  DEPENDS Eigen3
 )
 
 include_directories(
@@ -32,6 +35,7 @@ add_library(${PROJECT_NAME}
   src/lie_group.cpp
   src/math_utils.cpp
   src/reference_trajectory_sampler.cpp
+  src/robot_profile.cpp
   src/ros_params.cpp
   src/tcp_frame.cpp
   src/transformations.cpp
@@ -46,6 +50,20 @@ target_link_libraries(${PROJECT_NAME}
 )
 
 if(CATKIN_ENABLE_TESTING)
+  add_test(NAME ${PROJECT_NAME}_robot_profile_package_contract_test
+    COMMAND ${CMAKE_COMMAND}
+      -DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/test/robot_profile_package_contract_test.cmake
+  )
+
+  catkin_add_gtest(${PROJECT_NAME}_robot_profile_test
+    test/robot_profile_test.cpp
+  )
+  if(TARGET ${PROJECT_NAME}_robot_profile_test)
+    target_compile_features(${PROJECT_NAME}_robot_profile_test PRIVATE cxx_std_17)
+    target_link_libraries(${PROJECT_NAME}_robot_profile_test ${PROJECT_NAME} ${catkin_LIBRARIES})
+  endif()
+
   catkin_add_gtest(${PROJECT_NAME}_geometry_test
     test/geometry_test.cpp
   )

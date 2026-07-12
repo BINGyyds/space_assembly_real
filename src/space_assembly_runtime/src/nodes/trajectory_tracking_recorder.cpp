@@ -9,6 +9,7 @@
 #include <geometry_msgs/TwistStamped.h>
 #include <ros/ros.h>
 #include <space_assembly_common/reference_trajectory_sampler.h>
+#include <space_assembly_common/robot_profile.h>
 #include <space_assembly_common/tcp_frame.h>
 #include <space_assembly_common/transformations.h>
 #include <space_assembly_msgs/ReferenceTrajectory.h>
@@ -33,7 +34,9 @@ public:
   TrajectoryTrackingRecorder(ros::NodeHandle node_handle,
                              ros::NodeHandle private_node_handle)
       : node_handle_(std::move(node_handle)),
-        private_node_handle_(std::move(private_node_handle)) {
+        private_node_handle_(std::move(private_node_handle)),
+        robot_profile_(
+            loadRobotProfile(private_node_handle_, &robot_config_ns_)) {
     loadParameters();
     trajectory_subscriber_ = node_handle_.subscribe(
         trajectory_topic_, 1, &TrajectoryTrackingRecorder::trajectoryCallback,
@@ -50,10 +53,33 @@ public:
   }
 
 private:
+  static space_assembly_common::RobotKinematicsProfile
+  loadRobotProfile(const ros::NodeHandle &private_node_handle,
+                   std::string *robot_config_ns) {
+    if (!private_node_handle.getParam("robot_config_ns", *robot_config_ns)) {
+      throw std::runtime_error("trajectory_tracking_recorder requires private "
+                               "parameter robot_config_ns");
+    }
+    std::string detail;
+    if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
+            *robot_config_ns, &detail)) {
+      throw std::runtime_error(
+          "trajectory_tracking_recorder robot_config_ns is invalid: " +
+          detail);
+    }
+    ros::NodeHandle robot_profile_nh(*robot_config_ns);
+    space_assembly_common::RobotKinematicsProfile robot_profile;
+    if (!space_assembly_common::loadRobotKinematicsProfile(
+            robot_profile_nh, &robot_profile, &detail)) {
+      throw std::runtime_error(
+          "trajectory_tracking_recorder failed to load robot profile from `" +
+          *robot_config_ns + "`: " + detail);
+    }
+    return robot_profile;
+  }
+
   void loadParameters() {
     ros::NodeHandle topics_nh(private_node_handle_, "topics");
-    ros::NodeHandle frames_nh(private_node_handle_, "frames");
-    ros::NodeHandle tcp_nh(private_node_handle_, "tcp");
     ros::NodeHandle recorder_nh(private_node_handle_, "recorder");
 
     topics_nh.param<std::string>("trajectory", trajectory_topic_,
@@ -62,12 +88,6 @@ private:
                                  "/franka_state_controller/franka_states");
     topics_nh.param<std::string>("error", error_topic_,
                                  "/space_assembly/data/trajectory_error");
-    frames_nh.param<std::string>("base_frame_id", base_frame_id_,
-                                 "panda_link0");
-    if (!tcp_frame::readTcpFrameParameters(tcp_nh, &tcp_config_)) {
-      throw std::runtime_error(
-          "trajectory_tracking_recorder failed to read TCP frame parameters");
-    }
     recorder_nh.param<std::string>("output_root", output_root_, output_root_);
     recorder_nh.param("record_interval", record_interval_, record_interval_);
     recorder_nh.param("post_record_duration", post_record_duration_,
@@ -189,7 +209,7 @@ private:
     const Eigen::Matrix4d transform_base_ee =
         transformations::transformFromFrankaArray(latest_state_.O_T_EE);
     const Eigen::Matrix4d actual_transform = tcp_frame::transformBaseTcp(
-        transform_base_ee, tcp_config_.transform_ee_tcp);
+        transform_base_ee, robot_profile_.tcp.transform_ee_tcp);
     const recording::PoseRow desired =
         recording::poseRowFromTransform(desired_sample.transform, elapsed);
     const recording::PoseRow actual =
@@ -205,7 +225,7 @@ private:
   void publishError(const ros::Time &stamp, const recording::PoseRow &error) {
     geometry_msgs::TwistStamped message;
     message.header.stamp = stamp;
-    message.header.frame_id = base_frame_id_;
+    message.header.frame_id = robot_profile_.base_frame_id;
     message.twist.linear.x = error.x;
     message.twist.linear.y = error.y;
     message.twist.linear.z = error.z;
@@ -217,6 +237,8 @@ private:
 
   ros::NodeHandle node_handle_;
   ros::NodeHandle private_node_handle_;
+  std::string robot_config_ns_;
+  const space_assembly_common::RobotKinematicsProfile robot_profile_;
   ros::Subscriber trajectory_subscriber_;
   ros::Subscriber state_subscriber_;
   ros::Publisher error_publisher_;
@@ -225,13 +247,11 @@ private:
   std::string trajectory_topic_;
   std::string state_topic_;
   std::string error_topic_;
-  std::string base_frame_id_;
   std::string output_root_{
       "/home/developer/catkin_ws/output/trajectory_tracking"};
   double record_interval_{0.01};
   double post_record_duration_{0.0};
   bool write_header_{true};
-  tcp_frame::TcpFrameConfig tcp_config_;
 
   ActiveTrajectory active_trajectory_;
   bool final_sample_written_{false};

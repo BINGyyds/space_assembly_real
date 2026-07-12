@@ -14,21 +14,7 @@ topics:
   trajectory: /space_assembly/control/trajectory
   status: /space_assembly/planner/status
 
-# 坐标系：
-# - base_frame_id: 绝对目标和输出轨迹所在的世界/基座 frame。
-frames:
-  base_frame_id: $(arg arm_id)_link0
-
-# TCP 配置：
-# - tcp_frame_id: 当前控制和规划使用的正式末端 frame。
-# - rotation_ee_tcp: R_E_T，行主序。
-# - position_ee_tcp: p_E_T，表达在 {E} 中，单位 m。
-tcp:
-  tcp_frame_id: attachment
-  rotation_ee_tcp: [-0.70710678, -0.70710678, 0.0,
-                     0.70710678, -0.70710678, 0.0,
-                     0.0, 0.0, 1.0]
-  position_ee_tcp: [0.0, 0.0, 0.107]
+# 基座 frame 和 TCP 外参由 robot profile 唯一提供。
 
 # Planner 公共参数：
 # - default_profile: send_trajectory_command.sh 未覆盖时使用的 profile。

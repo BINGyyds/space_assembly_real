@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -11,7 +12,7 @@
 #include <hardware_interface/joint_command_interface.h>
 #include <ros/node_handle.h>
 
-#include "space_assembly_common/tcp_frame.h"
+#include "space_assembly_common/robot_profile.h"
 #include "space_assembly_control/compliance_frame_adapter.h"
 #include "space_assembly_control/controller_core.h"
 #include "space_assembly_control/controller_profile.h"
@@ -55,17 +56,17 @@ private:
 
   bool loadParameters(ros::NodeHandle &node_handle);
   bool initHandles(hardware_interface::RobotHW *robot_hw,
-                   const std::vector<std::string> &joint_names);
+                   const std::array<std::string, 7> &joint_names);
   bool computeImpedanceCommand(const math::ModelData &model_data,
                                const ControllerRuntime::DesiredState &desired,
                                const ros::Duration &period,
                                CommandResult *result);
   void resetSelectedAlgorithm();
 
-  std::string arm_id_;
+  std::string robot_config_ns_;
   std::string controller_config_ns_;
   std::string advanced_config_ns_;
-  space_assembly_common::tcp_frame::TcpFrameConfig tcp_frame_;
+  space_assembly_common::RobotKinematicsProfile robot_profile_;
   TorqueSafetyLimits torque_safety_limits_;
   ResolvedControllerConfiguration configuration_;
 

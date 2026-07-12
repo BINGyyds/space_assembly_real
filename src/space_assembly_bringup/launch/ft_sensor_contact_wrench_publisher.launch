@@ -4,8 +4,17 @@
   <arg name="device_index" default="0" />
   <arg name="raw_wrench_topic" default="/space_assembly/ft_sensor/raw" />
   <arg name="raw_frame_id" default="ft_sensor" />
+  <arg name="robot_profile" default="panda_attachment_v1" />
+  <arg name="robot_config_ns" default="/space_assembly/profiles/robots/$(arg robot_profile)" />
+  <arg name="load_robot_profile" default="true" />
 
   <arg name="config" default="$(find space_assembly_bringup)/config/ft_sensor_calibration.yaml" />
+
+  <include if="$(arg load_robot_profile)"
+           file="$(find space_assembly_bringup)/launch/load_robot_profile.launch">
+    <arg name="profile_name" value="$(arg robot_profile)" />
+    <arg name="robot_config_ns" value="$(arg robot_config_ns)" />
+  </include>
 
   <include if="$(arg start_raw_publisher)" file="$(find space_assembly_bringup)/launch/ft_sensor_raw_publisher.launch">
     <arg name="serial_port" value="$(arg serial_port)" />
@@ -21,5 +30,6 @@
         name="ft_sensor_contact_wrench_publisher"
         output="screen">
     <param name="topics/raw_wrench" value="$(arg raw_wrench_topic)" />
+    <param name="robot_config_ns" value="$(arg robot_config_ns)" />
   </node>
 </launch>

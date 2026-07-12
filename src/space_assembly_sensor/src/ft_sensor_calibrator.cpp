@@ -10,6 +10,7 @@
 #include <franka_msgs/FrankaState.h>
 #include <geometry_msgs/WrenchStamped.h>
 #include <ros/ros.h>
+#include <space_assembly_common/robot_profile.h>
 #include <space_assembly_common/ros_params.h>
 #include <space_assembly_common/tcp_frame.h>
 #include <space_assembly_common/transformations.h>
@@ -138,6 +139,7 @@ int main(int argc, char **argv) {
     ros::NodeHandle nh;
     ros::NodeHandle private_nh("~");
 
+    std::string robot_config_ns;
     std::string mode;
     std::string raw_wrench_topic;
     std::string state_topic;
@@ -151,10 +153,28 @@ int main(int argc, char **argv) {
     double settle_time = 1.0;
     double wait_timeout = 30.0;
 
+    if (!private_nh.getParam("robot_config_ns", robot_config_ns)) {
+        ROS_FATAL("ft_sensor_calibrator: required private parameter `robot_config_ns` is missing");
+        return 1;
+    }
+    std::string detail;
+    if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(robot_config_ns, &detail)) {
+        ROS_FATAL_STREAM("ft_sensor_calibrator: invalid `robot_config_ns`: " << detail);
+        return 1;
+    }
+    ros::NodeHandle robot_profile_nh(robot_config_ns);
+    space_assembly_common::RobotKinematicsProfile robot_profile;
+    if (!space_assembly_common::loadRobotKinematicsProfile(robot_profile_nh, &robot_profile, &detail)) {
+        ROS_FATAL_STREAM("ft_sensor_calibrator: failed to load robot profile from `"
+                         << robot_config_ns << "`: " << detail);
+        return 1;
+    }
+    tcp_frame::TcpFrameConfig tcp_config = robot_profile.tcp;
+    output_frame_id = robot_profile.tcp.frame_id;
+
     ros::NodeHandle operation_nh(private_nh, "operation");
     ros::NodeHandle topics_nh(private_nh, "topics");
     ros::NodeHandle frames_nh(private_nh, "frames");
-    ros::NodeHandle tcp_nh(frames_nh, "tcp");
     ros::NodeHandle sensor_nh(frames_nh, "sensor");
     ros::NodeHandle gravity_nh(private_nh, "gravity");
     ros::NodeHandle sampling_nh(private_nh, "sampling");
@@ -164,7 +184,6 @@ int main(int argc, char **argv) {
     topics_nh.param<std::string>("raw_wrench", raw_wrench_topic, "/space_assembly/ft_sensor/raw");
     topics_nh.param<std::string>("state", state_topic, "/franka_state_controller/franka_states");
     topics_nh.param<std::string>("output", output_topic, "/space_assembly/ft_sensor/contact_wrench");
-    frames_nh.param<std::string>("output_frame_id", output_frame_id, "attachment");
     outputs_nh.param<std::string>("calibration_path", output_path, "/tmp/space_assembly_ft_sensor_calibration.yaml");
     outputs_nh.param<std::string>("samples_csv_path", samples_csv_path, "/tmp/space_assembly_ft_sensor_samples.csv");
     sampling_nh.param("pose_count", pose_count, pose_count);
@@ -174,9 +193,7 @@ int main(int argc, char **argv) {
     sampling_nh.param("wait_timeout", wait_timeout, wait_timeout);
 
     FtSensorCalibrationConfig config;
-    tcp_frame::TcpFrameConfig tcp_config;
-    if (!tcp_frame::readTcpFrameParameters(tcp_nh, &tcp_config) ||
-        !ros_params::readMatrix3Param(sensor_nh, "rotation_tcp_sensor", Eigen::Matrix3d::Identity(),
+    if (!ros_params::readMatrix3Param(sensor_nh, "rotation_tcp_sensor", Eigen::Matrix3d::Identity(),
                                       &config.rotation_tcp_sensor) ||
         !ros_params::readVector3Param(sensor_nh, "position_tcp_sensor", Eigen::Vector3d::Zero(),
                                       &config.position_tcp_sensor) ||

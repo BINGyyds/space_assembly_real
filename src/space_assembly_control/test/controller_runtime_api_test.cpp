@@ -1,4 +1,5 @@
 #include <space_assembly_control/controller_runtime.h>
+#include <space_assembly_common/robot_profile.h>
 
 #include <gtest/gtest.h>
 
@@ -50,10 +51,11 @@ static_assert(!HasRuntimeFrameSwitch<control::ControllerRuntime>::value,
 using RuntimeInitReturn = decltype(
     std::declval<control::ControllerRuntime &>().init(
         std::declval<ros::NodeHandle &>(),
-        std::declval<const space_assembly_common::tcp_frame::TcpFrameConfig &>(),
+        std::declval<const space_assembly_common::RobotKinematicsProfile &>(),
         std::declval<const control::ControllerIdentity &>()));
 static_assert(std::is_same<RuntimeInitReturn, bool>::value,
-              "runtime init must receive fixed startup identity");
+              "runtime init must receive immutable robot profile and fixed "
+              "startup identity");
 
 TEST(ControllerRuntimeApi, DesiredStateNamesFeedforwardCommandAndItsFrame) {
   control::ControllerRuntime::DesiredState desired;
