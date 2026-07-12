@@ -285,6 +285,15 @@ git commit -m "refactor: normalize public ROS interfaces"
 ### Task 5: Make FT compensation source-driven, fresh, and calibration-gated
 
 **Files:**
+- Modify: `docs/ft_sensor_calibration.md`
+- Modify: `docs/todo.md`
+- Modify: `src/space_assembly_bringup/config/ft_sensor_calibration.yaml`
+- Modify: `src/space_assembly_bringup/test/robot_profile_consumers_test.rb`
+- Create: `src/space_assembly_msgs/msg/FtWrenchStamped.msg`
+- Create: `src/space_assembly_msgs/test/ft_wrench_message_contract_test.cmake`
+- Modify: `src/space_assembly_msgs/CMakeLists.txt`
+- Modify: `src/space_assembly_msgs/msg/ContactState.msg`
+- Modify: `src/space_assembly_msgs/package.xml`
 - Create: `src/space_assembly_sensor/include/space_assembly_sensor/ft_sample_pairer.h`
 - Create: `src/space_assembly_sensor/src/ft_sample_pairer.cpp`
 - Create: `src/space_assembly_sensor/test/ft_sample_pairer_test.cpp`
@@ -298,6 +307,25 @@ git commit -m "refactor: normalize public ROS interfaces"
 - Modify: `src/space_assembly_sensor/src/ft_sensor_raw_publisher.cpp`
 - Modify: `src/space_assembly_sensor/CMakeLists.txt`
 - Modify: `src/space_assembly_sensor/package.xml`
+- Modify: `src/space_assembly_sensor/README.md`
+- Modify: `src/space_assembly_sensor/test/ft_sensor_calibration_test.cpp`
+- Modify: `src/space_assembly_sensor/test/ft_sensor_profile_test.cpp`
+- Modify: `src/space_assembly_sensor/test/robot_profile_consumer_contract_test.cmake`
+- Modify: `src/space_assembly_runtime/CMakeLists.txt`
+- Modify: `src/space_assembly_runtime/src/nodes/contact_detector.cpp`
+- Create: `src/space_assembly_runtime/include/space_assembly_runtime/contact_detector_policy.h`
+- Create: `src/space_assembly_runtime/src/contact_detector_policy.cpp`
+- Create: `src/space_assembly_runtime/test/contact_detector_policy_test.cpp`
+- Modify: `src/space_assembly_runtime/src/nodes/experiment_recorder.cpp`
+- Modify: `src/space_assembly_runtime/src/tools/ft_sensor_joint_pose_calibrator.cpp`
+- Create: `src/space_assembly_runtime/include/space_assembly_runtime/joint_pose_calibrator_policy.h`
+- Create: `src/space_assembly_runtime/src/joint_pose_calibrator_policy.cpp`
+- Create: `src/space_assembly_runtime/test/joint_pose_calibrator_policy_test.cpp`
+- Create: `src/space_assembly_runtime/test/joint_pose_calibrator_control_period_contract_test.cmake`
+- Modify: `src/space_assembly_runtime/include/space_assembly_runtime/recording/recording_utils.h`
+- Modify: `src/space_assembly_runtime/src/recording/recording_utils.cpp`
+- Modify: `src/space_assembly_runtime/test/recording_test.cpp`
+- Modify: `src/space_assembly_runtime/test/robot_profile_consumer_contract_test.cmake`
 
 **Interfaces:**
 
@@ -310,10 +338,10 @@ struct FtPairingLimits {
 };
 class FtSamplePairer {
  public:
-  void addRaw(const geometry_msgs::WrenchStamped&,
-              std::chrono::steady_clock::time_point receipt);
-  void addState(const franka_msgs::FrankaState&,
-                std::chrono::steady_clock::time_point receipt);
+  FtIngressStatus addRaw(const space_assembly_msgs::FtWrenchStamped&,
+                         std::chrono::steady_clock::time_point receipt);
+  FtIngressStatus addState(const franka_msgs::FrankaState&,
+                           std::chrono::steady_clock::time_point receipt);
   FtPairStatus takeNext(const ros::Time& ros_now,
                         std::chrono::steady_clock::time_point steady_now,
                         FtSamplePair*);
@@ -323,7 +351,7 @@ class FtSamplePairer {
 
 - [ ] **Step 1: Add failing freshness/pairing/filter tests**
 
-Cover: one raw identity `(header.seq, header.stamp)` produces exactly one output; repeated poll calls produce none; raw or state steady age over 50 ms fails; nearest source-stamped state skew over 20 ms fails; future offset over 5 ms, out-of-order and non-finite samples fail; source stamp/seq are preserved; ROS clock rollback does not revive data; seq rollback with increasing stamp is treated as source restart; restart or stale gap resets filter state. Calibration approval/quality gating remains covered by Task 3.
+Cover: one raw identity `(source_frame_number, header.stamp)` produces exactly one output; repeated poll calls produce none; raw or state steady-receipt age over 50 ms fails; source stamps older than ROS time by over 50 ms also fail so a stalled callback queue cannot refresh old data; the pairer waits for a valid state watermark at/after raw time before choosing the closest state on either side; nearest source-stamped state skew over 20 ms fails; future offset over 5 ms, out-of-order and non-finite samples fail; source frame number and stamp are preserved; ROS clock rollback does not revive data; hardware-frame rollback with increasing stamp is treated as source restart; restart or stale gap resets filter state. Recorder tests must also prove that stale contact/robot-state samples become NaN instead of being resampled under a new record timestamp, ContactState/wrench data match the same source identity, and boundary interpolation cannot cross a gap or source epoch. Contact detection must publish one explicit invalid state after a rejected sample or steady-time dropout. Calibration approval/quality gating remains covered by Task 3.
 
 - [ ] **Step 2: Confirm RED and reproduce the stale-republish defect**
 
@@ -331,16 +359,31 @@ Expected: current timer publishes the same raw sample repeatedly with `ros::Time
 
 - [ ] **Step 3: Implement a bounded source-driven synchronizer**
 
-Callbacks record steady receipt time and a local generation. Keep a bounded state deque of at most 256 samples, pair each raw with the nearest source-stamped state within 20 ms, consume each raw identity at most once, and require both receipts within a 50 ms steady TTL. Compute and publish only after `takeNext()` returns ready; never refresh age by republishing. Preserve raw source stamp+seq in output. Map the sensor SDK `frame_number` low 32 bits into raw `header.seq`.
+Callbacks record steady receipt time and a local generation. Keep a bounded state deque of at most 256 samples, wait for the valid state watermark to reach raw time, then pair each raw with the nearest source-stamped state on either side within 20 ms. Consume each raw identity at most once, and require both steady receipt age and ROS source age within a 50 ms TTL. Compute and publish only after `takeNext()` returns ready; never refresh age by republishing. ROS 1 `roscpp` owns and rewrites `Header.seq`, so publish raw and contact data as `space_assembly_msgs/FtWrenchStamped`, copy the full 64-bit SDK `frame_number` through its independent `source_frame_number`, and preserve the raw source stamp in output.
+
+Propagate the same independent identity into `ContactState`. The experiment
+recorder applies the same immutable source/receipt freshness bounds, pairs state
+and wrench by identity+stamp, records source time/frame/age, and writes NaN for
+stale or unmatched contact fields rather than repeating cached values. Its
+bounded Franka-state history also matches the contact source time within 20 ms;
+boundary interpolation is forbidden across an epoch, non-increasing identity,
+or source gap. A bounded pending rising-edge retry handles cross-topic arrival
+reordering without reusing an unrelated latest pose.
+
+`ContactState.valid` makes downstream validity explicit. A steady-time watchdog
+publishes one `valid=false` state after input loss or rejection and clears
+debounce state. Both calibration paths reject a raw frame that differs from the
+canonical sensor frame; the joint-pose path uses steady deadlines, finite
+startup validation, source epochs, and an RAII control-thread join guard.
 
 - [ ] **Step 4: Replace dimensionless alpha with a physical cutoff**
 
-Use `alpha=-expm1(-2*pi*filter_cutoff_hz*dt)` with `dt` from consecutive raw source stamps. Reset filter state on source restart or stale gap. Convert explicit legacy `filter_alpha` only in the migration resolver using `fc=-ln(1-alpha)*publish_rate/(2*pi)` and emit one warning.
+Use `alpha=-expm1(-2*pi*filter_cutoff_hz*dt)` with `dt` from consecutive raw source stamps. Reset filter state on source restart or stale gap. Task 5 fails closed if legacy `filter_alpha` or `publish_rate` is present. Task 7 may convert explicit legacy values only in its migration resolver using `fc=-ln(1-alpha)*publish_rate/(2*pi)` and emit one warning.
 
 - [ ] **Step 5: Confirm GREEN and commit**
 
 ```bash
-git add src/space_assembly_sensor src/space_assembly_common
+git add docs src
 git commit -m "fix: prevent stale FT wrench reuse"
 ```
 

@@ -74,6 +74,18 @@ read_contract_file(CONTACT_DETECTOR_SOURCE
   "${SOURCE_ROOT}/src/nodes/contact_detector.cpp"
   "contact detector source"
 )
+read_contract_file(CONTACT_DETECTOR_POLICY_HEADER
+  "${SOURCE_ROOT}/include/space_assembly_runtime/contact_detector_policy.h"
+  "contact detector policy header"
+)
+read_contract_file(CONTACT_DETECTOR_POLICY_SOURCE
+  "${SOURCE_ROOT}/src/contact_detector_policy.cpp"
+  "contact detector policy source"
+)
+read_contract_file(CONTACT_DETECTOR_POLICY_TEST
+  "${SOURCE_ROOT}/test/contact_detector_policy_test.cpp"
+  "contact detector policy GTest"
+)
 read_contract_file(WATCHDOG_SOURCE
   "${SOURCE_ROOT}/src/nodes/controller_watchdog.cpp"
   "controller watchdog source"
@@ -85,6 +97,18 @@ read_contract_file(RESET_HOME_SOURCE
 read_contract_file(CALIBRATOR_SOURCE
   "${SOURCE_ROOT}/src/tools/ft_sensor_joint_pose_calibrator.cpp"
   "FT sensor joint-pose calibrator source"
+)
+read_contract_file(JOINT_CALIBRATOR_POLICY_HEADER
+  "${SOURCE_ROOT}/include/space_assembly_runtime/joint_pose_calibrator_policy.h"
+  "joint-pose calibrator policy header"
+)
+read_contract_file(JOINT_CALIBRATOR_POLICY_SOURCE
+  "${SOURCE_ROOT}/src/joint_pose_calibrator_policy.cpp"
+  "joint-pose calibrator policy source"
+)
+read_contract_file(JOINT_CALIBRATOR_POLICY_TEST
+  "${SOURCE_ROOT}/test/joint_pose_calibrator_policy_test.cpp"
+  "joint-pose calibrator policy GTest"
 )
 read_contract_file(SET_LOAD_SOURCE
   "${SOURCE_ROOT}/src/tools/set_franka_load.cpp"
@@ -109,6 +133,22 @@ read_contract_file(RUNTIME_CMAKE
 read_contract_file(RUNTIME_PACKAGE
   "${SOURCE_ROOT}/package.xml"
   "runtime package manifest"
+)
+read_contract_file(CONTACT_STATE_MESSAGE
+  "${SOURCE_ROOT}/../space_assembly_msgs/msg/ContactState.msg"
+  "ContactState message"
+)
+read_contract_file(RECORDING_UTILS_HEADER
+  "${SOURCE_ROOT}/include/space_assembly_runtime/recording/recording_utils.h"
+  "recording freshness helper header"
+)
+read_contract_file(RECORDING_UTILS_SOURCE
+  "${SOURCE_ROOT}/src/recording/recording_utils.cpp"
+  "recording freshness helper source"
+)
+read_contract_file(RECORDING_TEST
+  "${SOURCE_ROOT}/test/recording_test.cpp"
+  "recording helper GTest"
 )
 read_contract_file(FRANKA_CONFIG_TEST
   "${SOURCE_ROOT}/test/franka_bringup_config_test.cpp"
@@ -205,12 +245,209 @@ foreach(REQUIRED_CONTACT_INTERFACE contact_wrench contact_state)
     "contact detector ${REQUIRED_CONTACT_INTERFACE} interface"
   )
 endforeach()
+foreach(REQUIRED_CONTACT_POLICY_TOKEN
+    space_assembly_runtime/contact_detector_policy[.]h
+    ContactDetectorPolicy
+    contactDetectorOutputReady
+    source_frame_number)
+  require_contract_match("${CONTACT_DETECTOR_SOURCE}"
+    "${REQUIRED_CONTACT_POLICY_TOKEN}"
+    "contact detector policy token ${REQUIRED_CONTACT_POLICY_TOKEN}"
+  )
+endforeach()
+require_contract_match("${CONTACT_DETECTOR_SOURCE}"
+  "state[.]source_frame_number[ \t\r\n]*=[ \t\r\n]*output[.]source_frame_number"
+  "ContactState full-width source identity propagation"
+)
+foreach(REQUIRED_CONTACT_WATCHDOG_TOKEN
+    createWallTimer
+    watchdogCallback
+    publishInvalidOnce
+    "state[.]valid[ \t\r\n]*=[ \t\r\n]*true"
+    "state[.]valid[ \t\r\n]*=[ \t\r\n]*false"
+    "policy_[.]invalidate")
+  require_contract_match("${CONTACT_DETECTOR_SOURCE}"
+    "${REQUIRED_CONTACT_WATCHDOG_TOKEN}"
+    "contact detector watchdog token ${REQUIRED_CONTACT_WATCHDOG_TOKEN}"
+  )
+endforeach()
+forbid_contract_match("${CONTACT_DETECTOR_SOURCE}"
+  "header[.]stamp[.]isZero[^;]*ros::Time::now"
+  "contact detector zero-stamp replacement"
+)
+foreach(REQUIRED_CONTACT_POLICY_API
+    ContactDetectorConfig ContactDetectorInput ContactDetectorOutput
+    ContactDetectorStatus ContactDetectorPolicy kContactSourcePastTtlSeconds
+    kContactSourceGapLimitSeconds kContactSteadyGapLimitSeconds
+    kContactFutureToleranceSeconds kContactSourcePastTtlNanoseconds
+    source_time_ns ros_now_ns receipt_steady_time_ns invalidate resetSourceEpoch
+    ContactStateWatchdog)
+  require_contract_match("${CONTACT_DETECTOR_POLICY_HEADER}"
+    "${REQUIRED_CONTACT_POLICY_API}"
+    "contact detector policy API ${REQUIRED_CONTACT_POLICY_API}"
+  )
+endforeach()
+foreach(REQUIRED_CONTACT_POLICY_TEST_TOKEN
+    ContinuousSamplesDebounceOnAndOff
+    SourceGapAboveLimitResetsCandidate
+    SourceFrameUint64WrapFailsClosed
+    EveryNonFiniteWrenchComponentIsDropped
+    IdentitiesWithSameLow32BitsRemainOrdered
+    RepeatedDuplicateCannotReenterAsAValidFirstSample
+    RepeatedSequenceConflictCannotReenterAsAValidFirstSample
+    RepeatedOutOfOrderSampleCannotReenterAsAValidFirstSample
+    ExplicitInvalidationClearsEstablishedContact
+    InvalidationPreservesSourceOrderCursorAgainstReplay
+    PublishInvalidSequenceCannotEraseRejectedIdentityCursor
+    ExplicitSourceEpochResetClearsOrderCursor
+    InvalidationStillAllowsRecognizedSourceEpochTransitions
+    EpochScaleNanosecondsKeepExactFreshnessBoundary
+    ExactBoundaryStaysValidAndJustOverExpiresOnce
+    SteadyRollbackExpiresAndRearmStartsANewEpoch)
+  require_contract_match("${CONTACT_DETECTOR_POLICY_TEST}"
+    "${REQUIRED_CONTACT_POLICY_TEST_TOKEN}"
+    "contact detector policy test ${REQUIRED_CONTACT_POLICY_TEST_TOKEN}"
+  )
+endforeach()
+require_contract_match("${RUNTIME_CMAKE}"
+  "add_library[ \t\r\n]*[(][ \t\r\n]*space_assembly_runtime_contact"
+  "contact detector policy library target"
+)
+require_contract_match("${RUNTIME_CMAKE}"
+  "src/contact_detector_policy[.]cpp"
+  "contact detector policy source wiring"
+)
+require_contract_match("${RUNTIME_CMAKE}"
+  "catkin_add_gtest[ \t\r\n]*[(][ \t\r\n]*contact_detector_policy_test"
+  "contact detector policy GTest target"
+)
+foreach(FT_MESSAGE_CONSUMER
+    CONTACT_DETECTOR_SOURCE EXPERIMENT_RECORDER_SOURCE CALIBRATOR_SOURCE)
+  require_contract_match("${${FT_MESSAGE_CONSUMER}}"
+    "space_assembly_msgs/FtWrenchStamped[.]h"
+    "${FT_MESSAGE_CONSUMER} independent-identity FT message include"
+  )
+  require_contract_match("${${FT_MESSAGE_CONSUMER}}"
+    "space_assembly_msgs::FtWrenchStamped"
+    "${FT_MESSAGE_CONSUMER} independent-identity FT message use"
+  )
+  forbid_contract_match("${${FT_MESSAGE_CONSUMER}}"
+    "geometry_msgs/WrenchStamped[.]h"
+    "${FT_MESSAGE_CONSUMER} legacy FT wire type include"
+  )
+endforeach()
 foreach(REQUIRED_RECORDER_INTERFACE trajectory contact_wrench contact_state)
   require_contract_match("${EXPERIMENT_RECORDER_SOURCE}"
     "interface_names_?[.]${REQUIRED_RECORDER_INTERFACE}"
     "experiment recorder ${REQUIRED_RECORDER_INTERFACE} interface"
   )
 endforeach()
+require_contract_match("${CONTACT_STATE_MESSAGE}"
+  "uint64[ \t]+source_frame_number"
+  "ContactState independent FT source identity"
+)
+require_contract_match("${CONTACT_STATE_MESSAGE}"
+  "bool[ \t]+valid"
+  "ContactState explicit validity"
+)
+foreach(REQUIRED_FRESHNESS_HELPER_TOKEN
+    isFreshSourceSample
+    kFtSourcePastTtlSeconds
+    kFtReceiptTtlSeconds
+    kFtFutureToleranceSeconds
+    RobotPoseHistory
+    kRobotPoseHistoryCapacity
+    kRobotPoseContactSkewSeconds
+    PendingContactBoundaryQueue
+    kPendingContactBoundaryCapacity
+    PendingRisingContactStateQueue
+    kPendingContactStateCapacity
+    kRejectedContactIdentityCapacity
+    ContactEpochCoordinator
+    contactStateSnapshotsEqual)
+  require_contract_match("${RECORDING_UTILS_HEADER}"
+    "${REQUIRED_FRESHNESS_HELPER_TOKEN}"
+    "recording freshness helper token ${REQUIRED_FRESHNESS_HELPER_TOKEN}"
+  )
+endforeach()
+require_contract_match("${RECORDING_UTILS_HEADER}"
+  "kRejectedContactIdentityCapacity[ 	]*=[ 	]*256U"
+  "recording rejected-identity capacity covers the 1 kHz freshness window"
+)
+foreach(REQUIRED_RECORDER_FRESHNESS_TOKEN
+    ContactWrenchHistory
+    RobotPoseHistory
+    PendingContactBoundaryQueue
+    PendingRisingContactStateQueue
+    retryPendingBoundaries
+    retryPendingContactStates
+    contactStateSnapshot
+    pending_contact_states_[.]lastAddWasIdenticalDuplicate
+    contact_epochs_[.]advanceFromStateReset
+    contact_epochs_[.]advanceFromWrenchReset
+    "pending_contact_states_[.]add[ 	\r\n]*[(][ 	\r\n]*state[ 	\r\n]*,[ 	\r\n]*previous_sample_"
+    "pending_boundaries_[.]add[ 	\r\n]*[(][ 	\r\n]*match[.]contact[ 	\r\n]*,[ 	\r\n]*match[.]previous"
+    "snapshot[.]valid[ 	\r\n]*=[ 	\r\n]*message[.]valid"
+    source_frame_number
+    contact_source_time
+    contact_source_frame_number
+    contact_source_age)
+  require_contract_match("${EXPERIMENT_RECORDER_SOURCE}"
+    "${REQUIRED_RECORDER_FRESHNESS_TOKEN}"
+    "experiment recorder freshness token ${REQUIRED_RECORDER_FRESHNESS_TOKEN}"
+  )
+endforeach()
+require_contract_match("${EXPERIMENT_RECORDER_SOURCE}"
+  "else[ 	\r\n]+if[ 	\r\n]*[(][ 	\r\n]*!identical_duplicate[ 	\r\n]*[)][^{]*[{][^}]*latest_contact_state_[ 	\r\n]*=[ 	\r\n]*[*]message"
+  "experiment recorder latest state update guarded by duplicate comparison"
+)
+string(FIND "${EXPERIMENT_RECORDER_SOURCE}"
+  "const bool identical_duplicate" RECORDER_DUPLICATE_CHECK_POSITION)
+string(FIND "${EXPERIMENT_RECORDER_SOURCE}"
+  "latest_contact_state_ = *message;" RECORDER_LATEST_UPDATE_POSITION)
+if(RECORDER_DUPLICATE_CHECK_POSITION LESS 0 OR
+   RECORDER_LATEST_UPDATE_POSITION LESS 0 OR
+   NOT RECORDER_DUPLICATE_CHECK_POSITION LESS RECORDER_LATEST_UPDATE_POSITION)
+  list(APPEND VIOLATIONS
+    "experiment recorder must classify duplicate ContactState content before updating latest state/receipt"
+  )
+endif()
+forbid_contract_match("${EXPERIMENT_RECORDER_SOURCE}"
+  "latest_state_"
+  "experiment recorder unbounded latest Franka-state cache"
+)
+forbid_contract_match("${EXPERIMENT_RECORDER_SOURCE}"
+  "has_state_"
+  "experiment recorder stale Franka-state validity flag"
+)
+foreach(REQUIRED_RECORDING_TEST_TOKEN
+    WaitsForSourceWatermarkBeforeMatching
+    RetriesAfterPoseWatermarkAndFreezesPreContactSample
+    StateFirstThenWrenchThenPoseWritesOnceWithFrozenPrevious
+    ExpiresAfterSourceOrReceiptTtl
+    NonRisingStateDiscontinuityClearsPendingEpoch
+    SourceOrSteadyGapBeyondFiftyMillisecondsClearsPending
+    WrenchHistoryClearsOnSourceOrSteadyGap
+    RejectedIdentityTombstonesAreBounded
+    WrenchHistoryRejectsConflictingRepeatedIdentityUntilSourceAdvances
+    ConflictingRepeatedIdentityClearsInsteadOfChangingEdgeMeaning
+    InvalidIdentityCannotReenterAsFirstSample
+    IdenticalDuplicateDoesNotRefreshStateLifetime
+    StateResetClearsOldWrenchButPreservesNewStatePending
+    WrenchResetClearsOldStateAndFrozenPrevious
+    WrenchConflictCannotRegenerateSameIdentityBoundary
+    RejectedReplayClearsBothSidesBeforeRetry
+    DoesNotInterpolateAcrossSourceFrameDiscontinuity
+    ExplicitlyInvalidMatchingStateFailsClosed)
+  require_contract_match("${RECORDING_TEST}"
+    "${REQUIRED_RECORDING_TEST_TOKEN}"
+    "recording safety test ${REQUIRED_RECORDING_TEST_TOKEN}"
+  )
+endforeach()
+require_contract_match("${RECORDING_UTILS_SOURCE}"
+  "boundary[.]stamp[ 	\r\n]*=[ 	\r\n]*boundary[.]contact_source_stamp"
+  "contact boundary source-chronology timestamp"
+)
 foreach(REQUIRED_TRACKING_INTERFACE trajectory trajectory_error)
   require_contract_match("${TRACKING_RECORDER_SOURCE}"
     "interface_names_?[.]${REQUIRED_TRACKING_INTERFACE}"
@@ -222,6 +459,89 @@ require_contract_match("${EXPERIMENT_RECORDER_SOURCE}" "getTopic[ \t\r\n]*[(]"
 )
 require_contract_match("${CALIBRATOR_SOURCE}" "interface_names_?[.]raw_wrench"
   "joint-pose calibrator raw-wrench interface"
+)
+foreach(REQUIRED_CALIBRATOR_FRESHNESS_TOKEN
+    source_frame_number
+    isFreshSourceSample
+    SourceSampleOrderPolicy
+    rawWrenchFrameMatches
+    mount_profile[.]sensor_frame_id
+    latest_receipt_steady_seconds_
+    latest_source_epoch_
+    collection_epoch
+    force_sum[.]setZero
+    torque_sum[.]setZero
+    validateJointPoseCalibrationParameters
+    std::chrono::steady_clock
+    ros::WallRate
+    ros::WallDuration
+    ControlThreadGuard
+    finishAndJoin)
+  require_contract_match("${CALIBRATOR_SOURCE}"
+    "${REQUIRED_CALIBRATOR_FRESHNESS_TOKEN}"
+    "joint-pose calibrator freshness token ${REQUIRED_CALIBRATOR_FRESHNESS_TOKEN}"
+  )
+endforeach()
+foreach(FORBIDDEN_CALIBRATOR_TIMING_TOKEN
+    "ros::Rate"
+    "ros::Duration"
+    acceptSourceOrder)
+  forbid_contract_match("${CALIBRATOR_SOURCE}"
+    "${FORBIDDEN_CALIBRATOR_TIMING_TOKEN}"
+    "joint-pose calibrator obsolete timing/order token ${FORBIDDEN_CALIBRATOR_TIMING_TOKEN}"
+  )
+endforeach()
+foreach(REQUIRED_JOINT_POLICY_API
+    JointPoseCalibrationParameters
+    SourceSampleOrderStatus
+    SourceSampleOrderPolicy
+    ControlThreadGuard
+    rawWrenchFrameMatches
+    makeJointMotionPlan
+    advanceJointMotion
+    pandaJointStateIsSafe
+    kPandaJointTargetLimitMarginRad
+    kQuinticMaximumSlope
+    kJointPoseSourceGapLimitNanoseconds
+    kJointPoseSteadyGapLimitNanoseconds)
+  require_contract_match("${JOINT_CALIBRATOR_POLICY_HEADER}"
+    "${REQUIRED_JOINT_POLICY_API}"
+    "joint-pose calibrator policy API ${REQUIRED_JOINT_POLICY_API}"
+  )
+endforeach()
+foreach(REQUIRED_JOINT_POLICY_TEST
+    SequenceConflictFailsClosedThenRecovers
+    OutOfOrderFailsClosedThenRecovers
+    FrameRestartAndUint64WrapStartNewEpoch
+    RosStampRollbackStartsNewEpochAndRecovers
+    RawFrameMustMatchCanonicalSensorFrame
+    ExceptionPathRequestsFinishAndJoinsDuringUnwind
+    SourceGapAboveLimitAcceptsCurrentInNewEpoch
+    SteadyGapAboveLimitAcceptsCurrentInNewEpoch
+    SteadyRollbackAcceptsCurrentInNewEpoch
+    ExactFiftyMillisecondGapsStayContinuous
+    RejectsExtremeFiniteScalarValues
+    EnforcesPandaLimitsWithOneMilliradianMargin)
+  require_contract_match("${JOINT_CALIBRATOR_POLICY_TEST}"
+    "${REQUIRED_JOINT_POLICY_TEST}"
+    "joint-pose calibrator policy test ${REQUIRED_JOINT_POLICY_TEST}"
+  )
+endforeach()
+require_contract_match("${RUNTIME_CMAKE}"
+  "target_link_libraries[ \t\r\n]*[(][ \t\r\n]*ft_sensor_joint_pose_calibrator[^)]*space_assembly_runtime_recording"
+  "joint-pose calibrator freshness-helper linkage"
+)
+require_contract_match("${RUNTIME_CMAKE}"
+  "add_library[ \t\r\n]*[(][ \t\r\n]*space_assembly_runtime_joint_pose_calibration[^)]*src/joint_pose_calibrator_policy[.]cpp"
+  "joint-pose calibrator policy library wiring"
+)
+require_contract_match("${RUNTIME_CMAKE}"
+  "target_link_libraries[ \t\r\n]*[(][ \t\r\n]*ft_sensor_joint_pose_calibrator[^)]*space_assembly_runtime_joint_pose_calibration"
+  "joint-pose calibrator policy linkage"
+)
+require_contract_match("${RUNTIME_CMAKE}"
+  "catkin_add_gtest[ \t\r\n]*[(][ \t\r\n]*joint_pose_calibrator_policy_test"
+  "joint-pose calibrator policy GTest wiring"
 )
 foreach(FORBIDDEN_CALIBRATOR_TOPIC state_topic output_topic topics_nh)
   forbid_contract_match("${CALIBRATOR_SOURCE}" "${FORBIDDEN_CALIBRATOR_TOPIC}"

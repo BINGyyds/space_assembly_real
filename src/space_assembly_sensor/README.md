@@ -6,6 +6,14 @@
 
 HPS74B SDK 原始数据按手册视为 `kgf / kgf*m`。`ft_sensor_raw_publisher` 内部使用 `g = 9.80665` 转换后发布 `N / N*m`。
 
+raw 与 contact topic 使用 `space_assembly_msgs/FtWrenchStamped`。ROS 1
+发布层会改写 `Header.seq`，因此 SDK 的完整 64 位帧号保存在独立的
+`source_frame_number`；`header.stamp` 是 raw publisher 收到该 SDK 帧的时间。
+raw/state 配对会等到 Franka state 的源时间水位线到达或越过 raw stamp，
+再从 raw 前后窗口选择时间差最小的 state（等距时取更新的一侧）；水位线未到
+且等待超过 50 ms 时丢弃 raw，不复用旧姿态。交互标定器还会严格检查 raw
+`header.frame_id` 与机器人 profile 的 `sensor_frame_id` 完全一致，不匹配的样本不计入标定。
+
 ## 坐标系约定
 
 - `{S}`：六维力传感器坐标系，raw wrench 的 `header.frame_id` 应为该坐标系。
@@ -19,4 +27,4 @@ HPS74B SDK 原始数据按手册视为 `kgf / kgf*m`。`ft_sensor_raw_publisher`
 
 - `ft_sensor_raw_publisher`：通过厂商 SDK 从 RS422 串口读取 HPS74B，并发布 `/space_assembly/ft_sensor/raw`。
 - `ft_sensor_calibrator`：分次采集静态样本，并按固定 CAD 外参离线求解质量、质心和等效 wrench 零偏。
-- `ft_sensor_contact_wrench_publisher`：订阅 raw wrench 和 Franka state，扣除零偏与工具重力项后发布净接触 wrench，并对输出做一阶低通滤波。
+- `ft_sensor_contact_wrench_publisher`：用源时间匹配 fresh raw wrench 与 Franka state，扣除零偏与工具重力项后发布一次净接触 wrench，并按 `filter_cutoff_hz` 做连续时间一阶低通滤波。任一源超过 50 ms 不再输出。

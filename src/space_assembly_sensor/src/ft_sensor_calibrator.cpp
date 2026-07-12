@@ -1,21 +1,23 @@
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <exception>
 #include <iostream>
-#include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <Eigen/Geometry>
 #include <franka_msgs/FrankaState.h>
-#include <geometry_msgs/WrenchStamped.h>
 #include <ros/ros.h>
 #include <space_assembly_common/interface_names.h>
 #include <space_assembly_common/tcp_frame.h>
 #include <space_assembly_common/transformations.h>
+#include <space_assembly_msgs/FtWrenchStamped.h>
 
 #include "space_assembly_sensor/ft_sensor_calibration.h"
 #include "space_assembly_sensor/ft_sensor_profile.h"
+#include "space_assembly_sensor/ft_sample_pairer.h"
 
 namespace {
 
@@ -25,23 +27,38 @@ namespace tcp_frame = space_assembly_common::tcp_frame;
 using space_assembly_sensor::FtSensorCalibrationConfig;
 using space_assembly_sensor::FtSensorCalibrationResult;
 using space_assembly_sensor::FtSensorMountProfile;
+using space_assembly_sensor::FtPairStatus;
+using space_assembly_sensor::FtSamplePair;
+using space_assembly_sensor::FtSamplePairer;
 using space_assembly_sensor::FtSensorStaticSample;
 
 /**
- * @brief 保存标定期间最新的 raw wrench 和 Franka state。
+ * @brief 使用 source stamp 与 steady receipt time 配对标定消息。
  *
- * 标定节点使用 ros::spinOnce() 主动收消息，采样循环从该缓存中读取最新数据。
+ * 标定节点使用 ros::spinOnce() 主动收消息；每个计数样本必须来自 pairer
+ * 返回的一次 fresh raw/state pair。
  */
 class LatestMessages {
 public:
+    explicit LatestMessages(std::string sensor_frame_id)
+        : sensor_frame_id_(std::move(sensor_frame_id)) {}
+
     /**
      * @brief 缓存最新 raw wrench。
      * @param message 传感器原始六维力消息。
      */
-    void wrenchCallback(const geometry_msgs::WrenchStampedConstPtr &message) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        latest_wrench_ = *message;
-        ++wrench_sequence_;
+    void wrenchCallback(
+        const space_assembly_msgs::FtWrenchStampedConstPtr &message) {
+        if (message->header.frame_id != sensor_frame_id_) {
+            ROS_ERROR_STREAM_THROTTLE(
+                1.0, "ft_sensor_calibrator: raw wrench frame `"
+                         << message->header.frame_id
+                         << "` does not match canonical sensor frame `"
+                         << sensor_frame_id_ << "`");
+            return;
+        }
+        static_cast<void>(pairer_.addRaw(
+            *message, std::chrono::steady_clock::now()));
     }
 
     /**
@@ -49,9 +66,8 @@ public:
      * @param message Franka 状态消息，标定时主要使用 O_T_EE 并转换到 attachment。
      */
     void stateCallback(const franka_msgs::FrankaStateConstPtr &message) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        latest_state_ = *message;
-        ++state_sequence_;
+        static_cast<void>(pairer_.addState(
+            *message, std::chrono::steady_clock::now()));
     }
 
     /**
@@ -68,37 +84,34 @@ public:
     bool collectMeanSample(int sample_count, double sample_rate, double wait_timeout,
                            const tcp_frame::TcpFrameConfig &tcp_config, FtSensorStaticSample *sample,
                            Eigen::Vector3d *mean_force_sensor, Eigen::Vector3d *mean_torque_sensor) {
-        ros::Rate rate(std::max(1.0, sample_rate));
-        const ros::Time deadline = ros::Time::now() + ros::Duration(wait_timeout);
-        std::uint64_t last_wrench_sequence = 0;
+        // Drain and discard messages queued while the operator moved the arm;
+        // only callbacks received after this pose-local reset may be counted.
+        ros::spinOnce();
+        pairer_.reset();
+        ros::WallRate rate(std::max(1.0, sample_rate));
+        const auto timeout = std::chrono::duration_cast<
+            std::chrono::steady_clock::duration>(
+                std::chrono::duration<double>(std::max(0.0, wait_timeout)));
+        const auto deadline = std::chrono::steady_clock::now() + timeout;
         int collected = 0;
         Eigen::Vector3d force_sum = Eigen::Vector3d::Zero();
         Eigen::Vector3d torque_sum = Eigen::Vector3d::Zero();
         franka_msgs::FrankaState state_snapshot;
 
-        while (ros::ok() && collected < sample_count && ros::Time::now() < deadline) {
+        while (ros::ok() && collected < sample_count &&
+               std::chrono::steady_clock::now() < deadline) {
             ros::spinOnce();
 
-            geometry_msgs::WrenchStamped wrench_snapshot;
-            bool has_new_wrench = false;
-            bool has_state = false;
-            {
-                // 回调和采样循环共享最新消息，用 mutex 保证读取一致。
-                std::lock_guard<std::mutex> lock(mutex_);
-                has_new_wrench = wrench_sequence_ > last_wrench_sequence;
-                has_state = state_sequence_ > 0;
-                if (has_new_wrench) {
-                    wrench_snapshot = latest_wrench_;
-                    last_wrench_sequence = wrench_sequence_;
-                }
-                if (has_state) {
-                    state_snapshot = latest_state_;
-                }
-            }
-
-            if (has_new_wrench && has_state) {
-                force_sum += transformations::forceFromWrenchStamped(wrench_snapshot);
-                torque_sum += transformations::torqueFromWrenchStamped(wrench_snapshot);
+            FtSamplePair pair;
+            const auto steady_now = std::chrono::steady_clock::now();
+            const FtPairStatus status =
+                pairer_.takeNext(ros::Time::now(), steady_now, &pair);
+            if (status == FtPairStatus::kReady) {
+                const auto raw_wrench =
+                    transformations::vectorFromWrench(pair.raw.wrench);
+                force_sum += raw_wrench.head<3>();
+                torque_sum += raw_wrench.tail<3>();
+                state_snapshot = pair.state;
                 ++collected;
             }
             rate.sleep();
@@ -119,11 +132,8 @@ public:
     }
 
 private:
-    std::mutex mutex_;
-    geometry_msgs::WrenchStamped latest_wrench_;
-    franka_msgs::FrankaState latest_state_;
-    std::uint64_t wrench_sequence_ = 0;
-    std::uint64_t state_sequence_ = 0;
+    const std::string sensor_frame_id_;
+    FtSamplePairer pairer_;
 };
 
 } // namespace
@@ -199,7 +209,7 @@ int main(int argc, char **argv) {
     config.position_tcp_sensor = mount_profile.position_tcp_sensor;
     config.gravity_base = mount_profile.gravity_base;
 
-    LatestMessages latest_messages;
+    LatestMessages latest_messages(mount_profile.sensor_frame_id);
     ros::Subscriber wrench_subscriber =
         public_node_handle.subscribe(interface_names.raw_wrench, 20,
                                      &LatestMessages::wrenchCallback,

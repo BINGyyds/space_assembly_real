@@ -16,7 +16,7 @@
 
 第一版接触判断策略：
 
-- 使用补偿后的 `contact_wrench.force` 范数作为主判据。
+- 使用补偿后 `FtWrenchStamped.wrench.force` 的范数作为主判据。
 - 使用 `contact_on_threshold` / `contact_off_threshold` 双阈值，避免阈值附近反复跳变。
 - 增加持续时间判定，过滤瞬时噪声和轨迹抖动。
 - torque 先只记录，不作为主接触判据。

@@ -2,9 +2,9 @@
 #include <cstdint>
 #include <string>
 
-#include <geometry_msgs/WrenchStamped.h>
 #include <ros/ros.h>
 #include <space_assembly_common/interface_names.h>
+#include <space_assembly_msgs/FtWrenchStamped.h>
 
 #include <space_assembly_sensor/kwcapture.h>
 #include <space_assembly_sensor/ft_sensor_profile.h>
@@ -21,15 +21,17 @@ constexpr double g = 9.80665;
  * @param raw SDK 输出的六维数据，顺序为 Fx、Fy、Fz、Mx、My、Mz。
  * @param frame_id 发布消息使用的传感器坐标系名称。
  * @param stamp ROS 时间戳。
- * @return 单位为 N / N*m 的 WrenchStamped。
+ * @return 单位为 N / N*m、带独立硬件帧号的 FT wrench。
  */
-geometry_msgs::WrenchStamped makeWrenchMessage(const std::array<float, 6> &raw,
-                                               const std::string &frame_id,
-                                               const ros::Time &stamp)
+space_assembly_msgs::FtWrenchStamped
+makeWrenchMessage(const std::array<float, 6> &raw,
+                  const std::string &frame_id, const ros::Time &stamp,
+                  std::uint64_t frame_number)
 {
-    geometry_msgs::WrenchStamped message;
+    space_assembly_msgs::FtWrenchStamped message;
     message.header.stamp = stamp;
     message.header.frame_id = frame_id;
+    message.source_frame_number = frame_number;
 
     message.wrench.force.x = static_cast<double>(raw[0]) * g;
     message.wrench.force.y = static_cast<double>(raw[1]) * g;
@@ -105,7 +107,7 @@ int main(int argc, char **argv)
     ROS_INFO("ft_sensor_raw_publisher: SDK raw unit is treated as kgf / kgf*m, publishing N / N*m.");
 
     ros::Publisher raw_wrench_publisher =
-        public_node_handle.advertise<geometry_msgs::WrenchStamped>(
+        public_node_handle.advertise<space_assembly_msgs::FtWrenchStamped>(
             interface_names.raw_wrench, 10);
     ROS_INFO_STREAM("ft_sensor_raw_publisher: raw wrench topic = "
                     << raw_wrench_publisher.getTopic());
@@ -118,7 +120,8 @@ int main(int argc, char **argv)
     while (ros::ok()) {
         const int result = kwGetForceDataF(device_index, raw.data(), &frame_number, &total_bytes);
         if (result == 0) {
-            raw_wrench_publisher.publish(makeWrenchMessage(raw, frame_id, ros::Time::now()));
+            raw_wrench_publisher.publish(
+                makeWrenchMessage(raw, frame_id, ros::Time::now(), frame_number));
             ros::spinOnce();
             continue;
         }

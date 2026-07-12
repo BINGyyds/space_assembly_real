@@ -25,6 +25,8 @@ catkin_package(
   INCLUDE_DIRS include
   LIBRARIES
     space_assembly_runtime_bringup
+    space_assembly_runtime_contact
+    space_assembly_runtime_joint_pose_calibration
     space_assembly_runtime_trajectory
     space_assembly_runtime_recording
     space_assembly_runtime_watchdog
@@ -67,6 +69,14 @@ add_library(space_assembly_runtime_recording
   src/recording/recording_utils.cpp
 )
 
+add_library(space_assembly_runtime_contact
+  src/contact_detector_policy.cpp
+)
+
+add_library(space_assembly_runtime_joint_pose_calibration
+  src/joint_pose_calibrator_policy.cpp
+)
+
 add_library(space_assembly_runtime_watchdog
   src/controller_watchdog_policy.cpp
 )
@@ -86,6 +96,8 @@ add_executable(ft_sensor_joint_pose_calibrator src/tools/ft_sensor_joint_pose_ca
 
 set(runtime_targets
   space_assembly_runtime_bringup
+  space_assembly_runtime_contact
+  space_assembly_runtime_joint_pose_calibration
   space_assembly_runtime_trajectory
   space_assembly_runtime_recording
   space_assembly_runtime_watchdog
@@ -102,6 +114,8 @@ set(runtime_targets
 )
 foreach(target IN LISTS runtime_targets)
   if("${target}" STREQUAL "space_assembly_runtime_watchdog" OR
+     "${target}" STREQUAL "space_assembly_runtime_contact" OR
+     "${target}" STREQUAL "space_assembly_runtime_joint_pose_calibration" OR
      "${target}" STREQUAL "controller_watchdog")
     target_compile_features(${target} PRIVATE cxx_std_14)
   else()
@@ -113,10 +127,17 @@ endforeach()
 target_link_libraries(space_assembly_runtime_trajectory ${catkin_LIBRARIES} yaml-cpp)
 target_link_libraries(space_assembly_runtime_bringup ${catkin_LIBRARIES})
 target_link_libraries(space_assembly_runtime_recording ${catkin_LIBRARIES})
+target_link_libraries(space_assembly_runtime_contact ${catkin_LIBRARIES})
+target_link_libraries(space_assembly_runtime_joint_pose_calibration
+  ${catkin_LIBRARIES}
+)
 target_link_libraries(space_assembly_runtime_watchdog ${catkin_LIBRARIES})
 target_link_libraries(cartesian_planner space_assembly_runtime_trajectory ${catkin_LIBRARIES} yaml-cpp)
 target_link_libraries(planner_command_sender ${catkin_LIBRARIES} yaml-cpp)
-target_link_libraries(contact_detector space_assembly_runtime_recording ${catkin_LIBRARIES})
+target_link_libraries(contact_detector
+  space_assembly_runtime_contact
+  ${catkin_LIBRARIES}
+)
 target_link_libraries(controller_watchdog
   space_assembly_runtime_watchdog
   ${catkin_LIBRARIES}
@@ -126,13 +147,24 @@ target_link_libraries(experiment_recorder space_assembly_runtime_recording ${cat
 target_link_libraries(trajectory_tracking_recorder space_assembly_runtime_recording ${catkin_LIBRARIES})
 target_link_libraries(reset_home ${catkin_LIBRARIES} Franka::Franka)
 target_link_libraries(set_franka_load space_assembly_runtime_bringup ${catkin_LIBRARIES})
-target_link_libraries(ft_sensor_joint_pose_calibrator ${catkin_LIBRARIES} Franka::Franka)
+target_link_libraries(ft_sensor_joint_pose_calibrator
+  space_assembly_runtime_joint_pose_calibration
+  space_assembly_runtime_recording
+  ${catkin_LIBRARIES}
+  Franka::Franka
+)
 
 if(CATKIN_ENABLE_TESTING)
   add_test(NAME space_assembly_runtime_robot_profile_consumer_contract_test
     COMMAND ${CMAKE_COMMAND}
       -DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
       -P ${CMAKE_CURRENT_SOURCE_DIR}/test/robot_profile_consumer_contract_test.cmake
+  )
+
+  add_test(NAME joint_pose_calibrator_control_period_contract_test
+    COMMAND ${CMAKE_COMMAND}
+      -DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/test/joint_pose_calibrator_control_period_contract_test.cmake
   )
 
   catkin_add_gtest(franka_bringup_config_test
@@ -207,8 +239,33 @@ if(CATKIN_ENABLE_TESTING)
   )
   if(TARGET space_assembly_runtime_recording_test)
     target_compile_features(space_assembly_runtime_recording_test PRIVATE cxx_std_17)
+    add_dependencies(space_assembly_runtime_recording_test
+      ${catkin_EXPORTED_TARGETS}
+    )
     target_link_libraries(space_assembly_runtime_recording_test
       space_assembly_runtime_recording
+      ${catkin_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(contact_detector_policy_test
+    test/contact_detector_policy_test.cpp
+  )
+  if(TARGET contact_detector_policy_test)
+    target_compile_features(contact_detector_policy_test PRIVATE cxx_std_14)
+    target_link_libraries(contact_detector_policy_test
+      space_assembly_runtime_contact
+      ${catkin_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(joint_pose_calibrator_policy_test
+    test/joint_pose_calibrator_policy_test.cpp
+  )
+  if(TARGET joint_pose_calibrator_policy_test)
+    target_compile_features(joint_pose_calibrator_policy_test PRIVATE cxx_std_14)
+    target_link_libraries(joint_pose_calibrator_policy_test
+      space_assembly_runtime_joint_pose_calibration
       ${catkin_LIBRARIES}
     )
   endif()

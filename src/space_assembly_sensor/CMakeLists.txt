@@ -8,6 +8,7 @@ find_package(catkin REQUIRED COMPONENTS
   geometry_msgs
   roscpp
   space_assembly_common
+  space_assembly_msgs
   xmlrpcpp
 )
 
@@ -25,6 +26,7 @@ catkin_package(
     geometry_msgs
     roscpp
     space_assembly_common
+    space_assembly_msgs
     xmlrpcpp
   DEPENDS Eigen3
 )
@@ -45,9 +47,11 @@ set_target_properties(kw_sdk PROPERTIES
 add_library(${PROJECT_NAME}
   src/ft_sensor_calibration.cpp
   src/ft_sensor_profile.cpp
+  src/ft_sample_pairer.cpp
+  src/ft_wrench_filter.cpp
 )
 
-target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_17)
+target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_17)
 
 add_dependencies(${PROJECT_NAME} ${catkin_EXPORTED_TARGETS})
 
@@ -125,6 +129,30 @@ if(CATKIN_ENABLE_TESTING)
   if(TARGET ft_sensor_profile_test)
     target_compile_features(ft_sensor_profile_test PRIVATE cxx_std_17)
     target_link_libraries(ft_sensor_profile_test
+      ${PROJECT_NAME}
+      ${catkin_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(ft_sample_pairer_test
+    test/ft_sample_pairer_test.cpp
+  )
+  if(TARGET ft_sample_pairer_test)
+    target_compile_features(ft_sample_pairer_test PRIVATE cxx_std_17)
+    add_dependencies(ft_sample_pairer_test ${catkin_EXPORTED_TARGETS})
+    target_link_libraries(ft_sample_pairer_test
+      ${PROJECT_NAME}
+      ${catkin_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(ft_wrench_filter_test
+    test/ft_wrench_filter_test.cpp
+  )
+  if(TARGET ft_wrench_filter_test)
+    target_compile_features(ft_wrench_filter_test PRIVATE cxx_std_17)
+    add_dependencies(ft_wrench_filter_test ${catkin_EXPORTED_TARGETS})
+    target_link_libraries(ft_wrench_filter_test
       ${PROJECT_NAME}
       ${catkin_LIBRARIES}
     )

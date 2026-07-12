@@ -70,7 +70,9 @@ class RobotProfileConsumersTest < Minitest::Test
         %w[ft_sensor_contact_wrench_publisher gravity],
         %w[ft_sensor_contact_wrench_publisher calibration],
         %w[ft_sensor_calibrator topics],
-        %w[ft_sensor_contact_wrench_publisher topics]
+        %w[ft_sensor_contact_wrench_publisher topics],
+        %w[ft_sensor_contact_wrench_publisher publisher publish_rate],
+        %w[ft_sensor_contact_wrench_publisher publisher filter_alpha]
       ],
       required: [
         %w[ft_sensor_calibrator operation mode],
@@ -78,8 +80,7 @@ class RobotProfileConsumersTest < Minitest::Test
         %w[ft_sensor_calibrator sampling sample_rate],
         %w[ft_sensor_calibrator outputs calibration_path],
         %w[ft_sensor_calibrator outputs samples_csv_path],
-        %w[ft_sensor_contact_wrench_publisher publisher publish_rate],
-        %w[ft_sensor_contact_wrench_publisher publisher filter_alpha]
+        %w[ft_sensor_contact_wrench_publisher publisher filter_cutoff_hz]
       ]
     },
     'config/ft_sensor_joint_pose_calibration.yaml' => {
@@ -464,6 +465,17 @@ class RobotProfileConsumersTest < Minitest::Test
       end
       assert_equal('$(arg sensor_id_override)', param&.attributes&.[]('value'))
     end
+  end
+
+  def test_bundled_ft_contact_filter_uses_the_physical_cutoff
+    config = load_yaml('config/ft_sensor_calibration.yaml')
+    publisher = config.dig('ft_sensor_contact_wrench_publisher', 'publisher')
+    assert_kind_of(Hash, publisher)
+    assert_equal(3.5514399210736487, publisher['filter_cutoff_hz'])
+    refute(publisher.key?('filter_alpha'),
+           'bundled FT contact filter must not retain dimensionless filter_alpha')
+    refute(publisher.key?('publish_rate'),
+           'source-driven FT contact output must not retain timer publish_rate')
   end
 
   STANDALONE_ENTRYPOINTS.each do |launch_name, node_type|

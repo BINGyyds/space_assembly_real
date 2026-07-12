@@ -34,11 +34,9 @@ ft_sensor_calibrator:
 # 力传感器补偿发布配置说明：
 # - 公共 wrench 接口由 interface_namespace 统一绑定，Franka state 由 launch remap。
 # - 安装外参、重力与批准的标定只来自 robot profile。
-# - publisher: 输出频率和一阶低通滤波系数。
+# - publisher: source-stamp-aware 一阶低通滤波器的物理截止频率。
 ft_sensor_contact_wrench_publisher:
   # 发布器配置说明：
-  # - publish_rate: contact wrench 发布频率，单位 Hz。
-  # - filter_alpha: 一阶低通滤波系数，0 表示几乎不更新，1 表示不过滤。
+  # - filter_cutoff_hz: 一阶低通滤波器截止频率，单位 Hz；输出仅由新鲜 raw/state pair 触发。
   publisher:
-    publish_rate: 100.0
-    filter_alpha: 0.2
+    filter_cutoff_hz: 3.5514399210736487

@@ -4,7 +4,6 @@ project(space_assembly_msgs)
 find_package(catkin REQUIRED COMPONENTS
   geometry_msgs
   message_generation
-  sensor_msgs
   std_msgs
 )
 
@@ -14,6 +13,7 @@ add_message_files(
   ContactState.msg
   ControllerDiagnostics.msg
   ControllerStatus.msg
+  FtWrenchStamped.msg
   PlannerStatus.msg
   ReferenceTrajectory.msg
   ReferenceTrajectoryPoint.msg
@@ -23,10 +23,17 @@ add_message_files(
 generate_messages(
   DEPENDENCIES
   geometry_msgs
-  sensor_msgs
   std_msgs
 )
 
 catkin_package(
-  CATKIN_DEPENDS geometry_msgs message_runtime sensor_msgs std_msgs
+  CATKIN_DEPENDS geometry_msgs message_runtime std_msgs
 )
+
+if(CATKIN_ENABLE_TESTING)
+  add_test(NAME ${PROJECT_NAME}_ft_wrench_message_contract_test
+    COMMAND ${CMAKE_COMMAND}
+      -DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/test/ft_wrench_message_contract_test.cmake
+  )
+endif()

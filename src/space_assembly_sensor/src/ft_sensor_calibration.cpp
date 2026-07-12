@@ -517,4 +517,34 @@ compensateFtSensorWrench(const FtSensorCalibrationConfig &config,
   return contact_wrench;
 }
 
+bool compensateFtSensorWrenchChecked(
+    const FtSensorCalibrationConfig &config,
+    const FtSensorCalibrationResult &calibration,
+    const Eigen::Matrix3d &rotation_base_tcp,
+    const Eigen::Vector3d &force_sensor,
+    const Eigen::Vector3d &torque_sensor,
+    FtSensorWrenchTcp *output) {
+  const double gravity_norm = config.gravity_base.norm();
+  if (output == nullptr || !validRotation(config.rotation_tcp_sensor) ||
+      !config.position_tcp_sensor.allFinite() ||
+      !config.gravity_base.allFinite() ||
+      !std::isfinite(gravity_norm) || !(gravity_norm > 0.0) ||
+      !validRotation(rotation_base_tcp) || !force_sensor.allFinite() ||
+      !torque_sensor.allFinite() || !std::isfinite(calibration.mass) ||
+      !(calibration.mass > 0.0) ||
+      !calibration.center_of_mass_tcp.allFinite() ||
+      !calibration.force_bias_tcp.allFinite() ||
+      !calibration.torque_bias_tcp.allFinite()) {
+    return false;
+  }
+
+  const FtSensorWrenchTcp candidate = compensateFtSensorWrench(
+      config, calibration, rotation_base_tcp, force_sensor, torque_sensor);
+  if (!candidate.force.allFinite() || !candidate.torque.allFinite()) {
+    return false;
+  }
+  *output = candidate;
+  return true;
+}
+
 } // namespace space_assembly_sensor

@@ -1,24 +1,19 @@
-#include <algorithm>
-#include <cmath>
+#include <chrono>
+#include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
 
-#include <geometry_msgs/WrenchStamped.h>
 #include <ros/ros.h>
 #include <space_assembly_common/interface_names.h>
 #include <space_assembly_msgs/ContactState.h>
+#include <space_assembly_msgs/FtWrenchStamped.h>
+#include <std_msgs/Header.h>
 
-namespace {
+#include "space_assembly_runtime/contact_detector_policy.h"
 
-double forceNorm(const geometry_msgs::WrenchStamped &message) {
-  const double fx = message.wrench.force.x;
-  const double fy = message.wrench.force.y;
-  const double fz = message.wrench.force.z;
-  return std::sqrt(fx * fx + fy * fy + fz * fz);
-}
-
-} // namespace
+namespace runtime = space_assembly_runtime;
 
 class ContactDetector {
 public:
@@ -27,6 +22,12 @@ public:
       : node_handle_(std::move(node_handle)),
         private_node_handle_(std::move(private_node_handle)) {
     loadParameters();
+    policy_ = runtime::ContactDetectorPolicy(runtime::ContactDetectorConfig{
+        on_threshold_, off_threshold_, on_duration_, off_duration_});
+    if (!policy_.valid()) {
+      throw std::runtime_error(
+          "contact_detector parameters are not finite and valid");
+    }
     ros::NodeHandle public_node_handle(interface_namespace_);
     contact_subscriber_ =
         public_node_handle.subscribe(interface_names_.contact_wrench, 50,
@@ -35,6 +36,8 @@ public:
     state_publisher_ =
         public_node_handle.advertise<space_assembly_msgs::ContactState>(
             interface_names_.contact_state, 20);
+    watchdog_timer_ = node_handle_.createWallTimer(
+        ros::WallDuration(0.010), &ContactDetector::watchdogCallback, this);
 
     ROS_INFO_STREAM(
         "contact_detector: contact wrench topic = "
@@ -63,80 +66,103 @@ private:
     detector_nh.param("contact_off_threshold", off_threshold_, off_threshold_);
     detector_nh.param("contact_on_duration", on_duration_, on_duration_);
     detector_nh.param("contact_off_duration", off_duration_, off_duration_);
-
-    on_threshold_ = std::max(0.0, on_threshold_);
-    off_threshold_ = std::max(0.0, std::min(off_threshold_, on_threshold_));
-    on_duration_ = std::max(0.0, on_duration_);
-    off_duration_ = std::max(0.0, off_duration_);
   }
 
   void
-  contactWrenchCallback(const geometry_msgs::WrenchStampedConstPtr &message) {
-    const ros::Time stamp = message->header.stamp.isZero()
-                                ? ros::Time::now()
-                                : message->header.stamp;
-    const double norm = forceNorm(*message);
-    bool rising_edge = false;
-    bool falling_edge = false;
+  contactWrenchCallback(
+      const space_assembly_msgs::FtWrenchStampedConstPtr &message) {
+    if (!message) {
+      ROS_WARN_STREAM_THROTTLE(
+          1.0, "contact_detector: rejected null contact wrench message");
+      return;
+    }
+    const ros::Time ros_now = ros::Time::now();
+    const std::int64_t receipt_steady_time_ns = steadyNowNanoseconds();
+    runtime::ContactDetectorInput input;
+    input.source_frame_number = message->source_frame_number;
+    input.source_time_ns = message->header.stamp.toNSec();
+    input.ros_now_ns = ros_now.toNSec();
+    input.receipt_steady_time_ns = receipt_steady_time_ns;
+    input.wrench = {
+        message->wrench.force.x,  message->wrench.force.y,
+        message->wrench.force.z,  message->wrench.torque.x,
+        message->wrench.torque.y, message->wrench.torque.z,
+    };
 
-    if (!in_contact_) {
-      updateOnCandidate(stamp, norm);
-      if (on_candidate_active_ &&
-          (stamp - on_candidate_start_).toSec() >= on_duration_) {
-        in_contact_ = true;
-        rising_edge = true;
-        on_candidate_active_ = false;
-        off_candidate_active_ = false;
-      }
-    } else {
-      updateOffCandidate(stamp, norm);
-      if (off_candidate_active_ &&
-          (stamp - off_candidate_start_).toSec() >= off_duration_) {
-        in_contact_ = false;
-        falling_edge = true;
-        on_candidate_active_ = false;
-        off_candidate_active_ = false;
-      }
+    runtime::ContactDetectorOutput output;
+    const runtime::ContactDetectorStatus status =
+        policy_.update(input, &output);
+    if (!runtime::contactDetectorOutputReady(status)) {
+      publishInvalidOnce("rejected input");
+      ROS_WARN_STREAM_THROTTLE(
+          1.0, "contact_detector: rejected contact wrench, policy status = "
+                   << static_cast<int>(status));
+      return;
+    }
+    if (status != runtime::ContactDetectorStatus::kAccepted) {
+      ROS_WARN_STREAM_THROTTLE(
+          1.0, "contact_detector: reset debounce state, policy status = "
+                   << static_cast<int>(status));
     }
 
     space_assembly_msgs::ContactState state;
     state.header = message->header;
-    state.header.stamp = stamp;
-    state.in_contact = in_contact_;
-    state.rising_edge = rising_edge;
-    state.falling_edge = falling_edge;
-    state.force_norm = norm;
+    state.source_frame_number = output.source_frame_number;
+    state.valid = true;
+    state.in_contact = output.in_contact;
+    state.rising_edge = output.rising_edge;
+    state.falling_edge = output.falling_edge;
+    state.force_norm = output.force_norm;
+    state.on_threshold = output.on_threshold;
+    state.off_threshold = output.off_threshold;
+    state_publisher_.publish(state);
+    last_valid_header_ = message->header;
+    last_valid_source_frame_number_ = output.source_frame_number;
+    static_cast<void>(watchdog_.observe(receipt_steady_time_ns));
+    has_live_state_ = true;
+  }
+
+  static std::int64_t steadyNowNanoseconds() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+  }
+
+  void watchdogCallback(const ros::WallTimerEvent &) {
+    if (has_live_state_ &&
+        watchdog_.takeExpired(steadyNowNanoseconds())) {
+      publishInvalidOnce("input watchdog expired");
+    }
+  }
+
+  void publishInvalidOnce(const char *reason) {
+    if (!has_live_state_) {
+      return;
+    }
+    // Fail closed without erasing the last accepted source identity.  A
+    // repeated/replayed wrench must remain rejected after this invalid state.
+    policy_.invalidate();
+    watchdog_.disarm();
+    space_assembly_msgs::ContactState state;
+    state.header = last_valid_header_;
+    state.source_frame_number = last_valid_source_frame_number_;
+    state.valid = false;
+    state.in_contact = false;
+    state.rising_edge = false;
+    state.falling_edge = false;
+    state.force_norm = std::numeric_limits<double>::quiet_NaN();
     state.on_threshold = on_threshold_;
     state.off_threshold = off_threshold_;
     state_publisher_.publish(state);
-  }
-
-  void updateOnCandidate(const ros::Time &stamp, double norm) {
-    if (norm >= on_threshold_) {
-      if (!on_candidate_active_) {
-        on_candidate_active_ = true;
-        on_candidate_start_ = stamp;
-      }
-    } else {
-      on_candidate_active_ = false;
-    }
-  }
-
-  void updateOffCandidate(const ros::Time &stamp, double norm) {
-    if (norm <= off_threshold_) {
-      if (!off_candidate_active_) {
-        off_candidate_active_ = true;
-        off_candidate_start_ = stamp;
-      }
-    } else {
-      off_candidate_active_ = false;
-    }
+    has_live_state_ = false;
+    ROS_WARN_STREAM("contact_detector: invalidated contact state: " << reason);
   }
 
   ros::NodeHandle node_handle_;
   ros::NodeHandle private_node_handle_;
   ros::Subscriber contact_subscriber_;
   ros::Publisher state_publisher_;
+  ros::WallTimer watchdog_timer_;
 
   std::string interface_namespace_;
   space_assembly_common::InterfaceNames interface_names_;
@@ -144,12 +170,11 @@ private:
   double off_threshold_ = 3.0;
   double on_duration_ = 0.02;
   double off_duration_ = 0.05;
-
-  bool in_contact_ = false;
-  bool on_candidate_active_ = false;
-  bool off_candidate_active_ = false;
-  ros::Time on_candidate_start_;
-  ros::Time off_candidate_start_;
+  runtime::ContactDetectorPolicy policy_;
+  runtime::ContactStateWatchdog watchdog_;
+  bool has_live_state_ = false;
+  std_msgs::Header last_valid_header_;
+  std::uint64_t last_valid_source_frame_number_ = 0U;
 };
 
 int main(int argc, char **argv) {

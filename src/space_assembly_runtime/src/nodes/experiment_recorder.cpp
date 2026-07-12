@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <chrono>
 #include <fstream>
 #include <iomanip>
 #include <stdexcept>
@@ -6,7 +7,6 @@
 #include <utility>
 
 #include <franka_msgs/FrankaState.h>
-#include <geometry_msgs/WrenchStamped.h>
 #include <ros/ros.h>
 #include <space_assembly_common/interface_names.h>
 #include <space_assembly_common/reference_trajectory_sampler.h>
@@ -14,6 +14,7 @@
 #include <space_assembly_common/tcp_frame.h>
 #include <space_assembly_common/transformations.h>
 #include <space_assembly_msgs/ContactState.h>
+#include <space_assembly_msgs/FtWrenchStamped.h>
 #include <space_assembly_msgs/ReferenceTrajectory.h>
 
 #include "space_assembly_runtime/recording/recording_utils.h"
@@ -134,6 +135,20 @@ private:
     metadata_stream_ << "tcp_frame_id: " << robot_profile_.tcp.frame_id
                      << '\n';
     metadata_stream_ << "record_interval: " << record_interval_ << '\n';
+    metadata_stream_ << "ft_source_past_ttl: "
+                     << recording::kFtSourcePastTtlSeconds << '\n';
+    metadata_stream_ << "ft_receipt_ttl: "
+                     << recording::kFtReceiptTtlSeconds << '\n';
+    metadata_stream_ << "ft_future_tolerance: "
+                     << recording::kFtFutureToleranceSeconds << '\n';
+    metadata_stream_ << "robot_pose_source_past_ttl: "
+                     << recording::kRobotPoseSourcePastTtlSeconds << '\n';
+    metadata_stream_ << "robot_pose_receipt_ttl: "
+                     << recording::kRobotPoseReceiptTtlSeconds << '\n';
+    metadata_stream_ << "robot_pose_future_tolerance: "
+                     << recording::kRobotPoseFutureToleranceSeconds << '\n';
+    metadata_stream_ << "robot_pose_contact_skew: "
+                     << recording::kRobotPoseContactSkewSeconds << '\n';
     metadata_stream_ << "topics:\n";
     metadata_stream_ << "  state: " << state_subscriber_.getTopic() << '\n';
     metadata_stream_ << "  contact_wrench: "
@@ -155,11 +170,14 @@ private:
                      "pitch,desired_yaw";
     robot_stream_
         << ",error_x,error_y,error_z,error_roll,error_pitch,error_yaw";
+    robot_stream_ << ",contact_source_time,contact_source_frame_number,contact_"
+                     "source_age";
     robot_stream_
         << ",contact_fx,contact_fy,contact_fz,contact_tx,contact_ty,contact_tz";
     robot_stream_ << ",force_norm,in_contact\n";
 
-    boundary_stream_ << "t,ros_time,alpha,force_norm,on_threshold";
+    boundary_stream_ << "t,ros_time,alpha,contact_source_time,contact_source_"
+                        "frame_number,contact_source_age,force_norm,on_threshold";
     boundary_stream_ << ",O_T_attachment_x,O_T_attachment_y,O_T_attachment_z,O_"
                         "T_attachment_roll,";
     boundary_stream_ << "O_T_attachment_pitch,O_T_attachment_yaw";
@@ -168,30 +186,75 @@ private:
   }
 
   void stateCallback(const franka_msgs::FrankaStateConstPtr &message) {
-    latest_state_ = *message;
-    has_state_ = true;
+    if (!message) {
+      return;
+    }
+    recording::RobotPoseSnapshot snapshot;
+    snapshot.received = true;
+    snapshot.source_stamp = message->header.stamp;
+    const double steady_now_seconds = steadyNowSeconds();
+    snapshot.receipt_steady_seconds = steady_now_seconds;
+    const Eigen::Matrix4d transform_base_ee =
+        transformations::transformFromFrankaArray(message->O_T_EE);
+    snapshot.transform = tcp_frame::transformBaseTcp(
+        transform_base_ee, robot_profile_.tcp.transform_ee_tcp);
+    robot_pose_history_.add(snapshot);
+    retryPendingContactStates(ros::Time::now(), steady_now_seconds);
   }
 
   void
-  contactWrenchCallback(const geometry_msgs::WrenchStampedConstPtr &message) {
-    latest_contact_wrench_ = *message;
-    has_contact_wrench_ = true;
+  contactWrenchCallback(
+      const space_assembly_msgs::FtWrenchStampedConstPtr &message) {
+    if (!message) {
+      return;
+    }
+    const double receipt_steady_seconds = steadyNowSeconds();
+    recording::ContactWrenchSnapshot snapshot;
+    snapshot.received = true;
+    snapshot.source_stamp = message->header.stamp;
+    snapshot.source_frame_number = message->source_frame_number;
+    snapshot.wrench = recording::wrenchRowFromWrench(message->wrench);
+    snapshot.receipt_steady_seconds = receipt_steady_seconds;
+    if (contact_wrench_history_.add(snapshot)) {
+      contact_epochs_.advanceFromWrenchReset(
+          &pending_contact_states_, &pending_boundaries_);
+      previous_sample_ = recording::ContactSample{};
+      latest_contact_state_ = space_assembly_msgs::ContactState{};
+      latest_contact_state_receipt_steady_seconds_ = recording::kNaN;
+      has_contact_state_ = false;
+    }
+    retryPendingContactStates(ros::Time::now(), receipt_steady_seconds);
   }
 
   void contactStateCallback(
       const space_assembly_msgs::ContactStateConstPtr &message) {
-    latest_contact_state_ = *message;
-    has_contact_state_ = true;
-    if (!message->rising_edge) {
+    if (!message) {
       return;
     }
-    const ros::Time stamp = message->header.stamp.isZero()
-                                ? ros::Time::now()
-                                : message->header.stamp;
-    const recording::ContactSample current = makeCurrentSample(stamp);
-    if (current.valid) {
-      writeBoundaryPoint(*message, current);
+    const double steady_now_seconds = steadyNowSeconds();
+    const recording::ContactStateSnapshot state =
+        contactStateSnapshot(*message, steady_now_seconds);
+    const bool epoch_reset =
+        pending_contact_states_.add(state, previous_sample_);
+    const bool identical_duplicate =
+        pending_contact_states_.lastAddWasIdenticalDuplicate();
+    if (epoch_reset) {
+      contact_epochs_.advanceFromStateReset(
+          &contact_wrench_history_, &pending_boundaries_);
+      previous_sample_ = recording::ContactSample{};
+      latest_contact_state_ = space_assembly_msgs::ContactState{};
+      latest_contact_state_receipt_steady_seconds_ = recording::kNaN;
+      has_contact_state_ = false;
+    } else if (!identical_duplicate) {
+      latest_contact_state_ = *message;
+      latest_contact_state_receipt_steady_seconds_ = steady_now_seconds;
+      has_contact_state_ = true;
     }
+    if (!message->valid) {
+      return;
+    }
+    const ros::Time ros_now = ros::Time::now();
+    retryPendingContactStates(ros_now, steady_now_seconds);
   }
 
   void trajectoryCallback(
@@ -208,30 +271,122 @@ private:
   }
 
   void recordTimerCallback(const ros::TimerEvent &event) {
-    const recording::ContactSample sample =
-        makeCurrentSample(event.current_real);
+    const ros::Time ros_now = ros::Time::now();
+    const double steady_now_seconds = steadyNowSeconds();
+    retryPendingContactStates(ros_now, steady_now_seconds);
+    const recording::ContactSample sample = makeCurrentSample(
+        event.current_real, ros_now, steady_now_seconds, nullptr, nullptr);
     writeRobotTimeseries(sample);
-    if (sample.valid) {
+    if (sample.valid && sample.contact_wrench_valid) {
       previous_sample_ = sample;
+    } else {
+      previous_sample_ = recording::ContactSample{};
     }
   }
 
-  recording::ContactSample makeCurrentSample(const ros::Time &stamp) const {
+  static double steadyNowSeconds() {
+    return std::chrono::duration<double>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+  }
+
+  recording::ContactStateSnapshot latestContactStateSnapshot() const {
+    if (!has_contact_state_) {
+      return recording::ContactStateSnapshot{};
+    }
+    return contactStateSnapshot(
+        latest_contact_state_, latest_contact_state_receipt_steady_seconds_);
+  }
+
+  static recording::ContactStateSnapshot contactStateSnapshot(
+      const space_assembly_msgs::ContactState &message,
+      double receipt_steady_seconds) {
+    recording::ContactStateSnapshot snapshot;
+    snapshot.received = true;
+    snapshot.valid = message.valid;
+    snapshot.source_stamp = message.header.stamp;
+    snapshot.source_frame_number = message.source_frame_number;
+    snapshot.receipt_steady_seconds = receipt_steady_seconds;
+    snapshot.in_contact = message.in_contact;
+    snapshot.rising_edge = message.rising_edge;
+    snapshot.falling_edge = message.falling_edge;
+    snapshot.force_norm = message.force_norm;
+    snapshot.on_threshold = message.on_threshold;
+    snapshot.off_threshold = message.off_threshold;
+    return snapshot;
+  }
+
+  recording::ContactSample makeCurrentSample(
+      const ros::Time &stamp, const ros::Time &ros_now,
+      double steady_now_seconds,
+      const recording::ContactObservation *matched_observation,
+      const recording::RobotPoseObservation *matched_pose) {
     recording::ContactSample sample;
     sample.stamp = stamp;
-    if (!has_state_) {
+    const recording::ContactStateSnapshot state = latestContactStateSnapshot();
+    const recording::ContactStateSnapshot *state_pointer =
+        state.received ? &state : nullptr;
+    const recording::ContactObservation observation =
+        matched_observation != nullptr
+            ? *matched_observation
+            : contact_wrench_history_.latest(state_pointer, ros_now,
+                                             steady_now_seconds);
+    if (observation.wrench_valid) {
+      sample.contact_wrench_valid = true;
+      sample.contact_source_stamp = observation.source_stamp;
+      sample.contact_source_frame_number = observation.source_frame_number;
+      sample.contact_source_age_seconds = observation.source_age_seconds;
+      sample.wrench = observation.wrench;
+      sample.force_norm = observation.force_norm;
+    }
+    if (observation.state_valid) {
+      sample.contact_state_valid = true;
+      sample.in_contact = observation.in_contact;
+      sample.rising_edge = observation.rising_edge;
+      sample.falling_edge = observation.falling_edge;
+      sample.on_threshold = observation.on_threshold;
+      sample.off_threshold = observation.off_threshold;
+    }
+    recording::RobotPoseObservation pose;
+    if (matched_pose != nullptr) {
+      pose = *matched_pose;
+    } else if (observation.wrench_valid) {
+      pose = robot_pose_history_.matching(
+          observation.source_stamp, ros_now, steady_now_seconds);
+    } else {
+      pose = robot_pose_history_.latest(ros_now, steady_now_seconds);
+    }
+    if (!pose.valid) {
       return sample;
     }
-    const Eigen::Matrix4d transform_base_ee =
-        transformations::transformFromFrankaArray(latest_state_.O_T_EE);
-    sample.transform = tcp_frame::transformBaseTcp(
-        transform_base_ee, robot_profile_.tcp.transform_ee_tcp);
-    if (has_contact_wrench_) {
-      sample.wrench = recording::wrenchRowFromMessage(latest_contact_wrench_);
-      sample.force_norm = recording::forceNorm(sample.wrench);
-    }
+    sample.transform = pose.transform;
     sample.valid = true;
     return sample;
+  }
+
+  void retryPendingBoundaries(const ros::Time &ros_now,
+                              double steady_now_seconds) {
+    const auto ready = pending_boundaries_.takeReady(
+        &robot_pose_history_, ros_now, steady_now_seconds);
+    for (const recording::PendingContactBoundaryMatch &match : ready) {
+      const recording::ContactSample current = makeCurrentSample(
+          match.contact.source_stamp, ros_now, steady_now_seconds,
+          &match.contact, &match.pose);
+      if (current.valid && current.contact_wrench_valid &&
+          current.contact_state_valid) {
+        writeBoundaryPoint(match.previous, current);
+      }
+    }
+  }
+
+  void retryPendingContactStates(const ros::Time &ros_now,
+                                 double steady_now_seconds) {
+    const auto matched = pending_contact_states_.takeMatched(
+        &contact_wrench_history_, ros_now, steady_now_seconds);
+    for (const recording::PendingContactStateMatch &match : matched) {
+      pending_boundaries_.add(match.contact, match.previous);
+    }
+    retryPendingBoundaries(ros_now, steady_now_seconds);
   }
 
   bool sampleDesiredTransform(const ros::Time &stamp,
@@ -278,31 +433,21 @@ private:
       recording::writeNaNColumns(robot_stream_, 6);
     }
 
-    if (has_contact_wrench_) {
-      recording::writeWrenchColumns(
-          robot_stream_,
-          recording::wrenchRowFromMessage(latest_contact_wrench_));
-    } else {
-      recording::writeNaNColumns(robot_stream_, 6);
-    }
-    robot_stream_ << ','
-                  << (has_contact_state_ ? latest_contact_state_.force_norm
-                                         : recording::kNaN);
-    robot_stream_ << ','
-                  << (has_contact_state_ && latest_contact_state_.in_contact
-                          ? 1
-                          : 0)
-                  << '\n';
+    recording::writeContactColumns(robot_stream_, sample);
+    robot_stream_ << '\n';
   }
 
-  void writeBoundaryPoint(const space_assembly_msgs::ContactState &state,
+  void writeBoundaryPoint(const recording::ContactSample &previous,
                           const recording::ContactSample &current) {
     const recording::ContactBoundary boundary =
-        recording::interpolateContactBoundary(previous_sample_, current,
-                                              state.on_threshold);
+        recording::interpolateContactBoundary(previous, current,
+                                              current.on_threshold);
     boundary_stream_ << (boundary.stamp - run_start_time_).toSec() << ','
                      << boundary.stamp.toSec() << ',' << boundary.alpha << ','
-                     << boundary.force_norm << ',' << state.on_threshold;
+                     << boundary.contact_source_stamp.toSec() << ','
+                     << boundary.contact_source_frame_number << ','
+                     << boundary.contact_source_age_seconds << ','
+                     << boundary.force_norm << ',' << current.on_threshold;
     recording::writePoseColumns(
         boundary_stream_, recording::poseRowFromTransform(boundary.transform));
     recording::writeWrenchColumns(boundary_stream_, boundary.wrench);
@@ -333,12 +478,14 @@ private:
   std::ofstream boundary_stream_;
   std::ofstream metadata_stream_;
 
-  bool has_state_{false};
-  bool has_contact_wrench_{false};
   bool has_contact_state_{false};
-  franka_msgs::FrankaState latest_state_;
-  geometry_msgs::WrenchStamped latest_contact_wrench_;
   space_assembly_msgs::ContactState latest_contact_state_;
+  double latest_contact_state_receipt_steady_seconds_{recording::kNaN};
+  recording::ContactWrenchHistory contact_wrench_history_;
+  recording::RobotPoseHistory robot_pose_history_;
+  recording::PendingRisingContactStateQueue pending_contact_states_;
+  recording::PendingContactBoundaryQueue pending_boundaries_;
+  recording::ContactEpochCoordinator contact_epochs_;
   bool active_trajectory_valid_{false};
   space_assembly_msgs::ReferenceTrajectory active_trajectory_;
   recording::ContactSample previous_sample_;

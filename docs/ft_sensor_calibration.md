@@ -13,7 +13,7 @@ trajectory 自带的 desired-tool wrench 作为正号前馈命令进入算法。
 
 本仓库第一版采用简化路线：
 
-- `ft_sensor_raw_publisher` 使用厂商 SDK 读取 HPS74B 数据，并发布为 `geometry_msgs/WrenchStamped`。
+- `ft_sensor_raw_publisher` 使用厂商 SDK 读取 HPS74B 数据，并发布为 `space_assembly_msgs/FtWrenchStamped`。
 - SDK 原始数据按手册视为 `kgf / kgf*m`，节点内部使用 `g = 9.80665` 转换为 `N / N*m`。
 - 传感器相对正式 TCP `{T}=attachment` 的安装变换由 CAD 给出并固定。
 - 标定只求解负载质量、质心、力零偏和力矩零偏。
@@ -48,17 +48,30 @@ gravity.base                        {O} 中的重力向量，默认 [0, 0, -9.80
 
 ```text
 /space_assembly/ft_sensor/raw
-geometry_msgs/WrenchStamped
+space_assembly_msgs/FtWrenchStamped
 frame_id = 传感器坐标系 {S}
+source_frame_number = 厂商 SDK 的完整 64 位硬件帧号
 ```
 
 补偿节点输出：
 
 ```text
 /space_assembly/ft_sensor/contact_wrench
-geometry_msgs/WrenchStamped
+space_assembly_msgs/FtWrenchStamped
 frame_id = attachment
+source_frame_number = 对应 raw 样本的硬件帧号
 ```
+
+ROS 1 的 `roscpp` 会在发布时重写 `Header.seq`，所以本仓库不再把它当作
+传感器身份。raw 与 contact topic 都使用独立的 `source_frame_number`；
+`header.stamp` 保留 raw publisher 收到该帧的时间（当前 SDK 不提供硬件采样
+时间）。`space_assembly_msgs/ContactState` 也增加了相同的 64 位
+`source_frame_number` 和显式 `valid` 状态，因此 raw、contact wrench 和 contact state 三条链路的
+ROS 1 MD5 都发生变化。升级后必须整体重新编译 `space_assembly_msgs` 及全部
+消费者并重启节点；旧 rosbag、未重新编译的订阅者，以及仍订阅
+`geometry_msgs/WrenchStamped` 的外部工具均不兼容，需要同步迁移。
+Foxglove 的通用消息/Plot 视图可以直接读取字段；只接受标准
+`geometry_msgs/WrenchStamped` 的专用可视化需要在不同 topic 上增加显式转换桥。
 
 ## 数据读取检查
 
@@ -163,6 +176,14 @@ sampling:
 ```
 
 `joint_targets` 必须由现场确认安全。工具不会做 IK、碰撞检测或自动目标筛选。
+启动前仍会按 Panda 官方硬关节位置限位内缩 `1 mrad` 做 fail-closed 校验；
+`speed_factor` 只允许 `[0.01, 1.0]`。采样率、等待/稳定时间、样本数以及
+轨迹的派生时长和每周期命令也有不可放宽的有限范围检查。官方位置限位与
+FCI 轨迹必要条件见 [Franka robot specifications](https://frankarobotics.github.io/docs/robot_specifications.html)。
+
+raw `frame_id` 必须与 robot profile 的 `sensor_frame_id` 完全一致。采样中若
+硬件帧号重启/回绕、ROS/steady 时钟回拨，或 source/steady 数据间隔超过
+50 ms，当前姿态已经累计的均值会清零并从新 epoch 重新采集，不会跨断流混样。
 
 常规运行：
 
@@ -227,14 +248,29 @@ wrench_contact_T = wrench_raw_T - wrench_bias_T - wrench_gravity_T
 ```yaml
 ft_sensor_contact_wrench_publisher:
   publisher:
-    filter_alpha: 0.2
+    filter_cutoff_hz: 3.5514399210736487
 ```
 
-`filter_alpha=1.0` 表示不滤波。`/space_assembly/ft_sensor/raw` 始终保持原始发布，不做滤波。
+`filter_cutoff_hz` 是连续时间一阶低通的物理截止频率，滤波系数会按相邻 raw
+源时间戳间隔计算。示例值与旧版在 100 Hz 下的 `filter_alpha=0.2` 等效；
+旧 `filter_alpha` 或 `publish_rate` 若仍存在，节点会拒绝启动并提示迁移。
+`/space_assembly/ft_sensor/raw` 始终保持原始发布，不做滤波。
 
 ## 接触监测与控制隔离
 
 确认补偿后的 contact wrench 在无接触时接近零、手动推力方向正确后，可将 `/space_assembly/ft_sensor/contact_wrench` 接入 Foxglove、`contact_detector` 和实验 recorder。`ControllerRuntime` 没有 measured/contact wrench 订阅路径，不会把该信号与 trajectory/reference 相加，也不会让它改变控制 torque。
+
+`contact_detector` 不会让去抖状态跨越超过 50 ms 的断流、硬件帧号重启或
+时钟回拨；steady-time watchdog 在断流或输入被拒绝后主动发布一次
+`ContactState.valid=false`，并将接触状态 fail closed。任何新增消费者都必须
+同时检查 `valid` 与消息时间新鲜度，不能无限缓存最后一次 `in_contact=true`。
+实验 recorder 也只记录 50 ms 内的 fresh wrench，并在 CSV 中写入
+`contact_source_time`、`contact_source_frame_number` 和
+`contact_source_age`；过期数据写为 `NaN`，不会用新的记录时间重复伪装旧值。
+Franka 位姿同样使用 50 ms source/receipt TTL，并在 FT source stamp 两侧
+20 ms 窗口内匹配最近状态。contact state、wrench 或 pose 跨 topic 乱序时，
+容量受限的两级 pending 队列最多等待 50 ms；硬件 epoch/时钟/gap 变化会清除
+旧 pending，边界点不会跨断流或 source frame 跳变插值。
 
 旧配置兼容检查仍然 fail closed：若启动时显式设置 `external_wrench_feedback:=true`，控制器会拒绝启动。当前控制器唯一的六维前馈输入来自 `ReferenceTrajectoryPoint.has_wrench/wrench`；采样后在 `/space_assembly/control/status` 中发布为 `feedforward_wrench_desired_tool`。这个字段是 trajectory 命令数据，不是 FT 测量值。
 

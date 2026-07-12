@@ -159,4 +159,23 @@ FtSensorWrenchTcp compensateFtSensorWrench(const FtSensorCalibrationConfig& conf
                                            const Eigen::Vector3d& force_sensor,
                                            const Eigen::Vector3d& torque_sensor);
 
+/**
+ * @brief Checked transactional form of runtime FT compensation.
+ * @param config Fixed sensor mounting geometry.
+ * @param calibration Static multi-pose calibration result.
+ * @param rotation_base_tcp Current proper rotation from TCP to base.
+ * @param force_sensor Raw force expressed in the sensor frame.
+ * @param torque_sensor Raw torque expressed in the sensor frame.
+ * @param output Written only when every input and the computed wrench are
+ *        finite and the two rotations are proper SO(3) matrices.
+ * @return True on success; false leaves output unchanged.
+ */
+bool compensateFtSensorWrenchChecked(
+    const FtSensorCalibrationConfig& config,
+    const FtSensorCalibrationResult& calibration,
+    const Eigen::Matrix3d& rotation_base_tcp,
+    const Eigen::Vector3d& force_sensor,
+    const Eigen::Vector3d& torque_sensor,
+    FtSensorWrenchTcp* output);
+
 }  // 命名空间 space_assembly_sensor

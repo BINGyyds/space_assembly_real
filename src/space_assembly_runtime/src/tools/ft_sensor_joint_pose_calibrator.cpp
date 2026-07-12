@@ -1,36 +1,43 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <exception>
+#include <limits>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <Eigen/Geometry>
 #include <XmlRpcValue.h>
 #include <franka/exception.h>
 #include <franka/robot.h>
-#include <geometry_msgs/WrenchStamped.h>
 #include <ros/ros.h>
 #include <space_assembly_common/interface_names.h>
 #include <space_assembly_common/tcp_frame.h>
 #include <space_assembly_common/transformations.h>
+#include <space_assembly_msgs/FtWrenchStamped.h>
 #include <space_assembly_sensor/ft_sensor_calibration.h>
 #include <space_assembly_sensor/ft_sensor_profile.h>
+
+#include "space_assembly_runtime/joint_pose_calibrator_policy.h"
+#include "space_assembly_runtime/recording/recording_utils.h"
 
 namespace {
 
 constexpr std::size_t kJointCount = 7;
-constexpr double kNominalMaxJointVelocity = 0.5;
-constexpr double kMinimumMotionDuration = 5.0;
 
 namespace tcp_frame = space_assembly_common::tcp_frame;
 namespace transformations = space_assembly_common::transformations;
+namespace recording = space_assembly_runtime::recording;
+namespace calibration = space_assembly_runtime::calibration;
 
-using JointTarget = std::array<double, kJointCount>;
+using JointTarget = calibration::JointPoseTarget;
 using space_assembly_sensor::FtSensorCalibrationConfig;
 using space_assembly_sensor::FtSensorCalibrationResult;
 using space_assembly_sensor::FtSensorMountProfile;
@@ -97,38 +104,110 @@ bool readJointTargets(ros::NodeHandle &node_handle,
 
 class RawWrenchCollector {
 public:
-  void callback(const geometry_msgs::WrenchStampedConstPtr &message) {
+  explicit RawWrenchCollector(std::string canonical_sensor_frame_id)
+      : canonical_sensor_frame_id_(std::move(canonical_sensor_frame_id)) {}
+
+  void callback(const space_assembly_msgs::FtWrenchStampedConstPtr &message) {
+    if (!message) {
+      return;
+    }
+    if (!calibration::rawWrenchFrameMatches(canonical_sensor_frame_id_,
+                                            message->header.frame_id)) {
+      ROS_WARN_THROTTLE(
+          1.0,
+          "ft_sensor_joint_pose_calibrator: rejected raw wrench with "
+          "non-canonical sensor frame");
+      return;
+    }
+    const auto receipt_steady_time = std::chrono::steady_clock::now();
+    const double receipt_steady_seconds =
+        steadySeconds(receipt_steady_time);
+    if (!recording::isFreshSourceSample(
+            message->header.stamp, receipt_steady_seconds, ros::Time::now(),
+            receipt_steady_seconds)) {
+      ROS_WARN_THROTTLE(
+          1.0, "ft_sensor_joint_pose_calibrator: rejected stale or invalid raw wrench");
+      return;
+    }
+    const auto raw_wrench =
+        transformations::vectorFromWrench(message->wrench);
+    if (!raw_wrench.allFinite()) {
+      ROS_WARN_THROTTLE(
+          1.0, "ft_sensor_joint_pose_calibrator: rejected non-finite raw wrench");
+      return;
+    }
+
     std::lock_guard<std::mutex> lock(mutex_);
+    const std::uint64_t previous_source_epoch = source_order_.epoch();
+    const calibration::SourceSampleOrderStatus order_status =
+        source_order_.update(message->source_frame_number,
+                             stampNanoseconds(message->header.stamp),
+                             steadyNanoseconds(receipt_steady_time));
+    if (!calibration::sourceSampleAccepted(order_status)) {
+      ROS_WARN_THROTTLE(
+          1.0,
+          "ft_sensor_joint_pose_calibrator: rejected duplicate, conflicting, "
+          "or out-of-order raw wrench");
+      return;
+    }
+    if (source_order_.epoch() != previous_source_epoch) {
+      ROS_WARN_THROTTLE(
+          1.0,
+          "ft_sensor_joint_pose_calibrator: raw wrench source epoch changed; "
+          "discarding any partial pose sample");
+    }
     latest_wrench_ = *message;
+    latest_receipt_steady_seconds_ = receipt_steady_seconds;
+    latest_source_epoch_ = source_order_.epoch();
     ++sequence_;
   }
 
   bool collectMean(int sample_count, double sample_rate, double wait_timeout,
                    Eigen::Vector3d *mean_force_sensor,
                    Eigen::Vector3d *mean_torque_sensor) {
-    ros::Rate rate(std::max(1.0, sample_rate));
-    const ros::Time deadline = ros::Time::now() + ros::Duration(wait_timeout);
-    std::uint64_t last_sequence = currentSequence();
+    ros::WallRate rate(sample_rate);
+    const auto deadline =
+        std::chrono::steady_clock::now() +
+        std::chrono::duration<double>(wait_timeout);
+    const CollectorCursor initial_cursor = currentCursor();
+    std::uint64_t last_sequence = initial_cursor.sequence;
+    std::uint64_t collection_epoch = initial_cursor.source_epoch;
     int collected = 0;
     Eigen::Vector3d force_sum = Eigen::Vector3d::Zero();
     Eigen::Vector3d torque_sum = Eigen::Vector3d::Zero();
 
     while (ros::ok() && collected < sample_count &&
-           ros::Time::now() < deadline) {
-      geometry_msgs::WrenchStamped wrench_snapshot;
+           std::chrono::steady_clock::now() < deadline) {
+      space_assembly_msgs::FtWrenchStamped wrench_snapshot;
       bool has_new_wrench = false;
+      const ros::Time ros_now = ros::Time::now();
+      const double steady_now_seconds = steadyNowSeconds();
       {
         std::lock_guard<std::mutex> lock(mutex_);
-        has_new_wrench = sequence_ > last_sequence;
+        has_new_wrench = sequence_ != last_sequence;
         if (has_new_wrench) {
-          wrench_snapshot = latest_wrench_;
           last_sequence = sequence_;
+          if (latest_source_epoch_ != collection_epoch) {
+            collection_epoch = latest_source_epoch_;
+            collected = 0;
+            force_sum.setZero();
+            torque_sum.setZero();
+          }
+          has_new_wrench = recording::isFreshSourceSample(
+              latest_wrench_.header.stamp,
+              latest_receipt_steady_seconds_, ros_now,
+              steady_now_seconds);
+          if (has_new_wrench) {
+            wrench_snapshot = latest_wrench_;
+          }
         }
       }
 
       if (has_new_wrench) {
-        force_sum += transformations::forceFromWrenchStamped(wrench_snapshot);
-        torque_sum += transformations::torqueFromWrenchStamped(wrench_snapshot);
+        const auto raw_wrench =
+            transformations::vectorFromWrench(wrench_snapshot.wrench);
+        force_sum += raw_wrench.head<3>();
+        torque_sum += raw_wrench.tail<3>();
         ++collected;
       }
       rate.sleep();
@@ -144,13 +223,43 @@ public:
   }
 
 private:
-  std::uint64_t currentSequence() const {
+  using SteadyClock = std::chrono::steady_clock;
+
+  static double steadySeconds(SteadyClock::time_point time) {
+    return std::chrono::duration<double>(time.time_since_epoch()).count();
+  }
+
+  static std::int64_t steadyNanoseconds(SteadyClock::time_point time) {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+               time.time_since_epoch())
+        .count();
+  }
+
+  static double steadyNowSeconds() {
+    return steadySeconds(SteadyClock::now());
+  }
+
+  static std::uint64_t stampNanoseconds(const ros::Time &stamp) {
+    return static_cast<std::uint64_t>(stamp.sec) * 1000000000ULL +
+           static_cast<std::uint64_t>(stamp.nsec);
+  }
+
+  struct CollectorCursor {
+    std::uint64_t sequence = 0U;
+    std::uint64_t source_epoch = 0U;
+  };
+
+  CollectorCursor currentCursor() const {
     std::lock_guard<std::mutex> lock(mutex_);
-    return sequence_;
+    return CollectorCursor{sequence_, source_order_.epoch()};
   }
 
   mutable std::mutex mutex_;
-  geometry_msgs::WrenchStamped latest_wrench_;
+  const std::string canonical_sensor_frame_id_;
+  space_assembly_msgs::FtWrenchStamped latest_wrench_;
+  double latest_receipt_steady_seconds_ = recording::kNaN;
+  calibration::SourceSampleOrderPolicy source_order_;
+  std::uint64_t latest_source_epoch_ = source_order_.epoch();
   std::uint64_t sequence_ = 0;
 };
 
@@ -164,6 +273,8 @@ bool moveToTargetAndCollect(franka::Robot &robot, const JointTarget &target,
   std::atomic_bool reached{false};
   std::atomic_bool finish{false};
   std::atomic_bool control_done{false};
+  std::atomic<double> planned_motion_duration_seconds{
+      std::numeric_limits<double>::quiet_NaN()};
   std::exception_ptr control_exception;
   std::array<double, 16> latest_o_t_ee{};
 
@@ -171,60 +282,87 @@ bool moveToTargetAndCollect(franka::Robot &robot, const JointTarget &target,
     try {
       bool initialized = false;
       double elapsed_time = 0.0;
-      double motion_duration = kMinimumMotionDuration;
-      JointTarget start{};
+      calibration::JointMotionPlan motion_plan;
 
       robot.control([&](const franka::RobotState &robot_state,
                         franka::Duration period) -> franka::JointPositions {
+        if (!calibration::pandaJointStateIsSafe(robot_state.q_d)) {
+          throw std::runtime_error(
+              "ft_sensor_joint_pose_calibrator: invalid Franka q_d");
+        }
         latest_o_t_ee = robot_state.O_T_EE;
 
         if (!initialized) {
-          start = robot_state.q_d;
-          double max_delta = 0.0;
-          for (std::size_t i = 0; i < kJointCount; ++i) {
-            max_delta = std::max(max_delta, std::abs(target[i] - start[i]));
+          const calibration::JointMotionStatus plan_status =
+              calibration::makeJointMotionPlan(robot_state.q_d, target,
+                                               speed_factor, &motion_plan);
+          if (plan_status != calibration::JointMotionStatus::kValid) {
+            throw std::runtime_error(
+                std::string("ft_sensor_joint_pose_calibrator: motion plan: ") +
+                calibration::jointMotionStatusName(plan_status));
           }
-          const double max_velocity =
-              std::max(1.0e-3, kNominalMaxJointVelocity * speed_factor);
-          motion_duration =
-              std::max(kMinimumMotionDuration, max_delta / max_velocity);
+          planned_motion_duration_seconds.store(motion_plan.motion_duration_s,
+                                                std::memory_order_release);
           initialized = true;
           ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: target "
                           << target_index + 1
-                          << ", max joint delta = " << max_delta
-                          << " rad, duration = " << motion_duration << " s");
+                          << ", max joint delta = "
+                          << motion_plan.max_delta_rad
+                          << " rad, duration = "
+                          << motion_plan.motion_duration_s << " s");
         }
 
-        elapsed_time += period.toSec();
-        const double phase =
-            std::clamp(elapsed_time / motion_duration, 0.0, 1.0);
-        const double ratio = 10.0 * std::pow(phase, 3) -
-                             15.0 * std::pow(phase, 4) +
-                             6.0 * std::pow(phase, 5);
-
-        JointTarget command{};
-        for (std::size_t i = 0; i < kJointCount; ++i) {
-          command[i] = start[i] + ratio * (target[i] - start[i]);
+        const double control_period_s = period.toSec();
+        calibration::JointMotionStep motion_step;
+        const calibration::JointMotionStatus step_status =
+            calibration::advanceJointMotion(
+                motion_plan, elapsed_time, control_period_s, &motion_step);
+        if (step_status != calibration::JointMotionStatus::kValid) {
+          throw std::runtime_error(
+              std::string("ft_sensor_joint_pose_calibrator: motion step: ") +
+              calibration::jointMotionStatusName(step_status));
         }
+        elapsed_time = motion_step.elapsed_time_s;
 
-        if (phase >= 1.0) {
+        if (finish.load(std::memory_order_acquire)) {
+          return franka::MotionFinished(
+              franka::JointPositions(motion_step.command));
+        }
+        if (motion_step.phase >= 1.0) {
           reached.store(true, std::memory_order_release);
-          if (finish.load(std::memory_order_acquire)) {
-            return franka::MotionFinished(franka::JointPositions(target));
-          }
           return franka::JointPositions(target);
         }
-        return franka::JointPositions(command);
+        return franka::JointPositions(motion_step.command);
       });
     } catch (...) {
       control_exception = std::current_exception();
     }
     control_done.store(true, std::memory_order_release);
   });
+  calibration::ControlThreadGuard control_thread_guard(finish,
+                                                        control_thread);
 
-  ros::Rate wait_rate(100.0);
+  ros::WallRate wait_rate(100.0);
+  auto reach_deadline =
+      std::chrono::steady_clock::now() +
+      std::chrono::duration<double>(wait_timeout);
+  bool planned_deadline_set = false;
+  bool reach_timed_out = false;
   while (ros::ok() && !reached.load(std::memory_order_acquire) &&
          !control_done.load(std::memory_order_acquire)) {
+    const auto steady_now = std::chrono::steady_clock::now();
+    const double planned_duration =
+        planned_motion_duration_seconds.load(std::memory_order_acquire);
+    if (!planned_deadline_set && std::isfinite(planned_duration)) {
+      reach_deadline =
+          steady_now +
+          std::chrono::duration<double>(planned_duration + wait_timeout);
+      planned_deadline_set = true;
+    }
+    if (steady_now >= reach_deadline) {
+      reach_timed_out = true;
+      break;
+    }
     wait_rate.sleep();
   }
 
@@ -235,7 +373,7 @@ bool moveToTargetAndCollect(franka::Robot &robot, const JointTarget &target,
     ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: target "
                     << target_index + 1 << " reached, settling for "
                     << settle_time << " s");
-    ros::Duration(settle_time).sleep();
+    ros::WallDuration(settle_time).sleep();
 
     success = collector->collectMean(sample_count, sample_rate, wait_timeout,
                                      &mean_force_sensor, &mean_torque_sensor);
@@ -243,16 +381,17 @@ bool moveToTargetAndCollect(franka::Robot &robot, const JointTarget &target,
       ROS_FATAL_STREAM("ft_sensor_joint_pose_calibrator: target "
                        << target_index + 1 << " raw wrench sampling timeout");
     }
+  } else if (reach_timed_out) {
+    ROS_FATAL_STREAM("ft_sensor_joint_pose_calibrator: target "
+                     << target_index + 1
+                     << " motion wait exceeded the steady-clock deadline");
   } else {
     ROS_FATAL_STREAM("ft_sensor_joint_pose_calibrator: target "
                      << target_index + 1
                      << " control ended before reaching target");
   }
 
-  finish.store(true, std::memory_order_release);
-  if (control_thread.joinable()) {
-    control_thread.join();
-  }
+  control_thread_guard.finishAndJoin();
   if (control_exception) {
     std::rethrow_exception(control_exception);
   }
@@ -352,18 +491,22 @@ int main(int argc, char **argv) {
     ROS_FATAL("ft_sensor_joint_pose_calibrator: `robot_ip` is empty");
     return 1;
   }
-  if (speed_factor <= 0.0 || speed_factor > 1.0) {
-    ROS_FATAL_STREAM(
-        "ft_sensor_joint_pose_calibrator: speed_factor must be in (0, 1], got "
-        << speed_factor);
-    return 1;
-  }
-  if (sample_count <= 0 || sample_rate <= 0.0 || wait_timeout <= 0.0 ||
-      settle_time < 0.0) {
-    ROS_FATAL("ft_sensor_joint_pose_calibrator: invalid sampling parameters");
-    return 1;
-  }
   if (!readJointTargets(motion_nh, &joint_targets)) {
+    return 1;
+  }
+  calibration::JointPoseCalibrationParameters parameters;
+  parameters.speed_factor = speed_factor;
+  parameters.settle_time_s = settle_time;
+  parameters.sample_count = sample_count;
+  parameters.sample_rate_hz = sample_rate;
+  parameters.wait_timeout_s = wait_timeout;
+  parameters.joint_targets = joint_targets;
+  const calibration::JointPoseParameterStatus parameter_status =
+      calibration::validateJointPoseCalibrationParameters(parameters);
+  if (parameter_status != calibration::JointPoseParameterStatus::kValid) {
+    ROS_FATAL_STREAM(
+        "ft_sensor_joint_pose_calibrator: invalid startup parameters: "
+        << calibration::jointPoseParameterStatusName(parameter_status));
     return 1;
   }
 
@@ -379,7 +522,7 @@ int main(int argc, char **argv) {
     return 1;
   }
 
-  RawWrenchCollector collector;
+  RawWrenchCollector collector(mount_profile.sensor_frame_id);
   ros::Subscriber wrench_subscriber = public_node_handle.subscribe(
       interface_names.raw_wrench, 100, &RawWrenchCollector::callback,
       &collector);

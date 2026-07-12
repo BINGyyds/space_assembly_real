@@ -94,6 +94,30 @@ read_contract_file(FT_PROFILE_TEST
   "${SOURCE_ROOT}/test/ft_sensor_profile_test.cpp"
   "FT sensor profile pure-parser GTest"
 )
+read_contract_file(FT_SAMPLE_PAIRER_HEADER
+  "${SOURCE_ROOT}/include/space_assembly_sensor/ft_sample_pairer.h"
+  "FT sample-pairer public header"
+)
+read_contract_file(FT_SAMPLE_PAIRER_SOURCE
+  "${SOURCE_ROOT}/src/ft_sample_pairer.cpp"
+  "FT sample-pairer source"
+)
+read_contract_file(FT_SAMPLE_PAIRER_TEST
+  "${SOURCE_ROOT}/test/ft_sample_pairer_test.cpp"
+  "FT sample-pairer GTest"
+)
+read_contract_file(FT_WRENCH_FILTER_HEADER
+  "${SOURCE_ROOT}/include/space_assembly_sensor/ft_wrench_filter.h"
+  "FT wrench-filter public header"
+)
+read_contract_file(FT_WRENCH_FILTER_SOURCE
+  "${SOURCE_ROOT}/src/ft_wrench_filter.cpp"
+  "FT wrench-filter source"
+)
+read_contract_file(FT_WRENCH_FILTER_TEST
+  "${SOURCE_ROOT}/test/ft_wrench_filter_test.cpp"
+  "FT wrench-filter GTest"
+)
 # Macro arguments are textually substituted, so protect CMake variable markers
 # before matching the literal target linkage below.
 string(REPLACE "$" "<DOLLAR>" SENSOR_CMAKE_LITERAL "${SENSOR_CMAKE}")
@@ -173,6 +197,22 @@ require_contract_match("${RAW_PUBLISHER_SOURCE}"
 require_contract_match("${RAW_PUBLISHER_SOURCE}" "publisher[.]getTopic"
   "raw publisher resolved-topic logging"
 )
+require_contract_match("${RAW_PUBLISHER_SOURCE}"
+  "space_assembly_msgs::FtWrenchStamped"
+  "raw publisher independent-identity FT message"
+)
+require_contract_match("${RAW_PUBLISHER_SOURCE}"
+  "source_frame_number[ \t\r\n]*=[ \t\r\n]*frame_number"
+  "raw publisher full-width SDK frame-number mapping"
+)
+forbid_contract_match("${RAW_PUBLISHER_SOURCE}"
+  "header[.]seq[ \t\r\n]*="
+  "raw publisher use of roscpp-owned Header.seq as source identity"
+)
+forbid_contract_match("${RAW_PUBLISHER_SOURCE}"
+  "source_frame_number[ \t\r\n]*=[^;]*total_bytes"
+  "raw publisher total-bytes source identity"
+)
 
 foreach(REQUIRED_CONTACT_INTERFACE raw_wrench contact_wrench)
   require_contract_match("${CONTACT_PUBLISHER_SOURCE}"
@@ -180,6 +220,70 @@ foreach(REQUIRED_CONTACT_INTERFACE raw_wrench contact_wrench)
     "contact publisher ${REQUIRED_CONTACT_INTERFACE} interface"
   )
 endforeach()
+foreach(PAIRER_CONSUMER_SOURCE CONTACT_PUBLISHER_SOURCE CALIBRATOR_SOURCE)
+  foreach(REQUIRED_PAIRER_TOKEN
+      space_assembly_sensor/ft_sample_pairer[.]h
+      FtSamplePairer
+      addRaw
+      addState
+      takeNext
+      steady_clock::now)
+    require_contract_match("${${PAIRER_CONSUMER_SOURCE}}"
+      "${REQUIRED_PAIRER_TOKEN}"
+      "${PAIRER_CONSUMER_SOURCE} pairer token ${REQUIRED_PAIRER_TOKEN}"
+    )
+  endforeach()
+endforeach()
+require_contract_match("${CONTACT_PUBLISHER_SOURCE}"
+  "header[ \t\r\n]*=[ \t\r\n]*[^;]*raw[^;]*header"
+  "contact publisher raw-header copy"
+)
+require_contract_match("${CONTACT_PUBLISHER_SOURCE}"
+  "source_frame_number[ \t\r\n]*=[ \t\r\n]*[^;]*raw[^;]*source_frame_number"
+  "contact publisher hardware-frame identity copy"
+)
+require_contract_match("${CONTACT_PUBLISHER_SOURCE}"
+  "advertise[ \t\r\n]*<[ \t\r\n]*space_assembly_msgs::FtWrenchStamped"
+  "contact publisher independent-identity FT output type"
+)
+require_contract_match("${CONTACT_PUBLISHER_SOURCE}"
+  "header[.]frame_id[ \t\r\n]*=[ \t\r\n]*output_frame_id_"
+  "contact publisher canonical output-frame replacement"
+)
+require_contract_match("${CONTACT_PUBLISHER_SOURCE}"
+  "space_assembly_sensor/ft_wrench_filter[.]h"
+  "contact publisher physical wrench-filter include"
+)
+require_contract_match("${CONTACT_PUBLISHER_SOURCE}"
+  "FtWrenchFilter"
+  "contact publisher physical wrench-filter use"
+)
+require_contract_match("${CONTACT_PUBLISHER_SOURCE}"
+  "compensateFtSensorWrenchChecked[ \t\r\n]*[(]"
+  "contact publisher checked transactional compensation"
+)
+require_contract_match("${CONTACT_PUBLISHER_SOURCE}"
+  "param[^;]*[\"]filter_cutoff_hz[\"]"
+  "contact publisher physical filter-cutoff read"
+)
+foreach(LEGACY_FILTER_KEY filter_alpha publish_rate)
+  require_contract_match("${CONTACT_PUBLISHER_SOURCE}"
+    "hasParam[ \t\r\n]*[(][ \t\r\n]*[\"]${LEGACY_FILTER_KEY}[\"]"
+    "contact publisher fail-closed ${LEGACY_FILTER_KEY} detection"
+  )
+  forbid_contract_match("${CONTACT_PUBLISHER_SOURCE}"
+    "(param|getParam)[^;]*[\"]${LEGACY_FILTER_KEY}[\"]"
+    "contact publisher legacy ${LEGACY_FILTER_KEY} value read"
+  )
+endforeach()
+forbid_contract_match("${CONTACT_PUBLISHER_SOURCE}"
+  "(createTimer|createSteadyTimer|ros::Timer|ros::SteadyTimer|timerCallback)"
+  "contact publisher cached-data timer"
+)
+forbid_contract_match("${CONTACT_PUBLISHER_SOURCE}"
+  "header[.]stamp[ \t\r\n]*=[ \t\r\n]*ros::Time::now"
+  "contact publisher output stamp rewritten with now"
+)
 require_contract_match("${CONTACT_PUBLISHER_SOURCE}"
   "public_node_handle[.]subscribe[^;]*interface_names[.]raw_wrench"
   "contact publisher public raw-wrench subscription"
@@ -213,6 +317,18 @@ require_contract_match("${CALIBRATOR_SOURCE}"
 require_contract_match("${CALIBRATOR_SOURCE}"
   "nh[.]subscribe[ \t\r\n]*[(][ \t\r\n]*[\"]franka_states[\"]"
   "calibrator remappable local Franka-state subscription"
+)
+require_contract_match("${CALIBRATOR_SOURCE}"
+  "LatestMessages[ \t\r\n]+latest_messages[ \t\r\n]*[(][ \t\r\n]*mount_profile[.]sensor_frame_id[ \t\r\n]*[)]"
+  "calibrator canonical sensor-frame injection"
+)
+require_contract_match("${CALIBRATOR_SOURCE}"
+  "message->header[.]frame_id[ \t\r\n]*!=[ \t\r\n]*sensor_frame_id_"
+  "calibrator exact raw sensor-frame rejection"
+)
+require_contract_match("${CALIBRATOR_SOURCE}"
+  "const[ \t\r\n]+std::string[ \t\r\n]+sensor_frame_id_"
+  "calibrator immutable canonical sensor-frame member"
 )
 foreach(REQUIRED_CALIBRATOR_TOPIC_API
     wrench_subscriber[.]getTopic state_subscriber[.]getTopic)
@@ -254,18 +370,75 @@ forbid_contract_match("${FT_PROFILE_TEST}" "ros/node_handle[.]h"
 forbid_contract_match("${FT_PROFILE_TEST}" "ros::NodeHandle"
   "ROS NodeHandle use in pure FT profile GTest"
 )
+foreach(REQUIRED_TEST_MAIN_TOKEN
+    "int[ \t\r\n]+main[ \t\r\n]*[(]"
+    "testing::InitGoogleTest[ \t\r\n]*[(]"
+    "RUN_ALL_TESTS[ \t\r\n]*[(]")
+  require_contract_match("${FT_PROFILE_TEST}"
+    "${REQUIRED_TEST_MAIN_TOKEN}"
+    "FT sensor profile GTest explicit main token ${REQUIRED_TEST_MAIN_TOKEN}"
+  )
+endforeach()
+
+foreach(REQUIRED_PAIRER_API_TOKEN
+    FtPairingLimits FtIngressStatus FtPairStatus FtSamplePair FtSamplePairer
+    source_epoch reset_filter max_state_samples
+    space_assembly_msgs/FtWrenchStamped[.]h)
+  require_contract_match("${FT_SAMPLE_PAIRER_HEADER}"
+    "${REQUIRED_PAIRER_API_TOKEN}"
+    "FT sample-pairer API token ${REQUIRED_PAIRER_API_TOKEN}"
+  )
+endforeach()
+foreach(REQUIRED_FILTER_API_TOKEN FtWrenchFilter valid reset)
+  require_contract_match("${FT_WRENCH_FILTER_HEADER}"
+    "${REQUIRED_FILTER_API_TOKEN}"
+    "FT wrench-filter API token ${REQUIRED_FILTER_API_TOKEN}"
+  )
+endforeach()
 require_contract_match("${SENSOR_CMAKE}"
   "src/ft_sensor_profile[.]cpp"
   "ft_sensor_profile library source"
 )
+foreach(REQUIRED_SENSOR_SOURCE
+    src/ft_sample_pairer[.]cpp
+    src/ft_wrench_filter[.]cpp)
+  require_contract_match("${SENSOR_CMAKE}"
+    "${REQUIRED_SENSOR_SOURCE}"
+    "sensor library source ${REQUIRED_SENSOR_SOURCE}"
+  )
+endforeach()
+foreach(NEW_TEST_TARGET ft_sample_pairer_test ft_wrench_filter_test)
+  require_contract_match("${SENSOR_CMAKE}"
+    "catkin_add_gtest[ \t\r\n]*[(][ \t\r\n]*${NEW_TEST_TARGET}[ \t\r\n]+test/${NEW_TEST_TARGET}[.]cpp"
+    "${NEW_TEST_TARGET} catkin GTest target"
+  )
+  require_contract_match("${SENSOR_CMAKE_LITERAL}"
+    "target_link_libraries[ \t\r\n]*[(][ \t\r\n]*${NEW_TEST_TARGET}[^)]*<DOLLAR>[{]PROJECT_NAME[}]"
+    "${NEW_TEST_TARGET} sensor-library linkage"
+  )
+  require_contract_match("${SENSOR_CMAKE}"
+    "target_compile_features[ \t\r\n]*[(][ \t\r\n]*${NEW_TEST_TARGET}[ \t\r\n]+PRIVATE[ \t\r\n]+cxx_std_17"
+    "${NEW_TEST_TARGET} C++17 compile feature"
+  )
+  require_contract_match("${SENSOR_CMAKE_LITERAL}"
+    "add_dependencies[ \t\r\n]*[(][ \t\r\n]*${NEW_TEST_TARGET}[^)]*<DOLLAR>[{]catkin_EXPORTED_TARGETS[}]"
+    "${NEW_TEST_TARGET} generated-message dependency"
+  )
+endforeach()
 require_contract_match("${SENSOR_CMAKE}" "xmlrpcpp"
   "sensor xmlrpcpp CMake dependency"
+)
+require_contract_match("${SENSOR_CMAKE}" "space_assembly_msgs"
+  "sensor FT message CMake dependency"
 )
 require_contract_match("${SENSOR_CMAKE}" "DEPENDS[ \\t\\r\\n]+Eigen3"
   "sensor Eigen3 export"
 )
 require_contract_match("${SENSOR_PACKAGE}" "<depend>xmlrpcpp</depend>"
   "sensor xmlrpcpp package dependency"
+)
+require_contract_match("${SENSOR_PACKAGE}" "space_assembly_msgs"
+  "sensor FT message package dependency"
 )
 require_contract_match("${SENSOR_PACKAGE}" "<build_depend>eigen</build_depend>"
   "sensor Eigen build dependency"
