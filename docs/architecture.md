@@ -59,8 +59,8 @@ Hold 与运动轨迹共用该链路。`send_hold_command.sh` 发送类型化 hol
 读取 Franka state/model
 -> ControllerRuntime 选择并采样 trajectory
 -> desired.feedforward_wrench_desired_tool（仅 trajectory 命令）
--> 组装阻抗算法输入
--> classical 或 SE(3) algorithm.update()
+-> ComplianceFrameAdapter 旋转 K/D 和 desired-tool wrench
+-> 启动期选中的唯一 classical 或 SE(3) algorithm.update()
 -> 绝对力矩与单周期变化率限幅
 -> setCommand()
 -> 低频 status/diagnostics
@@ -70,11 +70,27 @@ Hold 与运动轨迹共用该链路。`send_hold_command.sh` 发送类型化 hol
 
 - `Controller`：硬件 handle、算法输入/输出、trajectory 前馈映射、力矩安全和下发。
 - `ControllerRuntime`：trajectory/cancel ROS 回调、命令 mailbox、统一轨迹采样、reference 生命周期和状态发布；不订阅 measured/contact wrench。
+- `ControllerProfile/AlgorithmFactory`：只在 `Controller::init()` 读取绝对
+  canonical/advanced namespace，并构造一个算法；失败时不回退到 classical。
+- `ComplianceFrameAdapter`：把 profile K/D 从 `base|tool` 柔顺轴转换到
+  算法 native frame；tool 轴跟随期望 TCP 姿态。
 - `ClassicalImpedanceAlgorithm`：base/world 几何误差与几何 twist。
 - `Se3ImpedanceAlgorithm`：attachment body frame 下的李群误差动力学。
 - `franka_model`：把 `O_T_EE` 模型数据转换到 attachment TCP。
 
 诊断 topic `/space_assembly/control/diagnostics` 默认关闭；启用后发布期望/实际 body twist、任务/零空间/Coriolis 力矩、限幅前后力矩和 `Jdot*qdot`。
+
+controller strategy 和 compliance frame 只在启动期选择：
+
+```bash
+tools/start_control_stack.sh controller_profile:=classical_default control_frame:=base
+tools/start_control_stack.sh controller_profile:=se3_default control_frame:=tool
+```
+
+空 `control_frame` 使用 profile 默认并清除同一参数服务器上一次显式 override。
+运行路径没有第二个 plugin、type/frame switch、参数读取或字符串构造。
+status/diagnostics 中的 `compliance_frame` 只表示 K/D 柔顺轴；`error_frame`
+独立表示算法 native task-error frame（classical 为 base，SE(3) 为 current TCP）。
 
 ## Trajectory Semantics
 

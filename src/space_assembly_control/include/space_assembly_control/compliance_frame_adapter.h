@@ -33,8 +33,10 @@ public:
              ComplianceFrameOutput *output) const noexcept;
 
 private:
-  ControllerType controller_type_;
-  ComplianceFrame compliance_frame_;
+  using AdaptFunction = bool (*)(const ComplianceFrameInput &,
+                                 ComplianceFrameOutput *) noexcept;
+
+  const AdaptFunction adapt_function_;
 };
 
 } // namespace space_assembly_control

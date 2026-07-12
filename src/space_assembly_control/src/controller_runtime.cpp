@@ -17,10 +17,111 @@ namespace lie = space_assembly_common::lie_group;
 namespace reference_trajectory = space_assembly_common::reference_trajectory;
 namespace transformations = space_assembly_common::transformations;
 
+namespace {
+
+static_assert(
+    static_cast<std::uint8_t>(ControllerType::kClassicalImpedance) ==
+    space_assembly_msgs::ControllerStatus::
+        CONTROLLER_TYPE_CLASSICAL_IMPEDANCE);
+static_assert(static_cast<std::uint8_t>(ControllerType::kSe3Impedance) ==
+              space_assembly_msgs::ControllerStatus::
+                  CONTROLLER_TYPE_SE3_IMPEDANCE);
+static_assert(static_cast<std::uint8_t>(ComplianceFrame::kBase) ==
+              space_assembly_msgs::ControllerStatus::COMPLIANCE_FRAME_BASE);
+static_assert(static_cast<std::uint8_t>(ComplianceFrame::kTool) ==
+              space_assembly_msgs::ControllerStatus::COMPLIANCE_FRAME_TOOL);
+static_assert(static_cast<std::uint8_t>(ConfigSource::kCodeDefault) ==
+              space_assembly_msgs::ControllerStatus::
+                  CONTROL_FRAME_SOURCE_CODE_DEFAULT);
+static_assert(static_cast<std::uint8_t>(ConfigSource::kCanonical) ==
+              space_assembly_msgs::ControllerStatus::
+                  CONTROL_FRAME_SOURCE_CANONICAL);
+static_assert(static_cast<std::uint8_t>(ConfigSource::kLegacy) ==
+              space_assembly_msgs::ControllerStatus::
+                  CONTROL_FRAME_SOURCE_LEGACY);
+static_assert(static_cast<std::uint8_t>(ConfigSource::kExplicitScalar) ==
+              space_assembly_msgs::ControllerStatus::
+                  CONTROL_FRAME_SOURCE_EXPLICIT_SCALAR);
+static_assert(
+    space_assembly_msgs::ControllerStatus::
+        CONTROLLER_TYPE_CLASSICAL_IMPEDANCE ==
+    space_assembly_msgs::ControllerDiagnostics::
+        CONTROLLER_TYPE_CLASSICAL_IMPEDANCE);
+static_assert(space_assembly_msgs::ControllerStatus::
+                  CONTROLLER_TYPE_SE3_IMPEDANCE ==
+              space_assembly_msgs::ControllerDiagnostics::
+                  CONTROLLER_TYPE_SE3_IMPEDANCE);
+static_assert(space_assembly_msgs::ControllerStatus::COMPLIANCE_FRAME_BASE ==
+              space_assembly_msgs::ControllerDiagnostics::
+                  COMPLIANCE_FRAME_BASE);
+static_assert(space_assembly_msgs::ControllerStatus::COMPLIANCE_FRAME_TOOL ==
+              space_assembly_msgs::ControllerDiagnostics::
+                  COMPLIANCE_FRAME_TOOL);
+static_assert(space_assembly_msgs::ControllerStatus::ERROR_FRAME_BASE ==
+              space_assembly_msgs::ControllerDiagnostics::ERROR_FRAME_BASE);
+static_assert(
+    space_assembly_msgs::ControllerStatus::ERROR_FRAME_CURRENT_TCP ==
+    space_assembly_msgs::ControllerDiagnostics::ERROR_FRAME_CURRENT_TCP);
+static_assert(
+    space_assembly_msgs::ControllerStatus::CONTROL_FRAME_SOURCE_CODE_DEFAULT ==
+    space_assembly_msgs::ControllerDiagnostics::
+        CONTROL_FRAME_SOURCE_CODE_DEFAULT);
+static_assert(
+    space_assembly_msgs::ControllerStatus::CONTROL_FRAME_SOURCE_CANONICAL ==
+    space_assembly_msgs::ControllerDiagnostics::
+        CONTROL_FRAME_SOURCE_CANONICAL);
+static_assert(
+    space_assembly_msgs::ControllerStatus::CONTROL_FRAME_SOURCE_LEGACY ==
+    space_assembly_msgs::ControllerDiagnostics::CONTROL_FRAME_SOURCE_LEGACY);
+static_assert(
+    space_assembly_msgs::ControllerStatus::
+        CONTROL_FRAME_SOURCE_EXPLICIT_SCALAR ==
+    space_assembly_msgs::ControllerDiagnostics::
+        CONTROL_FRAME_SOURCE_EXPLICIT_SCALAR);
+
+bool validControllerType(const ControllerType type) noexcept {
+  switch (type) {
+  case ControllerType::kClassicalImpedance:
+  case ControllerType::kSe3Impedance:
+    return true;
+  }
+  return false;
+}
+
+bool validComplianceFrame(const ComplianceFrame frame) noexcept {
+  switch (frame) {
+  case ComplianceFrame::kBase:
+  case ComplianceFrame::kTool:
+    return true;
+  }
+  return false;
+}
+
+bool validConfigSource(const ConfigSource source) noexcept {
+  switch (source) {
+  case ConfigSource::kCodeDefault:
+  case ConfigSource::kCanonical:
+  case ConfigSource::kLegacy:
+  case ConfigSource::kExplicitScalar:
+    return true;
+  }
+  return false;
+}
+
+} // namespace
+
 bool ControllerRuntime::init(
     ros::NodeHandle &node_handle,
-    const space_assembly_common::tcp_frame::TcpFrameConfig &tcp_frame) {
+    const space_assembly_common::tcp_frame::TcpFrameConfig &tcp_frame,
+    const ControllerIdentity &identity) {
   (void)tcp_frame;
+  if (!validControllerType(identity.controller_type) ||
+      !validComplianceFrame(identity.compliance_frame) ||
+      !validConfigSource(identity.control_frame_source) ||
+      identity.controller_profile_name.empty()) {
+    ROS_ERROR_STREAM("ControllerRuntime: invalid fixed controller identity");
+    return false;
+  }
   ros::NodeHandle hardware_nh(node_handle, "hardware");
   ros::NodeHandle controller_nh(node_handle, "controller");
   ros::NodeHandle safety_nh(node_handle, "safety");
@@ -106,10 +207,35 @@ bool ControllerRuntime::init(
       realtime_tools::RealtimePublisher<space_assembly_msgs::ControllerStatus>>(
       node_handle, status_topic_, 1);
   status_publisher_->msg_.detail = "see_state_and_fault_code";
+  status_publisher_->msg_.controller_type =
+      static_cast<std::uint8_t>(identity.controller_type);
+  status_publisher_->msg_.compliance_frame =
+      static_cast<std::uint8_t>(identity.compliance_frame);
+  status_publisher_->msg_.error_frame =
+      identity.controller_type == ControllerType::kClassicalImpedance
+          ? space_assembly_msgs::ControllerStatus::ERROR_FRAME_BASE
+          : space_assembly_msgs::ControllerStatus::ERROR_FRAME_CURRENT_TCP;
+  status_publisher_->msg_.control_frame_source =
+      static_cast<std::uint8_t>(identity.control_frame_source);
+  status_publisher_->msg_.controller_profile_name =
+      identity.controller_profile_name;
   if (diagnostics_enabled_) {
     diagnostics_publisher_ = std::make_unique<realtime_tools::RealtimePublisher<
         space_assembly_msgs::ControllerDiagnostics>>(node_handle,
                                                      diagnostics_topic_, 1);
+    diagnostics_publisher_->msg_.controller_type =
+        static_cast<std::uint8_t>(identity.controller_type);
+    diagnostics_publisher_->msg_.compliance_frame =
+        static_cast<std::uint8_t>(identity.compliance_frame);
+    diagnostics_publisher_->msg_.error_frame =
+        identity.controller_type == ControllerType::kClassicalImpedance
+            ? space_assembly_msgs::ControllerDiagnostics::ERROR_FRAME_BASE
+            : space_assembly_msgs::ControllerDiagnostics::
+                  ERROR_FRAME_CURRENT_TCP;
+    diagnostics_publisher_->msg_.control_frame_source =
+        static_cast<std::uint8_t>(identity.control_frame_source);
+    diagnostics_publisher_->msg_.controller_profile_name =
+        identity.controller_profile_name;
   }
   return true;
 }

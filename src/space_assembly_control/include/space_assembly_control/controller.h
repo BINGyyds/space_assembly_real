@@ -1,7 +1,7 @@
 #pragma once
 
-#include <memory>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -12,7 +12,9 @@
 #include <ros/node_handle.h>
 
 #include "space_assembly_common/tcp_frame.h"
+#include "space_assembly_control/compliance_frame_adapter.h"
 #include "space_assembly_control/controller_core.h"
+#include "space_assembly_control/controller_profile.h"
 #include "space_assembly_control/controller_runtime.h"
 #include "space_assembly_control/franka_model.h"
 #include "space_assembly_control/impedance_algorithm.h"
@@ -59,17 +61,17 @@ private:
                                const ros::Duration &period,
                                CommandResult *result);
   void resetSelectedAlgorithm();
-  const char *impedanceTypeName() const;
 
   std::string arm_id_;
-  ControllerType impedance_type_{ControllerType::kClassicalImpedance};
+  std::string controller_config_ns_;
+  std::string advanced_config_ns_;
   space_assembly_common::tcp_frame::TcpFrameConfig tcp_frame_;
   TorqueSafetyLimits torque_safety_limits_;
-  math::Matrix6d native_stiffness_ = math::Matrix6d::Identity();
-  math::Matrix6d native_damping_ = math::Matrix6d::Identity();
+  ResolvedControllerConfiguration configuration_;
 
   ControllerRuntime runtime_;
   std::unique_ptr<ControllerCore> controller_core_;
+  std::unique_ptr<ComplianceFrameAdapter> frame_adapter_;
   std::unique_ptr<ImpedanceAlgorithm> impedance_algorithm_;
   RobotHealthGate robot_health_gate_;
 

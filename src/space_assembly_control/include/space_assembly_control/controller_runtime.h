@@ -15,11 +15,19 @@
 
 #include "space_assembly_common/tcp_frame.h"
 #include "space_assembly_control/controller_core.h"
+#include "space_assembly_control/controller_profile.h"
 #include "space_assembly_control/controller_status_publish_gate.h"
 #include "space_assembly_control/franka_model.h"
 #include "space_assembly_control/trajectory_command_mailbox.h"
 
 namespace space_assembly_control {
+
+struct ControllerIdentity {
+  ControllerType controller_type = ControllerType::kClassicalImpedance;
+  ComplianceFrame compliance_frame = ComplianceFrame::kBase;
+  ConfigSource control_frame_source = ConfigSource::kCodeDefault;
+  std::string controller_profile_name;
+};
 
 class ControllerRuntime {
 public:
@@ -42,7 +50,8 @@ public:
   };
 
   bool init(ros::NodeHandle &node_handle,
-            const space_assembly_common::tcp_frame::TcpFrameConfig &tcp_frame);
+            const space_assembly_common::tcp_frame::TcpFrameConfig &tcp_frame,
+            const ControllerIdentity &identity);
   void starting(const ros::Time &time, const math::ModelData &model_data);
 
   ReferenceSelectionResult selectReference(

@@ -2,6 +2,11 @@
 
 本仓库将末端六维力传感器作为独立传感器链路接入。HPS74B 通过 RS422 转串口读取，raw wrench 先发布为 ROS topic，标定与重力补偿在 `space_assembly_sensor` 中完成。补偿结果用于监测、接触检测和实验记录，不进入 `space_assembly_control` 的控制 torque。
 
+controller 的 `controller_profile` 与 `control_frame` 是启动期阻抗策略/柔顺轴
+选择，不是 FT feedback 开关。classical/base、classical/tool、SE(3)/base 和
+SE(3)/tool 四种组合都保持 measured/contact wrench 与 torque 路径隔离；只有
+trajectory 自带的 desired-tool wrench 作为正号前馈命令进入算法。
+
 ## 参考方法
 
 `ref/SingoriX/Core/singorix_tools` 的 `FT_sensor_calib` 使用多姿态静态标定，不是简单单点清零。它在多个静止姿态采集 wrench 均值，基于静力平衡同时估计传感器零偏、末端负载质量、质心和必要的安装外参。

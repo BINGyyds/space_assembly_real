@@ -11,6 +11,7 @@ set(RUNTIME_HEADER
 )
 set(RUNTIME_SOURCE "${SOURCE_ROOT}/src/controller_runtime.cpp")
 set(CONTROLLER_SOURCE "${SOURCE_ROOT}/src/controller.cpp")
+set(BUILDER_SOURCE "${SOURCE_ROOT}/src/impedance_input_builder.cpp")
 set(IMPEDANCE_HEADER
   "${SOURCE_ROOT}/include/space_assembly_control/impedance_algorithm.h"
 )
@@ -20,6 +21,7 @@ foreach(SOURCE_FILE
     "${RUNTIME_HEADER}"
     "${RUNTIME_SOURCE}"
     "${CONTROLLER_SOURCE}"
+    "${BUILDER_SOURCE}"
     "${IMPEDANCE_HEADER}")
   if(NOT EXISTS "${SOURCE_FILE}")
     message(FATAL_ERROR "Missing controller wrench boundary: ${SOURCE_FILE}")
@@ -95,18 +97,65 @@ string(REPLACE "\t" " " CONTROLLER_SOURCE_NORMALIZED
   "${CONTROLLER_SOURCE_NORMALIZED}"
 )
 string(REGEX MATCHALL
-  "input\\.native_feedforward_wrench"
-  NATIVE_FEEDFORWARD_ASSIGNMENTS
+  "buildImpedanceInput[ \t\r\n]*\\("
+  BUILDER_CALLS
   "${CONTROLLER_SOURCE_CONTENT}"
 )
-list(LENGTH NATIVE_FEEDFORWARD_ASSIGNMENTS
-  NATIVE_FEEDFORWARD_ASSIGNMENT_COUNT
-)
-if(NOT NATIVE_FEEDFORWARD_ASSIGNMENT_COUNT EQUAL 1 OR
-   NOT CONTROLLER_SOURCE_NORMALIZED MATCHES
-     "input\\.native_feedforward_wrench *= *desired\\.feedforward_wrench_desired_tool *;")
+list(LENGTH BUILDER_CALLS BUILDER_CALL_COUNT)
+if(NOT BUILDER_CALL_COUNT EQUAL 1)
   message(FATAL_ERROR
-    "Expected exactly one desired-tool to native feedforward-wrench mapping"
+    "Controller must call buildImpedanceInput exactly once"
+  )
+endif()
+if(CONTROLLER_SOURCE_CONTENT MATCHES
+   "input\\.native_feedforward_wrench[ \t\r\n]*=")
+  message(FATAL_ERROR
+    "Controller must not bypass the compliance-frame input builder"
+  )
+endif()
+
+file(READ "${BUILDER_SOURCE}" BUILDER_SOURCE_CONTENT)
+string(REPLACE "\n" " " BUILDER_SOURCE_NORMALIZED
+  "${BUILDER_SOURCE_CONTENT}"
+)
+string(REPLACE "\r" " " BUILDER_SOURCE_NORMALIZED
+  "${BUILDER_SOURCE_NORMALIZED}"
+)
+string(REPLACE "\t" " " BUILDER_SOURCE_NORMALIZED
+  "${BUILDER_SOURCE_NORMALIZED}"
+)
+string(REGEX MATCHALL
+  "frame_input\\.feedforward_wrench_desired_tool[ \t\r\n]*="
+  DESIRED_TOOL_BUILDER_ASSIGNMENTS
+  "${BUILDER_SOURCE_CONTENT}"
+)
+list(LENGTH DESIRED_TOOL_BUILDER_ASSIGNMENTS
+  DESIRED_TOOL_BUILDER_ASSIGNMENT_COUNT
+)
+if(NOT DESIRED_TOOL_BUILDER_ASSIGNMENT_COUNT EQUAL 1 OR
+   NOT BUILDER_SOURCE_NORMALIZED MATCHES
+     "frame_input\\.feedforward_wrench_desired_tool *= *reference\\.feedforward_wrench_desired_tool *;")
+  message(FATAL_ERROR
+    "Builder must map the desired-tool wrench into the adapter exactly once"
+  )
+endif()
+string(REGEX MATCHALL
+  "candidate\\.native_feedforward_wrench[ \t\r\n]*="
+  NATIVE_BUILDER_ASSIGNMENTS
+  "${BUILDER_SOURCE_CONTENT}"
+)
+list(LENGTH NATIVE_BUILDER_ASSIGNMENTS NATIVE_BUILDER_ASSIGNMENT_COUNT)
+if(NOT NATIVE_BUILDER_ASSIGNMENT_COUNT EQUAL 1 OR
+   NOT BUILDER_SOURCE_NORMALIZED MATCHES
+     "candidate\\.native_feedforward_wrench *= *frame_output\\.native_feedforward_wrench *;")
+  message(FATAL_ERROR
+    "Builder must publish only the adapter-native feedforward wrench"
+  )
+endif()
+if(BUILDER_SOURCE_CONTENT MATCHES
+   "jacobian[ \t\r\n]*\\.transpose|body_jacobian[ \t\r\n]*\\.transpose")
+  message(FATAL_ERROR
+    "Builder must not apply the algorithm's J^T wrench mapping"
   )
 endif()
 

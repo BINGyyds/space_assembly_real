@@ -1,0 +1,10 @@
+schema_version: 1
+profile_name: se3_default
+algorithm: se3
+control_frame: tool
+stiffness: [2000.0, 2000.0, 2000.0, 500.0, 500.0, 500.0]
+damping: [100.0, 100.0, 100.0, 50.0, 50.0, 50.0]
+nullspace:
+  stiffness: 1.0
+  damping: 0.5
+apparent_inertia: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]

@@ -48,7 +48,7 @@ rospack plugins --attrib=plugin controller_interface | grep space_assembly_contr
 
 ```bash
 tools/start_hardware.sh
-tools/start_control_stack.sh
+tools/start_control_stack.sh controller_profile:=se3_default control_frame:=tool
 tools/send_hold_command.sh
 ```
 
@@ -59,6 +59,18 @@ tools/send_hold_command.sh
 ```bash
 rosservice call /controller_manager/list_controllers
 ```
+
+controller profile 与柔顺坐标只在启动时解析。可分别验证：
+
+```bash
+tools/start_control_stack.sh controller_profile:=classical_default control_frame:=base
+tools/start_control_stack.sh controller_profile:=classical_default control_frame:=tool
+tools/start_control_stack.sh controller_profile:=se3_default control_frame:=base
+tools/start_control_stack.sh controller_profile:=se3_default control_frame:=tool
+```
+
+省略 `control_frame` 时使用 profile 默认值（classical/base、SE(3)/tool）。
+切换配置需停止并重新加载 controller；不存在运行时切换 service。
 
 ## 4. Trajectory 链路
 
@@ -129,6 +141,11 @@ rostopic hz /space_assembly/control/status
 
 ```text
 active_reference
+controller_type
+controller_profile_name
+compliance_frame
+error_frame
+control_frame_source
 detail
 error
 error_dot
@@ -139,6 +156,8 @@ torque_rate_saturated
 ```
 
 如果 `active_reference=false`，优先检查 reference 是否超时或未发布。
+`compliance_frame` 是 K/D 柔顺轴，`error_frame` 是算法 native error frame；
+classical/tool 仍报告 base error，SE(3)/base 仍报告 current-TCP error。
 `feedforward_wrench_desired_tool` 是 trajectory 中采样出的期望工具轴前馈命令，不是 FT 传感器测量值。`measured_external_torque` 是 Franka 状态提供的关节外力矩估计，也不会作为本控制器的 wrench 反馈输入。
 
 排查轨迹抖动时，在 `controller.yaml` 中临时设置 `diagnostics/enabled: true`，再观察：

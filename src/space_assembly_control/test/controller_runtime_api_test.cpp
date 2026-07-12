@@ -15,6 +15,22 @@ struct HasAmbiguousExternalWrench<
     T, std::void_t<decltype(std::declval<T &>().external_wrench)>>
     : std::true_type {};
 
+template <typename T, typename = void>
+struct HasRuntimeControllerSwitch : std::false_type {};
+
+template <typename T>
+struct HasRuntimeControllerSwitch<
+    T, std::void_t<decltype(std::declval<T &>().setControllerType(
+           control::ControllerType::kClassicalImpedance))>> : std::true_type {};
+
+template <typename T, typename = void>
+struct HasRuntimeFrameSwitch : std::false_type {};
+
+template <typename T>
+struct HasRuntimeFrameSwitch<
+    T, std::void_t<decltype(std::declval<T &>().setComplianceFrame(
+           control::ComplianceFrame::kBase))>> : std::true_type {};
+
 using SelectionReturn = decltype(
     std::declval<control::ControllerRuntime &>().selectReferenceAtSteadyTime(
         std::declval<const control::TrajectorySteadyClock::time_point &>(),
@@ -26,6 +42,18 @@ static_assert(
 static_assert(
     !HasAmbiguousExternalWrench<control::ControllerRuntime::DesiredState>::value,
     "runtime desired state must not expose ambiguous external_wrench data");
+static_assert(!HasRuntimeControllerSwitch<control::ControllerRuntime>::value,
+              "runtime controller switching API is forbidden");
+static_assert(!HasRuntimeFrameSwitch<control::ControllerRuntime>::value,
+              "runtime compliance-frame switching API is forbidden");
+
+using RuntimeInitReturn = decltype(
+    std::declval<control::ControllerRuntime &>().init(
+        std::declval<ros::NodeHandle &>(),
+        std::declval<const space_assembly_common::tcp_frame::TcpFrameConfig &>(),
+        std::declval<const control::ControllerIdentity &>()));
+static_assert(std::is_same<RuntimeInitReturn, bool>::value,
+              "runtime init must receive fixed startup identity");
 
 TEST(ControllerRuntimeApi, DesiredStateNamesFeedforwardCommandAndItsFrame) {
   control::ControllerRuntime::DesiredState desired;
@@ -34,6 +62,21 @@ TEST(ControllerRuntimeApi, DesiredStateNamesFeedforwardCommandAndItsFrame) {
 
   EXPECT_EQ(desired.feedforward_wrench_desired_tool[0], 1.0);
   EXPECT_EQ(desired.feedforward_wrench_desired_tool[5], -6.0);
+}
+
+TEST(ControllerRuntimeApi, IdentityCarriesOnlyFixedStartupSelection) {
+  control::ControllerIdentity identity;
+  identity.controller_type = control::ControllerType::kSe3Impedance;
+  identity.compliance_frame = control::ComplianceFrame::kTool;
+  identity.control_frame_source = control::ConfigSource::kExplicitScalar;
+  identity.controller_profile_name = "se3_default";
+
+  EXPECT_EQ(identity.controller_type,
+            control::ControllerType::kSe3Impedance);
+  EXPECT_EQ(identity.compliance_frame, control::ComplianceFrame::kTool);
+  EXPECT_EQ(identity.control_frame_source,
+            control::ConfigSource::kExplicitScalar);
+  EXPECT_EQ(identity.controller_profile_name, "se3_default");
 }
 
 TEST(ControllerRuntimeApi, ExposesCancelAndExplicitHoldOperations) {

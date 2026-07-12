@@ -57,10 +57,12 @@ add_library(${PROJECT_NAME}_controllers
   src/controller_core.cpp
   src/controller_profile.cpp
   src/controller_runtime.cpp
+  src/controller_startup_validation.cpp
   src/controller_status_publish_gate.cpp
   src/controller_state_machine.cpp
   src/franka_model.cpp
   src/impedance_algorithm_factory.cpp
+  src/impedance_input_builder.cpp
   src/robot_health_gate.cpp
   src/se3_impedance_algorithm.cpp
   src/torque_safety_guard.cpp
@@ -87,6 +89,44 @@ if(CATKIN_ENABLE_TESTING)
       -P "${CMAKE_CURRENT_SOURCE_DIR}/test/controller_wrench_isolation_test.cmake"
   )
 
+  add_test(NAME controller_strategy_contract_static_test
+    COMMAND "${CMAKE_COMMAND}"
+      "-DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/test/controller_strategy_contract_test.cmake"
+  )
+
+  catkin_add_gtest(impedance_input_builder_test
+    test/impedance_input_builder_test.cpp
+  )
+  if(TARGET impedance_input_builder_test)
+    target_compile_features(impedance_input_builder_test PRIVATE cxx_std_17)
+    target_compile_definitions(impedance_input_builder_test
+      PRIVATE EIGEN_RUNTIME_NO_MALLOC
+    )
+    target_link_libraries(impedance_input_builder_test
+      ${PROJECT_NAME}_controllers
+      ${catkin_LIBRARIES}
+      Franka::Franka
+    )
+  endif()
+
+  catkin_add_gtest(controller_strategy_integration_test
+    test/controller_strategy_integration_test.cpp
+  )
+  if(TARGET controller_strategy_integration_test)
+    target_compile_features(controller_strategy_integration_test
+      PRIVATE cxx_std_17
+    )
+    target_compile_definitions(controller_strategy_integration_test
+      PRIVATE EIGEN_RUNTIME_NO_MALLOC
+    )
+    target_link_libraries(controller_strategy_integration_test
+      ${PROJECT_NAME}_controllers
+      ${catkin_LIBRARIES}
+      Franka::Franka
+    )
+  endif()
+
   catkin_add_gtest(compliance_frame_adapter_test
     test/compliance_frame_adapter_test.cpp
     src/compliance_frame_adapter.cpp
@@ -107,6 +147,19 @@ if(CATKIN_ENABLE_TESTING)
       ${PROJECT_NAME}_controllers
       ${catkin_LIBRARIES}
       Franka::Franka
+    )
+  endif()
+
+  catkin_add_gtest(controller_startup_validation_test
+    test/controller_startup_validation_test.cpp
+    src/controller_startup_validation.cpp
+  )
+  if(TARGET controller_startup_validation_test)
+    target_compile_features(controller_startup_validation_test
+      PRIVATE cxx_std_17
+    )
+    target_link_libraries(controller_startup_validation_test
+      ${catkin_LIBRARIES}
     )
   endif()
 
