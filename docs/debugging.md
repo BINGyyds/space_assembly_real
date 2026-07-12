@@ -132,12 +132,14 @@ active_reference
 detail
 error
 error_dot
+feedforward_wrench_desired_tool
 commanded_torque
 measured_external_torque
 torque_rate_saturated
 ```
 
 如果 `active_reference=false`，优先检查 reference 是否超时或未发布。
+`feedforward_wrench_desired_tool` 是 trajectory 中采样出的期望工具轴前馈命令，不是 FT 传感器测量值。`measured_external_torque` 是 Franka 状态提供的关节外力矩估计，也不会作为本控制器的 wrench 反馈输入。
 
 排查轨迹抖动时，在 `controller.yaml` 中临时设置 `diagnostics/enabled: true`，再观察：
 
@@ -221,21 +223,9 @@ tools/calibrate_ft_joint_poses.sh
 tools/calibrate_ft_joint_poses.sh start_raw_publisher:=false
 ```
 
-确认补偿结果稳定后，再显式打开控制器力反馈：
+补偿后的 `/space_assembly/ft_sensor/contact_wrench` 只用于 Foxglove 监测、接触检测和实验记录，不订阅进 `ControllerRuntime`，也不进入控制 torque。若旧启动入口显式设置 `external_wrench_feedback:=true`，控制器会 fail closed 并拒绝启动；不要把该参数当作启用力反馈的开关。
 
-```bash
-tools/start_control_stack.sh \
-  external_wrench_feedback:=true \
-  start_contact_wrench_publisher:=true
-```
-
-检查控制器是否正在使用 contact wrench：
-
-```bash
-rostopic echo -n1 /space_assembly/control/status
-```
-
-重点看 `external_wrench_feedback_active` 和 `external_wrench`。如果 `external_wrench_feedback_active=false`，优先检查 contact wrench topic 是否存在、frame_id 是否为 `attachment`、以及 `controller.yaml` 中的 `external_wrench_feedback/timeout`。
+控制器状态中的 `feedforward_wrench_desired_tool` 只对应 trajectory/reference 自带的前馈命令。检查 contact wrench 时直接观察传感器 topic 或 contact detector/recorder 输出，不要用控制器 status 判断传感器反馈是否生效。
 
 ## 8. Foxglove
 

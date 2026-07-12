@@ -57,7 +57,8 @@ Hold 与运动轨迹共用该链路。`send_hold_command.sh` 发送类型化 hol
 
 ```text
 读取 Franka state/model
--> ControllerRuntime 选择 trajectory 与外力
+-> ControllerRuntime 选择并采样 trajectory
+-> desired.feedforward_wrench_desired_tool（仅 trajectory 命令）
 -> 组装阻抗算法输入
 -> classical 或 SE(3) algorithm.update()
 -> 绝对力矩与单周期变化率限幅
@@ -67,8 +68,8 @@ Hold 与运动轨迹共用该链路。`send_hold_command.sh` 发送类型化 hol
 
 职责：
 
-- `Controller`：硬件 handle、算法输入/输出、力矩安全和下发。
-- `ControllerRuntime`：ROS 回调、realtime buffer、统一轨迹采样、外力超时和状态发布。
+- `Controller`：硬件 handle、算法输入/输出、trajectory 前馈映射、力矩安全和下发。
+- `ControllerRuntime`：trajectory/cancel ROS 回调、命令 mailbox、统一轨迹采样、reference 生命周期和状态发布；不订阅 measured/contact wrench。
 - `ClassicalImpedanceAlgorithm`：base/world 几何误差与几何 twist。
 - `Se3ImpedanceAlgorithm`：attachment body frame 下的李群误差动力学。
 - `franka_model`：把 `O_T_EE` 模型数据转换到 attachment TCP。
@@ -84,7 +85,7 @@ time_from_start
 pose
 body_twist
 body_acceleration
-optional wrench
+optional feedforward wrench (`has_wrench`/`wrench`)
 ```
 
 其中 body twist 是 TCP 原点的几何速度表达在 TCP 中：
@@ -97,6 +98,8 @@ w_body = R^T w_world
 它不是完整 SE(3) Adjoint 转换的 spatial screw twist，不包含 `p x omega`。
 
 trajectory `header.stamp` 为发布时间加 `0.1 s`。stamp 前 controller 保持首点；轨迹内按 `time_from_start` 线性/几何插值；结束后根据 `hold_last_point` 保持末点或超时退出。
+
+trajectory wrench 是 `[force, torque]`，表达在期望 TCP 轴、取矩于当前实际 TCP 控制点，并以 `+J^T F` 的执行器符号作为前馈命令。采样后的状态字段为 `feedforward_wrench_desired_tool`。它不是 FT 传感器测得的 contact wrench。
 
 ## Planner Profiles
 
@@ -116,8 +119,10 @@ HPS74B SDK
  -> /space_assembly/ft_sensor/raw
  -> FT bias/load/gravity compensation
  -> /space_assembly/ft_sensor/contact_wrench
- -> contact_detector / optional controller feedback
+ -> Foxglove / contact_detector / experiment_recorder
 ```
+
+contact wrench 链路与实时 torque 控制隔离：`ControllerRuntime` 不订阅该 topic，measured wrench 不进入阻抗算法或 torque 方程。显式请求 legacy `external_wrench_feedback:=true` 会 fail closed 并拒绝控制器启动；控制器的 wrench 前馈只来自 trajectory 命令。
 
 数据节点位于 runtime：
 

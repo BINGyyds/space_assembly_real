@@ -81,6 +81,12 @@ target_link_libraries(${PROJECT_NAME}_controllers
 )
 
 if(CATKIN_ENABLE_TESTING)
+  add_test(NAME controller_wrench_isolation_static_test
+    COMMAND "${CMAKE_COMMAND}"
+      "-DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/test/controller_wrench_isolation_test.cmake"
+  )
+
   catkin_add_gtest(compliance_frame_adapter_test
     test/compliance_frame_adapter_test.cpp
     src/compliance_frame_adapter.cpp
