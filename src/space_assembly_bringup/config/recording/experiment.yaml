@@ -1,0 +1,14 @@
+schema_version: 1
+profile_name: experiment
+
+contact_detector:
+  contact_on_threshold: 5.0
+  contact_off_threshold: 3.0
+  contact_on_duration: 0.02
+  contact_off_duration: 0.05
+
+recorder:
+  output_root: /home/developer/catkin_ws/output/runs
+  run_id: experiment
+  record_interval: 0.01
+  write_header: true

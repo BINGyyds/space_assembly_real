@@ -1,0 +1,8 @@
+schema_version: 1
+profile_name: trajectory_tracking
+
+recorder:
+  output_root: /home/developer/catkin_ws/output/trajectory_tracking
+  record_interval: 0.01
+  post_record_duration: 0.0
+  write_header: true

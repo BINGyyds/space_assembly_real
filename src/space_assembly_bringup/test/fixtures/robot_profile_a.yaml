@@ -1,0 +1,45 @@
+schema_version: 1
+profile_name: fixture_a
+arm_id: fixture_a_arm
+joint_names:
+  - fixture_a_joint1
+  - fixture_a_joint2
+  - fixture_a_joint3
+  - fixture_a_joint4
+  - fixture_a_joint5
+  - fixture_a_joint6
+  - fixture_a_joint7
+base_frame_id: fixture_a_base
+ee_frame_id: fixture_a_ee
+tcp:
+  tcp_frame_id: fixture_a_tcp
+  rotation_ee_tcp: [1.0, 0.0, 0.0,
+                    0.0, 1.0, 0.0,
+                    0.0, 0.0, 1.0]
+  position_ee_tcp: [0.10, 0.20, 0.30]
+home_joint_position: [0.10, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70]
+sensor_extrinsics:
+  sensor_frame_id: fixture_a_sensor
+  rotation_tcp_sensor: [1.0, 0.0, 0.0,
+                        0.0, 1.0, 0.0,
+                        0.0, 0.0, 1.0]
+  position_tcp_sensor: [0.01, 0.02, 0.03]
+gravity:
+  base: [0.0, 0.0, -9.70]
+franka_load:
+  mass: 1.10
+  center_of_mass_ee: [0.01, 0.02, 0.03]
+  inertia_com_ee: [0.010, 0.0, 0.0,
+                   0.0, 0.011, 0.0,
+                   0.0, 0.0, 0.012]
+ft_compensation_calibration:
+  approved: false
+  valid: false
+  source: fixture_a_only
+  mass: 0.11
+  center_of_mass_tcp: [0.011, 0.012, 0.013]
+  force_bias_tcp: [0.11, 0.12, 0.13]
+  torque_bias_tcp: [0.011, 0.012, 0.013]
+software_torque_limits:
+  absolute_torque_limit: [11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0]
+  max_torque_rate: [101.0, 102.0, 103.0, 104.0, 105.0, 106.0, 107.0]

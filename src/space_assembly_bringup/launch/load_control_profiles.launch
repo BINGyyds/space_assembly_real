@@ -1,0 +1,42 @@
+<launch>
+  <arg name="profile_root_ns" default="/space_assembly/profiles" />
+  <arg name="validated_profile_root_ns"
+       value="$(eval arg('profile_root_ns').rstrip('/') if arg('profile_root_ns').startswith('/') and arg('profile_root_ns').rstrip('/') else 1 / 0)" />
+
+  <arg name="controller_profile" default="se3_default" />
+  <arg name="controller_profile_file"
+       default="$(find space_assembly_bringup)/config/controllers/$(arg controller_profile).yaml" />
+  <arg name="controller_config_ns"
+       value="$(eval arg('validated_profile_root_ns') + '/controllers/' + arg('controller_profile'))" />
+
+  <arg name="trajectory_catalog" default="default_profiles" />
+  <arg name="trajectory_catalog_file"
+       default="$(find space_assembly_bringup)/config/trajectories/$(arg trajectory_catalog).yaml" />
+  <arg name="trajectory_config_ns"
+       value="$(eval arg('validated_profile_root_ns') + '/trajectories/' + arg('trajectory_catalog'))" />
+
+  <arg name="advanced_profile" default="controller_numerics" />
+  <arg name="advanced_profile_file"
+       default="$(find space_assembly_bringup)/config/advanced/$(arg advanced_profile).yaml" />
+  <arg name="advanced_config_ns"
+       value="$(eval arg('validated_profile_root_ns') + '/advanced/' + arg('advanced_profile'))" />
+
+  <arg name="collision_profile" default="panda_conservative_v1" />
+  <arg name="collision_profile_file"
+       default="$(find space_assembly_bringup)/config/collision/$(arg collision_profile).yaml" />
+  <arg name="collision_config_ns"
+       value="$(eval arg('validated_profile_root_ns') + '/collision/' + arg('collision_profile'))" />
+
+  <group ns="$(arg controller_config_ns)" clear_params="true">
+    <rosparam command="load" file="$(arg controller_profile_file)" />
+  </group>
+  <group ns="$(arg trajectory_config_ns)" clear_params="true">
+    <rosparam command="load" file="$(arg trajectory_catalog_file)" />
+  </group>
+  <group ns="$(arg advanced_config_ns)" clear_params="true">
+    <rosparam command="load" file="$(arg advanced_profile_file)" />
+  </group>
+  <group ns="$(arg collision_config_ns)" clear_params="true">
+    <rosparam command="load" file="$(arg collision_profile_file)" />
+  </group>
+</launch>

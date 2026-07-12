@@ -9,3 +9,33 @@ install(DIRECTORY config launch
   DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}
 )
 
+if(CATKIN_ENABLE_TESTING)
+  find_package(rostest REQUIRED)
+  find_package(catkin REQUIRED COMPONENTS roscpp)
+
+  find_program(RUBY_EXECUTABLE ruby)
+  if(RUBY_EXECUTABLE)
+    add_test(NAME canonical_profile_contract
+      COMMAND ${RUBY_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/test/canonical_profile_contract_test.rb
+    )
+    add_test(NAME profile_files
+      COMMAND ${RUBY_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/test/profile_files_test.rb
+    )
+  endif()
+
+  add_rostest_gtest(profile_namespace_rostest
+    test/profile_namespace.test
+    test/profile_namespace_test.cpp
+  )
+  if(TARGET profile_namespace_rostest)
+    target_compile_features(profile_namespace_rostest PRIVATE cxx_std_14)
+    target_include_directories(profile_namespace_rostest PRIVATE
+      ${catkin_INCLUDE_DIRS}
+    )
+    target_link_libraries(profile_namespace_rostest
+      ${catkin_LIBRARIES}
+    )
+  endif()
+endif()
