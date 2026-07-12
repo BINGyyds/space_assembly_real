@@ -1,9 +1,9 @@
+#include <array>
 #include <limits>
 #include <string>
 #include <type_traits>
 
 #include <gtest/gtest.h>
-#include <ros/node_handle.h>
 #include <xmlrpcpp/XmlRpcValue.h>
 
 #include <space_assembly_runtime/franka_bringup_config.h>
@@ -98,10 +98,33 @@ static_assert(std::is_same_v<
               decltype(runtime::parseFrankaLoadConfig),
               bool(const XmlValue &, runtime::FrankaLoadConfig *,
                    std::string *)>);
-static_assert(std::is_same_v<
-              decltype(runtime::loadFrankaLoadConfig),
-              bool(const ros::NodeHandle &, runtime::FrankaLoadConfig *,
-                   std::string *)>);
+
+TEST(FrankaBringupConfig, SerializesEveryServicePayloadFieldColumnMajor) {
+  runtime::FrankaLoadConfig config;
+  config.mass = 7.25;
+  config.center_of_mass_ee = Eigen::Vector3d(-1.5, 2.75, -3.125);
+  config.inertia_com_ee << 11.0, 12.0, 13.0,
+                           21.0, 22.0, 23.0,
+                           31.0, 32.0, 33.0;
+
+  const runtime::FrankaLoadServicePayload payload =
+      runtime::makeFrankaLoadServicePayload(config);
+
+  EXPECT_DOUBLE_EQ(7.25, payload.mass);
+  const std::array<double, 3> expected_center = {-1.5, 2.75, -3.125};
+  for (std::size_t index = 0; index < expected_center.size(); ++index) {
+    EXPECT_DOUBLE_EQ(expected_center[index], payload.center_of_mass[index]);
+  }
+  const std::array<double, 9> expected_inertia = {
+      11.0, 21.0, 31.0,
+      12.0, 22.0, 32.0,
+      13.0, 23.0, 33.0,
+  };
+  for (std::size_t index = 0; index < expected_inertia.size(); ++index) {
+    EXPECT_DOUBLE_EQ(expected_inertia[index],
+                     payload.inertia_column_major[index]);
+  }
+}
 
 TEST(FrankaBringupConfig, ParsesOnlyTheFrankaLoadModel) {
   runtime::FrankaLoadConfig output;
@@ -238,7 +261,15 @@ TEST(FrankaBringupConfig, AcceptsScaleAwareBoundaryNoise) {
                    0.0, 0.0, 0.002000000001});
   runtime::FrankaLoadConfig output;
   std::string detail;
-  EXPECT_TRUE(runtime::parseFrankaLoadConfig(input, &output, &detail)) << detail;
+  ASSERT_TRUE(runtime::parseFrankaLoadConfig(input, &output, &detail)) << detail;
+  for (Eigen::Index row = 0; row < 3; ++row) {
+    for (Eigen::Index column = 0; column < 3; ++column) {
+      EXPECT_DOUBLE_EQ(output.inertia_com_ee(row, column),
+                       output.inertia_com_ee(column, row));
+    }
+  }
+  EXPECT_DOUBLE_EQ(2.5e-13, output.inertia_com_ee(0, 1));
+  EXPECT_DOUBLE_EQ(2.5e-13, output.inertia_com_ee(1, 0));
 }
 
 TEST(FrankaBringupConfig, RequiresDirectVersionedRobotEnvelope) {
@@ -264,27 +295,6 @@ TEST(FrankaBringupConfig, RequiresDirectVersionedRobotEnvelope) {
   XmlValue empty_name = robotEnvelope();
   empty_name["profile_name"] = "";
   expectFailure(empty_name);
-}
-
-TEST(FrankaBringupConfig, LoaderRequiresMatchingAbsoluteNamespaceLeaf) {
-  std::string detail;
-  runtime::FrankaLoadConfig output;
-  ros::NodeHandle valid("/space_assembly/profiles/robots/panda_attachment_v1",
-                        robotEnvelope());
-  EXPECT_TRUE(runtime::loadFrankaLoadConfig(valid, &output, &detail)) << detail;
-  EXPECT_DOUBLE_EQ(0.609, output.mass);
-
-  runtime::FrankaLoadConfig sentinel_output = sentinel();
-  ros::NodeHandle mismatch("/space_assembly/profiles/robots/different_profile",
-                           robotEnvelope());
-  EXPECT_FALSE(runtime::loadFrankaLoadConfig(mismatch, &sentinel_output,
-                                             &detail));
-  expectSentinel(sentinel_output);
-
-  ros::NodeHandle relative("relative_profile", robotEnvelope());
-  EXPECT_FALSE(runtime::loadFrankaLoadConfig(relative, &sentinel_output,
-                                             &detail));
-  expectSentinel(sentinel_output);
 }
 
 }  // namespace

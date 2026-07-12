@@ -90,6 +90,13 @@ read_contract_file(SENSOR_PACKAGE
   "${SOURCE_ROOT}/package.xml"
   "sensor package manifest"
 )
+read_contract_file(FT_PROFILE_TEST
+  "${SOURCE_ROOT}/test/ft_sensor_profile_test.cpp"
+  "FT sensor profile pure-parser GTest"
+)
+# Macro arguments are textually substituted, so protect CMake variable markers
+# before matching the literal target linkage below.
+string(REPLACE "$" "<DOLLAR>" SENSOR_CMAKE_LITERAL "${SENSOR_CMAKE}")
 
 require_typed_sensor_consumer(CALIBRATOR_SOURCE "ft_sensor_calibrator"
   "loadFtSensorMountProfile")
@@ -110,9 +117,19 @@ require_contract_match("${RAW_PUBLISHER_SOURCE}"
   "sensor_frame_id"
   "raw publisher canonical frame use"
 )
+require_contract_match("${SENSOR_CMAKE_LITERAL}"
+  "target_link_libraries[ \\t\\r\\n]*[(][ \\t\\r\\n]*ft_sensor_raw_publisher[^)]*<DOLLAR>[{]PROJECT_NAME[}]"
+  "ft_sensor_raw_publisher link to the typed sensor-profile library"
+)
 forbid_contract_match("${RAW_PUBLISHER_SOURCE}"
   "private_nh[.]param[^;]*\"frame_id\""
   "raw publisher frame-id scalar parameter"
+)
+forbid_contract_match("${FT_PROFILE_TEST}" "ros/node_handle[.]h"
+  "ROS NodeHandle include in pure FT profile GTest"
+)
+forbid_contract_match("${FT_PROFILE_TEST}" "ros::NodeHandle"
+  "ROS NodeHandle use in pure FT profile GTest"
 )
 require_contract_match("${SENSOR_CMAKE}"
   "src/ft_sensor_profile[.]cpp"

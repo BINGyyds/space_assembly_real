@@ -184,18 +184,19 @@ int main(int argc, char **argv) {
     return 1;
   }
 
+  const space_assembly_runtime::FrankaLoadServicePayload load_payload =
+      space_assembly_runtime::makeFrankaLoadServicePayload(load_config);
   franka_msgs::SetLoad request;
-  request.request.mass = load_config.mass;
-  for (Eigen::Index index = 0; index < 3; ++index) {
-    request.request.F_x_center_load[static_cast<std::size_t>(index)] =
-        load_config.center_of_mass_ee[index];
+  request.request.mass = load_payload.mass;
+  for (std::size_t index = 0; index < load_payload.center_of_mass.size();
+       ++index) {
+    request.request.F_x_center_load[index] =
+        load_payload.center_of_mass[index];
   }
-  std::size_t inertia_index = 0;
-  for (Eigen::Index column = 0; column < 3; ++column) {
-    for (Eigen::Index row = 0; row < 3; ++row) {
-      request.request.load_inertia[inertia_index++] =
-          load_config.inertia_com_ee(row, column);
-    }
+  for (std::size_t index = 0; index < load_payload.inertia_column_major.size();
+       ++index) {
+    request.request.load_inertia[index] =
+        load_payload.inertia_column_major[index];
   }
 
   ros::ServiceClient client =

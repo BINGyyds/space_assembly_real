@@ -137,6 +137,25 @@ bool namespaceMatchesProfile(const ros::NodeHandle &robot_nh,
 
 }  // namespace
 
+FrankaLoadServicePayload
+makeFrankaLoadServicePayload(const FrankaLoadConfig &config) {
+  FrankaLoadServicePayload payload;
+  payload.mass = config.mass;
+  payload.center_of_mass = {
+      config.center_of_mass_ee[0],
+      config.center_of_mass_ee[1],
+      config.center_of_mass_ee[2],
+  };
+  payload.inertia_column_major = {
+      config.inertia_com_ee(0, 0), config.inertia_com_ee(1, 0),
+      config.inertia_com_ee(2, 0), config.inertia_com_ee(0, 1),
+      config.inertia_com_ee(1, 1), config.inertia_com_ee(2, 1),
+      config.inertia_com_ee(0, 2), config.inertia_com_ee(1, 2),
+      config.inertia_com_ee(2, 2),
+  };
+  return payload;
+}
+
 bool parseFrankaLoadConfig(const XmlRpc::XmlRpcValue &robot_profile,
                            FrankaLoadConfig *config, std::string *detail) {
   if (config == nullptr) {
@@ -191,6 +210,9 @@ bool parseFrankaLoadConfig(const XmlRpc::XmlRpcValue &robot_profile,
   if (!validateInertia(candidate.inertia_com_ee, detail)) {
     return false;
   }
+  const Eigen::Matrix3d canonical_inertia =
+      0.5 * (candidate.inertia_com_ee + candidate.inertia_com_ee.transpose());
+  candidate.inertia_com_ee = canonical_inertia;
 
   *config = std::move(candidate);
   if (detail != nullptr) {

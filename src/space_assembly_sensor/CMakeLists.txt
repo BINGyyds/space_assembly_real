@@ -91,6 +91,7 @@ add_dependencies(ft_sensor_raw_publisher ${catkin_EXPORTED_TARGETS})
 
 target_link_libraries(ft_sensor_raw_publisher
   kw_sdk
+  ${PROJECT_NAME}
   ${catkin_LIBRARIES}
   pthread
 )

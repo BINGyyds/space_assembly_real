@@ -299,8 +299,10 @@ bool parseFtSensorMountProfile(const XmlRpc::XmlRpcValue &robot_profile,
   }
   candidate.gravity_base = Eigen::Vector3d(
       gravity_values[0], gravity_values[1], gravity_values[2]);
-  if (!(candidate.gravity_base.norm() > 0.0)) {
-    return fail(detail, "robot_profile.gravity.base: norm must be positive");
+  const double gravity_norm = candidate.gravity_base.norm();
+  if (!std::isfinite(gravity_norm) || !(gravity_norm > 0.0)) {
+    return fail(detail,
+                "robot_profile.gravity.base: norm must be finite and positive");
   }
 
   *profile = std::move(candidate);
@@ -489,11 +491,13 @@ bool validateFtSensorCompensationReadiness(
   }
 
   const FtSensorCalibrationResult &calibration = profile.calibration;
+  const double gravity_norm = profile.gravity_base.norm();
   if (profile.sensor_frame_id.empty() ||
       !validateRotation(profile.rotation_tcp_sensor,
                         "FT compensation rotation_tcp_sensor", detail) ||
       !profile.position_tcp_sensor.allFinite() ||
-      !profile.gravity_base.allFinite() || !(profile.gravity_base.norm() > 0.0)) {
+      !profile.gravity_base.allFinite() || !std::isfinite(gravity_norm) ||
+      !(gravity_norm > 0.0)) {
     return fail(detail, "FT compensation mount contains invalid values");
   }
   if (!calibration.approved || !calibration.valid) {
@@ -519,6 +523,17 @@ bool validateFtSensorCompensationReadiness(
       calibration.condition_number < 1.0) {
     return fail(detail,
                 "FT compensation calibration contains invalid numeric values");
+  }
+  const double gravity_force_magnitude = calibration.mass * gravity_norm;
+  const double center_of_mass_norm = calibration.center_of_mass_tcp.norm();
+  const double gravity_torque_magnitude =
+      center_of_mass_norm * gravity_force_magnitude;
+  if (!std::isfinite(gravity_force_magnitude) ||
+      !std::isfinite(center_of_mass_norm) ||
+      !std::isfinite(gravity_torque_magnitude)) {
+    return fail(detail,
+                "FT compensation gravity force or torque magnitude is "
+                "nonfinite");
   }
   if (calibration.sample_count <
           static_cast<std::size_t>(limits.min_sample_count) ||

@@ -23,6 +23,17 @@ struct SyntheticFixture {
   Eigen::Vector3d torque_bias = Eigen::Vector3d(0.02, -0.03, 0.01);
   std::vector<sensor::FtSensorStaticSample> samples;
 
+  sensor::FtSensorStaticSample
+  makeSample(const Eigen::Matrix3d &rotation) const {
+    sensor::FtSensorStaticSample sample;
+    sample.rotation_base_tcp = rotation;
+    const Eigen::Vector3d gravity_force =
+        mass * rotation.transpose() * config.gravity_base;
+    sample.force_sensor = gravity_force + force_bias;
+    sample.torque_sensor = center_of_mass.cross(gravity_force) + torque_bias;
+    return sample;
+  }
+
   SyntheticFixture() {
     config.sensor_id = "HPS74B-SN001";
     const std::vector<Eigen::Matrix3d> rotations = {
@@ -33,13 +44,7 @@ struct SyntheticFixture {
         Eigen::AngleAxisd(-0.6, Eigen::Vector3d::UnitY()).toRotationMatrix(),
     };
     for (const Eigen::Matrix3d &rotation : rotations) {
-      sensor::FtSensorStaticSample sample;
-      sample.rotation_base_tcp = rotation;
-      const Eigen::Vector3d gravity_force =
-          mass * rotation.transpose() * config.gravity_base;
-      sample.force_sensor = gravity_force + force_bias;
-      sample.torque_sensor = center_of_mass.cross(gravity_force) + torque_bias;
-      samples.push_back(sample);
+      samples.push_back(makeSample(rotation));
     }
   }
 };
@@ -64,6 +69,78 @@ TEST(FtSensorCalibration, RecoversSyntheticMassCenterOfMassAndBias) {
   EXPECT_TRUE(result.torque_bias_tcp.isApprox(fixture.torque_bias, 1.0e-10));
   EXPECT_NEAR(result.force_rmse, 0.0, 1.0e-10);
   EXPECT_NEAR(result.torque_rmse, 0.0, 1.0e-10);
+}
+
+TEST(FtSensorCalibration,
+     NearDuplicateGravityDirectionDoesNotMeetFourPoseReadinessCount) {
+  const SyntheticFixture fixture;
+  std::vector<sensor::FtSensorStaticSample> samples = {
+      fixture.samples[0], fixture.samples[1], fixture.samples[3]};
+  constexpr double kPi = 3.141592653589793238462643383279502884;
+  samples.push_back(fixture.makeSample(
+      Eigen::AngleAxisd(4.0 * kPi / 180.0, Eigen::Vector3d::UnitX())
+          .toRotationMatrix()));
+
+  const auto result =
+      sensor::solveFtSensorStaticCalibration(samples, fixture.config);
+
+  ASSERT_TRUE(result.valid) << result.detail;
+  EXPECT_EQ(3U, result.sample_count);
+  EXPECT_LT(result.sample_count, 4U);
+}
+
+TEST(FtSensorCalibration, CountsGravityDirectionsAtAndAboveFiveDegrees) {
+  const SyntheticFixture fixture;
+  constexpr double kPi = 3.141592653589793238462643383279502884;
+  constexpr double kFiveDegrees = 5.0 * kPi / 180.0;
+  EXPECT_DOUBLE_EQ(
+      kFiveDegrees,
+      sensor::kFtSensorMinimumGravityDirectionSeparationRadians);
+
+  struct BoundaryCase {
+    double separation;
+    std::size_t expected_count;
+  };
+  const std::vector<BoundaryCase> cases = {
+      {kFiveDegrees - 1.0e-6, fixture.samples.size()},
+      {kFiveDegrees, fixture.samples.size() + 1U},
+      {kFiveDegrees + 1.0e-6, fixture.samples.size() + 1U},
+  };
+  for (const BoundaryCase &boundary : cases) {
+    SCOPED_TRACE(boundary.separation);
+    auto samples = fixture.samples;
+    samples.push_back(fixture.makeSample(
+        Eigen::AngleAxisd(boundary.separation, Eigen::Vector3d::UnitX())
+            .toRotationMatrix()));
+    const auto result =
+        sensor::solveFtSensorStaticCalibration(samples, fixture.config);
+    ASSERT_TRUE(result.valid) << result.detail;
+    EXPECT_EQ(boundary.expected_count, result.sample_count);
+  }
+}
+
+TEST(FtSensorCalibration,
+     SingleLinkDirectionCountIsPermutationInvariantForProximityChain) {
+  const SyntheticFixture fixture;
+  constexpr double kPi = 3.141592653589793238462643383279502884;
+  const auto zero_degrees = fixture.makeSample(Eigen::Matrix3d::Identity());
+  const auto four_degrees = fixture.makeSample(
+      Eigen::AngleAxisd(4.0 * kPi / 180.0, Eigen::Vector3d::UnitX())
+          .toRotationMatrix());
+  const auto eight_degrees = fixture.makeSample(
+      Eigen::AngleAxisd(8.0 * kPi / 180.0, Eigen::Vector3d::UnitX())
+          .toRotationMatrix());
+
+  const auto endpoint_first = sensor::solveFtSensorStaticCalibration(
+      {zero_degrees, four_degrees, eight_degrees}, fixture.config);
+  const auto middle_first = sensor::solveFtSensorStaticCalibration(
+      {four_degrees, zero_degrees, eight_degrees}, fixture.config);
+
+  ASSERT_TRUE(endpoint_first.valid) << endpoint_first.detail;
+  ASSERT_TRUE(middle_first.valid) << middle_first.detail;
+  EXPECT_EQ(endpoint_first.sample_count, middle_first.sample_count);
+  EXPECT_EQ(1U, endpoint_first.sample_count);
+  EXPECT_EQ(1U, middle_first.sample_count);
 }
 
 TEST(FtSensorCalibration, RejectsDegeneratePoseGeometry) {
@@ -172,11 +249,56 @@ TEST(FtSensorCalibration, WritesCheckedUnrootedCalibrationFragment) {
 }
 
 TEST(FtSensorCalibration, ReportsFragmentOpenFailure) {
-  sensor::FtSensorCalibrationResult result;
+  const SyntheticFixture fixture;
+  const auto result =
+      sensor::solveFtSensorStaticCalibration(fixture.samples, fixture.config);
+  ASSERT_TRUE(result.valid) << result.detail;
   std::string detail;
   EXPECT_FALSE(sensor::writeFtSensorCalibrationResultYaml(
       "/definitely/not/a/real/directory/calibration.yaml", result, &detail));
+  EXPECT_NE(std::string::npos, detail.find("cannot open"));
+}
+
+TEST(FtSensorCalibration, FragmentRejectsNegativeQualityMetadata) {
+  const SyntheticFixture fixture;
+  const auto valid =
+      sensor::solveFtSensorStaticCalibration(fixture.samples, fixture.config);
+  ASSERT_TRUE(valid.valid) << valid.detail;
+  const std::string path =
+      std::string(testing::TempDir()) + "ft_negative_metadata.yaml";
+
+  auto result = valid;
+  std::string detail;
+  result.force_rmse = -1.0;
+  EXPECT_FALSE(sensor::writeFtSensorCalibrationResultYaml(path, result, &detail));
   EXPECT_FALSE(detail.empty());
+
+  result = valid;
+  result.torque_rmse = -1.0;
+  EXPECT_FALSE(sensor::writeFtSensorCalibrationResultYaml(path, result, &detail));
+  EXPECT_FALSE(detail.empty());
+
+  result = valid;
+  result.condition_number = -1.0;
+  EXPECT_FALSE(sensor::writeFtSensorCalibrationResultYaml(path, result, &detail));
+  EXPECT_FALSE(detail.empty());
+  std::remove(path.c_str());
+}
+
+TEST(FtSensorCalibration, FragmentRejectsSampleCountBeyondXmlRpcIntegerRange) {
+  const SyntheticFixture fixture;
+  auto result =
+      sensor::solveFtSensorStaticCalibration(fixture.samples, fixture.config);
+  ASSERT_TRUE(result.valid) << result.detail;
+  result.sample_count =
+      static_cast<std::size_t>(std::numeric_limits<int>::max()) + 1U;
+  const std::string path =
+      std::string(testing::TempDir()) + "ft_oversized_sample_count.yaml";
+
+  std::string detail;
+  EXPECT_FALSE(sensor::writeFtSensorCalibrationResultYaml(path, result, &detail));
+  EXPECT_FALSE(detail.empty());
+  std::remove(path.c_str());
 }
 
 TEST(FtSensorCalibration, FragmentPreservesAnInvalidSolveForReview) {

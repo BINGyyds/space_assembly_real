@@ -67,6 +67,43 @@ bool fullRank(const Eigen::VectorXd &singular_values, Eigen::Index rows,
   return std::isfinite(*condition_number);
 }
 
+bool gravityDirectionsShareProximityEdge(const Eigen::Vector3d &left,
+                                         const Eigen::Vector3d &right) {
+  constexpr double kInclusiveBoundaryTolerance =
+      32.0 * std::numeric_limits<double>::epsilon();
+  const double dot = std::clamp(left.dot(right), -1.0, 1.0);
+  const double separation = std::atan2(left.cross(right).norm(), dot);
+  return separation + kInclusiveBoundaryTolerance <
+         kFtSensorMinimumGravityDirectionSeparationRadians;
+}
+
+std::size_t countGravityDirectionComponents(
+    const std::vector<Eigen::Vector3d> &gravity_directions) {
+  std::vector<bool> visited(gravity_directions.size(), false);
+  std::size_t component_count = 0;
+  for (std::size_t start = 0; start < gravity_directions.size(); ++start) {
+    if (visited[start]) {
+      continue;
+    }
+    ++component_count;
+    visited[start] = true;
+    std::vector<std::size_t> pending = {start};
+    for (std::size_t cursor = 0; cursor < pending.size(); ++cursor) {
+      const std::size_t current = pending[cursor];
+      for (std::size_t candidate = 0; candidate < gravity_directions.size();
+           ++candidate) {
+        if (!visited[candidate] &&
+            gravityDirectionsShareProximityEdge(gravity_directions[current],
+                                                gravity_directions[candidate])) {
+          visited[candidate] = true;
+          pending.push_back(candidate);
+        }
+      }
+    }
+  }
+  return component_count;
+}
+
 std::string yamlScalar(const std::string &value) {
   const bool plain = !value.empty() &&
                      std::all_of(value.begin(), value.end(), [](char character) {
@@ -191,7 +228,6 @@ solveFtSensorStaticCalibration(const std::vector<FtSensorStaticSample> &samples,
   result.calibration_version = 1;
   result.approved = false;
   result.source = "static_multi_pose";
-  result.sample_count = samples.size();
   const int sample_count = static_cast<int>(samples.size());
   if (config.sensor_id.empty()) {
     failResult(&result,
@@ -226,11 +262,15 @@ solveFtSensorStaticCalibration(const std::vector<FtSensorStaticSample> &samples,
       failResult(&result, "静态标定样本包含无效旋转或非有限 wrench");
       return result;
     }
-    gravity_directions.push_back(sample.rotation_base_tcp.transpose() *
-                                 config.gravity_base / gravity_norm);
+    Eigen::Vector3d gravity_direction =
+        sample.rotation_base_tcp.transpose() * config.gravity_base /
+        gravity_norm;
+    gravity_direction.normalize();
+    gravity_directions.push_back(gravity_direction);
     raw_wrenches_tcp.push_back(transformFtSensorWrenchToTcp(
         config, sample.force_sensor, sample.torque_sensor));
   }
+  result.sample_count = countGravityDirectionComponents(gravity_directions);
 
   Eigen::MatrixXd force_a(3 * sample_count, 4);
   Eigen::VectorXd force_b(3 * sample_count);
@@ -388,15 +428,20 @@ bool writeFtSensorCalibrationResultYaml(
     const std::string &output_path, const FtSensorCalibrationResult &result,
     std::string *detail) {
   if (result.sensor_id.empty() || result.calibration_version != 1 ||
-      result.sample_count == 0 || !std::isfinite(result.mass) ||
+      result.sample_count == 0 ||
+      result.sample_count >
+          static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
+      !std::isfinite(result.mass) ||
       !result.center_of_mass_tcp.allFinite() ||
       !result.force_bias_tcp.allFinite() ||
       !result.torque_bias_tcp.allFinite() ||
       !std::isfinite(result.force_rmse) ||
       !std::isfinite(result.torque_rmse) ||
-      !std::isfinite(result.condition_number)) {
+      !std::isfinite(result.condition_number) || result.force_rmse < 0.0 ||
+      result.torque_rmse < 0.0 || result.condition_number < 0.0) {
     if (detail != nullptr) {
-      *detail = "calibration fragment requires complete finite solver metadata";
+      *detail = "calibration fragment requires complete parser-compatible "
+                "finite solver metadata";
     }
     return false;
   }

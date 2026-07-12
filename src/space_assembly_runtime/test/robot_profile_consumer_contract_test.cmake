@@ -98,6 +98,18 @@ read_contract_file(RUNTIME_PACKAGE
   "${SOURCE_ROOT}/package.xml"
   "runtime package manifest"
 )
+read_contract_file(FRANKA_CONFIG_TEST
+  "${SOURCE_ROOT}/test/franka_bringup_config_test.cpp"
+  "Franka bringup pure-parser GTest"
+)
+read_contract_file(FRANKA_CONFIG_HEADER
+  "${SOURCE_ROOT}/include/space_assembly_runtime/franka_bringup_config.h"
+  "Franka bringup config header"
+)
+read_contract_file(FRANKA_CONFIG_SOURCE
+  "${SOURCE_ROOT}/src/bringup/franka_bringup_config.cpp"
+  "Franka bringup config source"
+)
 
 # The builder receives a canonical base frame from its caller. It must neither
 # invent a robot-specific default nor retain an unused second TCP-frame source.
@@ -134,6 +146,42 @@ endforeach()
 forbid_contract_match("${SET_LOAD_SOURCE}"
   "ros::NodeHandle[ \\t]+load_nh"
   "set_franka_load legacy private load namespace"
+)
+foreach(REQUIRED_PAYLOAD_API_TOKEN
+    FrankaLoadServicePayload
+    makeFrankaLoadServicePayload)
+  require_contract_match("${FRANKA_CONFIG_HEADER}"
+    "${REQUIRED_PAYLOAD_API_TOKEN}"
+    "Franka service-payload API token ${REQUIRED_PAYLOAD_API_TOKEN}"
+  )
+  require_contract_match("${FRANKA_CONFIG_SOURCE}"
+    "${REQUIRED_PAYLOAD_API_TOKEN}"
+    "Franka service-payload implementation token ${REQUIRED_PAYLOAD_API_TOKEN}"
+  )
+endforeach()
+forbid_contract_match("${FRANKA_CONFIG_HEADER}" "franka_msgs"
+  "franka_msgs dependency in pure Franka bringup API"
+)
+require_contract_match("${SET_LOAD_SOURCE}" "makeFrankaLoadServicePayload"
+  "set_franka_load service-payload helper use"
+)
+require_contract_match("${SET_LOAD_SOURCE}"
+  "request[.]request[.]mass[ \\t]*=[ \\t]*load_payload[.]mass"
+  "set_franka_load mass assignment from pure payload"
+)
+require_contract_match("${SET_LOAD_SOURCE}"
+  "request[.]request[.]F_x_center_load[^=]*=[ \\t\\r\\n]*load_payload[.]center_of_mass"
+  "set_franka_load COM assignment from pure payload"
+)
+require_contract_match("${SET_LOAD_SOURCE}"
+  "request[.]request[.]load_inertia[^=]*=[ \\t\\r\\n]*load_payload[.]inertia_column_major"
+  "set_franka_load inertia assignment from pure payload"
+)
+forbid_contract_match("${FRANKA_CONFIG_TEST}" "ros/node_handle[.]h"
+  "ROS NodeHandle include in pure Franka load GTest"
+)
+forbid_contract_match("${FRANKA_CONFIG_TEST}" "ros::NodeHandle"
+  "ROS NodeHandle use in pure Franka load GTest"
 )
 
 foreach(REQUIRED_TOKEN

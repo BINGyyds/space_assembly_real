@@ -3,7 +3,6 @@
 #include <type_traits>
 
 #include <gtest/gtest.h>
-#include <ros/node_handle.h>
 #include <xmlrpcpp/XmlRpcValue.h>
 
 #include <space_assembly_sensor/ft_sensor_profile.h>
@@ -125,16 +124,8 @@ static_assert(std::is_same_v<
               bool(const XmlValue &, sensor::FtSensorMountProfile *,
                    std::string *)>);
 static_assert(std::is_same_v<
-              decltype(sensor::loadFtSensorMountProfile),
-              bool(const ros::NodeHandle &, sensor::FtSensorMountProfile *,
-                   std::string *)>);
-static_assert(std::is_same_v<
               decltype(sensor::parseFtSensorProfile),
               bool(const XmlValue &, sensor::FtSensorProfile *, std::string *)>);
-static_assert(std::is_same_v<
-              decltype(sensor::loadFtSensorProfile),
-              bool(const ros::NodeHandle &, sensor::FtSensorProfile *,
-                   std::string *)>);
 
 TEST(FtSensorProfile, ParsesOnlyTheFtDownstreamModel) {
   sensor::FtSensorProfile profile;
@@ -345,6 +336,17 @@ TEST(FtSensorProfile, RejectsNonFiniteMountAndCalibrationValues) {
   expectProfileFailure(calibration);
 }
 
+TEST(FtSensorProfile, MountRejectsFiniteGravityComponentsWhoseNormOverflows) {
+  XmlValue input = robotEnvelope();
+  const double maximum = std::numeric_limits<double>::max();
+  input["gravity"]["base"] = numberArray({maximum, maximum, maximum});
+
+  sensor::FtSensorMountProfile mount;
+  std::string detail;
+  EXPECT_FALSE(sensor::parseFtSensorMountProfile(input, &mount, &detail));
+  EXPECT_FALSE(detail.empty());
+}
+
 TEST(FtSensorProfile, RejectsUnknownOwnedKeysAndWrongVersion) {
   XmlValue unknown = robotEnvelope();
   unknown["sensor_extrinsics"]["frame_fallback"] = "ft_sensor";
@@ -396,6 +398,56 @@ TEST(FtSensorProfile, ReadinessRequiresApprovalValidityAndPositiveFiniteMass) {
   }
 }
 
+TEST(FtSensorProfile, ReadinessRejectsANonfiniteGravityNorm) {
+  sensor::FtSensorProfile profile;
+  std::string detail;
+  ASSERT_TRUE(sensor::parseFtSensorProfile(robotEnvelope(), &profile, &detail));
+  profile.gravity_base =
+      Eigen::Vector3d::Constant(std::numeric_limits<double>::max());
+
+  EXPECT_FALSE(sensor::validateFtSensorCompensationReadiness(
+      profile, sensor::defaultFtSensorCompensationLimits(), &detail));
+  EXPECT_FALSE(detail.empty());
+}
+
+TEST(FtSensorProfile, ReadinessRejectsOverflowingGravityForceMagnitude) {
+  sensor::FtSensorProfile profile;
+  std::string detail;
+  ASSERT_TRUE(sensor::parseFtSensorProfile(robotEnvelope(), &profile, &detail));
+  profile.gravity_base = Eigen::Vector3d(
+      std::numeric_limits<double>::max() / 4.0, 0.0, 0.0);
+  profile.calibration.mass = 8.0;
+
+  EXPECT_FALSE(sensor::validateFtSensorCompensationReadiness(
+      profile, sensor::defaultFtSensorCompensationLimits(), &detail));
+  EXPECT_FALSE(detail.empty());
+}
+
+TEST(FtSensorProfile, ReadinessRejectsFiniteComComponentsWhoseNormOverflows) {
+  sensor::FtSensorProfile profile;
+  std::string detail;
+  ASSERT_TRUE(sensor::parseFtSensorProfile(robotEnvelope(), &profile, &detail));
+  profile.calibration.center_of_mass_tcp =
+      Eigen::Vector3d::Constant(std::numeric_limits<double>::max());
+
+  EXPECT_FALSE(sensor::validateFtSensorCompensationReadiness(
+      profile, sensor::defaultFtSensorCompensationLimits(), &detail));
+  EXPECT_FALSE(detail.empty());
+}
+
+TEST(FtSensorProfile, ReadinessRejectsOverflowingGravityTorqueMagnitude) {
+  sensor::FtSensorProfile profile;
+  std::string detail;
+  ASSERT_TRUE(sensor::parseFtSensorProfile(robotEnvelope(), &profile, &detail));
+  profile.calibration.mass = 1.0;
+  profile.calibration.center_of_mass_tcp = Eigen::Vector3d(
+      std::numeric_limits<double>::max() / 4.0, 0.0, 0.0);
+
+  EXPECT_FALSE(sensor::validateFtSensorCompensationReadiness(
+      profile, sensor::defaultFtSensorCompensationLimits(), &detail));
+  EXPECT_FALSE(detail.empty());
+}
+
 TEST(FtSensorProfile, ReadinessUsesInclusiveImmutableBoundaries) {
   sensor::FtSensorProfile profile;
   std::string detail;
@@ -436,26 +488,6 @@ TEST(FtSensorProfile, CustomLimitsMayOnlyBecomeMoreConservative) {
   EXPECT_FALSE(sensor::validateFtSensorCompensationReadiness(profile, looser,
                                                              &detail));
   EXPECT_NE(std::string::npos, detail.find("immutable"));
-}
-
-TEST(FtSensorProfile, LoadersRequireMatchingAbsoluteNamespaceLeaf) {
-  std::string detail;
-  ros::NodeHandle valid("/space_assembly/profiles/robots/panda_attachment_v1",
-                        robotEnvelope());
-  sensor::FtSensorMountProfile mount;
-  sensor::FtSensorProfile profile;
-  EXPECT_TRUE(sensor::loadFtSensorMountProfile(valid, &mount, &detail)) << detail;
-  EXPECT_TRUE(sensor::loadFtSensorProfile(valid, &profile, &detail)) << detail;
-
-  ros::NodeHandle mismatch("/space_assembly/profiles/robots/wrong",
-                           robotEnvelope());
-  sensor::FtSensorProfile output = sentinelProfile();
-  EXPECT_FALSE(sensor::loadFtSensorProfile(mismatch, &output, &detail));
-  expectSentinel(output);
-
-  ros::NodeHandle relative("relative", robotEnvelope());
-  EXPECT_FALSE(sensor::loadFtSensorProfile(relative, &output, &detail));
-  expectSentinel(output);
 }
 
 }  // namespace

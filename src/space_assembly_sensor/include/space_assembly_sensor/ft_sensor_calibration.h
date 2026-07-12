@@ -9,6 +9,16 @@
 namespace space_assembly_sensor {
 
 /**
+ * @brief 两个独立标定姿态的单位重力方向至少相隔 5 度。
+ *
+ * 该阈值是标定质量门的不可配置安全常量。单位重力方向构成无向邻近图：
+ * 严格小于 5 度的方向之间连边，恰好 5 度不连边；sample_count 采用该图的
+ * single-link 连通分量数，因此与样本行顺序无关。
+ */
+inline constexpr double kFtSensorMinimumGravityDirectionSeparationRadians =
+    5.0 * 3.141592653589793238462643383279502884 / 180.0;
+
+/**
  * @brief 单个静态标定位姿的平均数据。
  *
  * rotation_base_tcp 来自 Franka O_T_EE 和固定 T_EE_TCP，raw force/torque 来自传感器坐标系 {S}。
@@ -54,6 +64,7 @@ struct FtSensorCalibrationResult
     double force_rmse = 0.0;
     double torque_rmse = 0.0;
     double condition_number = 0.0;
+    // 单位重力方向 <5 度邻近图的 single-link 连通分量数；并非 SVD 样本行数。
     std::size_t sample_count = 0;
 };
 
