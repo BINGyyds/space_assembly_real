@@ -1,3 +1,4 @@
+# Legacy migration only: 普通 reset 使用代码默认速度；仅显式 reset_config 时加载。
 # Franka home reset 配置说明：
 # - motion.speed_factor: libfranka MotionGenerator 速度系数，取值 (0, 1]；真机复位建议先用 0.10。
 # - home 目标关节角由 robot profile 唯一提供。

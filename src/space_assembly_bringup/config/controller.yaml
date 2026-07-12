@@ -1,3 +1,5 @@
+# Legacy migration only: 普通 control_stack 不加载本文件；仅显式传入
+# controller_config:=<path> 时加载到 /space_assembly/legacy/controller_config。
 # Franka 1 kHz torque controller 配置说明：
 # - type: ros_control 插件类型，当前为 space_assembly_control/Controller。
 # - controller: reference 超时与无 reference 时的关节 hold 增益。

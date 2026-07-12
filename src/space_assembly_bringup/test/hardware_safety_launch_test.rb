@@ -39,8 +39,10 @@ class HardwareSafetyLaunchTest < Minitest::Test
 
     refute(direct_arg(document, 'set_franka_load'),
            'approved load/collision application must not be bypassable')
-    refute(direct_arg(document, 'franka_load_config'),
-           'Franka load comes from the canonical robot profile')
+    legacy_load = direct_arg(document, 'franka_load_config')
+    refute_nil(legacy_load, 'explicit legacy migration input is missing')
+    assert_equal('', legacy_load.attributes['default'],
+                 'legacy load input must never be active by default')
     %w[collision_profile collision_config_ns interface_namespace].each do |name|
       refute_nil(direct_arg(document, name), "missing #{name} arg")
     end
@@ -57,6 +59,19 @@ class HardwareSafetyLaunchTest < Minitest::Test
     assert_equal('$(arg robot_config_ns)', parameters['robot_config_ns'])
     assert_equal('$(arg collision_config_ns)', parameters['collision_config_ns'])
     assert_equal('$(arg interface_namespace)', parameters['interface_namespace'])
+    assert_equal(
+      '/space_assembly/legacy/franka_load_config/set_franka_load',
+      parameters['legacy_franka_load_config_ns']
+    )
+
+    legacy_rosparam = elements(document, '//rosparam').find do |element|
+      element.attributes['file'] == '$(arg franka_load_config)'
+    end
+    refute_nil(legacy_rosparam)
+    assert_equal("$(eval arg('franka_load_config') != '')",
+                 legacy_rosparam.attributes['if'])
+    assert_equal('/space_assembly/legacy/franka_load_config',
+                 legacy_rosparam.attributes['ns'])
 
     xml = File.read(File.join(PACKAGE_ROOT, 'launch/hardware.launch'))
     refute_includes(xml, 'franka_load.yaml')

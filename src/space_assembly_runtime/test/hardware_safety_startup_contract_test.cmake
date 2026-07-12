@@ -44,6 +44,8 @@ foreach(token
     parseCollisionProfile
     parseRobotKinematicsProfile
     makeInterfaceNames
+    legacy_franka_load_config_ns
+    resolveLegacySafetyConfig
     lower_torque_thresholds_acceleration
     upper_torque_thresholds_acceleration
     lower_torque_thresholds_nominal
@@ -65,19 +67,14 @@ foreach(forbidden
     SwitchController
     start_controller
     fillArray
-    collision_behavior
-    configure
     ros::param
     setParam)
   forbid_match("${SET_LOAD_SOURCE}" "${forbidden}"
     "set_franka_load obsolete bypass/controller token ${forbidden}")
 endforeach()
-forbid_match("${SET_LOAD_SOURCE}"
-  "(^|[^A-Za-z0-9_])torque_threshold([^A-Za-z0-9_]|$)"
-  "set_franka_load obsolete scalar torque threshold")
-forbid_match("${SET_LOAD_SOURCE}"
-  "(^|[^A-Za-z0-9_])force_threshold([^A-Za-z0-9_]|$)"
-  "set_franka_load obsolete scalar force threshold")
+require_match("${SET_LOAD_SOURCE}"
+  "migration-only and cannot override"
+  "legacy collision/load values must be provenance-only")
 
 string(REGEX MATCHALL "client[.]call[ \t\r\n]*[(][ \t\r\n]*service[ \t\r\n]*[)]"
   HARDWARE_SERVICE_CALLS "${SET_LOAD_SOURCE}")

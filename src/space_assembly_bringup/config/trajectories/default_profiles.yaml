@@ -16,7 +16,7 @@ planner:
 
 command_sender:
   command_id: trajectory_command
-  profile_name: benchmark
+  trajectory_profile: benchmark
   mode: profile
   target_type: relative_to_current_tcp
   relative_delta_body: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]

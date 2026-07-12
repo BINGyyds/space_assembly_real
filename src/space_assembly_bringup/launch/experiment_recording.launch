@@ -4,8 +4,18 @@
   <arg name="interface_namespace" default="/space_assembly" />
   <arg name="franka_state_topic"
        default="/franka_state_controller/franka_states" />
-  <arg name="config" default="$(find space_assembly_bringup)/config/experiment_recording.yaml" />
-  <arg name="run_id" default="experiment" />
+  <arg name="profile_root_ns" default="/space_assembly/profiles" />
+  <arg name="validated_profile_root_ns"
+       value="$(eval arg('profile_root_ns').rstrip('/') if arg('profile_root_ns').startswith('/') and arg('profile_root_ns').rstrip('/') else 1 / 0)" />
+  <arg name="recording_profile" default="experiment" />
+  <arg name="validated_recording_profile"
+       value="$(eval arg('recording_profile') if arg('recording_profile') and arg('recording_profile').isascii() and arg('recording_profile')[0].isalpha() and arg('recording_profile').replace('_', '').isalnum() else 1 / 0)" />
+  <arg name="recording_profile_file"
+       default="$(find space_assembly_bringup)/config/recording/$(arg validated_recording_profile).yaml" />
+  <arg name="recording_config_ns"
+       value="$(eval arg('validated_profile_root_ns') + '/recording/' + arg('validated_recording_profile'))" />
+  <arg name="config" default="" />
+  <arg name="run_id" default="" />
   <arg name="start_contact_detector" default="true" />
   <arg name="start_experiment_recorder" default="true" />
 
@@ -14,33 +24,54 @@
     <arg name="robot_config_ns" value="$(arg robot_config_ns)" />
   </include>
 
-  <rosparam file="$(arg config)"
-            command="load"
-            ns="contact_detector"
-            subst_value="true" />
+  <group ns="$(arg recording_config_ns)" clear_params="true">
+    <rosparam file="$(arg recording_profile_file)" command="load" />
+  </group>
 
-  <rosparam file="$(arg config)"
-            command="load"
-            ns="experiment_recorder"
-            subst_value="true" />
+  <group ns="/space_assembly/legacy/experiment_recording/config"
+         clear_params="true">
+    <rosparam if="$(eval arg('config') != '')"
+              file="$(arg config)"
+              command="load"
+              ns="/space_assembly/legacy/experiment_recording/config"
+              subst_value="true" />
+  </group>
 
-  <param name="experiment_recorder/recorder/run_id" value="$(arg run_id)" />
+  <group ns="/space_assembly/overrides/experiment_recorder"
+         clear_params="true">
+    <param if="$(eval arg('run_id') != '')"
+           name="/space_assembly/overrides/experiment_recorder/recorder/run_id"
+           type="str"
+           value="$(arg run_id)" />
+  </group>
 
   <node if="$(arg start_contact_detector)"
         pkg="space_assembly_runtime"
         type="contact_detector"
         name="contact_detector"
+        clear_params="true"
         output="screen">
     <param name="interface_namespace" value="$(arg interface_namespace)" />
+    <param name="recording_config_ns" value="$(arg recording_config_ns)" />
+    <param if="$(eval arg('config') != '')"
+           name="legacy_recording_config_ns"
+           value="/space_assembly/legacy/experiment_recording/config" />
   </node>
 
   <node if="$(arg start_experiment_recorder)"
         pkg="space_assembly_runtime"
         type="experiment_recorder"
         name="experiment_recorder"
+        clear_params="true"
         output="screen">
     <param name="robot_config_ns" value="$(arg robot_config_ns)" />
     <param name="interface_namespace" value="$(arg interface_namespace)" />
+    <param name="recording_config_ns" value="$(arg recording_config_ns)" />
+    <param if="$(eval arg('config') != '')"
+           name="legacy_recording_config_ns"
+           value="/space_assembly/legacy/experiment_recording/config" />
+    <param name="override_config_ns"
+           value="/space_assembly/overrides/experiment_recorder" />
     <remap from="franka_states" to="$(arg franka_state_topic)" />
   </node>
 </launch>

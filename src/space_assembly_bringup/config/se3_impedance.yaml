@@ -1,3 +1,4 @@
+# Legacy migration only: 仅显式 impedance_config:=<path> 时参与解析。
 # SE(3) 李群阻抗参数：
 # - 位姿误差、期望速度和期望加速度均表达在 attachment body frame。
 # - apparent_inertia/stiffness/damping 顺序为 [x, y, z, rx, ry, rz]。

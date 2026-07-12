@@ -14,6 +14,7 @@
 #include <space_assembly_common/tcp_frame.h>
 #include <space_assembly_common/transformations.h>
 #include <space_assembly_msgs/FtWrenchStamped.h>
+#include <xmlrpcpp/XmlRpcValue.h>
 
 #include "space_assembly_sensor/ft_sensor_calibration.h"
 #include "space_assembly_sensor/ft_sensor_profile.h"
@@ -189,19 +190,55 @@ int main(int argc, char **argv) {
     }
     tcp_frame::TcpFrameConfig tcp_config = mount_profile.robot.tcp;
 
-    ros::NodeHandle operation_nh(private_nh, "operation");
-    ros::NodeHandle sampling_nh(private_nh, "sampling");
-    ros::NodeHandle outputs_nh(private_nh, "outputs");
+    ros::NodeHandle selected_config_nh = private_nh;
+    std::string legacy_config_ns;
+    private_nh.param<std::string>("legacy_config_ns", legacy_config_ns, "");
+    if (!legacy_config_ns.empty()) {
+        if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
+                legacy_config_ns, &detail)) {
+            ROS_FATAL_STREAM("ft_sensor_calibrator: invalid legacy_config_ns: "
+                             << detail);
+            return 1;
+        }
+        selected_config_nh = ros::NodeHandle(legacy_config_ns);
+        XmlRpc::XmlRpcValue legacy_root;
+        if (!selected_config_nh.getParam("", legacy_root) ||
+            legacy_root.getType() != XmlRpc::XmlRpcValue::TypeStruct) {
+            ROS_FATAL("ft_sensor_calibrator: explicit legacy config is missing");
+            return 1;
+        }
+        ROS_WARN_STREAM("ft_sensor_calibrator: using explicit legacy config `"
+                        << legacy_config_ns << "`");
+    }
+
+    ros::NodeHandle operation_nh(selected_config_nh, "operation");
+    ros::NodeHandle sampling_nh(selected_config_nh, "sampling");
+    ros::NodeHandle outputs_nh(selected_config_nh, "outputs");
 
     operation_nh.param<std::string>("mode", mode, "collect_static_sample");
     outputs_nh.param<std::string>("calibration_path", output_path, "/tmp/space_assembly_ft_sensor_calibration.yaml");
     outputs_nh.param<std::string>("samples_csv_path", samples_csv_path, "/tmp/space_assembly_ft_sensor_samples.csv");
-    private_nh.param<std::string>("sensor_id_override", sensor_id_override, "");
     sampling_nh.param("pose_count", pose_count, pose_count);
     sampling_nh.param("sample_count", sample_count, sample_count);
     sampling_nh.param("sample_rate", sample_rate, sample_rate);
     sampling_nh.param("settle_time", settle_time, settle_time);
     sampling_nh.param("wait_timeout", wait_timeout, wait_timeout);
+
+    std::string override_config_ns;
+    private_nh.param<std::string>(
+        "override_config_ns", override_config_ns,
+        interface_namespace + "/overrides/ft_sensor_calibrator");
+    if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
+            override_config_ns, &detail)) {
+        ROS_FATAL_STREAM("ft_sensor_calibrator: invalid override_config_ns: "
+                         << detail);
+        return 1;
+    }
+    ros::NodeHandle override_nh(override_config_ns);
+    ros::NodeHandle override_operation_nh(override_nh, "operation");
+    override_operation_nh.param<std::string>("mode", mode, mode);
+    override_nh.param<std::string>("sensor_id_override", sensor_id_override,
+                                   sensor_id_override);
 
     FtSensorCalibrationConfig config;
     config.sensor_id = sensor_id_override.empty() ? mount_profile.sensor_id : sensor_id_override;

@@ -1,3 +1,4 @@
+# Legacy migration only: 普通记录使用 config/recording/trajectory_tracking.yaml。
 # 轨迹跟踪记录配置说明：
 # - 本节点只记录数据，不连接 Franka FCI，也不参与 1 kHz 控制。
 # - 收到统一业务接口上的 ReferenceTrajectory 后，按同一时间基准记录期望轨迹、实际轨迹和误差。

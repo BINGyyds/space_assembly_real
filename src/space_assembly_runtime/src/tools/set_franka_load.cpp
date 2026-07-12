@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -7,6 +8,7 @@
 #include <franka_msgs/SetFullCollisionBehavior.h>
 #include <franka_msgs/SetLoad.h>
 #include <ros/ros.h>
+#include <space_assembly_common/config_resolution.h>
 #include <space_assembly_common/interface_names.h>
 #include <space_assembly_common/robot_profile.h>
 #include <space_assembly_msgs/HardwareSafetyStatus.h>
@@ -61,6 +63,75 @@ bool namespaceSelectsCollisionProfile(
                 "` does not match identity `" + expected_name + "`";
     }
     return false;
+  }
+  return true;
+}
+
+bool validateLegacyFrankaLoadConfig(const XmlRpc::XmlRpcValue &legacy,
+                                    std::string *detail) {
+  using XmlValue = XmlRpc::XmlRpcValue;
+  if (legacy.getType() != XmlValue::TypeStruct) {
+    if (detail != nullptr) {
+      *detail = "legacy Franka-load config must be a struct";
+    }
+    return false;
+  }
+  space_assembly_common::LegacySafetyConfig safety;
+  if (legacy.hasMember("collision_behavior")) {
+    const XmlValue &collision = legacy["collision_behavior"];
+    if (collision.getType() != XmlValue::TypeStruct) {
+      if (detail != nullptr) {
+        *detail = "legacy collision_behavior must be a struct";
+      }
+      return false;
+    }
+    if (collision.hasMember("configure")) {
+      if (collision["configure"].getType() != XmlValue::TypeBoolean) {
+        if (detail != nullptr) {
+          *detail = "legacy collision_behavior.configure must be boolean";
+        }
+        return false;
+      }
+      safety.collision_configure =
+          static_cast<bool>(collision["configure"]);
+    }
+    for (const char *key : {"torque_threshold", "force_threshold"}) {
+      if (!collision.hasMember(key)) {
+        continue;
+      }
+      double threshold = 0.0;
+      if (collision[key].getType() == XmlValue::TypeInt) {
+        threshold = static_cast<int>(collision[key]);
+      } else if (collision[key].getType() == XmlValue::TypeDouble) {
+        threshold = static_cast<double>(collision[key]);
+      } else {
+        if (detail != nullptr) {
+          *detail = std::string("legacy collision_behavior.") + key +
+                    " must be numeric";
+        }
+        return false;
+      }
+      if (!std::isfinite(threshold) || threshold <= 0.0) {
+        if (detail != nullptr) {
+          *detail = std::string("legacy collision_behavior.") + key +
+                    " must be finite and positive";
+        }
+        return false;
+      }
+      if (std::string(key) == "torque_threshold") {
+        safety.collision_torque_threshold = threshold;
+      } else {
+        safety.collision_force_threshold = threshold;
+      }
+    }
+  }
+  space_assembly_common::LegacySafetyResolution resolution;
+  if (!space_assembly_common::resolveLegacySafetyConfig(
+          safety, &resolution, detail)) {
+    return false;
+  }
+  if (detail != nullptr) {
+    detail->clear();
   }
   return true;
 }
@@ -217,6 +288,31 @@ int main(int argc, char **argv) {
     ROS_FATAL_STREAM("set_franka_load: invalid interface_namespace: "
                      << detail);
     return 1;
+  }
+
+  std::string legacy_franka_load_config_ns;
+  private_node_handle.param<std::string>(
+      "legacy_franka_load_config_ns", legacy_franka_load_config_ns, "");
+  if (!legacy_franka_load_config_ns.empty()) {
+    if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
+            legacy_franka_load_config_ns, &detail)) {
+      ROS_FATAL_STREAM("set_franka_load: invalid legacy config namespace: "
+                       << detail);
+      return 1;
+    }
+    ros::NodeHandle legacy_node_handle(legacy_franka_load_config_ns);
+    XmlRpc::XmlRpcValue legacy_root;
+    if (!legacy_node_handle.getParam("", legacy_root) ||
+        !validateLegacyFrankaLoadConfig(legacy_root, &detail)) {
+      ROS_FATAL_STREAM("set_franka_load: invalid explicit legacy config: "
+                       << detail);
+      return 1;
+    }
+    ROS_WARN_STREAM(
+        "set_franka_load: legacy load/controller/collision values are "
+        "migration-only and cannot override the canonical robot load or "
+        "approved collision arrays (`"
+        << legacy_franka_load_config_ns << "`)");
   }
 
   XmlRpc::XmlRpcValue robot_root;

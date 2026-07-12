@@ -16,8 +16,10 @@
 #include <space_assembly_msgs/ContactState.h>
 #include <space_assembly_msgs/FtWrenchStamped.h>
 #include <space_assembly_msgs/ReferenceTrajectory.h>
+#include <xmlrpcpp/XmlRpcValue.h>
 
 #include "space_assembly_runtime/recording/recording_utils.h"
+#include "space_assembly_runtime/recording/recording_profile.h"
 
 namespace {
 
@@ -86,8 +88,6 @@ private:
   }
 
   void loadParameters() {
-    ros::NodeHandle recorder_nh(private_node_handle_, "recorder");
-
     private_node_handle_.param<std::string>(
         "interface_namespace", interface_namespace_, "/space_assembly");
     std::string detail;
@@ -97,10 +97,62 @@ private:
           "experiment_recorder interface_namespace is invalid: " + detail);
     }
 
+    std::string recording_config_ns;
+    if (!private_node_handle_.getParam("recording_config_ns",
+                                       recording_config_ns) ||
+        !space_assembly_common::validateAbsoluteRobotConfigNamespace(
+            recording_config_ns, &detail)) {
+      throw std::runtime_error(
+          "experiment_recorder requires a valid recording_config_ns: " +
+          detail);
+    }
+    ros::NodeHandle selected_config(recording_config_ns);
+    XmlRpc::XmlRpcValue canonical_root;
+    if (!selected_config.getParam("", canonical_root) ||
+        !recording::validateCanonicalRecordingProfile(
+            canonical_root, recording_config_ns, &detail)) {
+      throw std::runtime_error(
+          "experiment_recorder canonical recording profile is invalid: " +
+          detail);
+    }
+    std::string legacy_recording_config_ns;
+    private_node_handle_.param<std::string>(
+        "legacy_recording_config_ns", legacy_recording_config_ns, "");
+    if (!legacy_recording_config_ns.empty()) {
+      if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
+              legacy_recording_config_ns, &detail)) {
+        throw std::runtime_error(
+            "experiment_recorder legacy recording namespace is invalid: " +
+            detail);
+      }
+      selected_config = ros::NodeHandle(legacy_recording_config_ns);
+      ROS_WARN_STREAM(
+          "experiment_recorder: explicit legacy recording config overrides `"
+          << recording_config_ns << "`");
+    }
+    XmlRpc::XmlRpcValue selected_root;
+    if (!selected_config.getParam("", selected_root) ||
+        selected_root.getType() != XmlRpc::XmlRpcValue::TypeStruct) {
+      throw std::runtime_error(
+          "experiment_recorder selected recording configuration is missing");
+    }
+    ros::NodeHandle recorder_nh(selected_config, "recorder");
+
     recorder_nh.param<std::string>("output_root", output_root_, output_root_);
     recorder_nh.param<std::string>("run_id", run_id_, run_id_);
     recorder_nh.param("record_interval", record_interval_, record_interval_);
     recorder_nh.param("write_header", write_header_, write_header_);
+    std::string override_config_ns;
+    private_node_handle_.param<std::string>(
+        "override_config_ns", override_config_ns,
+        interface_namespace_ + "/overrides/experiment_recorder");
+    if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
+            override_config_ns, &detail)) {
+      throw std::runtime_error(
+          "experiment_recorder override_config_ns is invalid: " + detail);
+    }
+    ros::NodeHandle override_recorder(override_config_ns, "recorder");
+    override_recorder.param<std::string>("run_id", run_id_, run_id_);
     record_interval_ = std::max(0.001, record_interval_);
     run_id_ = recording::sanitizePathToken(run_id_);
   }

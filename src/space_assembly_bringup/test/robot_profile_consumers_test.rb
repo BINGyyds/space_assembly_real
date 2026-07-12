@@ -459,11 +459,17 @@ class RobotProfileConsumersTest < Minitest::Test
       override = direct_arg(document, 'sensor_id_override')
       refute_nil(override, "#{name} must expose sensor_id_override")
       assert_equal('', override.attributes['default'].to_s)
-      node = elements(document, "//node[@type='#{type}']").first
-      param = node&.elements&.to_a('param')&.find do |candidate|
-        candidate.attributes['name'] == 'sensor_id_override'
+      param = elements(document, '//param').find do |candidate|
+        candidate.attributes['name'] ==
+          "/space_assembly/overrides/#{type}/sensor_id_override"
       end
       assert_equal('$(arg sensor_id_override)', param&.attributes&.[]('value'))
+      node = elements(document, "//node[@type='#{type}']").first
+      override_ns = node&.elements&.to_a('param')&.find do |candidate|
+        candidate.attributes['name'] == 'override_config_ns'
+      end
+      assert_equal("/space_assembly/overrides/#{type}",
+                   override_ns&.attributes&.[]('value'))
     end
   end
 

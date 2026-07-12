@@ -54,6 +54,14 @@ read_contract_file(RUNTIME_SOURCE
   "${SOURCE_ROOT}/src/controller_runtime.cpp"
   "ControllerRuntime source"
 )
+read_contract_file(RUNTIME_CONFIG_SOURCE
+  "${SOURCE_ROOT}/src/controller_runtime_configuration.cpp"
+  "strict ControllerRuntime configuration source"
+)
+read_contract_file(CONTROL_CMAKE
+  "${SOURCE_ROOT}/CMakeLists.txt"
+  "control CMakeLists"
+)
 read_contract_file(STATUS_MESSAGE
   "${SRC_ROOT}/space_assembly_msgs/msg/ControllerStatus.msg"
   "ControllerStatus message"
@@ -107,8 +115,8 @@ foreach(REQUIRED_SOURCE_TOKEN
   )
 endforeach()
 require_contract_match("${CONTROLLER_SOURCE}"
-  "/space_assembly/overrides/space_assembly_controller"
-  "absolute startup override namespace"
+  "override_config_ns"
+  "isolated startup override namespace selection"
 )
 foreach(LEGACY_SOURCE_TOKEN
     control_mode
@@ -263,6 +271,41 @@ require_contract_match("${RUNTIME_SOURCE}"
   "msg_\\.controller_profile_name[ \t\r\n]*=[ \t\r\n]*identity\\.controller_profile_name"
   "identity profile prefill during publisher initialization"
 )
+forbid_contract_match("${RUNTIME_SOURCE}"
+  "legacy_(controller|impedance)_config_ns|override_config_ns|[.]param[ \t\r\n]*[(]"
+  "runtime namespace re-read or permissive NodeHandle parameter parsing"
+)
+foreach(STRICT_RUNTIME_TOKEN
+    resolveControllerRuntimeConfiguration
+    ConflictWarningRegistry
+    hasOnlyKeys
+    kMaxPositionErrorHardCap
+    kMaxOrientationErrorHardCap)
+  require_contract_match("${RUNTIME_CONFIG_SOURCE}" "${STRICT_RUNTIME_TOKEN}"
+    "strict runtime resolver token ${STRICT_RUNTIME_TOKEN}"
+  )
+endforeach()
+require_contract_match("${CONTROLLER_SOURCE}"
+  "resolveControllerRuntimeConfiguration"
+  "Controller transactional strict runtime resolution"
+)
+require_contract_match("${CONTROL_CMAKE}"
+  "src/controller_runtime_configuration[.]cpp"
+  "strict runtime resolver source wiring"
+)
+require_contract_match("${CONTROL_CMAKE}"
+  "catkin_add_gtest[ \t\r\n]*[(][ \t\r\n]*controller_runtime_configuration_test"
+  "strict runtime resolver GTest target"
+)
+foreach(SAFETY_BOUND_TOKEN
+    kMaxPositionErrorHardCap
+    kMaxOrientationErrorHardCap
+    "max_position_error_ > kMaxPositionErrorHardCap"
+    "max_orientation_error_ > kMaxOrientationErrorHardCap")
+  require_contract_match("${RUNTIME_SOURCE}" "${SAFETY_BOUND_TOKEN}"
+    "immutable runtime safety bound ${SAFETY_BOUND_TOKEN}"
+  )
+endforeach()
 string(FIND "${RUNTIME_SOURCE}" "void ControllerRuntime::publishStatus"
   PUBLISH_FUNCTION_OFFSET
 )
@@ -327,8 +370,13 @@ require_contract_match("${CONTROL_LAUNCH}"
   "type=\"str\""
   "explicit string type for the possibly-empty override"
 )
-forbid_contract_match("${CONTROL_LAUNCH}" "impedance_config"
-  "legacy impedance config launch loading"
+require_contract_match("${CONTROL_LAUNCH}"
+  "<arg name=\"impedance_config\" default=\"\"[ \t]*/>"
+  "empty-by-default explicit legacy impedance arg"
+)
+require_contract_match("${CONTROL_LAUNCH}"
+  "/space_assembly/legacy/impedance_config"
+  "isolated explicit legacy impedance namespace"
 )
 
 require_contract_match("${CLASSICAL_PROFILE}" "algorithm:[ \t]*classical"

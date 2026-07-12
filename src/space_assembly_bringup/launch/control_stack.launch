@@ -22,14 +22,20 @@
        value="$(eval arg('collision_profile') if arg('collision_profile') and arg('collision_profile').isascii() and arg('collision_profile')[0].isalpha() and arg('collision_profile').replace('_', '').isalnum() else 1 / 0)" />
   <arg name="controller_config_ns"
        value="$(eval arg('validated_profile_root_ns') + '/controllers/' + arg('validated_controller_profile'))" />
+  <arg name="trajectory_catalog" default="default_profiles" />
+  <arg name="validated_trajectory_catalog"
+       value="$(eval arg('trajectory_catalog') if arg('trajectory_catalog') and arg('trajectory_catalog').isascii() and arg('trajectory_catalog')[0].isalpha() and arg('trajectory_catalog').replace('_', '').isalnum() else 1 / 0)" />
+  <arg name="trajectory_config_ns"
+       value="$(eval arg('validated_profile_root_ns') + '/trajectories/' + arg('validated_trajectory_catalog'))" />
   <arg name="advanced_config_ns"
        value="$(eval arg('validated_profile_root_ns') + '/advanced/controller_numerics')" />
   <arg name="collision_config_ns"
        value="$(eval arg('validated_profile_root_ns') + '/collision/' + arg('validated_collision_profile'))" />
   <arg name="control_frame" default="" />
 
-  <arg name="controller_config" default="$(find space_assembly_bringup)/config/controller.yaml" />
-  <arg name="planner_config" default="$(find space_assembly_bringup)/config/planner.yaml" />
+  <arg name="controller_config" default="" />
+  <arg name="impedance_config" default="" />
+  <arg name="planner_config" default="" />
 
   <arg name="controller_manager_ns" default="/controller_manager" />
   <arg name="controller_watchdog_poll_period" default="0.02" />
@@ -38,7 +44,7 @@
 
   <arg name="external_wrench_feedback" default="false" />
   <arg name="start_contact_wrench_publisher" default="false" />
-  <arg name="contact_wrench_config" default="$(find space_assembly_bringup)/config/ft_sensor_calibration.yaml" />
+  <arg name="contact_wrench_config" default="" />
   <arg name="serial_port" default="/dev/ttyUSB0" />
   <arg name="device_index" default="0" />
 
@@ -50,10 +56,37 @@
   <include file="$(find space_assembly_bringup)/launch/load_control_profiles.launch">
     <arg name="profile_root_ns" value="$(arg validated_profile_root_ns)" />
     <arg name="controller_profile" value="$(arg validated_controller_profile)" />
+    <arg name="trajectory_catalog" value="$(arg validated_trajectory_catalog)" />
     <arg name="collision_profile" value="$(arg validated_collision_profile)" />
   </include>
 
-  <rosparam file="$(arg controller_config)" command="load" subst_value="true" />
+  <group ns="/space_assembly/legacy/controller_config" clear_params="true">
+    <rosparam if="$(eval arg('controller_config') != '')"
+              file="$(arg controller_config)"
+              command="load"
+              ns="/space_assembly/legacy/controller_config"
+              subst_value="true" />
+  </group>
+  <group ns="/space_assembly/legacy/impedance_config" clear_params="true">
+    <rosparam if="$(eval arg('impedance_config') != '')"
+              file="$(arg impedance_config)"
+              command="load"
+              ns="/space_assembly/legacy/impedance_config"
+              subst_value="true" />
+  </group>
+  <group ns="/space_assembly/legacy/cartesian_planner/config"
+         clear_params="true">
+    <rosparam if="$(eval arg('planner_config') != '')"
+              file="$(arg planner_config)"
+              command="load"
+              ns="/space_assembly/legacy/cartesian_planner/config"
+              subst_value="true" />
+  </group>
+
+  <group ns="/space_assembly_controller" clear_params="true" />
+  <param name="space_assembly_controller/type"
+         type="str"
+         value="space_assembly_control/Controller" />
   <param name="space_assembly_controller/controller_config_ns"
          type="str"
          value="$(arg controller_config_ns)" />
@@ -69,11 +102,55 @@
   <param name="space_assembly_controller/interface_namespace"
          type="str"
          value="$(arg interface_namespace)" />
-  <param name="/space_assembly/overrides/space_assembly_controller/control_frame"
+  <param if="$(eval arg('controller_config') != '')"
+         name="space_assembly_controller/legacy_controller_config_ns"
          type="str"
-         value="$(arg control_frame)" />
-  <param name="space_assembly_controller/external_wrench_feedback/enabled"
-         value="$(arg external_wrench_feedback)" />
+         value="/space_assembly/legacy/controller_config/space_assembly_controller" />
+  <param if="$(eval arg('impedance_config') != '')"
+         name="space_assembly_controller/legacy_impedance_config_ns"
+         type="str"
+         value="/space_assembly/legacy/impedance_config/space_assembly_controller" />
+  <param name="space_assembly_controller/override_config_ns"
+         type="str"
+         value="/space_assembly/overrides/space_assembly_controller" />
+  <group ns="/space_assembly/overrides/space_assembly_controller"
+         clear_params="true">
+    <param if="$(eval arg('control_frame') != '')"
+           name="/space_assembly/overrides/space_assembly_controller/control_frame"
+           type="str"
+           value="$(arg control_frame)" />
+    <param if="$(arg external_wrench_feedback)"
+           name="/space_assembly/overrides/space_assembly_controller/external_wrench_feedback/enabled"
+           value="$(arg external_wrench_feedback)" />
+  </group>
+  <group ns="/space_assembly/overrides/planner_command_sender"
+         clear_params="true" />
+
+  <node pkg="space_assembly_runtime"
+        type="print_resolved_config"
+        name="print_resolved_config"
+        clear_params="true"
+        output="screen">
+    <param name="robot_config_ns" value="$(arg robot_config_ns)" />
+    <param name="controller_config_ns" value="$(arg controller_config_ns)" />
+    <param name="advanced_config_ns" value="$(arg advanced_config_ns)" />
+    <param name="collision_config_ns" value="$(arg collision_config_ns)" />
+    <param name="trajectory_config_ns" value="$(arg trajectory_config_ns)" />
+    <param name="override_config_ns"
+           value="/space_assembly/overrides/space_assembly_controller" />
+    <param name="trajectory_override_ns"
+           value="/space_assembly/overrides/planner_command_sender" />
+    <param name="interface_namespace" value="$(arg interface_namespace)" />
+    <param if="$(eval arg('controller_config') != '')"
+           name="legacy_controller_config_ns"
+           value="/space_assembly/legacy/controller_config/space_assembly_controller" />
+    <param if="$(eval arg('impedance_config') != '')"
+           name="legacy_impedance_config_ns"
+           value="/space_assembly/legacy/impedance_config/space_assembly_controller" />
+    <param if="$(eval arg('planner_config') != '')"
+           name="legacy_planner_config_ns"
+           value="/space_assembly/legacy/cartesian_planner/config" />
+  </node>
 
   <include if="$(arg start_contact_wrench_publisher)"
            file="$(find space_assembly_bringup)/launch/ft_sensor_contact_wrench_publisher.launch">
@@ -123,19 +200,18 @@
            to="$(arg controller_manager_ns)/unload_controller" />
   </node>
 
-  <rosparam if="$(arg start_planner)"
-            file="$(arg planner_config)"
-            command="load"
-            ns="cartesian_planner"
-            subst_value="true" />
-
   <node if="$(arg start_planner)"
         pkg="space_assembly_runtime"
         type="cartesian_planner"
         name="cartesian_planner"
+        clear_params="true"
         output="screen">
     <param name="robot_config_ns" value="$(arg robot_config_ns)" />
     <param name="interface_namespace" value="$(arg interface_namespace)" />
+    <param name="trajectory_config_ns" value="$(arg trajectory_config_ns)" />
+    <param if="$(eval arg('planner_config') != '')"
+           name="legacy_planner_config_ns"
+           value="/space_assembly/legacy/cartesian_planner/config" />
     <remap from="franka_states" to="$(arg franka_state_topic)" />
   </node>
 </launch>

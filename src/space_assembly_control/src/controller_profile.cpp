@@ -190,7 +190,14 @@ bool parseOverrides(const XmlValue *overrides,
   if (overrides->getType() != XmlValue::TypeStruct) {
     return fail(detail, "overrides: expected struct or null");
   }
-  if (!hasOnlyKeys(*overrides, {"control_frame"}, "overrides.", detail)) {
+  // Non-strategy override sections are validated by the dedicated safety and
+  // runtime resolvers during the same transactional startup. They are allowed
+  // here only so one isolated override root can be shared without overlaying
+  // the canonical controller profile.
+  if (!hasOnlyKeys(*overrides,
+                   {"control_frame", "controller", "diagnostics", "safety",
+                    "external_wrench_feedback"},
+                   "overrides.", detail)) {
     return false;
   }
   if (!overrides->hasMember("control_frame")) {
@@ -338,6 +345,195 @@ bool parseControllerConfiguration(
   if (!parseAdvanced(advanced, &candidate.algorithm_profile, detail) ||
       !parseOverrides(scalar_overrides, &candidate, detail)) {
     return false;
+  }
+
+  *configuration = std::move(candidate);
+  if (detail != nullptr) {
+    detail->clear();
+  }
+  return true;
+}
+
+bool applyLegacyImpedanceConfiguration(
+    const XmlRpc::XmlRpcValue &legacy_controller,
+    ResolvedControllerConfiguration *configuration, std::string *detail) {
+  if (configuration == nullptr) {
+    return fail(detail, "legacy output: configuration pointer is null");
+  }
+  if (legacy_controller.getType() != XmlValue::TypeStruct ||
+      !hasOnlyKeys(legacy_controller, {"algorithm"}, "legacy.", detail) ||
+      !requireMember(legacy_controller, "algorithm", "legacy.algorithm",
+                     detail)) {
+    return false;
+  }
+  const XmlValue &algorithm = legacy_controller["algorithm"];
+  if (algorithm.getType() != XmlValue::TypeStruct ||
+      !hasOnlyKeys(algorithm, {"impedance"}, "legacy.algorithm.", detail) ||
+      !requireMember(algorithm, "impedance",
+                     "legacy.algorithm.impedance", detail)) {
+    return false;
+  }
+  const XmlValue &impedance = algorithm["impedance"];
+  if (impedance.getType() != XmlValue::TypeStruct ||
+      !hasOnlyKeys(impedance, {"type", "parameters"},
+                   "legacy.algorithm.impedance.", detail) ||
+      !requireMember(impedance, "type", "legacy.algorithm.impedance.type",
+                     detail) ||
+      !requireMember(impedance, "parameters",
+                     "legacy.algorithm.impedance.parameters", detail)) {
+    return false;
+  }
+  if (impedance["type"].getType() != XmlValue::TypeString) {
+    return fail(detail,
+                "legacy.algorithm.impedance.type: expected classical|se3");
+  }
+  const std::string type = static_cast<std::string>(impedance["type"]);
+  if (type != "classical" && type != "se3") {
+    return fail(detail,
+                "legacy.algorithm.impedance.type: expected classical|se3");
+  }
+
+  const XmlValue &parameters = impedance["parameters"];
+  if (parameters.getType() != XmlValue::TypeStruct ||
+      !hasOnlyKeys(parameters,
+                   {"apparent_inertia", "stiffness", "damping",
+                    "nullspace_stiffness", "nullspace_damping",
+                    "pseudoinverse_damping",
+                    "operational_space_damping",
+                    "jacobian_dot_filter_cutoff_hz",
+                    "wrench_feedforward_scale",
+                    "translational_error_clip",
+                    "rotational_error_clip"},
+                   "legacy.algorithm.impedance.parameters.", detail)) {
+    return false;
+  }
+  for (const char *key : {"stiffness", "damping", "nullspace_stiffness",
+                          "nullspace_damping", "pseudoinverse_damping",
+                          "jacobian_dot_filter_cutoff_hz",
+                          "wrench_feedforward_scale",
+                          "translational_error_clip",
+                          "rotational_error_clip"}) {
+    if (!requireMember(parameters, key,
+                       std::string("legacy.algorithm.impedance.parameters.") +
+                           key,
+                       detail)) {
+      return false;
+    }
+  }
+
+  ResolvedControllerConfiguration candidate = *configuration;
+  candidate.algorithm_profile.controller_type =
+      type == "classical" ? ControllerType::kClassicalImpedance
+                          : ControllerType::kSe3Impedance;
+  if (!parseDiagonal(parameters["stiffness"],
+                     "legacy.algorithm.impedance.parameters.stiffness",
+                     false,
+                     &candidate.algorithm_profile.nominal_stiffness,
+                     detail) ||
+      !parseDiagonal(parameters["damping"],
+                     "legacy.algorithm.impedance.parameters.damping", false,
+                     &candidate.algorithm_profile.nominal_damping, detail) ||
+      !parseNumber(parameters["nullspace_stiffness"],
+                   "legacy.algorithm.impedance.parameters."
+                   "nullspace_stiffness",
+                   false, &candidate.algorithm_profile.nullspace.stiffness,
+                   detail) ||
+      !parseNumber(parameters["nullspace_damping"],
+                   "legacy.algorithm.impedance.parameters.nullspace_damping",
+                   false, &candidate.algorithm_profile.nullspace.damping,
+                   detail)) {
+    return false;
+  }
+
+  double pseudoinverse_damping = 0.0;
+  double jacobian_dot_cutoff_hz = 0.0;
+  double wrench_feedforward_scale = 0.0;
+  double translational_error_clip = 0.0;
+  double rotational_error_clip = 0.0;
+  if (!parseNumber(parameters["pseudoinverse_damping"],
+                   "legacy.algorithm.impedance.parameters."
+                   "pseudoinverse_damping",
+                   false, &pseudoinverse_damping, detail) ||
+      !parseNumber(parameters["jacobian_dot_filter_cutoff_hz"],
+                   "legacy.algorithm.impedance.parameters."
+                   "jacobian_dot_filter_cutoff_hz",
+                   false, &jacobian_dot_cutoff_hz, detail) ||
+      !parseNumber(parameters["wrench_feedforward_scale"],
+                   "legacy.algorithm.impedance.parameters."
+                   "wrench_feedforward_scale",
+                   true, &wrench_feedforward_scale, detail) ||
+      !parseNumber(parameters["translational_error_clip"],
+                   "legacy.algorithm.impedance.parameters."
+                   "translational_error_clip",
+                   true, &translational_error_clip, detail) ||
+      !parseNumber(parameters["rotational_error_clip"],
+                   "legacy.algorithm.impedance.parameters."
+                   "rotational_error_clip",
+                   true, &rotational_error_clip, detail)) {
+    return false;
+  }
+  if (wrench_feedforward_scale != 1.0) {
+    return fail(detail,
+                "legacy.algorithm.impedance.parameters."
+                "wrench_feedforward_scale: non-unit scale is unsupported");
+  }
+
+  candidate.algorithm_profile.classical_config.pseudoinverse_damping =
+      pseudoinverse_damping;
+  candidate.algorithm_profile.classical_config.jacobian_dot_cutoff_hz =
+      jacobian_dot_cutoff_hz;
+  candidate.algorithm_profile.se3_config.pseudoinverse_damping =
+      pseudoinverse_damping;
+  candidate.algorithm_profile.se3_config.jacobian_dot_cutoff_hz =
+      jacobian_dot_cutoff_hz;
+  candidate.algorithm_profile.classical_config.nullspace =
+      candidate.algorithm_profile.nullspace;
+  candidate.algorithm_profile.se3_config.nullspace =
+      candidate.algorithm_profile.nullspace;
+
+  if (type == "classical") {
+    if (parameters.hasMember("apparent_inertia") ||
+        parameters.hasMember("operational_space_damping")) {
+      return fail(detail,
+                  "legacy classical impedance forbids SE(3)-only inertia or "
+                  "operational-space damping");
+    }
+    candidate.algorithm_profile.native_apparent_inertia.setIdentity();
+  } else {
+    if (!requireMember(parameters, "apparent_inertia",
+                       "legacy.algorithm.impedance.parameters."
+                       "apparent_inertia",
+                       detail) ||
+        !requireMember(parameters, "operational_space_damping",
+                       "legacy.algorithm.impedance.parameters."
+                       "operational_space_damping",
+                       detail) ||
+        !parseDiagonal(parameters["apparent_inertia"],
+                       "legacy.algorithm.impedance.parameters."
+                       "apparent_inertia",
+                       true,
+                       &candidate.algorithm_profile.native_apparent_inertia,
+                       detail)) {
+      return false;
+    }
+    double operational_space_damping = 0.0;
+    if (!parseNumber(parameters["operational_space_damping"],
+                     "legacy.algorithm.impedance.parameters."
+                     "operational_space_damping",
+                     false, &operational_space_damping, detail)) {
+      return false;
+    }
+    const auto diagonal =
+        candidate.algorithm_profile.native_apparent_inertia.diagonal();
+    if (diagonal.minCoeff() / diagonal.maxCoeff() < 1.0e-10) {
+      return fail(detail,
+                  "legacy apparent_inertia: min/max ratio must be at least "
+                  "1e-10");
+    }
+    candidate.algorithm_profile.se3_config.operational_space_damping =
+        operational_space_damping;
+    candidate.algorithm_profile.se3_config.native_apparent_inertia =
+        candidate.algorithm_profile.native_apparent_inertia;
   }
 
   *configuration = std::move(candidate);

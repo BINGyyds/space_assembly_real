@@ -9,6 +9,7 @@
 #include <space_assembly_common/tcp_frame.h>
 #include <space_assembly_common/transformations.h>
 #include <space_assembly_msgs/FtWrenchStamped.h>
+#include <xmlrpcpp/XmlRpcValue.h>
 
 #include "space_assembly_sensor/ft_sensor_calibration.h"
 #include "space_assembly_sensor/ft_sensor_profile.h"
@@ -242,7 +243,31 @@ int main(int argc, char **argv) {
     tcp_frame::TcpFrameConfig tcp_config = sensor_profile.robot.tcp;
     output_frame_id = sensor_profile.robot.tcp.frame_id;
 
-    ros::NodeHandle publisher_nh(private_nh, "publisher");
+    ros::NodeHandle selected_config_nh = private_nh;
+    std::string legacy_config_ns;
+    private_nh.param<std::string>("legacy_config_ns", legacy_config_ns, "");
+    if (!legacy_config_ns.empty()) {
+        if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
+                legacy_config_ns, &detail)) {
+            ROS_FATAL_STREAM(
+                "ft_sensor_contact_wrench_publisher: invalid legacy_config_ns: "
+                << detail);
+            return 1;
+        }
+        selected_config_nh = ros::NodeHandle(legacy_config_ns);
+        XmlRpc::XmlRpcValue legacy_root;
+        if (!selected_config_nh.getParam("", legacy_root) ||
+            legacy_root.getType() != XmlRpc::XmlRpcValue::TypeStruct) {
+            ROS_FATAL("ft_sensor_contact_wrench_publisher: explicit legacy "
+                      "config is missing");
+            return 1;
+        }
+        ROS_WARN_STREAM(
+            "ft_sensor_contact_wrench_publisher: using explicit legacy config `"
+            << legacy_config_ns << "`");
+    }
+
+    ros::NodeHandle publisher_nh(selected_config_nh, "publisher");
 
     if (publisher_nh.hasParam("filter_alpha") ||
         publisher_nh.hasParam("publish_rate")) {

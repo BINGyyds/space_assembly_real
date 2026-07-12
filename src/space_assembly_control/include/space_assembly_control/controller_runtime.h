@@ -17,6 +17,7 @@
 #include "space_assembly_common/robot_profile.h"
 #include "space_assembly_control/controller_core.h"
 #include "space_assembly_control/controller_profile.h"
+#include "space_assembly_control/controller_runtime_configuration.h"
 #include "space_assembly_control/controller_status_publish_gate.h"
 #include "space_assembly_control/franka_model.h"
 #include "space_assembly_control/trajectory_command_mailbox.h"
@@ -54,7 +55,8 @@ public:
             ros::NodeHandle &public_node_handle,
             const space_assembly_common::RobotKinematicsProfile &robot_profile,
             const space_assembly_common::InterfaceNames &interface_names,
-            const ControllerIdentity &identity);
+            const ControllerIdentity &identity,
+            const ResolvedControllerRuntimeConfiguration &configuration);
   void starting(const ros::Time &time, const math::ModelData &model_data);
 
   ReferenceSelectionResult selectReference(

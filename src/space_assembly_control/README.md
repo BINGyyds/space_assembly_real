@@ -36,6 +36,20 @@ tools/start_control_stack.sh \
   和记录，不进入控制 torque。显式启用 legacy
   `external_wrench_feedback/enabled` 会拒绝启动。
 
+普通启动不再加载 `config/controller.yaml` 或旧 impedance YAML。控制器的
+K/D/algorithm 来自 canonical controller profile，软件 absolute/rate torque
+limit 来自所选 robot profile 的 `software_torque_limits`，通用 timeout/diagnostic
+参数使用代码默认。只有显式传入 `controller_config:=...` 或
+`impedance_config:=...` 才会读取隔离在 `/space_assembly/legacy/...` 下的旧配置；
+它们仍需通过相同 hard cap 和安全例外校验，绝不裁剪超限值。
+轨迹误差门也只能收紧：平移和转动上限分别固定为 `0.05 m`、`0.35 rad`，
+legacy/override 超出上限会拒绝控制器初始化。
+
+启动时的实际解析结果由 `space_assembly_runtime/print_resolved_config` 输出。
+`control_frame` 等 scalar 位于 `/space_assembly/overrides/...`，不会覆盖 canonical
+profile 参数树。controller/diagnostics/error-gate 的显式字段使用严格 `XmlRpc`
+allowlist 和类型检查；拼写错误或把数字写成字符串都会拒绝启动，不会静默退回默认值。
+
 `ControllerStatus` 与 `ControllerDiagnostics` 固定发布 controller type、
 compliance frame、error frame、control-frame 配置来源和 profile name。这些
 identity 字段在 realtime publisher 创建后只初始化一次。

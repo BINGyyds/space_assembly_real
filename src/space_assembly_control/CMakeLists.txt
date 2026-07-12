@@ -57,6 +57,8 @@ add_library(${PROJECT_NAME}_controllers
   src/controller_core.cpp
   src/controller_profile.cpp
   src/controller_runtime.cpp
+  src/controller_runtime_configuration.cpp
+  src/controller_safety_configuration.cpp
   src/controller_startup_validation.cpp
   src/controller_status_publish_gate.cpp
   src/controller_state_machine.cpp
@@ -134,6 +136,20 @@ if(CATKIN_ENABLE_TESTING)
     )
   endif()
 
+  catkin_add_gtest(controller_runtime_configuration_test
+    test/controller_runtime_configuration_test.cpp
+  )
+  if(TARGET controller_runtime_configuration_test)
+    target_compile_features(controller_runtime_configuration_test
+      PRIVATE cxx_std_17
+    )
+    target_link_libraries(controller_runtime_configuration_test
+      ${PROJECT_NAME}_controllers
+      ${catkin_LIBRARIES}
+      Franka::Franka
+    )
+  endif()
+
   catkin_add_gtest(compliance_frame_adapter_test
     test/compliance_frame_adapter_test.cpp
     src/compliance_frame_adapter.cpp
@@ -177,6 +193,20 @@ if(CATKIN_ENABLE_TESTING)
   if(TARGET hardware_safety_status_matcher_test)
     target_compile_features(hardware_safety_status_matcher_test
       PRIVATE cxx_std_17
+    )
+  endif()
+
+  catkin_add_gtest(controller_safety_configuration_test
+    test/controller_safety_configuration_test.cpp
+  )
+  if(TARGET controller_safety_configuration_test)
+    target_compile_features(controller_safety_configuration_test
+      PRIVATE cxx_std_17
+    )
+    target_link_libraries(controller_safety_configuration_test
+      ${PROJECT_NAME}_controllers
+      ${catkin_LIBRARIES}
+      Franka::Franka
     )
   endif()
 

@@ -129,6 +129,24 @@ require_typed_sensor_consumer(CONTACT_PUBLISHER_SOURCE
 require_typed_sensor_consumer(RAW_PUBLISHER_SOURCE "ft_sensor_raw_publisher"
   "loadFtSensorMountProfile")
 
+foreach(REQUIRED_CALIBRATOR_MIGRATION_TOKEN
+    legacy_config_ns
+    override_config_ns
+    selected_config_nh)
+  require_contract_match("${CALIBRATOR_SOURCE}"
+    "${REQUIRED_CALIBRATOR_MIGRATION_TOKEN}"
+    "FT calibrator migration token ${REQUIRED_CALIBRATOR_MIGRATION_TOKEN}"
+  )
+endforeach()
+foreach(REQUIRED_CONTACT_MIGRATION_TOKEN
+    legacy_config_ns
+    selected_config_nh)
+  require_contract_match("${CONTACT_PUBLISHER_SOURCE}"
+    "${REQUIRED_CONTACT_MIGRATION_TOKEN}"
+    "FT contact publisher migration token ${REQUIRED_CONTACT_MIGRATION_TOKEN}"
+  )
+endforeach()
+
 foreach(INTERFACE_SOURCE_VARIABLE
     CALIBRATOR_SOURCE CONTACT_PUBLISHER_SOURCE RAW_PUBLISHER_SOURCE)
   foreach(REQUIRED_INTERFACE_TOKEN

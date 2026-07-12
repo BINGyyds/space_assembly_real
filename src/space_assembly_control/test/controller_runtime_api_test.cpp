@@ -55,10 +55,13 @@ using RuntimeInitReturn = decltype(
         std::declval<ros::NodeHandle &>(),
         std::declval<const space_assembly_common::RobotKinematicsProfile &>(),
         std::declval<const space_assembly_common::InterfaceNames &>(),
-        std::declval<const control::ControllerIdentity &>()));
+        std::declval<const control::ControllerIdentity &>(),
+        std::declval<const control::ResolvedControllerRuntimeConfiguration
+                         &>()));
 static_assert(std::is_same<RuntimeInitReturn, bool>::value,
               "runtime init must receive separate config/public handles, the "
-              "immutable robot profile and interface map, and fixed identity");
+              "immutable robot profile/interface map, fixed identity, and a "
+              "strictly resolved runtime configuration");
 
 TEST(ControllerRuntimeApi, DesiredStateNamesFeedforwardCommandAndItsFrame) {
   control::ControllerRuntime::DesiredState desired;

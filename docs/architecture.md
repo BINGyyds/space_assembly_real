@@ -7,7 +7,7 @@
 | Package | 部署属性 | 核心职责 |
 | --- | --- | --- |
 | `space_assembly_msgs` | 接口 | 类型化规划命令、TCP 轨迹、控制/规划/接触/诊断消息 |
-| `space_assembly_common` | 通用库 | 李群、数学、frame 转换、参数读取、统一 trajectory sampler |
+| `space_assembly_common` | 通用库 | 李群、数学、frame 转换、配置来源解析、统一 trajectory sampler |
 | `space_assembly_control` | 实时 | `ros_control` 插件、Franka model 数据整理、阻抗算法、力矩限幅 |
 | `space_assembly_sensor` | 传感器 | HPS74B raw 驱动、FT 静态标定、重力补偿和 contact wrench |
 | `space_assembly_runtime` | 非实时 | Cartesian planner、command sender、recorders、reset/load/标定工具 |
@@ -163,7 +163,7 @@ controller、planner、FT 补偿和 recorder 必须加载一致的 `rotation_ee_
 | Launch | 职责 |
 | --- | --- |
 | `hardware.launch` | 启动 `franka_control`，强制应用 robot load 与已审批 collision arrays，并提供 live safety status |
-| `control_stack.launch` | 选择启动期 controller/frame/collision profiles；live safety identity 匹配后启动 torque controller 和常驻 Cartesian planner |
+| `control_stack.launch` | 选择启动期 controller/frame/collision/trajectory profiles；打印 resolved config，live safety identity 匹配后启动 torque controller 和常驻 Cartesian planner |
 | `planner_command.launch` | 等待 controller/planner 后发送一次命令 |
 | `experiment_recording.launch` | 接触检测与实验 CSV 记录 |
 | `trajectory_tracking_recording.launch` | 期望/实际/误差轨迹记录 |
@@ -176,5 +176,11 @@ controller、planner、FT 补偿和 recorder 必须加载一致的 `rotation_ee_
 tools/start_hardware.sh
 tools/start_control_stack.sh
 tools/send_hold_command.sh
-# 或 tools/send_trajectory_command.sh profile_name:=benchmark
+# 或 tools/send_trajectory_command.sh trajectory_profile:=benchmark
 ```
+
+普通启动只加载 `/space_assembly/profiles/...` 下的 canonical profile 和
+`/space_assembly/overrides/...` 下的显式 scalar。旧文件路径参数默认为空；只有
+显式迁移时才加载到 `/space_assembly/legacy/<consumer>/...`，不会覆盖 canonical
+参数树。launch 会在每次启动前清空它拥有的 legacy/override/private 参数树，避免
+ROS master 中残留的条件参数跨实验继续生效。

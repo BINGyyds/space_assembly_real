@@ -39,6 +39,10 @@ if(CATKIN_ENABLE_TESTING)
       COMMAND ${RUBY_EXECUTABLE}
               ${CMAKE_CURRENT_SOURCE_DIR}/test/hardware_safety_launch_test.rb
     )
+    add_test(NAME legacy_launch_migration_contract
+      COMMAND ${RUBY_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/test/legacy_launch_migration_test.rb
+    )
   endif()
 
   add_rostest_gtest(profile_namespace_rostest

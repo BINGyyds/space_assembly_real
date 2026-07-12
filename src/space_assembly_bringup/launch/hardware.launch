@@ -16,6 +16,7 @@
        value="$(eval arg('collision_profile') if arg('collision_profile') and arg('collision_profile').isascii() and arg('collision_profile')[0].isalpha() and arg('collision_profile').replace('_', '').isalnum() else 1 / 0)" />
   <arg name="collision_config_ns"
        value="$(eval arg('validated_profile_root_ns') + '/collision/' + arg('validated_collision_profile'))" />
+  <arg name="franka_load_config" default="" />
 
   <include if="$(arg load_robot_profile)"
            file="$(find space_assembly_bringup)/launch/load_robot_profile.launch">
@@ -36,13 +37,25 @@
     <arg name="xacro_args" value="$(arg xacro_args)" />
   </include>
 
+  <group ns="/space_assembly/legacy/franka_load_config" clear_params="true">
+    <rosparam if="$(eval arg('franka_load_config') != '')"
+              file="$(arg franka_load_config)"
+              command="load"
+              ns="/space_assembly/legacy/franka_load_config"
+              subst_value="true" />
+  </group>
+
   <node pkg="space_assembly_runtime"
         type="set_franka_load"
         name="set_franka_load"
+        clear_params="true"
         output="screen"
         required="true">
     <param name="robot_config_ns" value="$(arg robot_config_ns)" />
     <param name="collision_config_ns" value="$(arg collision_config_ns)" />
     <param name="interface_namespace" value="$(arg interface_namespace)" />
+    <param if="$(eval arg('franka_load_config') != '')"
+           name="legacy_franka_load_config_ns"
+           value="/space_assembly/legacy/franka_load_config/set_franka_load" />
   </node>
 </launch>

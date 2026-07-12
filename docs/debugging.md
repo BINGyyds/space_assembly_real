@@ -117,11 +117,15 @@ rostopic echo -n1 /space_assembly/control/trajectory
 rostopic echo -n1 /space_assembly/control/status
 ```
 
-默认 profile、轨迹离散参数和 command sender 等待参数来自：
+默认 profile、轨迹离散参数和 command sender 等待参数来自 canonical catalog：
 
 ```text
-src/space_assembly_bringup/config/planner.yaml
+src/space_assembly_bringup/config/trajectories/default_profiles.yaml
 ```
+
+`config/planner.yaml` 仅在显式传入 `planner_config:=...` 时作为 legacy 迁移输入。
+启动时可直接查看 `print_resolved_config` 的一次性摘要，确认实际生效的
+controller/frame、trajectory、torque limit、FT calibration 与 collision profile。
 
 检查 planner 状态：
 

@@ -163,6 +163,19 @@ read_contract_file(FRANKA_CONFIG_SOURCE
   "Franka bringup config source"
 )
 
+foreach(RECORDING_PROFILE_CONSUMER
+    CONTACT_DETECTOR_SOURCE EXPERIMENT_RECORDER_SOURCE
+    TRACKING_RECORDER_SOURCE)
+  require_contract_match("${${RECORDING_PROFILE_CONSUMER}}"
+    "validateCanonicalRecordingProfile"
+    "${RECORDING_PROFILE_CONSUMER} canonical recording identity validation"
+  )
+endforeach()
+require_contract_match("${RUNTIME_CMAKE}"
+  "catkin_add_gtest[ \t\r\n]*[(][ \t\r\n]*recording_profile_test"
+  "recording profile identity GTest target"
+)
+
 # Public business interfaces are derived once from one private namespace. Robot
 # state remains a local ROS name so deployment remapping is the sole binding.
 foreach(INTERFACE_SOURCE_VARIABLE
@@ -594,6 +607,78 @@ require_single_robot_profile_load(EXPERIMENT_RECORDER_SOURCE
   "experiment_recorder")
 require_single_robot_profile_load(TRACKING_RECORDER_SOURCE
   "trajectory_tracking_recorder")
+
+# Planner configuration must come from the selected immutable trajectory
+# catalog. Explicit legacy files remain isolated and command scalars live in a
+# separate override namespace; neither source may be overlaid into a node's
+# private tree.
+foreach(REQUIRED_PLANNER_CONFIG_TOKEN
+    trajectory_config_ns
+    legacy_planner_config_ns
+    catalog_name)
+  require_contract_match("${PLANNER_SOURCE}"
+    "${REQUIRED_PLANNER_CONFIG_TOKEN}"
+    "cartesian planner canonical config token ${REQUIRED_PLANNER_CONFIG_TOKEN}"
+  )
+endforeach()
+forbid_contract_match("${PLANNER_SOURCE}"
+  "readYamlParameter[ \t\r\n]*[(][ \t\r\n]*private_node_handle_[ \t\r\n]*,[ \t\r\n]*\"profiles\""
+  "cartesian planner private profile tree"
+)
+foreach(REQUIRED_SENDER_CONFIG_TOKEN
+    trajectory_config_ns
+    legacy_planner_config_ns
+    override_config_ns
+    trajectory_profile)
+  require_contract_match("${COMMAND_SENDER_SOURCE}"
+    "${REQUIRED_SENDER_CONFIG_TOKEN}"
+    "planner command canonical config token ${REQUIRED_SENDER_CONFIG_TOKEN}"
+  )
+endforeach()
+
+foreach(REQUIRED_RESET_MIGRATION_TOKEN
+    legacy_config_ns
+    selected_config_nh)
+  require_contract_match("${RESET_HOME_SOURCE}"
+    "${REQUIRED_RESET_MIGRATION_TOKEN}"
+    "reset_home migration token ${REQUIRED_RESET_MIGRATION_TOKEN}"
+  )
+endforeach()
+foreach(REQUIRED_CONTACT_RECORDING_TOKEN
+    recording_config_ns
+    legacy_recording_config_ns
+    selected_config)
+  require_contract_match("${CONTACT_DETECTOR_SOURCE}"
+    "${REQUIRED_CONTACT_RECORDING_TOKEN}"
+    "contact detector recording token ${REQUIRED_CONTACT_RECORDING_TOKEN}"
+  )
+endforeach()
+foreach(RECORDER_SOURCE_VARIABLE
+    EXPERIMENT_RECORDER_SOURCE
+    TRACKING_RECORDER_SOURCE)
+  foreach(REQUIRED_RECORDING_TOKEN
+      recording_config_ns
+      legacy_recording_config_ns
+      selected_config)
+    require_contract_match("${${RECORDER_SOURCE_VARIABLE}}"
+      "${REQUIRED_RECORDING_TOKEN}"
+      "${RECORDER_SOURCE_VARIABLE} recording token ${REQUIRED_RECORDING_TOKEN}"
+    )
+  endforeach()
+endforeach()
+require_contract_match("${EXPERIMENT_RECORDER_SOURCE}"
+  "override_config_ns"
+  "experiment recorder isolated scalar override namespace"
+)
+foreach(REQUIRED_JOINT_MIGRATION_TOKEN
+    legacy_config_ns
+    override_config_ns
+    selected_config_nh)
+  require_contract_match("${CALIBRATOR_SOURCE}"
+    "${REQUIRED_JOINT_MIGRATION_TOKEN}"
+    "joint-pose calibrator migration token ${REQUIRED_JOINT_MIGRATION_TOKEN}"
+  )
+endforeach()
 
 foreach(REQUIRED_TOKEN
     robot_config_ns

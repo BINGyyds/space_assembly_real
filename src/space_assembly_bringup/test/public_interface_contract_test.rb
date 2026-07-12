@@ -221,12 +221,19 @@ class PublicInterfaceContractTest < Minitest::Test
     assert_nil(direct_arg(document, 'controller_wait_timeout'),
                'controller wait timeout stays an internal default')
     node = nodes(document, 'planner_command_sender').first
+    assert_equal(INTERFACE_NAMESPACE,
+                 node_param(node, 'interface_namespace')&.attributes&.[]('value'))
+    assert_nil(node_param(node, 'controller_name'))
+    assert_nil(node_param(node, 'controller_manager_ns'))
     {
-      'interface_namespace' => INTERFACE_NAMESPACE,
       'controller_name' => '$(arg controller_name)',
       'controller_manager_ns' => '$(arg controller_manager_ns)'
     }.each do |name, expected|
-      assert_equal(expected, node_param(node, name)&.attributes&.[]('value'))
+      override = REXML::XPath.match(document, '//param').find do |parameter|
+        parameter.attributes['name'] ==
+          "/space_assembly/overrides/planner_command_sender/#{name}"
+      end
+      assert_equal(expected, override&.attributes&.[]('value'))
     end
     assert_nil(node_param(node, 'controller/name'))
     assert_nil(node_param(node, 'controller/manager_ns'))

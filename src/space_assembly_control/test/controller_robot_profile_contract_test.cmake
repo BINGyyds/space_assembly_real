@@ -79,17 +79,18 @@ forbid_contract_match("${CONTROLLER_HEADER}" "TcpFrameConfig[ \t\r\n]+tcp_frame_
 foreach(REQUIRED_CONTROLLER_TOKEN
     robot_config_ns
     validateAbsoluteRobotConfigNamespace
-    loadRobotKinematicsProfile)
+    parseRobotKinematicsProfile
+    resolveControllerSafetyConfiguration)
   require_contract_match("${CONTROLLER_SOURCE}" "${REQUIRED_CONTROLLER_TOKEN}"
     "Controller startup token ${REQUIRED_CONTROLLER_TOKEN}"
   )
 endforeach()
-string(REGEX MATCHALL "loadRobotKinematicsProfile[ \t\r\n]*\\("
+string(REGEX MATCHALL "parseRobotKinematicsProfile[ \t\r\n]*\\("
   ROBOT_PROFILE_LOADS "${CONTROLLER_SOURCE}")
 list(LENGTH ROBOT_PROFILE_LOADS ROBOT_PROFILE_LOAD_COUNT)
 if(NOT ROBOT_PROFILE_LOAD_COUNT EQUAL 1)
   list(APPEND VIOLATIONS
-    "expected exactly one Controller robot-profile load, found ${ROBOT_PROFILE_LOAD_COUNT}"
+    "expected exactly one Controller robot-profile parse from one root snapshot, found ${ROBOT_PROFILE_LOAD_COUNT}"
   )
 endif()
 require_contract_match("${CONTROLLER_SOURCE}"

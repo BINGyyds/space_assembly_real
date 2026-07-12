@@ -10,6 +10,7 @@ find_package(catkin REQUIRED COMPONENTS
   roscpp
   sensor_msgs
   space_assembly_common
+  space_assembly_control
   space_assembly_msgs
   space_assembly_sensor
   std_msgs
@@ -28,6 +29,7 @@ catkin_package(
     space_assembly_runtime_collision
     space_assembly_runtime_contact
     space_assembly_runtime_joint_pose_calibration
+    space_assembly_runtime_resolved_config
     space_assembly_runtime_trajectory
     space_assembly_runtime_recording
     space_assembly_runtime_watchdog
@@ -38,6 +40,7 @@ catkin_package(
     roscpp
     sensor_msgs
     space_assembly_common
+    space_assembly_control
     space_assembly_msgs
     space_assembly_sensor
     std_msgs
@@ -86,6 +89,10 @@ add_library(space_assembly_runtime_watchdog
   src/controller_watchdog_policy.cpp
 )
 
+add_library(space_assembly_runtime_resolved_config
+  src/resolved_config_summary.cpp
+)
+
 add_executable(cartesian_planner src/nodes/cartesian_planner.cpp)
 add_executable(planner_command_sender src/nodes/planner_command_sender.cpp)
 add_executable(contact_detector src/nodes/contact_detector.cpp)
@@ -98,12 +105,14 @@ add_executable(trajectory_tracking_recorder src/nodes/trajectory_tracking_record
 add_executable(reset_home src/tools/reset_home.cpp)
 add_executable(set_franka_load src/tools/set_franka_load.cpp)
 add_executable(ft_sensor_joint_pose_calibrator src/tools/ft_sensor_joint_pose_calibrator.cpp)
+add_executable(print_resolved_config src/tools/print_resolved_config.cpp)
 
 set(runtime_targets
   space_assembly_runtime_bringup
   space_assembly_runtime_collision
   space_assembly_runtime_contact
   space_assembly_runtime_joint_pose_calibration
+  space_assembly_runtime_resolved_config
   space_assembly_runtime_trajectory
   space_assembly_runtime_recording
   space_assembly_runtime_watchdog
@@ -117,6 +126,7 @@ set(runtime_targets
   reset_home
   set_franka_load
   ft_sensor_joint_pose_calibrator
+  print_resolved_config
 )
 foreach(target IN LISTS runtime_targets)
   if("${target}" STREQUAL "space_assembly_runtime_watchdog" OR
@@ -139,6 +149,7 @@ target_link_libraries(space_assembly_runtime_joint_pose_calibration
   ${catkin_LIBRARIES}
 )
 target_link_libraries(space_assembly_runtime_watchdog ${catkin_LIBRARIES})
+target_link_libraries(space_assembly_runtime_resolved_config ${catkin_LIBRARIES})
 target_link_libraries(cartesian_planner space_assembly_runtime_trajectory ${catkin_LIBRARIES} yaml-cpp)
 target_link_libraries(planner_command_sender ${catkin_LIBRARIES} yaml-cpp)
 target_link_libraries(contact_detector
@@ -164,8 +175,22 @@ target_link_libraries(ft_sensor_joint_pose_calibrator
   ${catkin_LIBRARIES}
   Franka::Franka
 )
+target_link_libraries(print_resolved_config
+  space_assembly_control_controllers
+  space_assembly_runtime_collision
+  space_assembly_runtime_resolved_config
+  ${catkin_LIBRARIES}
+)
 
 if(CATKIN_ENABLE_TESTING)
+  catkin_add_gtest(recording_profile_test
+    test/recording_profile_test.cpp
+  )
+  if(TARGET recording_profile_test)
+    target_compile_features(recording_profile_test PRIVATE cxx_std_17)
+    target_link_libraries(recording_profile_test ${catkin_LIBRARIES})
+  endif()
+
   add_test(NAME space_assembly_runtime_robot_profile_consumer_contract_test
     COMMAND ${CMAKE_COMMAND}
       -DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
@@ -183,6 +208,22 @@ if(CATKIN_ENABLE_TESTING)
       -DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
       -P ${CMAKE_CURRENT_SOURCE_DIR}/test/hardware_safety_startup_contract_test.cmake
   )
+
+  add_test(NAME print_resolved_config_contract_test
+    COMMAND ${CMAKE_COMMAND}
+      -DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/test/print_resolved_config_contract_test.cmake
+  )
+
+  catkin_add_gtest(resolved_config_summary_test
+    test/resolved_config_summary_test.cpp
+  )
+  if(TARGET resolved_config_summary_test)
+    target_compile_features(resolved_config_summary_test PRIVATE cxx_std_17)
+    target_link_libraries(resolved_config_summary_test
+      space_assembly_runtime_resolved_config
+    )
+  endif()
 
   catkin_add_gtest(franka_bringup_config_test
     test/franka_bringup_config_test.cpp

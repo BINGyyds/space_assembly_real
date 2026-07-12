@@ -8,6 +8,7 @@
 #include <franka/robot.h>
 #include <ros/ros.h>
 #include <space_assembly_common/robot_profile.h>
+#include <xmlrpcpp/XmlRpcValue.h>
 
 constexpr std::size_t kJointCount = 7;
 constexpr double kNominalMaxJointVelocity = 0.5;
@@ -56,7 +57,26 @@ int main(int argc, char **argv) {
         robot_profile.home_joint_position[static_cast<Eigen::Index>(index)];
   }
 
-  ros::NodeHandle motion_nh(private_nh, "motion");
+  ros::NodeHandle selected_config_nh = private_nh;
+  std::string legacy_config_ns;
+  private_nh.param<std::string>("legacy_config_ns", legacy_config_ns, "");
+  if (!legacy_config_ns.empty()) {
+    if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
+            legacy_config_ns, &detail)) {
+      ROS_FATAL_STREAM("reset_home: invalid legacy_config_ns: " << detail);
+      return 1;
+    }
+    selected_config_nh = ros::NodeHandle(legacy_config_ns);
+    XmlRpc::XmlRpcValue legacy_root;
+    if (!selected_config_nh.getParam("", legacy_root) ||
+        legacy_root.getType() != XmlRpc::XmlRpcValue::TypeStruct) {
+      ROS_FATAL("reset_home: explicit legacy configuration is missing");
+      return 1;
+    }
+    ROS_WARN_STREAM("reset_home: using explicit legacy configuration `"
+                    << legacy_config_ns << "`");
+  }
+  ros::NodeHandle motion_nh(selected_config_nh, "motion");
   motion_nh.param("speed_factor", speed_factor, speed_factor);
 
   if (robot_ip.empty()) {

@@ -11,8 +11,8 @@
   <arg name="franka_state_topic"
        default="/franka_state_controller/franka_states" />
 
-  <arg name="config" default="$(find space_assembly_bringup)/config/ft_sensor_calibration.yaml" />
-  <arg name="mode" default="collect_static_sample" />
+  <arg name="config" default="" />
+  <arg name="mode" default="" />
   <arg name="sensor_id_override" default="" />
 
   <include file="$(find space_assembly_bringup)/launch/load_robot_profile.launch">
@@ -32,16 +32,38 @@
     <arg name="load_robot_profile" value="false" />
   </include>
 
-  <rosparam file="$(arg config)" command="load" subst_value="true" />
+  <group ns="/space_assembly/legacy/ft_sensor_calibration_config"
+         clear_params="true">
+    <rosparam if="$(eval arg('config') != '')"
+              file="$(arg config)"
+              command="load"
+              ns="/space_assembly/legacy/ft_sensor_calibration_config"
+              subst_value="true" />
+  </group>
+  <group ns="/space_assembly/overrides/ft_sensor_calibrator"
+         clear_params="true">
+    <param if="$(eval arg('mode') != '')"
+           name="/space_assembly/overrides/ft_sensor_calibrator/operation/mode"
+           type="str"
+           value="$(arg mode)" />
+    <param if="$(eval arg('sensor_id_override') != '')"
+           name="/space_assembly/overrides/ft_sensor_calibrator/sensor_id_override"
+           type="str"
+           value="$(arg sensor_id_override)" />
+  </group>
 
   <node pkg="space_assembly_sensor"
         type="ft_sensor_calibrator"
         name="ft_sensor_calibrator"
+        clear_params="true"
         output="screen">
-    <param name="operation/mode" value="$(arg mode)" />
     <param name="robot_config_ns" value="$(arg robot_config_ns)" />
     <param name="interface_namespace" value="$(arg interface_namespace)" />
-    <param name="sensor_id_override" value="$(arg sensor_id_override)" />
+    <param if="$(eval arg('config') != '')"
+           name="legacy_config_ns"
+           value="/space_assembly/legacy/ft_sensor_calibration_config/ft_sensor_calibrator" />
+    <param name="override_config_ns"
+           value="/space_assembly/overrides/ft_sensor_calibrator" />
     <remap from="franka_states" to="$(arg franka_state_topic)" />
   </node>
 </launch>

@@ -1,8 +1,8 @@
 #pragma once
 
-#include <cstdint>
 #include <string>
 
+#include <space_assembly_common/config_resolution.h>
 #include <xmlrpcpp/XmlRpcValue.h>
 
 #include "space_assembly_control/impedance_algorithm.h"
@@ -13,12 +13,7 @@ class NodeHandle;
 
 namespace space_assembly_control {
 
-enum class ConfigSource : std::uint8_t {
-  kCodeDefault = 0,
-  kCanonical = 1,
-  kLegacy = 2,
-  kExplicitScalar = 3,
-};
+using ConfigSource = space_assembly_common::ConfigSource;
 
 struct AlgorithmProfile {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
@@ -46,6 +41,13 @@ bool parseControllerConfiguration(
     const XmlRpc::XmlRpcValue &controller,
     const XmlRpc::XmlRpcValue &advanced,
     const XmlRpc::XmlRpcValue *scalar_overrides,
+    ResolvedControllerConfiguration *configuration, std::string *detail);
+
+// Applies one explicitly selected legacy impedance file above a canonical
+// configuration. Physical wrench scaling and other safety exceptions are
+// validated separately before this conversion. Output is transactional.
+bool applyLegacyImpedanceConfiguration(
+    const XmlRpc::XmlRpcValue &legacy_controller,
     ResolvedControllerConfiguration *configuration, std::string *detail);
 
 bool loadControllerConfiguration(

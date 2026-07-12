@@ -1,3 +1,4 @@
+# Legacy migration only: 关节目标标定需显式 config:=<path> 才读取本文件。
 # libfranka 关节目标 FT sensor 自动标定配置说明：
 # - 本工具直接使用 libfranka 连接 Franka FCI，不启动 franka_control/control_stack。
 # - raw publisher 可以由 launch 自动启动，也可以提前单独启动。

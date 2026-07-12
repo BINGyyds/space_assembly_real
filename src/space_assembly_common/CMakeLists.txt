@@ -32,6 +32,7 @@ include_directories(
 )
 
 add_library(${PROJECT_NAME}
+  src/config_resolution.cpp
   src/interface_names.cpp
   src/lie_group.cpp
   src/math_utils.cpp
@@ -56,6 +57,19 @@ if(CATKIN_ENABLE_TESTING)
       -DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
       -P ${CMAKE_CURRENT_SOURCE_DIR}/test/robot_profile_package_contract_test.cmake
   )
+
+  catkin_add_gtest(${PROJECT_NAME}_config_resolution_test
+    test/config_resolution_test.cpp
+  )
+  if(TARGET ${PROJECT_NAME}_config_resolution_test)
+    target_compile_features(${PROJECT_NAME}_config_resolution_test
+      PRIVATE cxx_std_17
+    )
+    target_link_libraries(${PROJECT_NAME}_config_resolution_test
+      ${PROJECT_NAME}
+      ${catkin_LIBRARIES}
+    )
+  endif()
 
   catkin_add_gtest(${PROJECT_NAME}_robot_profile_test
     test/robot_profile_test.cpp

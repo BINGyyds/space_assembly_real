@@ -2,20 +2,30 @@
   <arg name="robot_ip" default="$(optenv FRANKA_ROBOT_IP 172.16.1.2)" />
   <arg name="robot_profile" default="panda_attachment_v1" />
   <arg name="robot_config_ns" default="/space_assembly/profiles/robots/$(arg robot_profile)" />
-  <arg name="reset_config" default="$(find space_assembly_bringup)/config/reset_home.yaml" />
+  <arg name="reset_config" default="" />
 
   <include file="$(find space_assembly_bringup)/launch/load_robot_profile.launch">
     <arg name="profile_name" value="$(arg robot_profile)" />
     <arg name="robot_config_ns" value="$(arg robot_config_ns)" />
   </include>
 
-  <rosparam file="$(arg reset_config)" command="load" />
+  <group ns="/space_assembly/legacy/reset_home_config" clear_params="true">
+    <rosparam if="$(eval arg('reset_config') != '')"
+              file="$(arg reset_config)"
+              command="load"
+              ns="/space_assembly/legacy/reset_home_config"
+              subst_value="true" />
+  </group>
 
   <node pkg="space_assembly_runtime"
         type="reset_home"
         name="reset_home"
+        clear_params="true"
         output="screen">
     <param name="robot_ip" value="$(arg robot_ip)" />
     <param name="robot_config_ns" value="$(arg robot_config_ns)" />
+    <param if="$(eval arg('reset_config') != '')"
+           name="legacy_config_ns"
+           value="/space_assembly/legacy/reset_home_config/reset_home" />
   </node>
 </launch>

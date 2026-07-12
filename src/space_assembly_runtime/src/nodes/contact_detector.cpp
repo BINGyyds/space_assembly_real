@@ -7,11 +7,14 @@
 
 #include <ros/ros.h>
 #include <space_assembly_common/interface_names.h>
+#include <space_assembly_common/robot_profile.h>
 #include <space_assembly_msgs/ContactState.h>
 #include <space_assembly_msgs/FtWrenchStamped.h>
 #include <std_msgs/Header.h>
+#include <xmlrpcpp/XmlRpcValue.h>
 
 #include "space_assembly_runtime/contact_detector_policy.h"
+#include "space_assembly_runtime/recording/recording_profile.h"
 
 namespace runtime = space_assembly_runtime;
 
@@ -51,8 +54,6 @@ public:
 
 private:
   void loadParameters() {
-    ros::NodeHandle detector_nh(private_node_handle_, "contact_detector");
-
     private_node_handle_.param<std::string>(
         "interface_namespace", interface_namespace_, "/space_assembly");
     std::string detail;
@@ -61,6 +62,48 @@ private:
       throw std::runtime_error(
           "contact_detector interface_namespace is invalid: " + detail);
     }
+
+    std::string recording_config_ns;
+    if (!private_node_handle_.getParam("recording_config_ns",
+                                       recording_config_ns) ||
+        !space_assembly_common::validateAbsoluteRobotConfigNamespace(
+            recording_config_ns, &detail)) {
+      throw std::runtime_error(
+          "contact_detector requires a valid recording_config_ns: " +
+          detail);
+    }
+    ros::NodeHandle selected_config(recording_config_ns);
+    XmlRpc::XmlRpcValue canonical_root;
+    if (!selected_config.getParam("", canonical_root) ||
+        !space_assembly_runtime::recording::
+            validateCanonicalRecordingProfile(
+                canonical_root, recording_config_ns, &detail)) {
+      throw std::runtime_error(
+          "contact_detector canonical recording profile is invalid: " +
+          detail);
+    }
+    std::string legacy_recording_config_ns;
+    private_node_handle_.param<std::string>(
+        "legacy_recording_config_ns", legacy_recording_config_ns, "");
+    if (!legacy_recording_config_ns.empty()) {
+      if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
+              legacy_recording_config_ns, &detail)) {
+        throw std::runtime_error(
+            "contact_detector legacy recording namespace is invalid: " +
+            detail);
+      }
+      selected_config = ros::NodeHandle(legacy_recording_config_ns);
+      ROS_WARN_STREAM(
+          "contact_detector: explicit legacy recording config overrides `"
+          << recording_config_ns << "`");
+    }
+    XmlRpc::XmlRpcValue selected_root;
+    if (!selected_config.getParam("", selected_root) ||
+        selected_root.getType() != XmlRpc::XmlRpcValue::TypeStruct) {
+      throw std::runtime_error(
+          "contact_detector selected recording configuration is missing");
+    }
+    ros::NodeHandle detector_nh(selected_config, "contact_detector");
 
     detector_nh.param("contact_on_threshold", on_threshold_, on_threshold_);
     detector_nh.param("contact_off_threshold", off_threshold_, off_threshold_);

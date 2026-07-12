@@ -1,3 +1,5 @@
+# Legacy migration only: 普通 planner 从 config/trajectories 下的 canonical
+# catalog 读取；仅显式 planner_config:=<path> 时加载本文件。
 # 笛卡尔轨迹规划配置：
 # - cartesian_planner 只生成 attachment TCP 轨迹，不连接 Franka FCI。
 # - planner_command_sender 发送 profile 名称或类型化动态目标。

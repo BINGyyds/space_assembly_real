@@ -102,6 +102,27 @@ XmlRpc::XmlRpcValue advancedNumerics(
   return advanced;
 }
 
+XmlRpc::XmlRpcValue legacyImpedance(const std::string &type = "classical") {
+  XmlRpc::XmlRpcValue legacy;
+  legacy["algorithm"]["impedance"]["type"] = type;
+  XmlRpc::XmlRpcValue &parameters =
+      legacy["algorithm"]["impedance"]["parameters"];
+  parameters["stiffness"] = six(200.0);
+  parameters["damping"] = six(20.0);
+  parameters["nullspace_stiffness"] = 3.0;
+  parameters["nullspace_damping"] = 0.75;
+  parameters["pseudoinverse_damping"] = 3.0e-4;
+  parameters["jacobian_dot_filter_cutoff_hz"] = 8.0;
+  parameters["wrench_feedforward_scale"] = 1.0;
+  parameters["translational_error_clip"] = 0.2;
+  parameters["rotational_error_clip"] = 0.1;
+  if (type == "se3") {
+    parameters["apparent_inertia"] = six(2.0);
+    parameters["operational_space_damping"] = 4.0e-4;
+  }
+  return legacy;
+}
+
 void expectParseFailure(const XmlRpc::XmlRpcValue &controller,
                         const XmlRpc::XmlRpcValue &advanced,
                         const XmlRpc::XmlRpcValue *overrides,
@@ -198,6 +219,72 @@ TEST(ControllerProfile, AcceptsEveryAlgorithmAndControlFrameString) {
       EXPECT_EQ(resolved.compliance_frame, frame.second);
     }
   }
+}
+
+TEST(ControllerProfile, ExplicitLegacyClassicalImpedanceOverridesAlgorithm) {
+  control::ResolvedControllerConfiguration resolved;
+  std::string detail;
+  ASSERT_TRUE(control::parseControllerConfiguration(
+      canonicalProfile("se3", "tool", std::string(), true),
+      advancedNumerics(), nullptr, &resolved, &detail)) << detail;
+
+  ASSERT_TRUE(control::applyLegacyImpedanceConfiguration(
+      legacyImpedance("classical"), &resolved, &detail)) << detail;
+  EXPECT_EQ(control::ControllerType::kClassicalImpedance,
+            resolved.algorithm_profile.controller_type);
+  EXPECT_EQ(control::ComplianceFrame::kTool, resolved.compliance_frame);
+  EXPECT_EQ(control::ConfigSource::kCanonical,
+            resolved.control_frame_source);
+  EXPECT_TRUE(resolved.algorithm_profile.nominal_stiffness.isApprox(
+      control::math::Matrix6d::Identity() * 200.0));
+  EXPECT_DOUBLE_EQ(3.0,
+                   resolved.algorithm_profile.nullspace.stiffness);
+  EXPECT_DOUBLE_EQ(
+      3.0e-4,
+      resolved.algorithm_profile.classical_config.pseudoinverse_damping);
+  EXPECT_DOUBLE_EQ(
+      8.0,
+      resolved.algorithm_profile.classical_config.jacobian_dot_cutoff_hz);
+}
+
+TEST(ControllerProfile, ExplicitLegacySe3ImpedancePreservesFrameSelection) {
+  control::ResolvedControllerConfiguration resolved;
+  std::string detail;
+  ASSERT_TRUE(control::parseControllerConfiguration(
+      canonicalProfile(), advancedNumerics(), nullptr, &resolved, &detail))
+      << detail;
+  ASSERT_TRUE(control::applyLegacyImpedanceConfiguration(
+      legacyImpedance("se3"), &resolved, &detail)) << detail;
+  EXPECT_EQ(control::ControllerType::kSe3Impedance,
+            resolved.algorithm_profile.controller_type);
+  EXPECT_EQ(control::ComplianceFrame::kBase, resolved.compliance_frame);
+  EXPECT_TRUE(resolved.algorithm_profile.native_apparent_inertia.isApprox(
+      control::math::Matrix6d::Identity() * 2.0));
+  EXPECT_DOUBLE_EQ(
+      4.0e-4,
+      resolved.algorithm_profile.se3_config.operational_space_damping);
+}
+
+TEST(ControllerProfile, LegacyConversionRejectsMalformedInputTransactionally) {
+  control::ResolvedControllerConfiguration resolved;
+  std::string detail;
+  ASSERT_TRUE(control::parseControllerConfiguration(
+      canonicalProfile(), advancedNumerics(), nullptr, &resolved, &detail))
+      << detail;
+  const control::ResolvedControllerConfiguration sentinel = resolved;
+
+  XmlRpc::XmlRpcValue legacy = legacyImpedance();
+  legacy["algorithm"]["impedance"]["parameters"]["stiffness"] = six(-1.0);
+  EXPECT_FALSE(control::applyLegacyImpedanceConfiguration(
+      legacy, &resolved, &detail));
+  EXPECT_FALSE(detail.empty());
+  EXPECT_EQ(sentinel.algorithm_profile.controller_type,
+            resolved.algorithm_profile.controller_type);
+  EXPECT_TRUE(sentinel.algorithm_profile.nominal_stiffness.isApprox(
+      resolved.algorithm_profile.nominal_stiffness));
+
+  EXPECT_FALSE(control::applyLegacyImpedanceConfiguration(
+      legacyImpedance(), nullptr, &detail));
 }
 
 TEST(ControllerProfile, AcceptsIntegerAndDoubleNumericValues) {
@@ -488,6 +575,23 @@ TEST(ControllerProfile, ExplicitScalarControlFrameWins) {
   EXPECT_EQ(resolved.compliance_frame, control::ComplianceFrame::kBase);
   EXPECT_EQ(resolved.control_frame_source,
             control::ConfigSource::kExplicitScalar);
+}
+
+TEST(ControllerProfile, SharedOverrideRootLeavesSafetyToDedicatedResolver) {
+  XmlRpc::XmlRpcValue overrides;
+  overrides["control_frame"] = "tool";
+  overrides["external_wrench_feedback"]["enabled"] = false;
+  overrides["safety"]["max_position_error"] = 0.1;
+  overrides["controller"]["command_timeout"] = 0.2;
+  overrides["diagnostics"]["enabled"] = false;
+  control::ResolvedControllerConfiguration resolved;
+  std::string detail;
+  ASSERT_TRUE(control::parseControllerConfiguration(
+      canonicalProfile(), advancedNumerics(), &overrides, &resolved,
+      &detail)) << detail;
+  EXPECT_EQ(control::ComplianceFrame::kTool, resolved.compliance_frame);
+  EXPECT_EQ(control::ConfigSource::kExplicitScalar,
+            resolved.control_frame_source);
 }
 
 TEST(ControllerProfile, EmptyScalarFormsPreserveCanonicalProvenance) {

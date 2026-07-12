@@ -113,7 +113,9 @@ bool ControllerRuntime::init(
     ros::NodeHandle &private_node_handle, ros::NodeHandle &public_node_handle,
     const space_assembly_common::RobotKinematicsProfile &robot_profile,
     const space_assembly_common::InterfaceNames &interface_names,
-    const ControllerIdentity &identity) {
+    const ControllerIdentity &identity,
+    const ResolvedControllerRuntimeConfiguration &configuration) {
+  (void)private_node_handle;
   if (!validControllerType(identity.controller_type) ||
       !validComplianceFrame(identity.compliance_frame) ||
       !validConfigSource(identity.control_frame_source) ||
@@ -131,46 +133,38 @@ bool ControllerRuntime::init(
   home_joint_position_ = robot_profile.home_joint_position;
   interface_names_ = interface_names;
 
-  ros::NodeHandle controller_nh(private_node_handle, "controller");
-  ros::NodeHandle safety_nh(private_node_handle, "safety");
-  ros::NodeHandle diagnostics_nh(private_node_handle, "diagnostics");
-  ros::NodeHandle legacy_wrench_nh(private_node_handle,
-                                   "external_wrench_feedback");
+  command_timeout_ = configuration.command_timeout;
+  status_publish_rate_ = configuration.status_publish_rate;
+  no_reference_joint_stiffness_ =
+      configuration.no_reference_joint_stiffness;
+  no_reference_joint_damping_ = configuration.no_reference_joint_damping;
+  diagnostics_enabled_ = configuration.diagnostics_enabled;
+  diagnostics_publish_rate_ = configuration.diagnostics_publish_rate;
+  max_position_error_ = configuration.max_position_error;
+  max_orientation_error_ = configuration.max_orientation_error;
 
-  controller_nh.param("command_timeout", command_timeout_, command_timeout_);
-  controller_nh.param("status_publish_rate", status_publish_rate_,
-                      status_publish_rate_);
-  controller_nh.param("no_reference_joint_stiffness",
-                      no_reference_joint_stiffness_,
-                      no_reference_joint_stiffness_);
-  controller_nh.param("no_reference_joint_damping",
-                      no_reference_joint_damping_,
-                      no_reference_joint_damping_);
-  diagnostics_nh.param("enabled", diagnostics_enabled_, diagnostics_enabled_);
-  diagnostics_nh.param("publish_rate", diagnostics_publish_rate_,
-                       diagnostics_publish_rate_);
-
-  bool legacy_wrench_enabled = false;
-  legacy_wrench_nh.param("enabled", legacy_wrench_enabled,
-                         legacy_wrench_enabled);
-  if (legacy_wrench_enabled) {
-    ROS_ERROR_STREAM("ControllerRuntime: external_wrench_feedback/enabled is "
-                     "no longer supported");
+  if (!std::isfinite(command_timeout_) || command_timeout_ <= 0.0 ||
+      !std::isfinite(status_publish_rate_) || status_publish_rate_ <= 0.0 ||
+      !std::isfinite(diagnostics_publish_rate_) ||
+      diagnostics_publish_rate_ <= 0.0 ||
+      !std::isfinite(no_reference_joint_stiffness_) ||
+      !std::isfinite(no_reference_joint_damping_) ||
+      no_reference_joint_stiffness_ < 0.0 ||
+      no_reference_joint_damping_ < 0.0 ||
+      !std::isfinite(max_position_error_) || max_position_error_ <= 0.0 ||
+      max_position_error_ > kMaxPositionErrorHardCap ||
+      !std::isfinite(max_orientation_error_) ||
+      max_orientation_error_ <= 0.0 ||
+      max_orientation_error_ > kMaxOrientationErrorHardCap) {
+    ROS_ERROR_STREAM(
+        "ControllerRuntime: resolved runtime configuration is invalid or "
+        "exceeds immutable trajectory-error hard caps (position="
+        << kMaxPositionErrorHardCap << " m, orientation="
+        << kMaxOrientationErrorHardCap << " rad)");
     return false;
   }
-
-  safety_nh.param("max_position_error", max_position_error_,
-                  max_position_error_);
-  safety_nh.param("max_orientation_error", max_orientation_error_,
-                  max_orientation_error_);
   status_publish_rate_ = std::max(1.0, status_publish_rate_);
   diagnostics_publish_rate_ = std::max(1.0, diagnostics_publish_rate_);
-  if (no_reference_joint_stiffness_ < 0.0 ||
-      no_reference_joint_damping_ < 0.0) {
-    ROS_ERROR_STREAM("ControllerRuntime: no_reference_joint_stiffness/damping "
-                     "must be non-negative");
-    return false;
-  }
 
   trajectory_subscriber_ = public_node_handle.subscribe(
       interface_names_.trajectory, 1, &ControllerRuntime::trajectoryCallback,

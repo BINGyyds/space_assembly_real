@@ -17,7 +17,9 @@
 #include "space_assembly_control/compliance_frame_adapter.h"
 #include "space_assembly_control/controller_core.h"
 #include "space_assembly_control/controller_profile.h"
+#include "space_assembly_control/controller_runtime_configuration.h"
 #include "space_assembly_control/controller_runtime.h"
+#include "space_assembly_control/controller_safety_configuration.h"
 #include "space_assembly_control/franka_model.h"
 #include "space_assembly_control/hardware_safety_status_matcher.h"
 #include "space_assembly_control/impedance_algorithm.h"
@@ -75,6 +77,7 @@ private:
   space_assembly_common::RobotKinematicsProfile robot_profile_;
   TorqueSafetyLimits torque_safety_limits_;
   ResolvedControllerConfiguration configuration_;
+  ResolvedControllerRuntimeConfiguration runtime_configuration_;
   HardwareSafetyExpectation hardware_safety_expectation_;
 
   ControllerRuntime runtime_;

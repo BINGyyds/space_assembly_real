@@ -19,6 +19,7 @@
   <depend>roscpp</depend>
   <depend>sensor_msgs</depend>
   <depend>space_assembly_common</depend>
+  <depend>space_assembly_control</depend>
   <depend>space_assembly_msgs</depend>
   <depend>space_assembly_sensor</depend>
   <depend>std_msgs</depend>

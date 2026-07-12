@@ -1,3 +1,4 @@
+# Legacy migration only: FT launch 的 config 默认空，仅显式给出路径时加载本文件。
 # 力传感器静态标定配置说明：
 # - operation.mode: 标定程序模式，可选 collect_static_sample、solve_static_calibration、single_pose_bias。
 # - 公共 wrench 接口由 interface_namespace 统一绑定，Franka state 由 launch remap。

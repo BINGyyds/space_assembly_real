@@ -124,7 +124,7 @@ bool Controller::init(hardware_interface::RobotHW *robot_hw,
   identity.control_frame_source = configuration_.control_frame_source;
   identity.controller_profile_name = configuration_.profile_name;
   if (!runtime_.init(node_handle, public_node_handle, robot_profile_,
-                     interface_names_, identity)) {
+                     interface_names_, identity, runtime_configuration_)) {
     return false;
   }
 
@@ -294,8 +294,6 @@ void Controller::update(const ros::Time &time, const ros::Duration &period) {
 void Controller::stopping(const ros::Time & /*time*/) {}
 
 bool Controller::loadParameters(ros::NodeHandle &node_handle) {
-  ros::NodeHandle safety_nh(node_handle, "safety");
-
   std::string candidate_interface_namespace;
   node_handle.param<std::string>("interface_namespace",
                                  candidate_interface_namespace,
@@ -324,33 +322,24 @@ bool Controller::loadParameters(ros::NodeHandle &node_handle) {
     return false;
   }
   ros::NodeHandle robot_profile_nh(robot_config_ns_);
+  XmlRpc::XmlRpcValue robot_profile_root;
+  if (!robot_profile_nh.getParam("", robot_profile_root)) {
+    ROS_ERROR_STREAM("Controller: robot profile namespace `"
+                     << robot_config_ns_ << "` is missing");
+    return false;
+  }
   space_assembly_common::RobotKinematicsProfile candidate_robot_profile;
-  if (!space_assembly_common::loadRobotKinematicsProfile(
-          robot_profile_nh, &candidate_robot_profile, &detail)) {
-    ROS_ERROR_STREAM("Controller: failed to load robot profile from `"
+  if (!space_assembly_common::parseRobotKinematicsProfile(
+          robot_profile_root, &candidate_robot_profile, &detail)) {
+    ROS_ERROR_STREAM("Controller: failed to parse robot profile from `"
                      << robot_config_ns_ << "`: " << detail);
     return false;
   }
-
-  std::vector<double> absolute_torque_limit;
-  std::vector<double> max_torque_rate;
-  if (!safety_nh.getParam("absolute_torque_limit", absolute_torque_limit) ||
-      absolute_torque_limit.size() != math::kJointDof ||
-      !safety_nh.getParam("max_torque_rate", max_torque_rate) ||
-      max_torque_rate.size() != math::kJointDof) {
-    ROS_ERROR_STREAM("Controller: safety/absolute_torque_limit and "
-                     "safety/max_torque_rate must each contain 7 values");
-    return false;
-  }
-  for (std::size_t index = 0; index < math::kJointDof; ++index) {
-    torque_safety_limits_.absolute[static_cast<Eigen::Index>(index)] =
-        absolute_torque_limit[index];
-    torque_safety_limits_.rate[static_cast<Eigen::Index>(index)] =
-        max_torque_rate[index];
-  }
-  if (!TorqueSafetyGuard(torque_safety_limits_).valid()) {
-    ROS_ERROR_STREAM("Controller: torque safety limits exceed approved hard "
-                     "limits or contain invalid values");
+  const std::size_t robot_leaf_separator = robot_config_ns_.find_last_of('/');
+  if (candidate_robot_profile.profile_name !=
+      robot_config_ns_.substr(robot_leaf_separator + 1U)) {
+    ROS_ERROR_STREAM("Controller: robot profile_name does not match selected "
+                     "namespace leaf");
     return false;
   }
 
@@ -408,10 +397,90 @@ bool Controller::loadParameters(ros::NodeHandle &node_handle) {
     return false;
   }
 
+  std::string candidate_legacy_controller_config_ns;
+  std::string candidate_legacy_impedance_config_ns;
+  std::string candidate_override_config_ns;
+  node_handle.param<std::string>("legacy_controller_config_ns",
+                                 candidate_legacy_controller_config_ns, "");
+  node_handle.param<std::string>("legacy_impedance_config_ns",
+                                 candidate_legacy_impedance_config_ns, "");
+  node_handle.param<std::string>(
+      "override_config_ns", candidate_override_config_ns,
+      candidate_interface_namespace +
+          "/overrides/space_assembly_controller");
+
+  auto validate_optional_namespace = [&](const std::string &parameter_name,
+                                         const std::string &value) {
+    (void)parameter_name;
+    if (value.empty()) {
+      return true;
+    }
+    std::string validation_detail;
+    if (!validateAbsoluteControllerNamespace(value, &validation_detail)) {
+      ROS_ERROR_STREAM("Controller: " << parameter_name
+                                       << " is invalid: "
+                                       << validation_detail);
+      return false;
+    }
+    return true;
+  };
+  if (!validate_optional_namespace("legacy_controller_config_ns",
+                                   candidate_legacy_controller_config_ns) ||
+      !validate_optional_namespace("legacy_impedance_config_ns",
+                                   candidate_legacy_impedance_config_ns) ||
+      !validate_optional_namespace("override_config_ns",
+                                   candidate_override_config_ns)) {
+    return false;
+  }
+
+  XmlRpc::XmlRpcValue legacy_controller_root;
+  XmlRpc::XmlRpcValue legacy_impedance_root;
+  XmlRpc::XmlRpcValue override_root;
+  const XmlRpc::XmlRpcValue *legacy_controller_ptr = nullptr;
+  const XmlRpc::XmlRpcValue *legacy_impedance_ptr = nullptr;
+  const XmlRpc::XmlRpcValue *override_ptr = nullptr;
+  if (!candidate_legacy_controller_config_ns.empty()) {
+    ros::NodeHandle legacy_controller_nh(
+        candidate_legacy_controller_config_ns);
+    if (!legacy_controller_nh.getParam("", legacy_controller_root)) {
+      ROS_ERROR_STREAM("Controller: explicit legacy controller namespace `"
+                       << candidate_legacy_controller_config_ns
+                       << "` is missing");
+      return false;
+    }
+    legacy_controller_ptr = &legacy_controller_root;
+  }
+  if (!candidate_legacy_impedance_config_ns.empty()) {
+    ros::NodeHandle legacy_impedance_nh(
+        candidate_legacy_impedance_config_ns);
+    if (!legacy_impedance_nh.getParam("", legacy_impedance_root)) {
+      ROS_ERROR_STREAM("Controller: explicit legacy impedance namespace `"
+                       << candidate_legacy_impedance_config_ns
+                       << "` is missing");
+      return false;
+    }
+    legacy_impedance_ptr = &legacy_impedance_root;
+  }
+  ros::NodeHandle override_nh(candidate_override_config_ns);
+  if (override_nh.getParam("", override_root)) {
+    override_ptr = &override_root;
+  }
+
+  ResolvedControllerSafetyConfiguration candidate_safety;
+  std::string safety_warning;
+  if (!resolveControllerSafetyConfiguration(
+          robot_profile_root, legacy_controller_ptr, legacy_impedance_ptr,
+          override_ptr, &candidate_safety, &safety_warning, &detail)) {
+    ROS_ERROR_STREAM("Controller: failed to resolve torque safety "
+                     "configuration: " << detail);
+    return false;
+  }
+  if (!safety_warning.empty()) {
+    ROS_WARN_STREAM("Controller: " << safety_warning);
+  }
+
   ros::NodeHandle controller_config_nh(controller_config_ns_);
   ros::NodeHandle advanced_config_nh(advanced_config_ns_);
-  ros::NodeHandle override_nh(
-      "/space_assembly/overrides/space_assembly_controller");
   ResolvedControllerConfiguration candidate_configuration;
   if (!loadControllerConfiguration(
           controller_config_nh, advanced_config_nh, override_nh,
@@ -420,6 +489,25 @@ bool Controller::loadParameters(ros::NodeHandle &node_handle) {
                      << controller_config_ns_ << "` and `"
                      << advanced_config_ns_ << "`: " << detail);
     return false;
+  }
+  if (legacy_impedance_ptr != nullptr &&
+      !applyLegacyImpedanceConfiguration(
+          *legacy_impedance_ptr, &candidate_configuration, &detail)) {
+    ROS_ERROR_STREAM("Controller: failed to convert explicit legacy "
+                     "impedance configuration: " << detail);
+    return false;
+  }
+  ResolvedControllerRuntimeConfiguration candidate_runtime_configuration;
+  std::string runtime_warning;
+  if (!resolveControllerRuntimeConfiguration(
+          legacy_controller_ptr, legacy_impedance_ptr, override_ptr,
+          &candidate_runtime_configuration, &runtime_warning, &detail)) {
+    ROS_ERROR_STREAM("Controller: failed to resolve strict runtime "
+                     "configuration: " << detail);
+    return false;
+  }
+  if (!runtime_warning.empty()) {
+    ROS_WARN_STREAM("Controller: " << runtime_warning);
   }
 
   const std::size_t profile_separator = controller_config_ns_.find_last_of('/');
@@ -452,8 +540,10 @@ bool Controller::loadParameters(ros::NodeHandle &node_handle) {
   interface_namespace_ = std::move(candidate_interface_namespace);
   interface_names_ = std::move(candidate_interface_names);
   configuration_ = std::move(candidate_configuration);
+  runtime_configuration_ = std::move(candidate_runtime_configuration);
   hardware_safety_expectation_ =
       std::move(candidate_hardware_safety_expectation);
+  torque_safety_limits_ = candidate_safety.limits;
   frame_adapter_ = std::move(selected_frame_adapter);
   impedance_algorithm_ = std::move(selected_algorithm);
   return true;

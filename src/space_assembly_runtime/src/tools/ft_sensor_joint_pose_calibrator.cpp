@@ -471,9 +471,33 @@ int main(int argc, char **argv) {
   tcp_config.transform_ee_tcp = mount_profile.robot.tcp.transform_ee_tcp;
   output_frame_id = mount_profile.robot.tcp.frame_id;
 
-  ros::NodeHandle motion_nh(private_nh, "motion");
-  ros::NodeHandle sampling_nh(private_nh, "sampling");
-  ros::NodeHandle outputs_nh(private_nh, "outputs");
+  ros::NodeHandle selected_config_nh = private_nh;
+  std::string legacy_config_ns;
+  private_nh.param<std::string>("legacy_config_ns", legacy_config_ns, "");
+  if (!legacy_config_ns.empty()) {
+    if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
+            legacy_config_ns, &detail)) {
+      ROS_FATAL_STREAM(
+          "ft_sensor_joint_pose_calibrator: invalid legacy_config_ns: "
+          << detail);
+      return 1;
+    }
+    selected_config_nh = ros::NodeHandle(legacy_config_ns);
+    XmlRpc::XmlRpcValue legacy_root;
+    if (!selected_config_nh.getParam("", legacy_root) ||
+        legacy_root.getType() != XmlRpc::XmlRpcValue::TypeStruct) {
+      ROS_FATAL("ft_sensor_joint_pose_calibrator: explicit legacy config is "
+                "missing");
+      return 1;
+    }
+    ROS_WARN_STREAM(
+        "ft_sensor_joint_pose_calibrator: using explicit legacy config `"
+        << legacy_config_ns << "`");
+  }
+
+  ros::NodeHandle motion_nh(selected_config_nh, "motion");
+  ros::NodeHandle sampling_nh(selected_config_nh, "sampling");
+  ros::NodeHandle outputs_nh(selected_config_nh, "outputs");
 
   motion_nh.param("speed_factor", speed_factor, speed_factor);
   sampling_nh.param("settle_time", settle_time, settle_time);
@@ -485,7 +509,20 @@ int main(int argc, char **argv) {
       "/tmp/space_assembly_ft_sensor_calibration.yaml");
   outputs_nh.param<std::string>("samples_csv_path", samples_csv_path,
                                 "/tmp/space_assembly_ft_sensor_samples.csv");
-  private_nh.param<std::string>("sensor_id_override", sensor_id_override, "");
+  std::string override_config_ns;
+  private_nh.param<std::string>(
+      "override_config_ns", override_config_ns,
+      interface_namespace + "/overrides/ft_sensor_joint_pose_calibrator");
+  if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
+          override_config_ns, &detail)) {
+    ROS_FATAL_STREAM(
+        "ft_sensor_joint_pose_calibrator: invalid override_config_ns: "
+        << detail);
+    return 1;
+  }
+  ros::NodeHandle override_nh(override_config_ns);
+  override_nh.param<std::string>("sensor_id_override", sensor_id_override,
+                                 sensor_id_override);
 
   if (robot_ip.empty()) {
     ROS_FATAL("ft_sensor_joint_pose_calibrator: `robot_ip` is empty");

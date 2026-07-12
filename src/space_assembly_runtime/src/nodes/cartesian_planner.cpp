@@ -12,6 +12,7 @@
 #include <space_assembly_msgs/PlannerStatus.h>
 #include <space_assembly_msgs/ReferenceTrajectory.h>
 #include <space_assembly_msgs/TrajectoryCommand.h>
+#include <xmlrpcpp/XmlRpcValue.h>
 
 #include "space_assembly_runtime/trajectory/cartesian_trajectory_builder.h"
 #include "space_assembly_runtime/trajectory/profile_loader.h"
@@ -77,8 +78,6 @@ private:
   }
 
   void loadParameters() {
-    ros::NodeHandle planner_node(private_node_handle_, "planner");
-
     private_node_handle_.param<std::string>(
         "interface_namespace", interface_namespace_, "/space_assembly");
     std::string detail;
@@ -87,6 +86,62 @@ private:
       throw std::runtime_error(
           "cartesian_planner interface_namespace is invalid: " + detail);
     }
+
+    if (!private_node_handle_.getParam("trajectory_config_ns",
+                                       trajectory_config_ns_)) {
+      throw std::runtime_error(
+          "cartesian_planner requires private parameter "
+          "trajectory_config_ns");
+    }
+    if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
+            trajectory_config_ns_, &detail)) {
+      throw std::runtime_error(
+          "cartesian_planner trajectory_config_ns is invalid: " + detail);
+    }
+    private_node_handle_.param<std::string>(
+        "legacy_planner_config_ns", legacy_planner_config_ns_, "");
+    if (!legacy_planner_config_ns_.empty() &&
+        !space_assembly_common::validateAbsoluteRobotConfigNamespace(
+            legacy_planner_config_ns_, &detail)) {
+      throw std::runtime_error(
+          "cartesian_planner legacy_planner_config_ns is invalid: " +
+          detail);
+    }
+
+    ros::NodeHandle canonical_catalog_node(trajectory_config_ns_);
+    int schema_version = 0;
+    if (!canonical_catalog_node.getParam("schema_version", schema_version) ||
+        schema_version != 1 ||
+        !canonical_catalog_node.getParam("catalog_name",
+                                         trajectory_catalog_name_) ||
+        trajectory_catalog_name_.empty()) {
+      throw std::runtime_error(
+          "cartesian_planner requires canonical trajectory schema_version=1 "
+          "and a non-empty catalog_name");
+    }
+    const std::size_t leaf_separator =
+        trajectory_config_ns_.find_last_of('/');
+    if (trajectory_catalog_name_ !=
+        trajectory_config_ns_.substr(leaf_separator + 1U)) {
+      throw std::runtime_error(
+          "cartesian_planner trajectory catalog_name does not match the "
+          "selected namespace leaf");
+    }
+
+    ros::NodeHandle selected_catalog_node = canonical_catalog_node;
+    if (!legacy_planner_config_ns_.empty()) {
+      selected_catalog_node = ros::NodeHandle(legacy_planner_config_ns_);
+      XmlRpc::XmlRpcValue legacy_root;
+      if (!selected_catalog_node.getParam("", legacy_root) ||
+          legacy_root.getType() != XmlRpc::XmlRpcValue::TypeStruct) {
+        throw std::runtime_error(
+            "cartesian_planner explicit legacy planner root is missing");
+      }
+      ROS_WARN_STREAM(
+          "cartesian_planner: explicit legacy planner config overrides "
+          "canonical catalog `" << trajectory_catalog_name_ << "`");
+    }
+    ros::NodeHandle planner_node(selected_catalog_node, "planner");
 
     planner_node.param<std::string>("backend", builder_config_.backend,
                                     "decoupled");
@@ -117,10 +172,12 @@ private:
 
     builder_config_.base_frame_id = robot_profile_.base_frame_id;
     status_publish_rate_ = std::max(0.1, status_publish_rate_);
-    profiles_ = space_assembly_runtime::readYamlParameter(private_node_handle_,
-                                                          "profiles");
+    profiles_ = space_assembly_runtime::readYamlParameter(
+        selected_catalog_node, "profiles");
     if (!profiles_ || !profiles_.IsMap()) {
-      throw std::runtime_error("cartesian_planner requires a `profiles` map");
+      throw std::runtime_error(
+          "cartesian_planner selected trajectory config requires a `profiles` "
+          "map");
     }
   }
 
@@ -200,6 +257,9 @@ private:
   space_assembly_common::InterfaceNames interface_names_;
   std::string robot_config_ns_;
   const space_assembly_common::RobotKinematicsProfile robot_profile_;
+  std::string trajectory_config_ns_;
+  std::string legacy_planner_config_ns_;
+  std::string trajectory_catalog_name_;
   std::string default_profile_;
   double status_publish_rate_ = 2.0;
   space_assembly_runtime::CartesianTrajectoryBuilderConfig builder_config_;

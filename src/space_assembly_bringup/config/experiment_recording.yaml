@@ -1,3 +1,4 @@
+# Legacy migration only: 普通记录使用 config/recording/experiment.yaml。
 # 真机实验数据采集配置说明：
 # - contact_detector 只根据补偿后的 contact wrench 判断是否接触。
 # - experiment_recorder 只订阅业务接口并写 CSV，不连接 Franka FCI，也不参与 1 kHz 控制。

@@ -441,7 +441,7 @@ Read `robot_config_ns/franka_load` and `collision_config_ns`. Require approved c
 
 After success, keep the bringup process alive and advertise `HardwareSafetyStatus` with `ready`, robot profile id and collision profile id/version; `hardware.launch` marks it `required=true`. `Controller::init()` waits for the service and rejects startup unless the live response is ready and matches its requested profiles. A stale rosparam cannot satisfy the gate, and controller-manager service calls never originate from this load/collision helper.
 
-- [ ] **Step 4: Confirm GREEN and commit**
+- [x] **Step 4: Confirm GREEN and commit**
 
 ```bash
 git add README.md docs src tools
@@ -454,6 +454,13 @@ git commit -m "fix: gate torque startup on approved collision profile"
 - Create: `src/space_assembly_common/include/space_assembly_common/config_resolution.h`
 - Create: `src/space_assembly_common/src/config_resolution.cpp`
 - Create: `src/space_assembly_common/test/config_resolution_test.cpp`
+- Create: `src/space_assembly_control/include/space_assembly_control/controller_runtime_configuration.h`
+- Create: `src/space_assembly_control/src/controller_runtime_configuration.cpp`
+- Create: `src/space_assembly_control/test/controller_runtime_configuration_test.cpp`
+- Create: `src/space_assembly_control/include/space_assembly_control/controller_safety_configuration.h`
+- Create: `src/space_assembly_control/src/controller_safety_configuration.cpp`
+- Create: `src/space_assembly_runtime/include/space_assembly_runtime/resolved_config_summary.h`
+- Create: `src/space_assembly_runtime/include/space_assembly_runtime/recording/recording_profile.h`
 - Create: `src/space_assembly_runtime/src/tools/print_resolved_config.cpp`
 - Modify: `src/space_assembly_runtime/CMakeLists.txt`
 - Modify: `src/space_assembly_bringup/launch/control_stack.launch`
@@ -468,19 +475,19 @@ git commit -m "fix: gate torque startup on approved collision profile"
 - Modify: `src/space_assembly_control/README.md`
 - Modify: `src/space_assembly_sensor/README.md`
 
-- [ ] **Step 1: Write failing precedence and safety-exception tests**
+- [x] **Step 1: Write failing precedence and safety-exception tests**
 
 Define `ConfigSource::{kCodeDefault,kCanonical,kLegacy,kExplicitScalar}` plus `ResolvedParameter{name,source_key,source}`. Assert normal precedence is `explicit scalar > explicit legacy file > canonical profile > code default`, with warn-once conflict diagnostics and retained provenance. Assert old `max_delta_torque` converts to Nm/s by division by 0.001; scalar absolute torque expands to seven values and is rejected if any hard cap is exceeded. The currently shipped legacy values (`10 Nm per 1 ms`, scalar `60 Nm`) must parse and then fail hard-cap validation rather than be clipped. Assert old collision scalar/configure never overrides approved arrays, non-unit legacy wrench scale is rejected with migration guidance, and old measured-wrench feedback `enabled:true` fails.
 
-- [ ] **Step 2: Make all legacy file args opt-in**
+- [x] **Step 2: Make all legacy file args opt-in**
 
 Set `controller_config`, `impedance_config`, `planner_config`, `franka_load_config` and FT legacy config args to empty defaults. Use `$(eval ...)` conditions to load them only when explicitly nonempty. Never overlay sources into one tree: canonical stays under `/space_assembly/profiles/...`, legacy under `/space_assembly/legacy/<consumer>/...`, and scalar values under `/space_assembly/overrides/<consumer>/...`. Map `profile_name→trajectory_profile`, keep `trajectory_catalog` distinct, and map `impedance_config→legacy controller override`; never materialize old trees by default.
 
-- [ ] **Step 3: Add resolved configuration output**
+- [x] **Step 3: Add resolved configuration output**
 
 `print_resolved_config` validates and prints profile ids/namespaces, algorithm, compliance frame, TCP id/transform checksum, soft/hard torque limits, trajectory profile, FT calibration id/approval/quality, collision profile id/approval and interface namespace. It must not print secrets or full high-rate data. Launch logs the same fixed summary once at startup.
 
-- [ ] **Step 4: Run full migration regression**
+- [x] **Step 4: Run full migration regression**
 
 ```bash
 catkin build space_assembly_common space_assembly_msgs space_assembly_sensor space_assembly_control space_assembly_runtime space_assembly_bringup
@@ -496,7 +503,14 @@ git diff --check
 
 Expected: tests pass; canonical launches have no legacy default tree; forbidden scalar/feedback search has no matches; resolved config reports selected ids; diff check is silent.
 
-- [ ] **Step 5: Commit the migration stage**
+Host verification on 2026-07-12 used 87 focused strict-parser/controller tests,
+57 Ruby launch/profile tests with 1098 assertions, 11 CMake contracts, four
+`-Werror` ROS-stub syntax checks, and YAML/XML/shell/diff scans. The macOS host
+does not provide ROS Noetic, catkin or a ROS master, so the two dump-params
+launches, full catkin build/test and live Franka validation remain deployment
+checks for the Noetic workstation.
+
+- [x] **Step 5: Commit the migration stage**
 
 ```bash
 git add src README.md docs

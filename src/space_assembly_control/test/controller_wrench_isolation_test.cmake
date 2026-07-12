@@ -10,6 +10,8 @@ set(RUNTIME_HEADER
   "${SOURCE_ROOT}/include/space_assembly_control/controller_runtime.h"
 )
 set(RUNTIME_SOURCE "${SOURCE_ROOT}/src/controller_runtime.cpp")
+set(RUNTIME_CONFIG_SOURCE
+  "${SOURCE_ROOT}/src/controller_runtime_configuration.cpp")
 set(CONTROLLER_SOURCE "${SOURCE_ROOT}/src/controller.cpp")
 set(BUILDER_SOURCE "${SOURCE_ROOT}/src/impedance_input_builder.cpp")
 set(IMPEDANCE_HEADER
@@ -20,6 +22,7 @@ set(CONTROL_BOUNDARY "")
 foreach(SOURCE_FILE
     "${RUNTIME_HEADER}"
     "${RUNTIME_SOURCE}"
+    "${RUNTIME_CONFIG_SOURCE}"
     "${CONTROLLER_SOURCE}"
     "${BUILDER_SOURCE}"
     "${IMPEDANCE_HEADER}")
@@ -59,30 +62,33 @@ assert_boundary_does_not_match(
 )
 
 file(READ "${RUNTIME_SOURCE}" RUNTIME_SOURCE_CONTENT)
-string(REGEX MATCHALL "external_wrench_feedback" LEGACY_MENTIONS
-  "${RUNTIME_SOURCE_CONTENT}"
-)
-list(LENGTH LEGACY_MENTIONS LEGACY_MENTION_COUNT)
-if(NOT LEGACY_MENTION_COUNT EQUAL 2)
+file(READ "${RUNTIME_CONFIG_SOURCE}" RUNTIME_CONFIG_SOURCE_CONTENT)
+if(RUNTIME_SOURCE_CONTENT MATCHES "external_wrench_feedback")
   message(FATAL_ERROR
-    "Expected exactly one legacy namespace and one rejection message; found ${LEGACY_MENTION_COUNT} external_wrench_feedback mentions"
+    "ControllerRuntime must consume typed configuration, not legacy external-wrench keys"
   )
 endif()
-string(REGEX MATCHALL
-  "legacy_wrench_nh\\.param\\(\"enabled\""
-  LEGACY_ENABLED_READS
-  "${RUNTIME_SOURCE_CONTENT}"
-)
-list(LENGTH LEGACY_ENABLED_READS LEGACY_ENABLED_READ_COUNT)
-if(NOT LEGACY_ENABLED_READ_COUNT EQUAL 1)
+foreach(REQUIRED_STRICT_TOKEN
+    validateExternalFeedback
+    external_wrench_feedback
+    "expected boolean"
+    "enabled=true is unsupported")
+  if(NOT RUNTIME_CONFIG_SOURCE_CONTENT MATCHES "${REQUIRED_STRICT_TOKEN}")
+    message(FATAL_ERROR
+      "Strict runtime resolver is missing ${REQUIRED_STRICT_TOKEN}"
+    )
+  endif()
+endforeach()
+if(RUNTIME_CONFIG_SOURCE_CONTENT MATCHES
+   "external_wrench_feedback[^;]*[.]param[ \t\r\n]*[(]")
   message(FATAL_ERROR
-    "Expected exactly one legacy external_wrench_feedback enabled read"
+    "Legacy external-wrench switch must not use permissive NodeHandle::param"
   )
 endif()
-if(NOT RUNTIME_SOURCE_CONTENT MATCHES
-    "if[ \t\r\n]*\\([ \t\r\n]*legacy_wrench_enabled[ \t\r\n]*\\)[ \t\r\n]*\\{[^}]*external_wrench_feedback/enabled[^}]*return false;[ \t\r\n]*\\}")
+if(NOT RUNTIME_CONFIG_SOURCE_CONTENT MATCHES
+    "return !enabled[^;]*fail[ \t\r\n]*[(]detail")
   message(FATAL_ERROR
-    "Legacy external_wrench_feedback enabled path must reject startup"
+    "Strict external_wrench_feedback enabled path must reject startup"
   )
 endif()
 

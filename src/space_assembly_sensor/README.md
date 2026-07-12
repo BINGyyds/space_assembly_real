@@ -28,3 +28,13 @@ raw/state 配对会等到 Franka state 的源时间水位线到达或越过 raw 
 - `ft_sensor_raw_publisher`：通过厂商 SDK 从 RS422 串口读取 HPS74B，并发布 `/space_assembly/ft_sensor/raw`。
 - `ft_sensor_calibrator`：分次采集静态样本，并按固定 CAD 外参离线求解质量、质心和等效 wrench 零偏。
 - `ft_sensor_contact_wrench_publisher`：用源时间匹配 fresh raw wrench 与 Franka state，扣除零偏与工具重力项后发布一次净接触 wrench，并按 `filter_cutoff_hz` 做连续时间一阶低通滤波。任一源超过 50 ms 不再输出。
+
+## 配置迁移
+
+FT calibration/contact launch 的旧 `config` 文件参数现在默认为空。未显式给出
+文件时，物理安装、重力和批准标定只读 robot profile，采样/滤波等非物理参数使用
+代码默认；显式旧文件会加载到 `/space_assembly/legacy/...`，mode、sensor id 等
+启动 scalar 则独立放在 `/space_assembly/overrides/...`。legacy
+`filter_alpha/publish_rate` 不会重新启用，非单位 wrench scale 会直接拒绝迁移。
+未显式传入 `mode` 或 `sensor_id_override` 时不会创建 override，标定节点会使用
+legacy（若明确选择）或代码默认值。
