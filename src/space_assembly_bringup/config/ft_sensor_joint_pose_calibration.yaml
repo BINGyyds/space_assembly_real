@@ -17,15 +17,9 @@ ft_sensor_joint_pose_calibrator:
       - [0.15, -0.7853981633974483, 0.15, -2.356194490192345, -0.10, 1.5707963267948966, 0.95]
       - [-0.15, -0.7853981633974483, -0.15, -2.356194490192345, 0.10, 1.5707963267948966, 0.62]
 
-  # Topic 配置说明：
-  # - raw_wrench: HPS74B raw publisher 发布的原始 wrench，单位 N 和 N*m。
-  # - state/output: 写入标定结果 YAML 的说明性 topic；本工具的末端姿态来自 libfranka callback。
-  topics:
-    raw_wrench: /space_assembly/ft_sensor/raw
-    state: libfranka_robot_state.O_T_EE
-    output: /space_assembly/ft_sensor/contact_wrench
-
   # TCP、sensor frame/安装外参、物理 sensor id 与重力只来自 robot profile。
+  # raw wrench 由 launch 的 interface_namespace 统一绑定；末端姿态直接来自
+  # libfranka callback，不配置 ROS state/output topic。
 
   # 采样配置说明：
   # - settle_time: 每个关节目标到位后等待机械臂和线缆稳定的时间，单位 s。

@@ -23,20 +23,20 @@ class RobotProfileConsumersTest < Minitest::Test
       forbidden: [
         %w[space_assembly_controller hardware],
         %w[space_assembly_controller controller homepos],
-        %w[space_assembly_controller tcp]
-      ],
-      required: [
-        %w[space_assembly_controller type],
+        %w[space_assembly_controller tcp],
         %w[space_assembly_controller controller trajectory_topic],
         %w[space_assembly_controller controller status_topic],
         %w[space_assembly_controller controller cancel_topic],
+        %w[space_assembly_controller diagnostics topic]
+      ],
+      required: [
+        %w[space_assembly_controller type],
         %w[space_assembly_controller controller command_timeout],
         %w[space_assembly_controller controller status_publish_rate],
         %w[space_assembly_controller controller no_reference_joint_stiffness],
         %w[space_assembly_controller controller no_reference_joint_damping],
         %w[space_assembly_controller external_wrench_feedback enabled],
         %w[space_assembly_controller diagnostics enabled],
-        %w[space_assembly_controller diagnostics topic],
         %w[space_assembly_controller diagnostics publish_rate],
         %w[space_assembly_controller safety absolute_torque_limit],
         %w[space_assembly_controller safety max_torque_rate],
@@ -45,10 +45,9 @@ class RobotProfileConsumersTest < Minitest::Test
       ]
     },
     'config/planner.yaml' => {
-      forbidden: [%w[frames], %w[tcp]],
+      forbidden: [%w[frames], %w[tcp], %w[topics]],
       required: [
-        %w[topics state], %w[topics command], %w[topics trajectory],
-        %w[topics status], %w[planner backend], %w[planner default_profile],
+        %w[planner backend], %w[planner default_profile],
         %w[planner trajectory_dt], %w[planner trajectory_start_delay],
         %w[planner hold_command_duration], %w[planner hold_last_point],
         %w[planner default_segment_durations], %w[command_sender mode],
@@ -69,16 +68,16 @@ class RobotProfileConsumersTest < Minitest::Test
         %w[ft_sensor_contact_wrench_publisher frames tcp],
         %w[ft_sensor_contact_wrench_publisher frames sensor],
         %w[ft_sensor_contact_wrench_publisher gravity],
-        %w[ft_sensor_contact_wrench_publisher calibration]
+        %w[ft_sensor_contact_wrench_publisher calibration],
+        %w[ft_sensor_calibrator topics],
+        %w[ft_sensor_contact_wrench_publisher topics]
       ],
       required: [
         %w[ft_sensor_calibrator operation mode],
-        %w[ft_sensor_calibrator topics raw_wrench],
         %w[ft_sensor_calibrator sampling sample_count],
         %w[ft_sensor_calibrator sampling sample_rate],
         %w[ft_sensor_calibrator outputs calibration_path],
         %w[ft_sensor_calibrator outputs samples_csv_path],
-        %w[ft_sensor_contact_wrench_publisher topics output],
         %w[ft_sensor_contact_wrench_publisher publisher publish_rate],
         %w[ft_sensor_contact_wrench_publisher publisher filter_alpha]
       ]
@@ -88,12 +87,12 @@ class RobotProfileConsumersTest < Minitest::Test
         %w[ft_sensor_joint_pose_calibrator frames output_frame_id],
         %w[ft_sensor_joint_pose_calibrator frames tcp],
         %w[ft_sensor_joint_pose_calibrator frames sensor],
-        %w[ft_sensor_joint_pose_calibrator gravity]
+        %w[ft_sensor_joint_pose_calibrator gravity],
+        %w[ft_sensor_joint_pose_calibrator topics]
       ],
       required: [
         %w[ft_sensor_joint_pose_calibrator motion speed_factor],
         %w[ft_sensor_joint_pose_calibrator motion joint_targets],
-        %w[ft_sensor_joint_pose_calibrator topics raw_wrench],
         %w[ft_sensor_joint_pose_calibrator sampling sample_count],
         %w[ft_sensor_joint_pose_calibrator sampling sample_rate],
         %w[ft_sensor_joint_pose_calibrator outputs calibration_path],
@@ -110,10 +109,9 @@ class RobotProfileConsumersTest < Minitest::Test
       ]
     },
     'config/experiment_recording.yaml' => {
-      forbidden: [%w[frames], %w[tcp]],
+      forbidden: [%w[frames], %w[tcp], %w[topics]],
       required: [
-        %w[topics contact_wrench], %w[topics contact_state], %w[topics state],
-        %w[topics trajectory], %w[contact_detector contact_on_threshold],
+        %w[contact_detector contact_on_threshold],
         %w[contact_detector contact_off_threshold],
         %w[contact_detector contact_on_duration],
         %w[contact_detector contact_off_duration], %w[recorder output_root],
@@ -122,9 +120,8 @@ class RobotProfileConsumersTest < Minitest::Test
       ]
     },
     'config/trajectory_tracking_recording.yaml' => {
-      forbidden: [%w[frames], %w[tcp]],
+      forbidden: [%w[frames], %w[tcp], %w[topics]],
       required: [
-        %w[topics trajectory], %w[topics state], %w[topics error],
         %w[recorder output_root], %w[recorder record_interval],
         %w[recorder post_record_duration], %w[recorder write_header]
       ]

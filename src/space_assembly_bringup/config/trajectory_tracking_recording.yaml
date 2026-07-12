@@ -1,19 +1,12 @@
 # 轨迹跟踪记录配置说明：
 # - 本节点只记录数据，不连接 Franka FCI，也不参与 1 kHz 控制。
-# - 收到 /space_assembly/control/trajectory 后，按同一时间基准记录期望轨迹、实际轨迹和误差。
+# - 收到统一业务接口上的 ReferenceTrajectory 后，按同一时间基准记录期望轨迹、实际轨迹和误差。
 # - 三个 CSV 文件列格式相同：t,x,y,z,roll,pitch,yaw。
 # - t 以 ReferenceTrajectory.header.stamp 为 0 时刻，姿态角采用 ZYX 顺序。
 
-# ROS topic 配置：
-# - trajectory: planner 发布给 controller 的 ReferenceTrajectory。
-# - state: Franka 当前 O_T_EE 状态。
-# - error: 实时发布的跟踪误差，geometry_msgs/TwistStamped。
-topics:
-  trajectory: /space_assembly/control/trajectory
-  state: /franka_state_controller/franka_states
-  error: /space_assembly/data/trajectory_error
-
 # CSV 中的基座 frame 与 TCP 外参由 robot profile 唯一提供。
+# 公共业务接口由 launch 的 interface_namespace 统一绑定；Franka state 由
+# launch 对 recorder 本地名称 franka_states 做显式 remap。
 
 # CSV 记录配置：
 # - output_root: 容器内输出目录；当前仓库会把 output/ 暴露给宿主机查看。

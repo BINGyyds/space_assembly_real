@@ -32,6 +32,7 @@ include_directories(
 )
 
 add_library(${PROJECT_NAME}
+  src/interface_names.cpp
   src/lie_group.cpp
   src/math_utils.cpp
   src/reference_trajectory_sampler.cpp
@@ -62,6 +63,17 @@ if(CATKIN_ENABLE_TESTING)
   if(TARGET ${PROJECT_NAME}_robot_profile_test)
     target_compile_features(${PROJECT_NAME}_robot_profile_test PRIVATE cxx_std_17)
     target_link_libraries(${PROJECT_NAME}_robot_profile_test ${PROJECT_NAME} ${catkin_LIBRARIES})
+  endif()
+
+  catkin_add_gtest(${PROJECT_NAME}_interface_names_test
+    test/interface_names_test.cpp
+  )
+  if(TARGET ${PROJECT_NAME}_interface_names_test)
+    target_compile_features(${PROJECT_NAME}_interface_names_test PRIVATE cxx_std_17)
+    target_link_libraries(${PROJECT_NAME}_interface_names_test
+      ${PROJECT_NAME}
+      ${catkin_LIBRARIES}
+    )
   endif()
 
   catkin_add_gtest(${PROJECT_NAME}_geometry_test

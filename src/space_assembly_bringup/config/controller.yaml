@@ -1,6 +1,6 @@
 # Franka 1 kHz torque controller 配置说明：
 # - type: ros_control 插件类型，当前为 space_assembly_control/Controller。
-# - controller: reference topic、status topic、无 reference 时的关节 hold 增益。
+# - controller: reference 超时与无 reference 时的关节 hold 增益。
 # - external_wrench_feedback: legacy safety switch; true is rejected.
 # - safety: 控制器侧力矩限幅和 reference 偏差保护；不是 Franka 内部 collision/reflex 阈值。
 # - 阻抗类型、增益和默认柔顺坐标由 config/controllers/<profile>.yaml 提供。
@@ -11,14 +11,10 @@ space_assembly_controller:
   type: space_assembly_control/Controller
 
   # 控制器通用配置说明：
-  # - trajectory_topic: 整段 ReferenceTrajectory 输入 topic；收到有效轨迹后进入笛卡尔阻抗。
-  # - status_topic / status_publish_rate: 低频调试状态输出，不参与控制律。
+  # - status_publish_rate: 低频调试状态输出频率，不参与控制律。
   # - command_timeout: hold_last_point=false 时，轨迹结束后允许继续使用最后一点的时间。
   # - no_reference_joint_stiffness / damping: 没有有效 trajectory 时的关节空间 hold 增益。
   controller:
-    trajectory_topic: /space_assembly/control/trajectory
-    status_topic: /space_assembly/control/status
-    cancel_topic: /space_assembly/control/cancel
     command_timeout: 0.25
     status_publish_rate: 50.0
     no_reference_joint_stiffness: 20.0
@@ -31,11 +27,10 @@ space_assembly_controller:
 
   # 控制诊断配置说明：
   # - enabled: 默认关闭；排查轨迹抖动时再打开。
-  # - topic: 发布期望/实际 body twist、任务/零空间/Coriolis/限幅前后力矩和 Jdot*qdot。
+  # - enabled 后发布期望/实际 body twist、任务/零空间/Coriolis/限幅前后力矩和 Jdot*qdot。
   # - publish_rate: 非实时诊断发布频率，不改变 1 kHz 控制周期。
   diagnostics:
     enabled: false
-    topic: /space_assembly/control/diagnostics
     publish_rate: 100.0
 
   # 控制器侧安全限幅说明：

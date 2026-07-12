@@ -1,5 +1,6 @@
 <launch>
   <arg name="planner_config" default="$(find space_assembly_bringup)/config/planner.yaml" />
+  <arg name="interface_namespace" default="/space_assembly" />
   <arg name="controller_name" default="space_assembly_controller" />
   <arg name="controller_manager_ns" default="/controller_manager" />
   <arg name="command_id" default="trajectory_command" />
@@ -18,8 +19,9 @@
         type="planner_command_sender"
         name="planner_command_sender"
         output="screen">
-    <param name="controller/name" value="$(arg controller_name)" />
-    <param name="controller/manager_ns" value="$(arg controller_manager_ns)" />
+    <param name="interface_namespace" value="$(arg interface_namespace)" />
+    <param name="controller_name" value="$(arg controller_name)" />
+    <param name="controller_manager_ns" value="$(arg controller_manager_ns)" />
     <param name="command_sender/command_id" value="$(arg command_id)" />
     <param if="$(eval profile_name != '')"
            name="command_sender/profile_name"

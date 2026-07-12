@@ -46,7 +46,7 @@ TEST(ControllerWatchdogRostest,
       handleSwitch);
   const ros::Publisher status_publisher =
       node_handle.advertise<space_assembly_msgs::ControllerStatus>(
-          "/controller_watchdog_test/status", 1, true);
+          "/controller_watchdog_test/space_assembly/control/status", 1, true);
   ASSERT_TRUE(waitFor([&status_publisher] {
     return status_publisher.getNumSubscribers() > 0U;
   }, std::chrono::seconds(2)));
@@ -78,7 +78,8 @@ TEST(ControllerWatchdogRostest,
   }
   EXPECT_TRUE(request.start_controllers.empty());
   ASSERT_EQ(request.stop_controllers.size(), 1U);
-  EXPECT_EQ(request.stop_controllers.front(), "space_assembly_controller");
+  EXPECT_EQ(request.stop_controllers.front(),
+            "test_space_assembly_controller");
   EXPECT_EQ(request.strictness,
             controller_manager_msgs::SwitchController::Request::STRICT);
   EXPECT_FALSE(request.start_asap);

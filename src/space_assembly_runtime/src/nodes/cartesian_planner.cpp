@@ -5,6 +5,7 @@
 
 #include <franka_msgs/FrankaState.h>
 #include <ros/ros.h>
+#include <space_assembly_common/interface_names.h>
 #include <space_assembly_common/robot_profile.h>
 #include <space_assembly_common/tcp_frame.h>
 #include <space_assembly_common/transformations.h>
@@ -27,16 +28,18 @@ public:
         robot_profile_(
             loadRobotProfile(private_node_handle_, &robot_config_ns_)) {
     loadParameters();
+    ros::NodeHandle public_node_handle(interface_namespace_);
     state_subscriber_ = node_handle_.subscribe(
-        state_topic_, 1, &CartesianPlannerNode::stateCallback, this);
-    command_subscriber_ = node_handle_.subscribe(
-        command_topic_, 10, &CartesianPlannerNode::commandCallback, this);
+        "franka_states", 1, &CartesianPlannerNode::stateCallback, this);
+    command_subscriber_ = public_node_handle.subscribe(
+        interface_names_.planner_command, 10,
+        &CartesianPlannerNode::commandCallback, this);
     trajectory_publisher_ =
-        node_handle_.advertise<space_assembly_msgs::ReferenceTrajectory>(
-            trajectory_topic_, 1, false);
+        public_node_handle.advertise<space_assembly_msgs::ReferenceTrajectory>(
+            interface_names_.trajectory, 1, false);
     status_publisher_ =
-        node_handle_.advertise<space_assembly_msgs::PlannerStatus>(
-            status_topic_, 10);
+        public_node_handle.advertise<space_assembly_msgs::PlannerStatus>(
+            interface_names_.planner_status, 10);
     status_timer_ = node_handle_.createTimer(
         ros::Duration(1.0 / status_publish_rate_),
         &CartesianPlannerNode::statusTimerCallback, this);
@@ -74,17 +77,16 @@ private:
   }
 
   void loadParameters() {
-    ros::NodeHandle topics_node(private_node_handle_, "topics");
     ros::NodeHandle planner_node(private_node_handle_, "planner");
 
-    topics_node.param<std::string>("state", state_topic_,
-                                   "/franka_state_controller/franka_states");
-    topics_node.param<std::string>("command", command_topic_,
-                                   "/space_assembly/planner/command");
-    topics_node.param<std::string>("trajectory", trajectory_topic_,
-                                   "/space_assembly/control/trajectory");
-    topics_node.param<std::string>("status", status_topic_,
-                                   "/space_assembly/planner/status");
+    private_node_handle_.param<std::string>(
+        "interface_namespace", interface_namespace_, "/space_assembly");
+    std::string detail;
+    if (!space_assembly_common::makeInterfaceNames(
+            interface_namespace_, &interface_names_, &detail)) {
+      throw std::runtime_error(
+          "cartesian_planner interface_namespace is invalid: " + detail);
+    }
 
     planner_node.param<std::string>("backend", builder_config_.backend,
                                     "decoupled");
@@ -194,10 +196,8 @@ private:
 
   ros::NodeHandle node_handle_;
   ros::NodeHandle private_node_handle_;
-  std::string state_topic_;
-  std::string command_topic_;
-  std::string trajectory_topic_;
-  std::string status_topic_;
+  std::string interface_namespace_;
+  space_assembly_common::InterfaceNames interface_names_;
   std::string robot_config_ns_;
   const space_assembly_common::RobotKinematicsProfile robot_profile_;
   std::string default_profile_;

@@ -2,12 +2,12 @@
   <arg name="robot_ip" default="$(optenv FRANKA_ROBOT_IP 172.16.1.2)" />
   <arg name="robot_profile" default="panda_attachment_v1" />
   <arg name="robot_config_ns" default="/space_assembly/profiles/robots/$(arg robot_profile)" />
+  <arg name="interface_namespace" default="/space_assembly" />
   <arg name="config" default="$(find space_assembly_bringup)/config/ft_sensor_joint_pose_calibration.yaml" />
 
   <arg name="start_raw_publisher" default="true" />
   <arg name="serial_port" default="/dev/ttyUSB0" />
   <arg name="device_index" default="0" />
-  <arg name="raw_wrench_topic" default="/space_assembly/ft_sensor/raw" />
   <arg name="sensor_id_override" default="" />
 
   <include file="$(find space_assembly_bringup)/launch/load_robot_profile.launch">
@@ -18,7 +18,7 @@
   <include if="$(arg start_raw_publisher)" file="$(find space_assembly_bringup)/launch/ft_sensor_raw_publisher.launch">
     <arg name="serial_port" value="$(arg serial_port)" />
     <arg name="device_index" value="$(arg device_index)" />
-    <arg name="raw_wrench_topic" value="$(arg raw_wrench_topic)" />
+    <arg name="interface_namespace" value="$(arg interface_namespace)" />
     <arg name="robot_profile" value="$(arg robot_profile)" />
     <arg name="robot_config_ns" value="$(arg robot_config_ns)" />
     <arg name="load_robot_profile" value="false" />
@@ -31,7 +31,7 @@
         name="ft_sensor_joint_pose_calibrator"
         output="screen">
     <param name="robot_ip" value="$(arg robot_ip)" />
-    <param name="topics/raw_wrench" value="$(arg raw_wrench_topic)" />
+    <param name="interface_namespace" value="$(arg interface_namespace)" />
     <param name="robot_config_ns" value="$(arg robot_config_ns)" />
     <param name="sensor_id_override" value="$(arg sensor_id_override)" />
   </node>

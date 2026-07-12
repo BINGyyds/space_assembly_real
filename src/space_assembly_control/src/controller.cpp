@@ -71,6 +71,7 @@ bool Controller::init(hardware_interface::RobotHW *robot_hw,
   if (!loadParameters(node_handle)) {
     return false;
   }
+  ros::NodeHandle public_node_handle(interface_namespace_);
   controller_core_ =
       std::make_unique<ControllerCore>(torque_safety_limits_);
   if (!controller_core_->valid()) {
@@ -82,7 +83,8 @@ bool Controller::init(hardware_interface::RobotHW *robot_hw,
   identity.compliance_frame = configuration_.compliance_frame;
   identity.control_frame_source = configuration_.control_frame_source;
   identity.controller_profile_name = configuration_.profile_name;
-  if (!runtime_.init(node_handle, robot_profile_, identity)) {
+  if (!runtime_.init(node_handle, public_node_handle, robot_profile_,
+                     interface_names_, identity)) {
     return false;
   }
 
@@ -252,6 +254,19 @@ void Controller::stopping(const ros::Time & /*time*/) {}
 bool Controller::loadParameters(ros::NodeHandle &node_handle) {
   ros::NodeHandle safety_nh(node_handle, "safety");
 
+  std::string candidate_interface_namespace;
+  node_handle.param<std::string>("interface_namespace",
+                                 candidate_interface_namespace,
+                                 "/space_assembly");
+  space_assembly_common::InterfaceNames candidate_interface_names;
+  std::string detail;
+  if (!space_assembly_common::makeInterfaceNames(
+          candidate_interface_namespace, &candidate_interface_names, &detail)) {
+    ROS_ERROR_STREAM("Controller: invalid interface_namespace `"
+                     << candidate_interface_namespace << "`: " << detail);
+    return false;
+  }
+
   if (!node_handle.getParam("robot_config_ns", robot_config_ns_)) {
     ROS_ERROR_STREAM(
         "Controller: required string parameter robot_config_ns is missing");
@@ -268,7 +283,6 @@ bool Controller::loadParameters(ros::NodeHandle &node_handle) {
   }
   ros::NodeHandle robot_profile_nh(robot_config_ns_);
   space_assembly_common::RobotKinematicsProfile candidate_robot_profile;
-  std::string detail;
   if (!space_assembly_common::loadRobotKinematicsProfile(
           robot_profile_nh, &candidate_robot_profile, &detail)) {
     ROS_ERROR_STREAM("Controller: failed to load robot profile from `"
@@ -367,6 +381,8 @@ bool Controller::loadParameters(ros::NodeHandle &node_handle) {
       candidate_configuration.compliance_frame);
 
   robot_profile_ = std::move(candidate_robot_profile);
+  interface_namespace_ = std::move(candidate_interface_namespace);
+  interface_names_ = std::move(candidate_interface_names);
   configuration_ = std::move(candidate_configuration);
   frame_adapter_ = std::move(selected_frame_adapter);
   impedance_algorithm_ = std::move(selected_algorithm);

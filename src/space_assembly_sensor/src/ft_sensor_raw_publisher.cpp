@@ -4,6 +4,7 @@
 
 #include <geometry_msgs/WrenchStamped.h>
 #include <ros/ros.h>
+#include <space_assembly_common/interface_names.h>
 
 #include <space_assembly_sensor/kwcapture.h>
 #include <space_assembly_sensor/ft_sensor_profile.h>
@@ -44,23 +45,31 @@ geometry_msgs::WrenchStamped makeWrenchMessage(const std::array<float, 6> &raw,
 int main(int argc, char **argv)
 {
     ros::init(argc, argv, "ft_sensor_raw_publisher");
-    ros::NodeHandle node_handle;
     ros::NodeHandle private_nh("~");
 
     int device_index = 0;
     std::string serial_port;
-    std::string raw_wrench_topic;
+    std::string interface_namespace;
     std::string robot_config_ns;
     std::string frame_id;
 
     private_nh.param("device_index", device_index, 0);
     private_nh.param<std::string>("serial_port", serial_port, "/dev/ttyUSB0");
-    private_nh.param<std::string>("raw_wrench_topic", raw_wrench_topic, "/space_assembly/ft_sensor/raw");
+    private_nh.param<std::string>("interface_namespace", interface_namespace,
+                                  "/space_assembly");
+    space_assembly_common::InterfaceNames interface_names;
+    std::string detail;
+    if (!space_assembly_common::makeInterfaceNames(
+            interface_namespace, &interface_names, &detail)) {
+        ROS_FATAL_STREAM("ft_sensor_raw_publisher: invalid `interface_namespace`: "
+                         << detail);
+        return 1;
+    }
+    ros::NodeHandle public_node_handle(interface_namespace);
     if (!private_nh.getParam("robot_config_ns", robot_config_ns)) {
         ROS_FATAL("ft_sensor_raw_publisher: required private parameter `robot_config_ns` is missing");
         return 1;
     }
-    std::string detail;
     if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(robot_config_ns, &detail)) {
         ROS_FATAL_STREAM("ft_sensor_raw_publisher: invalid `robot_config_ns`: " << detail);
         return 1;
@@ -93,11 +102,13 @@ int main(int argc, char **argv)
 
     ROS_INFO_STREAM("ft_sensor_raw_publisher: SDK version = " << kwGetSdkVersion());
     ROS_INFO_STREAM("ft_sensor_raw_publisher: serial_port = " << serial_port);
-    ROS_INFO_STREAM("ft_sensor_raw_publisher: raw wrench topic = " << raw_wrench_topic);
     ROS_INFO("ft_sensor_raw_publisher: SDK raw unit is treated as kgf / kgf*m, publishing N / N*m.");
 
     ros::Publisher raw_wrench_publisher =
-        node_handle.advertise<geometry_msgs::WrenchStamped>(raw_wrench_topic, 10);
+        public_node_handle.advertise<geometry_msgs::WrenchStamped>(
+            interface_names.raw_wrench, 10);
+    ROS_INFO_STREAM("ft_sensor_raw_publisher: raw wrench topic = "
+                    << raw_wrench_publisher.getTopic());
 
     std::array<float, 6> raw{};
     uint64_t frame_number = 0;

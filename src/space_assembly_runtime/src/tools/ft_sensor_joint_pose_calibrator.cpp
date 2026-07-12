@@ -15,6 +15,7 @@
 #include <franka/robot.h>
 #include <geometry_msgs/WrenchStamped.h>
 #include <ros/ros.h>
+#include <space_assembly_common/interface_names.h>
 #include <space_assembly_common/tcp_frame.h>
 #include <space_assembly_common/transformations.h>
 #include <space_assembly_sensor/ft_sensor_calibration.h>
@@ -276,14 +277,10 @@ bool moveToTargetAndCollect(franka::Robot &robot, const JointTarget &target,
 
 int main(int argc, char **argv) {
   ros::init(argc, argv, "ft_sensor_joint_pose_calibrator");
-  ros::NodeHandle nh;
   ros::NodeHandle private_nh("~");
 
   std::string robot_ip;
   std::string robot_config_ns;
-  std::string raw_wrench_topic;
-  std::string state_topic;
-  std::string output_topic;
   std::string output_frame_id;
   std::string calibration_path;
   std::string samples_csv_path;
@@ -296,12 +293,24 @@ int main(int argc, char **argv) {
   std::vector<JointTarget> joint_targets;
 
   private_nh.param<std::string>("robot_ip", robot_ip, "");
+  std::string interface_namespace;
+  private_nh.param<std::string>("interface_namespace", interface_namespace,
+                                "/space_assembly");
+  space_assembly_common::InterfaceNames interface_names;
+  std::string detail;
+  if (!space_assembly_common::makeInterfaceNames(
+          interface_namespace, &interface_names, &detail)) {
+    ROS_FATAL_STREAM(
+        "ft_sensor_joint_pose_calibrator: invalid `interface_namespace`: "
+        << detail);
+    return 1;
+  }
+  ros::NodeHandle public_node_handle(interface_namespace);
   if (!private_nh.getParam("robot_config_ns", robot_config_ns)) {
     ROS_FATAL("ft_sensor_joint_pose_calibrator: required parameter "
               "`robot_config_ns` is missing");
     return 1;
   }
-  std::string detail;
   if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
           robot_config_ns, &detail)) {
     ROS_FATAL_STREAM(
@@ -324,17 +333,10 @@ int main(int argc, char **argv) {
   output_frame_id = mount_profile.robot.tcp.frame_id;
 
   ros::NodeHandle motion_nh(private_nh, "motion");
-  ros::NodeHandle topics_nh(private_nh, "topics");
   ros::NodeHandle sampling_nh(private_nh, "sampling");
   ros::NodeHandle outputs_nh(private_nh, "outputs");
 
   motion_nh.param("speed_factor", speed_factor, speed_factor);
-  topics_nh.param<std::string>("raw_wrench", raw_wrench_topic,
-                               "/space_assembly/ft_sensor/raw");
-  topics_nh.param<std::string>("state", state_topic,
-                               "/franka_state_controller/franka_states");
-  topics_nh.param<std::string>("output", output_topic,
-                               "/space_assembly/ft_sensor/contact_wrench");
   sampling_nh.param("settle_time", settle_time, settle_time);
   sampling_nh.param("sample_count", sample_count, sample_count);
   sampling_nh.param("sample_rate", sample_rate, sample_rate);
@@ -378,8 +380,9 @@ int main(int argc, char **argv) {
   }
 
   RawWrenchCollector collector;
-  ros::Subscriber wrench_subscriber = nh.subscribe(
-      raw_wrench_topic, 100, &RawWrenchCollector::callback, &collector);
+  ros::Subscriber wrench_subscriber = public_node_handle.subscribe(
+      interface_names.raw_wrench, 100, &RawWrenchCollector::callback,
+      &collector);
   ros::AsyncSpinner spinner(1);
   spinner.start();
 
@@ -390,10 +393,9 @@ int main(int argc, char **argv) {
     ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: connecting to Franka at "
                     << robot_ip);
     ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: raw wrench topic = "
-                    << raw_wrench_topic);
-    ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: output context = "
-                    << output_topic << " [" << output_frame_id
-                    << "], state source = " << state_topic);
+                    << wrench_subscriber.getTopic());
+    ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: output frame = "
+                    << output_frame_id);
     ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: target count = "
                     << joint_targets.size());
     franka::Robot robot(robot_ip);

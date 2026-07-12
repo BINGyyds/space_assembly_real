@@ -7,6 +7,9 @@
   <arg name="start_franka_control" default="false" />
   <arg name="robot_profile" default="panda_attachment_v1" />
   <arg name="robot_config_ns" default="/space_assembly/profiles/robots/$(arg robot_profile)" />
+  <arg name="interface_namespace" default="/space_assembly" />
+  <arg name="franka_state_topic"
+       default="/franka_state_controller/franka_states" />
 
   <arg name="config" default="$(find space_assembly_bringup)/config/ft_sensor_calibration.yaml" />
   <arg name="mode" default="collect_static_sample" />
@@ -36,6 +39,8 @@
         output="screen">
     <param name="operation/mode" value="$(arg mode)" />
     <param name="robot_config_ns" value="$(arg robot_config_ns)" />
+    <param name="interface_namespace" value="$(arg interface_namespace)" />
     <param name="sensor_id_override" value="$(arg sensor_id_override)" />
+    <remap from="franka_states" to="$(arg franka_state_topic)" />
   </node>
 </launch>

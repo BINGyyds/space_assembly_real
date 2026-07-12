@@ -66,6 +66,18 @@ read_contract_file(PLANNER_SOURCE
   "${SOURCE_ROOT}/src/nodes/cartesian_planner.cpp"
   "Cartesian planner source"
 )
+read_contract_file(COMMAND_SENDER_SOURCE
+  "${SOURCE_ROOT}/src/nodes/planner_command_sender.cpp"
+  "planner command sender source"
+)
+read_contract_file(CONTACT_DETECTOR_SOURCE
+  "${SOURCE_ROOT}/src/nodes/contact_detector.cpp"
+  "contact detector source"
+)
+read_contract_file(WATCHDOG_SOURCE
+  "${SOURCE_ROOT}/src/nodes/controller_watchdog.cpp"
+  "controller watchdog source"
+)
 read_contract_file(RESET_HOME_SOURCE
   "${SOURCE_ROOT}/src/tools/reset_home.cpp"
   "reset_home source"
@@ -109,6 +121,134 @@ read_contract_file(FRANKA_CONFIG_HEADER
 read_contract_file(FRANKA_CONFIG_SOURCE
   "${SOURCE_ROOT}/src/bringup/franka_bringup_config.cpp"
   "Franka bringup config source"
+)
+
+# Public business interfaces are derived once from one private namespace. Robot
+# state remains a local ROS name so deployment remapping is the sole binding.
+foreach(INTERFACE_SOURCE_VARIABLE
+    PLANNER_SOURCE
+    COMMAND_SENDER_SOURCE
+    CONTACT_DETECTOR_SOURCE
+    EXPERIMENT_RECORDER_SOURCE
+    TRACKING_RECORDER_SOURCE
+    WATCHDOG_SOURCE
+    CALIBRATOR_SOURCE)
+  require_contract_match("${${INTERFACE_SOURCE_VARIABLE}}"
+    "space_assembly_common/interface_names[.]h"
+    "${INTERFACE_SOURCE_VARIABLE} interface-name include"
+  )
+  require_contract_match("${${INTERFACE_SOURCE_VARIABLE}}"
+    "interface_namespace"
+    "${INTERFACE_SOURCE_VARIABLE} interface_namespace parameter"
+  )
+  require_contract_match("${${INTERFACE_SOURCE_VARIABLE}}"
+    "makeInterfaceNames"
+    "${INTERFACE_SOURCE_VARIABLE} canonical interface resolution"
+  )
+  require_contract_match("${${INTERFACE_SOURCE_VARIABLE}}"
+    "public_node_handle"
+    "${INTERFACE_SOURCE_VARIABLE} non-private business handle"
+  )
+  string(REGEX MATCHALL "makeInterfaceNames[ \t\r\n]*[(]"
+    INTERFACE_RESOLVER_CALLS "${${INTERFACE_SOURCE_VARIABLE}}")
+  list(LENGTH INTERFACE_RESOLVER_CALLS INTERFACE_RESOLVER_CALL_COUNT)
+  if(NOT INTERFACE_RESOLVER_CALL_COUNT EQUAL 1)
+    list(APPEND VIOLATIONS
+      "expected exactly one ${INTERFACE_SOURCE_VARIABLE} interface resolution, found ${INTERFACE_RESOLVER_CALL_COUNT}"
+    )
+  endif()
+  forbid_contract_match("${${INTERFACE_SOURCE_VARIABLE}}"
+    "ros::NodeHandle[ \t]+topics_(nh|node)"
+    "${INTERFACE_SOURCE_VARIABLE} private business-topic namespace"
+  )
+  foreach(FORBIDDEN_PRIVATE_TOPIC_KEY
+      state command trajectory status error raw_wrench contact_wrench
+      contact_state output status_topic)
+    forbid_contract_match("${${INTERFACE_SOURCE_VARIABLE}}"
+      "param[^;]*[\"]${FORBIDDEN_PRIVATE_TOPIC_KEY}[\"]"
+      "${INTERFACE_SOURCE_VARIABLE} private ${FORBIDDEN_PRIVATE_TOPIC_KEY} topic key"
+    )
+  endforeach()
+  forbid_contract_match("${${INTERFACE_SOURCE_VARIABLE}}"
+    "[\"]/space_assembly/"
+    "${INTERFACE_SOURCE_VARIABLE} hard-coded public interface"
+  )
+endforeach()
+
+foreach(STATE_SOURCE_VARIABLE
+    PLANNER_SOURCE EXPERIMENT_RECORDER_SOURCE TRACKING_RECORDER_SOURCE)
+  require_contract_match("${${STATE_SOURCE_VARIABLE}}" "[\"]franka_states[\"]"
+    "${STATE_SOURCE_VARIABLE} remappable local Franka-state subscription"
+  )
+  forbid_contract_match("${${STATE_SOURCE_VARIABLE}}"
+    "/franka_state_controller/franka_states"
+    "${STATE_SOURCE_VARIABLE} absolute Franka-state binding"
+  )
+endforeach()
+
+foreach(REQUIRED_PLANNER_INTERFACE
+    planner_command trajectory planner_status)
+  require_contract_match("${PLANNER_SOURCE}"
+    "interface_names_?[.]${REQUIRED_PLANNER_INTERFACE}"
+    "cartesian planner ${REQUIRED_PLANNER_INTERFACE} interface"
+  )
+endforeach()
+foreach(REQUIRED_SENDER_INTERFACE planner_command planner_status)
+  require_contract_match("${COMMAND_SENDER_SOURCE}"
+    "interface_names_?[.]${REQUIRED_SENDER_INTERFACE}"
+    "planner command sender ${REQUIRED_SENDER_INTERFACE} interface"
+  )
+endforeach()
+foreach(REQUIRED_CONTACT_INTERFACE contact_wrench contact_state)
+  require_contract_match("${CONTACT_DETECTOR_SOURCE}"
+    "interface_names_?[.]${REQUIRED_CONTACT_INTERFACE}"
+    "contact detector ${REQUIRED_CONTACT_INTERFACE} interface"
+  )
+endforeach()
+foreach(REQUIRED_RECORDER_INTERFACE trajectory contact_wrench contact_state)
+  require_contract_match("${EXPERIMENT_RECORDER_SOURCE}"
+    "interface_names_?[.]${REQUIRED_RECORDER_INTERFACE}"
+    "experiment recorder ${REQUIRED_RECORDER_INTERFACE} interface"
+  )
+endforeach()
+foreach(REQUIRED_TRACKING_INTERFACE trajectory trajectory_error)
+  require_contract_match("${TRACKING_RECORDER_SOURCE}"
+    "interface_names_?[.]${REQUIRED_TRACKING_INTERFACE}"
+    "trajectory tracking recorder ${REQUIRED_TRACKING_INTERFACE} interface"
+  )
+endforeach()
+require_contract_match("${EXPERIMENT_RECORDER_SOURCE}" "getTopic[ \t\r\n]*[(]"
+  "experiment recorder resolved-topic metadata"
+)
+require_contract_match("${CALIBRATOR_SOURCE}" "interface_names_?[.]raw_wrench"
+  "joint-pose calibrator raw-wrench interface"
+)
+foreach(FORBIDDEN_CALIBRATOR_TOPIC state_topic output_topic topics_nh)
+  forbid_contract_match("${CALIBRATOR_SOURCE}" "${FORBIDDEN_CALIBRATOR_TOPIC}"
+    "joint-pose calibrator obsolete ${FORBIDDEN_CALIBRATOR_TOPIC} metadata"
+  )
+endforeach()
+
+foreach(MANAGER_SOURCE_VARIABLE COMMAND_SENDER_SOURCE WATCHDOG_SOURCE)
+  foreach(REQUIRED_MANAGER_TOKEN
+      controller_name
+      controller_manager_ns
+      validateAbsoluteRobotConfigNamespace
+      ros::names::append)
+    require_contract_match("${${MANAGER_SOURCE_VARIABLE}}" "${REQUIRED_MANAGER_TOKEN}"
+      "${MANAGER_SOURCE_VARIABLE} manager token ${REQUIRED_MANAGER_TOKEN}"
+    )
+  endforeach()
+  forbid_contract_match("${${MANAGER_SOURCE_VARIABLE}}"
+    "controller_manager_ns_[ \t\r\n]*[+]"
+    "${MANAGER_SOURCE_VARIABLE} manager service concatenation"
+  )
+endforeach()
+require_contract_match("${WATCHDOG_SOURCE}" "controller_status"
+  "controller watchdog canonical status interface"
+)
+forbid_contract_match("${WATCHDOG_SOURCE}" "status_topic"
+  "controller watchdog private status-topic override"
 )
 
 # The builder receives a canonical base frame from its caller. It must neither

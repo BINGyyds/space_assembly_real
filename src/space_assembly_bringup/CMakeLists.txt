@@ -11,7 +11,11 @@ install(DIRECTORY config launch
 
 if(CATKIN_ENABLE_TESTING)
   find_package(rostest REQUIRED)
-  find_package(catkin REQUIRED COMPONENTS roscpp)
+  find_package(catkin REQUIRED COMPONENTS
+    roscpp
+    space_assembly_common
+    std_msgs
+  )
 
   find_program(RUBY_EXECUTABLE ruby)
   if(RUBY_EXECUTABLE)
@@ -27,6 +31,10 @@ if(CATKIN_ENABLE_TESTING)
       COMMAND ${RUBY_EXECUTABLE}
               ${CMAKE_CURRENT_SOURCE_DIR}/test/robot_profile_consumers_test.rb
     )
+    add_test(NAME public_interface_contract
+      COMMAND ${RUBY_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/test/public_interface_contract_test.rb
+    )
   endif()
 
   add_rostest_gtest(profile_namespace_rostest
@@ -39,6 +47,20 @@ if(CATKIN_ENABLE_TESTING)
       ${catkin_INCLUDE_DIRS}
     )
     target_link_libraries(profile_namespace_rostest
+      ${catkin_LIBRARIES}
+    )
+  endif()
+
+  add_rostest_gtest(interface_namespace_rostest
+    test/interface_namespace.test
+    test/interface_namespace_test.cpp
+  )
+  if(TARGET interface_namespace_rostest)
+    target_compile_features(interface_namespace_rostest PRIVATE cxx_std_17)
+    target_include_directories(interface_namespace_rostest PRIVATE
+      ${catkin_INCLUDE_DIRS}
+    )
+    target_link_libraries(interface_namespace_rostest
       ${catkin_LIBRARIES}
     )
   endif()

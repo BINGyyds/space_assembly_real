@@ -1,20 +1,11 @@
 # 真机实验数据采集配置说明：
 # - contact_detector 只根据补偿后的 contact wrench 判断是否接触。
-# - experiment_recorder 只订阅 topic 并写 CSV，不连接 Franka FCI，也不参与 1 kHz 控制。
+# - experiment_recorder 只订阅业务接口并写 CSV，不连接 Franka FCI，也不参与 1 kHz 控制。
 # - 输出目录位于容器 /home/developer/catkin_ws/output/runs，对应宿主机仓库 output/runs。
 
-# ROS topic 配置：
-# - contact_wrench: FT sensor 补偿后的接触 wrench。
-# - contact_state: contact_detector 发布的接触状态。
-# - state: FrankaState::O_T_EE，用于记录实际 attachment 位姿。
-# - trajectory: planner 发布给 controller 的期望轨迹，用于记录 desired 和 error。
-topics:
-  contact_wrench: /space_assembly/ft_sensor/contact_wrench
-  contact_state: /space_assembly/data/contact_state
-  state: /franka_state_controller/franka_states
-  trajectory: /space_assembly/control/trajectory
-
 # CSV 中的基座 frame 与 TCP 外参由 robot profile 唯一提供。
+# 公共业务接口由 launch 的 interface_namespace 统一绑定；Franka state 由
+# launch 对 recorder 本地名称 franka_states 做显式 remap。
 
 # 接触判定配置：
 # - contact_on_threshold: force norm 大于该值并持续 contact_on_duration 后置为接触。

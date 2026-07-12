@@ -3,18 +3,9 @@
 # - planner_command_sender 发送 profile 名称或类型化动态目标。
 # - controller 按 ReferenceTrajectory.header.stamp 和 time_from_start 在 1 kHz 中采样。
 
-# ROS topic：
-# - state: 当前 Franka O_T_EE。
-# - command: 类型化 TrajectoryCommand。
-# - trajectory: torque controller 消费的 body-kinematics 轨迹。
-# - status: planner command 结果。
-topics:
-  state: /franka_state_controller/franka_states
-  command: /space_assembly/planner/command
-  trajectory: /space_assembly/control/trajectory
-  status: /space_assembly/planner/status
-
 # 基座 frame 和 TCP 外参由 robot profile 唯一提供。
+# 公共业务接口由 launch 的 interface_namespace 统一绑定；Franka state 由
+# launch 对节点本地名称 franka_states 做显式 remap。
 
 # Planner 公共参数：
 # - default_profile: send_trajectory_command.sh 未覆盖时使用的 profile。

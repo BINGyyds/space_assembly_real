@@ -51,6 +51,17 @@ require_contract_match("${CONTROLLER_HEADER}"
   "Controller robot-profile include"
 )
 require_contract_match("${CONTROLLER_HEADER}"
+  "space_assembly_common/interface_names[.]h"
+  "Controller interface-name include"
+)
+require_contract_match("${CONTROLLER_HEADER}" "interface_namespace_"
+  "Controller interface namespace member"
+)
+require_contract_match("${CONTROLLER_HEADER}"
+  "InterfaceNames[ \t\r\n]+interface_names_"
+  "Controller resolved interface-name member"
+)
+require_contract_match("${CONTROLLER_HEADER}"
   "RobotKinematicsProfile[ \t\r\n]+robot_profile_;"
   "Controller-owned immutable robot profile"
 )
@@ -82,9 +93,26 @@ if(NOT ROBOT_PROFILE_LOAD_COUNT EQUAL 1)
   )
 endif()
 require_contract_match("${CONTROLLER_SOURCE}"
-  "runtime_[.]init[ \t\r\n]*[(][ \t\r\n]*node_handle,[ \t\r\n]*robot_profile_,"
-  "ControllerRuntime initialization from the immutable robot profile"
+  "runtime_[.]init[ \t\r\n]*[(][ \t\r\n]*node_handle,[ \t\r\n]*public_node_handle,[ \t\r\n]*robot_profile_,[ \t\r\n]*interface_names_,"
+  "ControllerRuntime initialization from separate handles and immutable startup snapshots"
 )
+foreach(REQUIRED_CONTROLLER_INTERFACE_TOKEN
+    interface_namespace
+    makeInterfaceNames
+    public_node_handle)
+  require_contract_match("${CONTROLLER_SOURCE}"
+    "${REQUIRED_CONTROLLER_INTERFACE_TOKEN}"
+    "Controller public-interface token ${REQUIRED_CONTROLLER_INTERFACE_TOKEN}"
+  )
+endforeach()
+string(REGEX MATCHALL "makeInterfaceNames[ \t\r\n]*[(]"
+  INTERFACE_RESOLVER_CALLS "${CONTROLLER_SOURCE}")
+list(LENGTH INTERFACE_RESOLVER_CALLS INTERFACE_RESOLVER_CALL_COUNT)
+if(NOT INTERFACE_RESOLVER_CALL_COUNT EQUAL 1)
+  list(APPEND VIOLATIONS
+    "expected exactly one Controller interface resolution, found ${INTERFACE_RESOLVER_CALL_COUNT}"
+  )
+endif()
 require_contract_match("${CONTROLLER_SOURCE}"
   "robot_profile_[.]tcp[.]transform_ee_tcp"
   "model conversion from profile TCP"
@@ -107,8 +135,41 @@ require_contract_match("${RUNTIME_HEADER}"
   "ControllerRuntime robot-profile include"
 )
 require_contract_match("${RUNTIME_HEADER}"
-  "init[ \t\r\n]*[(][^;]*RobotKinematicsProfile[^;]*ControllerIdentity"
-  "ControllerRuntime immutable robot-profile init API"
+  "space_assembly_common/interface_names[.]h"
+  "ControllerRuntime interface-name include"
+)
+foreach(REQUIRED_INTERFACE_TOKEN
+    InterfaceNames
+    public_node_handle
+    interface_names_[.]trajectory
+    interface_names_[.]controller_status
+    interface_names_[.]controller_cancel
+    interface_names_[.]controller_diagnostics)
+  require_contract_match("${RUNTIME_HEADER};${RUNTIME_SOURCE}" "${REQUIRED_INTERFACE_TOKEN}"
+    "ControllerRuntime interface token ${REQUIRED_INTERFACE_TOKEN}"
+  )
+endforeach()
+forbid_contract_match("${RUNTIME_SOURCE}"
+  "diagnostics_nh[.]param[^;]*[\"]topic[\"]"
+  "ControllerRuntime private diagnostics topic override"
+)
+foreach(FORBIDDEN_TOPIC_PARAMETER
+    trajectory_topic
+    status_topic
+    cancel_topic
+    diagnostics_topic)
+  forbid_contract_match("${RUNTIME_SOURCE}"
+    "param[^;]*[\"]${FORBIDDEN_TOPIC_PARAMETER}[\"]"
+    "ControllerRuntime private ${FORBIDDEN_TOPIC_PARAMETER} override"
+  )
+endforeach()
+forbid_contract_match("${RUNTIME_HEADER};${RUNTIME_SOURCE}"
+  "[\"]/space_assembly/"
+  "ControllerRuntime hard-coded public interface"
+)
+require_contract_match("${RUNTIME_HEADER}"
+  "init[ \t\r\n]*[(][^;]*NodeHandle[^;]*NodeHandle[^;]*RobotKinematicsProfile[^;]*InterfaceNames[^;]*ControllerIdentity"
+  "ControllerRuntime separate-handle immutable startup init API"
 )
 require_contract_match("${RUNTIME_SOURCE}"
   "base_frame_id_[ \t\r\n]*=[ \t\r\n]*robot_profile[.]base_frame_id"

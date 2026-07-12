@@ -1,4 +1,5 @@
 #include <space_assembly_control/controller_runtime.h>
+#include <space_assembly_common/interface_names.h>
 #include <space_assembly_common/robot_profile.h>
 
 #include <gtest/gtest.h>
@@ -51,11 +52,13 @@ static_assert(!HasRuntimeFrameSwitch<control::ControllerRuntime>::value,
 using RuntimeInitReturn = decltype(
     std::declval<control::ControllerRuntime &>().init(
         std::declval<ros::NodeHandle &>(),
+        std::declval<ros::NodeHandle &>(),
         std::declval<const space_assembly_common::RobotKinematicsProfile &>(),
+        std::declval<const space_assembly_common::InterfaceNames &>(),
         std::declval<const control::ControllerIdentity &>()));
 static_assert(std::is_same<RuntimeInitReturn, bool>::value,
-              "runtime init must receive immutable robot profile and fixed "
-              "startup identity");
+              "runtime init must receive separate config/public handles, the "
+              "immutable robot profile and interface map, and fixed identity");
 
 TEST(ControllerRuntimeApi, DesiredStateNamesFeedforwardCommandAndItsFrame) {
   control::ControllerRuntime::DesiredState desired;
@@ -84,7 +87,9 @@ TEST(ControllerRuntimeApi, IdentityCarriesOnlyFixedStartupSelection) {
 TEST(ControllerRuntimeApi, ExposesCancelAndExplicitHoldOperations) {
   control::ControllerRuntime runtime;
 
-  EXPECT_EQ(runtime.cancelTopic(), "/space_assembly/control/cancel");
+  EXPECT_TRUE(runtime.trajectoryTopic().empty());
+  EXPECT_TRUE(runtime.statusTopic().empty());
+  EXPECT_TRUE(runtime.cancelTopic().empty());
   EXPECT_FALSE(runtime.clearActiveReference());
 
   control::math::ModelData model;

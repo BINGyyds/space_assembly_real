@@ -2,7 +2,9 @@
   <arg name="start_raw_publisher" default="true" />
   <arg name="serial_port" default="/dev/ttyUSB0" />
   <arg name="device_index" default="0" />
-  <arg name="raw_wrench_topic" default="/space_assembly/ft_sensor/raw" />
+  <arg name="interface_namespace" default="/space_assembly" />
+  <arg name="franka_state_topic"
+       default="/franka_state_controller/franka_states" />
   <arg name="robot_profile" default="panda_attachment_v1" />
   <arg name="robot_config_ns" default="/space_assembly/profiles/robots/$(arg robot_profile)" />
   <arg name="load_robot_profile" default="true" />
@@ -18,7 +20,7 @@
   <include if="$(arg start_raw_publisher)" file="$(find space_assembly_bringup)/launch/ft_sensor_raw_publisher.launch">
     <arg name="serial_port" value="$(arg serial_port)" />
     <arg name="device_index" value="$(arg device_index)" />
-    <arg name="raw_wrench_topic" value="$(arg raw_wrench_topic)" />
+    <arg name="interface_namespace" value="$(arg interface_namespace)" />
     <arg name="robot_profile" value="$(arg robot_profile)" />
     <arg name="robot_config_ns" value="$(arg robot_config_ns)" />
     <arg name="load_robot_profile" value="false" />
@@ -30,7 +32,8 @@
         type="ft_sensor_contact_wrench_publisher"
         name="ft_sensor_contact_wrench_publisher"
         output="screen">
-    <param name="topics/raw_wrench" value="$(arg raw_wrench_topic)" />
+    <param name="interface_namespace" value="$(arg interface_namespace)" />
     <param name="robot_config_ns" value="$(arg robot_config_ns)" />
+    <remap from="franka_states" to="$(arg franka_state_topic)" />
   </node>
 </launch>

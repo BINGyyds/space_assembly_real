@@ -8,6 +8,7 @@
 #include <franka_msgs/FrankaState.h>
 #include <geometry_msgs/WrenchStamped.h>
 #include <ros/ros.h>
+#include <space_assembly_common/interface_names.h>
 #include <space_assembly_common/tcp_frame.h>
 #include <space_assembly_common/transformations.h>
 
@@ -171,20 +172,28 @@ int main(int argc, char **argv) {
     ros::NodeHandle nh;
     ros::NodeHandle private_nh("~");
 
+    std::string interface_namespace;
     std::string robot_config_ns;
-    std::string raw_wrench_topic;
-    std::string state_topic;
-    std::string output_topic;
     std::string output_frame_id;
     double publish_rate = 100.0;
     double filter_alpha = 0.2;
 
+    private_nh.param<std::string>("interface_namespace", interface_namespace,
+                                  "/space_assembly");
+    space_assembly_common::InterfaceNames interface_names;
+    std::string detail;
+    if (!space_assembly_common::makeInterfaceNames(
+            interface_namespace, &interface_names, &detail)) {
+        ROS_FATAL_STREAM("ft_sensor_contact_wrench_publisher: invalid "
+                         "`interface_namespace`: " << detail);
+        return 1;
+    }
+    ros::NodeHandle public_node_handle(interface_namespace);
     if (!private_nh.getParam("robot_config_ns", robot_config_ns)) {
         ROS_FATAL("ft_sensor_contact_wrench_publisher: required private parameter "
                   "`robot_config_ns` is missing");
         return 1;
     }
-    std::string detail;
     if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(robot_config_ns, &detail)) {
         ROS_FATAL_STREAM("ft_sensor_contact_wrench_publisher: invalid `robot_config_ns`: " << detail);
         return 1;
@@ -204,12 +213,8 @@ int main(int argc, char **argv) {
     tcp_frame::TcpFrameConfig tcp_config = sensor_profile.robot.tcp;
     output_frame_id = sensor_profile.robot.tcp.frame_id;
 
-    ros::NodeHandle topics_nh(private_nh, "topics");
     ros::NodeHandle publisher_nh(private_nh, "publisher");
 
-    topics_nh.param<std::string>("raw_wrench", raw_wrench_topic, "/space_assembly/ft_sensor/raw");
-    topics_nh.param<std::string>("state", state_topic, "/franka_state_controller/franka_states");
-    topics_nh.param<std::string>("output", output_topic, "/space_assembly/ft_sensor/contact_wrench");
     publisher_nh.param("publish_rate", publish_rate, publish_rate);
     publisher_nh.param("filter_alpha", filter_alpha, filter_alpha);
 
@@ -223,16 +228,26 @@ int main(int argc, char **argv) {
     FtSensorCompensator compensator(config, calibration, tcp_config, filter_alpha, output_frame_id,
                                     sensor_profile.sensor_frame_id);
     ros::Subscriber wrench_subscriber =
-        nh.subscribe(raw_wrench_topic, 20, &FtSensorCompensator::wrenchCallback, &compensator);
-    ros::Subscriber state_subscriber = nh.subscribe(state_topic, 20, &FtSensorCompensator::stateCallback, &compensator);
-    ros::Publisher publisher = nh.advertise<geometry_msgs::WrenchStamped>(output_topic, 10);
+        public_node_handle.subscribe(interface_names.raw_wrench, 20,
+                                     &FtSensorCompensator::wrenchCallback,
+                                     &compensator);
+    ros::Subscriber state_subscriber =
+        nh.subscribe("franka_states", 20, &FtSensorCompensator::stateCallback,
+                     &compensator);
+    ros::Publisher publisher =
+        public_node_handle.advertise<geometry_msgs::WrenchStamped>(
+            interface_names.contact_wrench, 10);
     compensator.setPublisher(publisher);
 
     ros::Timer timer = nh.createTimer(ros::Duration(1.0 / std::max(1.0, publish_rate)),
                                       &FtSensorCompensator::timerCallback, &compensator);
 
-    ROS_INFO_STREAM("ft_sensor_contact_wrench_publisher: raw wrench topic = " << raw_wrench_topic);
-    ROS_INFO_STREAM("ft_sensor_contact_wrench_publisher: output topic = " << output_topic);
+    ROS_INFO_STREAM("ft_sensor_contact_wrench_publisher: raw wrench topic = "
+                    << wrench_subscriber.getTopic());
+    ROS_INFO_STREAM("ft_sensor_contact_wrench_publisher: Franka state topic = "
+                    << state_subscriber.getTopic());
+    ROS_INFO_STREAM("ft_sensor_contact_wrench_publisher: output topic = "
+                    << publisher.getTopic());
     ROS_INFO_STREAM("ft_sensor_contact_wrench_publisher: contact wrench filter_alpha = "
                     << std::max(0.0, std::min(1.0, filter_alpha)));
     ros::spin();

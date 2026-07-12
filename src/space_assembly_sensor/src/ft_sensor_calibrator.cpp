@@ -10,6 +10,7 @@
 #include <franka_msgs/FrankaState.h>
 #include <geometry_msgs/WrenchStamped.h>
 #include <ros/ros.h>
+#include <space_assembly_common/interface_names.h>
 #include <space_assembly_common/tcp_frame.h>
 #include <space_assembly_common/transformations.h>
 
@@ -138,12 +139,9 @@ int main(int argc, char **argv) {
     ros::NodeHandle nh;
     ros::NodeHandle private_nh("~");
 
+    std::string interface_namespace;
     std::string robot_config_ns;
     std::string mode;
-    std::string raw_wrench_topic;
-    std::string state_topic;
-    std::string output_topic;
-    std::string output_frame_id;
     std::string output_path;
     std::string samples_csv_path;
     std::string sensor_id_override;
@@ -153,11 +151,21 @@ int main(int argc, char **argv) {
     double settle_time = 1.0;
     double wait_timeout = 30.0;
 
+    private_nh.param<std::string>("interface_namespace", interface_namespace,
+                                  "/space_assembly");
+    space_assembly_common::InterfaceNames interface_names;
+    std::string detail;
+    if (!space_assembly_common::makeInterfaceNames(
+            interface_namespace, &interface_names, &detail)) {
+        ROS_FATAL_STREAM("ft_sensor_calibrator: invalid `interface_namespace`: "
+                         << detail);
+        return 1;
+    }
+    ros::NodeHandle public_node_handle(interface_namespace);
     if (!private_nh.getParam("robot_config_ns", robot_config_ns)) {
         ROS_FATAL("ft_sensor_calibrator: required private parameter `robot_config_ns` is missing");
         return 1;
     }
-    std::string detail;
     if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(robot_config_ns, &detail)) {
         ROS_FATAL_STREAM("ft_sensor_calibrator: invalid `robot_config_ns`: " << detail);
         return 1;
@@ -170,17 +178,12 @@ int main(int argc, char **argv) {
         return 1;
     }
     tcp_frame::TcpFrameConfig tcp_config = mount_profile.robot.tcp;
-    output_frame_id = mount_profile.robot.tcp.frame_id;
 
     ros::NodeHandle operation_nh(private_nh, "operation");
-    ros::NodeHandle topics_nh(private_nh, "topics");
     ros::NodeHandle sampling_nh(private_nh, "sampling");
     ros::NodeHandle outputs_nh(private_nh, "outputs");
 
     operation_nh.param<std::string>("mode", mode, "collect_static_sample");
-    topics_nh.param<std::string>("raw_wrench", raw_wrench_topic, "/space_assembly/ft_sensor/raw");
-    topics_nh.param<std::string>("state", state_topic, "/franka_state_controller/franka_states");
-    topics_nh.param<std::string>("output", output_topic, "/space_assembly/ft_sensor/contact_wrench");
     outputs_nh.param<std::string>("calibration_path", output_path, "/tmp/space_assembly_ft_sensor_calibration.yaml");
     outputs_nh.param<std::string>("samples_csv_path", samples_csv_path, "/tmp/space_assembly_ft_sensor_samples.csv");
     private_nh.param<std::string>("sensor_id_override", sensor_id_override, "");
@@ -198,13 +201,17 @@ int main(int argc, char **argv) {
 
     LatestMessages latest_messages;
     ros::Subscriber wrench_subscriber =
-        nh.subscribe(raw_wrench_topic, 20, &LatestMessages::wrenchCallback, &latest_messages);
-    ros::Subscriber state_subscriber = nh.subscribe(state_topic, 20, &LatestMessages::stateCallback, &latest_messages);
+        public_node_handle.subscribe(interface_names.raw_wrench, 20,
+                                     &LatestMessages::wrenchCallback,
+                                     &latest_messages);
+    ros::Subscriber state_subscriber =
+        nh.subscribe("franka_states", 20, &LatestMessages::stateCallback,
+                     &latest_messages);
 
-    ROS_INFO_STREAM("ft_sensor_calibrator: raw wrench topic = " << raw_wrench_topic);
-    ROS_INFO_STREAM("ft_sensor_calibrator: Franka state topic = " << state_topic);
-    ROS_INFO_STREAM("ft_sensor_calibrator: output context = " << output_topic
-                                                               << " [" << output_frame_id << "]");
+    ROS_INFO_STREAM("ft_sensor_calibrator: raw wrench topic = "
+                    << wrench_subscriber.getTopic());
+    ROS_INFO_STREAM("ft_sensor_calibrator: Franka state topic = "
+                    << state_subscriber.getTopic());
 
     if (mode == "collect_static_sample") {
         // 方案 B 使用：Desk 摆好姿态、FCI 恢复后，只采当前静态姿态的一行样本。

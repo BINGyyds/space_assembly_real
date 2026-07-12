@@ -2,6 +2,9 @@
   <arg name="robot_profile" default="panda_attachment_v1" />
   <arg name="robot_config_ns"
        default="/space_assembly/profiles/robots/$(arg robot_profile)" />
+  <arg name="interface_namespace" default="/space_assembly" />
+  <arg name="franka_state_topic"
+       default="/franka_state_controller/franka_states" />
 
   <arg name="start_controller" default="true" />
   <arg name="start_controller_watchdog" default="$(arg start_controller)" />
@@ -14,7 +17,6 @@
   <arg name="controller_config" default="$(find space_assembly_bringup)/config/controller.yaml" />
   <arg name="planner_config" default="$(find space_assembly_bringup)/config/planner.yaml" />
 
-  <arg name="controller_status_topic" default="/space_assembly/control/status" />
   <arg name="controller_manager_ns" default="/controller_manager" />
   <arg name="controller_watchdog_poll_period" default="0.02" />
   <arg name="controller_watchdog_retry_period" default="1.0" />
@@ -25,7 +27,6 @@
   <arg name="contact_wrench_config" default="$(find space_assembly_bringup)/config/ft_sensor_calibration.yaml" />
   <arg name="serial_port" default="/dev/ttyUSB0" />
   <arg name="device_index" default="0" />
-  <arg name="raw_wrench_topic" default="/space_assembly/ft_sensor/raw" />
 
   <include file="$(find space_assembly_bringup)/launch/load_robot_profile.launch">
     <arg name="profile_name" value="$(arg robot_profile)" />
@@ -48,6 +49,9 @@
   <param name="space_assembly_controller/robot_config_ns"
          type="str"
          value="$(arg robot_config_ns)" />
+  <param name="space_assembly_controller/interface_namespace"
+         type="str"
+         value="$(arg interface_namespace)" />
   <param name="/space_assembly/overrides/space_assembly_controller/control_frame"
          type="str"
          value="$(arg control_frame)" />
@@ -59,7 +63,8 @@
     <arg name="config" value="$(arg contact_wrench_config)" />
     <arg name="serial_port" value="$(arg serial_port)" />
     <arg name="device_index" value="$(arg device_index)" />
-    <arg name="raw_wrench_topic" value="$(arg raw_wrench_topic)" />
+    <arg name="interface_namespace" value="$(arg interface_namespace)" />
+    <arg name="franka_state_topic" value="$(arg franka_state_topic)" />
     <arg name="robot_profile" value="$(arg robot_profile)" />
     <arg name="robot_config_ns" value="$(arg robot_config_ns)" />
     <arg name="load_robot_profile" value="false" />
@@ -78,7 +83,8 @@
         type="controller_watchdog"
         name="controller_watchdog"
         output="screen">
-    <param name="status_topic" value="$(arg controller_status_topic)" />
+    <param name="interface_namespace" value="$(arg interface_namespace)" />
+    <param name="controller_name" value="space_assembly_controller" />
     <param name="controller_manager_ns" value="$(arg controller_manager_ns)" />
     <param name="poll_period" value="$(arg controller_watchdog_poll_period)" />
     <param name="retry_period" value="$(arg controller_watchdog_retry_period)" />
@@ -91,7 +97,14 @@
         type="spawner"
         name="space_assembly_controller_spawner"
         args="space_assembly_controller"
-        output="screen" />
+        output="screen">
+    <remap from="controller_manager/load_controller"
+           to="$(arg controller_manager_ns)/load_controller" />
+    <remap from="controller_manager/switch_controller"
+           to="$(arg controller_manager_ns)/switch_controller" />
+    <remap from="controller_manager/unload_controller"
+           to="$(arg controller_manager_ns)/unload_controller" />
+  </node>
 
   <rosparam if="$(arg start_planner)"
             file="$(arg planner_config)"
@@ -105,5 +118,7 @@
         name="cartesian_planner"
         output="screen">
     <param name="robot_config_ns" value="$(arg robot_config_ns)" />
+    <param name="interface_namespace" value="$(arg interface_namespace)" />
+    <remap from="franka_states" to="$(arg franka_state_topic)" />
   </node>
 </launch>

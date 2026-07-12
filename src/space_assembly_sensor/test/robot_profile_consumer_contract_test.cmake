@@ -105,6 +105,129 @@ require_typed_sensor_consumer(CONTACT_PUBLISHER_SOURCE
 require_typed_sensor_consumer(RAW_PUBLISHER_SOURCE "ft_sensor_raw_publisher"
   "loadFtSensorMountProfile")
 
+foreach(INTERFACE_SOURCE_VARIABLE
+    CALIBRATOR_SOURCE CONTACT_PUBLISHER_SOURCE RAW_PUBLISHER_SOURCE)
+  foreach(REQUIRED_INTERFACE_TOKEN
+      space_assembly_common/interface_names[.]h
+      interface_namespace
+      makeInterfaceNames
+      public_node_handle)
+    require_contract_match("${${INTERFACE_SOURCE_VARIABLE}}"
+      "${REQUIRED_INTERFACE_TOKEN}"
+      "${INTERFACE_SOURCE_VARIABLE} interface token ${REQUIRED_INTERFACE_TOKEN}"
+    )
+  endforeach()
+
+  string(REGEX MATCHALL "makeInterfaceNames[ \t\r\n]*[(]"
+    INTERFACE_RESOLVER_CALLS "${${INTERFACE_SOURCE_VARIABLE}}")
+  list(LENGTH INTERFACE_RESOLVER_CALLS INTERFACE_RESOLVER_CALL_COUNT)
+  if(NOT INTERFACE_RESOLVER_CALL_COUNT EQUAL 1)
+    list(APPEND VIOLATIONS
+      "expected exactly one ${INTERFACE_SOURCE_VARIABLE} interface resolution, found ${INTERFACE_RESOLVER_CALL_COUNT}"
+    )
+  endif()
+
+  string(REGEX MATCHALL
+    "private_nh[.]param<std::string>[ \t\r\n]*[(][ \t\r\n]*[\"]interface_namespace[\"][^;]*[\"]/space_assembly[\"]"
+    INTERFACE_PARAM_READS "${${INTERFACE_SOURCE_VARIABLE}}")
+  list(LENGTH INTERFACE_PARAM_READS INTERFACE_PARAM_READ_COUNT)
+  if(NOT INTERFACE_PARAM_READ_COUNT EQUAL 1)
+    list(APPEND VIOLATIONS
+      "expected exactly one ${INTERFACE_SOURCE_VARIABLE} private interface_namespace default read, found ${INTERFACE_PARAM_READ_COUNT}"
+    )
+  endif()
+  require_contract_match("${${INTERFACE_SOURCE_VARIABLE}}"
+    "ros::NodeHandle[ \t]+public_node_handle[ \t]*[(][ \t]*interface_namespace[ \t]*[)]"
+    "${INTERFACE_SOURCE_VARIABLE} rooted public business handle"
+  )
+
+  forbid_contract_match("${${INTERFACE_SOURCE_VARIABLE}}"
+    "ros::NodeHandle[ \t]+topics_nh"
+    "${INTERFACE_SOURCE_VARIABLE} private business-topic namespace"
+  )
+  foreach(FORBIDDEN_TOPIC_KEY
+      raw_wrench_topic state_topic output_topic raw_wrench state output)
+    forbid_contract_match("${${INTERFACE_SOURCE_VARIABLE}}"
+      "param[^;]*[\"]${FORBIDDEN_TOPIC_KEY}[\"]"
+      "${INTERFACE_SOURCE_VARIABLE} private ${FORBIDDEN_TOPIC_KEY} topic key"
+    )
+  endforeach()
+  forbid_contract_match("${${INTERFACE_SOURCE_VARIABLE}}"
+    "[\"]/space_assembly/"
+    "${INTERFACE_SOURCE_VARIABLE} hard-coded public interface"
+  )
+  forbid_contract_match("${${INTERFACE_SOURCE_VARIABLE}}"
+    "/franka_state_controller/franka_states"
+    "${INTERFACE_SOURCE_VARIABLE} absolute Franka-state interface"
+  )
+endforeach()
+
+require_contract_match("${RAW_PUBLISHER_SOURCE}"
+  "interface_names[.]raw_wrench"
+  "raw publisher canonical raw-wrench interface"
+)
+require_contract_match("${RAW_PUBLISHER_SOURCE}"
+  "public_node_handle[.]advertise[^;]*interface_names[.]raw_wrench"
+  "raw publisher public raw-wrench advertise"
+)
+require_contract_match("${RAW_PUBLISHER_SOURCE}" "publisher[.]getTopic"
+  "raw publisher resolved-topic logging"
+)
+
+foreach(REQUIRED_CONTACT_INTERFACE raw_wrench contact_wrench)
+  require_contract_match("${CONTACT_PUBLISHER_SOURCE}"
+    "interface_names[.]${REQUIRED_CONTACT_INTERFACE}"
+    "contact publisher ${REQUIRED_CONTACT_INTERFACE} interface"
+  )
+endforeach()
+require_contract_match("${CONTACT_PUBLISHER_SOURCE}"
+  "public_node_handle[.]subscribe[^;]*interface_names[.]raw_wrench"
+  "contact publisher public raw-wrench subscription"
+)
+require_contract_match("${CONTACT_PUBLISHER_SOURCE}"
+  "public_node_handle[.]advertise[^;]*interface_names[.]contact_wrench"
+  "contact publisher public contact-wrench advertise"
+)
+require_contract_match("${CONTACT_PUBLISHER_SOURCE}"
+  "nh[.]subscribe[ \t\r\n]*[(][ \t\r\n]*[\"]franka_states[\"]"
+  "contact publisher remappable local Franka-state subscription"
+)
+foreach(REQUIRED_CONTACT_TOPIC_API
+    wrench_subscriber[.]getTopic
+    state_subscriber[.]getTopic
+    publisher[.]getTopic)
+  require_contract_match("${CONTACT_PUBLISHER_SOURCE}"
+    "${REQUIRED_CONTACT_TOPIC_API}"
+    "contact publisher resolved topic API ${REQUIRED_CONTACT_TOPIC_API}"
+  )
+endforeach()
+
+require_contract_match("${CALIBRATOR_SOURCE}"
+  "interface_names[.]raw_wrench"
+  "calibrator canonical raw-wrench interface"
+)
+require_contract_match("${CALIBRATOR_SOURCE}"
+  "public_node_handle[.]subscribe[^;]*interface_names[.]raw_wrench"
+  "calibrator public raw-wrench subscription"
+)
+require_contract_match("${CALIBRATOR_SOURCE}"
+  "nh[.]subscribe[ \t\r\n]*[(][ \t\r\n]*[\"]franka_states[\"]"
+  "calibrator remappable local Franka-state subscription"
+)
+foreach(REQUIRED_CALIBRATOR_TOPIC_API
+    wrench_subscriber[.]getTopic state_subscriber[.]getTopic)
+  require_contract_match("${CALIBRATOR_SOURCE}"
+    "${REQUIRED_CALIBRATOR_TOPIC_API}"
+    "calibrator resolved topic API ${REQUIRED_CALIBRATOR_TOPIC_API}"
+  )
+endforeach()
+forbid_contract_match("${CALIBRATOR_SOURCE}" "output context"
+  "calibrator output-topic pseudo-context log"
+)
+forbid_contract_match("${CALIBRATOR_SOURCE}" "output_topic"
+  "calibrator obsolete output-topic variable"
+)
+
 require_contract_match("${CONTACT_PUBLISHER_SOURCE}"
   "validateFtSensorCompensationReadiness"
   "contact publisher compensation-readiness gate"

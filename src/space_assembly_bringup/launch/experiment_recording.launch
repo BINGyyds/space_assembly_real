@@ -1,6 +1,9 @@
 <launch>
   <arg name="robot_profile" default="panda_attachment_v1" />
   <arg name="robot_config_ns" default="/space_assembly/profiles/robots/$(arg robot_profile)" />
+  <arg name="interface_namespace" default="/space_assembly" />
+  <arg name="franka_state_topic"
+       default="/franka_state_controller/franka_states" />
   <arg name="config" default="$(find space_assembly_bringup)/config/experiment_recording.yaml" />
   <arg name="run_id" default="experiment" />
   <arg name="start_contact_detector" default="true" />
@@ -27,7 +30,9 @@
         pkg="space_assembly_runtime"
         type="contact_detector"
         name="contact_detector"
-        output="screen" />
+        output="screen">
+    <param name="interface_namespace" value="$(arg interface_namespace)" />
+  </node>
 
   <node if="$(arg start_experiment_recorder)"
         pkg="space_assembly_runtime"
@@ -35,5 +40,7 @@
         name="experiment_recorder"
         output="screen">
     <param name="robot_config_ns" value="$(arg robot_config_ns)" />
+    <param name="interface_namespace" value="$(arg interface_namespace)" />
+    <remap from="franka_states" to="$(arg franka_state_topic)" />
   </node>
 </launch>

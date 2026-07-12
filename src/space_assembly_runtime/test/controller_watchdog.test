@@ -5,9 +5,11 @@
         type="controller_watchdog"
         name="controller_watchdog"
         output="screen">
-    <param name="status_topic" value="/controller_watchdog_test/status" />
+    <param name="interface_namespace"
+           value="/controller_watchdog_test/space_assembly" />
+    <param name="controller_name" value="test_space_assembly_controller" />
     <param name="controller_manager_ns"
-           value="/controller_watchdog_test/controller_manager" />
+           value="/controller_watchdog_test/controller_manager/" />
     <param name="poll_period" value="0.01" />
     <param name="retry_period" value="0.5" />
     <param name="service_timeout" value="0.25" />

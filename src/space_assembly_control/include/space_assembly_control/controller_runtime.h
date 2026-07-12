@@ -13,6 +13,7 @@
 #include <space_assembly_msgs/ReferenceTrajectory.h>
 #include <std_msgs/Empty.h>
 
+#include "space_assembly_common/interface_names.h"
 #include "space_assembly_common/robot_profile.h"
 #include "space_assembly_control/controller_core.h"
 #include "space_assembly_control/controller_profile.h"
@@ -49,8 +50,10 @@ public:
     double trajectory_elapsed_time = 0.0;
   };
 
-  bool init(ros::NodeHandle &node_handle,
+  bool init(ros::NodeHandle &private_node_handle,
+            ros::NodeHandle &public_node_handle,
             const space_assembly_common::RobotKinematicsProfile &robot_profile,
+            const space_assembly_common::InterfaceNames &interface_names,
             const ControllerIdentity &identity);
   void starting(const ros::Time &time, const math::ModelData &model_data);
 
@@ -87,9 +90,7 @@ private:
   const math::Vector7d &nominalJointPosition() const noexcept;
 
   std::string base_frame_id_;
-  std::string trajectory_topic_{"/space_assembly/control/trajectory"};
-  std::string status_topic_{"/space_assembly/control/status"};
-  std::string cancel_topic_{"/space_assembly/control/cancel"};
+  space_assembly_common::InterfaceNames interface_names_;
   double command_timeout_{0.25};
   double status_publish_rate_{50.0};
   double max_position_error_{0.05};
@@ -97,7 +98,6 @@ private:
   double no_reference_joint_stiffness_{20.0};
   double no_reference_joint_damping_{5.0};
   bool diagnostics_enabled_{false};
-  std::string diagnostics_topic_{"/space_assembly/control/diagnostics"};
   double diagnostics_publish_rate_{100.0};
 
   math::Vector7d home_joint_position_ = math::Vector7d::Zero();

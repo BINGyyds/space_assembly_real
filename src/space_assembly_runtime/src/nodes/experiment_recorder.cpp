@@ -8,6 +8,7 @@
 #include <franka_msgs/FrankaState.h>
 #include <geometry_msgs/WrenchStamped.h>
 #include <ros/ros.h>
+#include <space_assembly_common/interface_names.h>
 #include <space_assembly_common/reference_trajectory_sampler.h>
 #include <space_assembly_common/robot_profile.h>
 #include <space_assembly_common/tcp_frame.h>
@@ -35,19 +36,22 @@ public:
         run_start_time_(ros::Time::now()) {
     loadParameters();
     openRunDirectory();
-    writeMetadata();
     writeHeaders();
 
+    ros::NodeHandle public_node_handle(interface_namespace_);
     state_subscriber_ = node_handle_.subscribe(
-        state_topic_, 20, &ExperimentRecorder::stateCallback, this);
-    contact_wrench_subscriber_ = node_handle_.subscribe(
-        contact_wrench_topic_, 50, &ExperimentRecorder::contactWrenchCallback,
-        this);
+        "franka_states", 20, &ExperimentRecorder::stateCallback, this);
+    contact_wrench_subscriber_ = public_node_handle.subscribe(
+        interface_names_.contact_wrench, 50,
+        &ExperimentRecorder::contactWrenchCallback, this);
     contact_state_subscriber_ =
-        node_handle_.subscribe(contact_state_topic_, 50,
-                               &ExperimentRecorder::contactStateCallback, this);
-    trajectory_subscriber_ = node_handle_.subscribe(
-        trajectory_topic_, 1, &ExperimentRecorder::trajectoryCallback, this);
+        public_node_handle.subscribe(interface_names_.contact_state, 50,
+                                     &ExperimentRecorder::contactStateCallback,
+                                     this);
+    trajectory_subscriber_ = public_node_handle.subscribe(
+        interface_names_.trajectory, 1,
+        &ExperimentRecorder::trajectoryCallback, this);
+    writeMetadata();
     record_timer_ = node_handle_.createTimer(
         ros::Duration(record_interval_),
         &ExperimentRecorder::recordTimerCallback, this);
@@ -81,17 +85,16 @@ private:
   }
 
   void loadParameters() {
-    ros::NodeHandle topics_nh(private_node_handle_, "topics");
     ros::NodeHandle recorder_nh(private_node_handle_, "recorder");
 
-    topics_nh.param<std::string>("state", state_topic_,
-                                 "/franka_state_controller/franka_states");
-    topics_nh.param<std::string>("contact_wrench", contact_wrench_topic_,
-                                 "/space_assembly/ft_sensor/contact_wrench");
-    topics_nh.param<std::string>("contact_state", contact_state_topic_,
-                                 "/space_assembly/data/contact_state");
-    topics_nh.param<std::string>("trajectory", trajectory_topic_,
-                                 "/space_assembly/control/trajectory");
+    private_node_handle_.param<std::string>(
+        "interface_namespace", interface_namespace_, "/space_assembly");
+    std::string detail;
+    if (!space_assembly_common::makeInterfaceNames(
+            interface_namespace_, &interface_names_, &detail)) {
+      throw std::runtime_error(
+          "experiment_recorder interface_namespace is invalid: " + detail);
+    }
 
     recorder_nh.param<std::string>("output_root", output_root_, output_root_);
     recorder_nh.param<std::string>("run_id", run_id_, run_id_);
@@ -132,10 +135,13 @@ private:
                      << '\n';
     metadata_stream_ << "record_interval: " << record_interval_ << '\n';
     metadata_stream_ << "topics:\n";
-    metadata_stream_ << "  state: " << state_topic_ << '\n';
-    metadata_stream_ << "  contact_wrench: " << contact_wrench_topic_ << '\n';
-    metadata_stream_ << "  contact_state: " << contact_state_topic_ << '\n';
-    metadata_stream_ << "  trajectory: " << trajectory_topic_ << '\n';
+    metadata_stream_ << "  state: " << state_subscriber_.getTopic() << '\n';
+    metadata_stream_ << "  contact_wrench: "
+                     << contact_wrench_subscriber_.getTopic() << '\n';
+    metadata_stream_ << "  contact_state: "
+                     << contact_state_subscriber_.getTopic() << '\n';
+    metadata_stream_ << "  trajectory: "
+                     << trajectory_subscriber_.getTopic() << '\n';
   }
 
   void writeHeaders() {
@@ -306,6 +312,7 @@ private:
   ros::NodeHandle node_handle_;
   ros::NodeHandle private_node_handle_;
   std::string robot_config_ns_;
+  std::string interface_namespace_;
   const space_assembly_common::RobotKinematicsProfile robot_profile_;
   ros::Subscriber state_subscriber_;
   ros::Subscriber contact_wrench_subscriber_;
@@ -313,10 +320,7 @@ private:
   ros::Subscriber trajectory_subscriber_;
   ros::Timer record_timer_;
 
-  std::string state_topic_;
-  std::string contact_wrench_topic_;
-  std::string contact_state_topic_;
-  std::string trajectory_topic_;
+  space_assembly_common::InterfaceNames interface_names_;
 
   std::string output_root_{"/home/developer/catkin_ws/output/runs"};
   std::string run_id_{"experiment"};

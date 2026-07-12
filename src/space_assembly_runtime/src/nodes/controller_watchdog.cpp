@@ -4,7 +4,10 @@
 #include <string>
 
 #include <controller_manager_msgs/SwitchController.h>
+#include <ros/names.h>
 #include <ros/ros.h>
+#include <space_assembly_common/interface_names.h>
+#include <space_assembly_common/robot_profile.h>
 #include <space_assembly_msgs/ControllerStatus.h>
 
 #include "space_assembly_runtime/controller_watchdog_policy.h"
@@ -12,14 +15,17 @@
 namespace space_assembly_runtime {
 namespace {
 
-constexpr char kControllerName[] = "space_assembly_controller";
-
-std::string switchServiceName(std::string controller_manager_ns) {
-  while (controller_manager_ns.size() > 1U &&
-         controller_manager_ns.back() == '/') {
-    controller_manager_ns.pop_back();
+std::string canonicalManagerNamespace(std::string manager_namespace) {
+  if (manager_namespace.size() > 1U && manager_namespace.back() == '/') {
+    manager_namespace.pop_back();
   }
-  return controller_manager_ns + "/switch_controller";
+  std::string detail;
+  if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
+          manager_namespace, &detail)) {
+    throw std::invalid_argument(
+        "controller_manager_ns is invalid: " + detail);
+  }
+  return manager_namespace;
 }
 
 ControllerWatchdogPolicy::Duration steadyDuration(double seconds) {
@@ -32,11 +38,24 @@ public:
   ControllerWatchdog()
       : node_handle_(), private_node_handle_("~"),
         policy_(std::chrono::seconds(1)) {
+    std::string interface_namespace;
     private_node_handle_.param<std::string>(
-        "status_topic", status_topic_, "/space_assembly/control/status");
+        "interface_namespace", interface_namespace, "/space_assembly");
+    space_assembly_common::InterfaceNames interface_names;
+    std::string detail;
+    if (!space_assembly_common::makeInterfaceNames(
+            interface_namespace, &interface_names, &detail)) {
+      throw std::invalid_argument(
+          "interface_namespace is invalid: " + detail);
+    }
+    ros::NodeHandle public_node_handle(interface_namespace);
+    private_node_handle_.param<std::string>(
+        "controller_name", controller_name_, "space_assembly_controller");
     private_node_handle_.param<std::string>(
         "controller_manager_ns", controller_manager_ns_,
         "/controller_manager");
+    controller_manager_ns_ =
+        canonicalManagerNamespace(controller_manager_ns_);
     private_node_handle_.param("poll_period", poll_period_, poll_period_);
     private_node_handle_.param("retry_period", retry_period_, retry_period_);
     private_node_handle_.param("service_timeout", service_timeout_,
@@ -46,9 +65,10 @@ public:
     policy_ = ControllerWatchdogPolicy(steadyDuration(retry_period_));
     switch_client_ =
         node_handle_.serviceClient<controller_manager_msgs::SwitchController>(
-            switchServiceName(controller_manager_ns_));
-    status_subscriber_ = node_handle_.subscribe(
-        status_topic_, 1, &ControllerWatchdog::statusCallback, this,
+            ros::names::append(controller_manager_ns_, "switch_controller"));
+    status_subscriber_ = public_node_handle.subscribe(
+        interface_names.controller_status, 1,
+        &ControllerWatchdog::statusCallback, this,
         ros::TransportHints().reliable().tcpNoDelay());
     poll_timer_ = node_handle_.createSteadyTimer(
         ros::WallDuration(poll_period_),
@@ -57,8 +77,8 @@ public:
 
 private:
   void validateConfiguration() const {
-    if (status_topic_.empty()) {
-      throw std::invalid_argument("status_topic must not be empty");
+    if (controller_name_.empty()) {
+      throw std::invalid_argument("controller_name must not be empty");
     }
     if (controller_manager_ns_.empty()) {
       throw std::invalid_argument("controller_manager_ns must not be empty");
@@ -95,7 +115,7 @@ private:
 
     controller_manager_msgs::SwitchController request;
     request.request.start_controllers.clear();
-    request.request.stop_controllers.push_back(kControllerName);
+    request.request.stop_controllers.push_back(controller_name_);
     request.request.strictness =
         controller_manager_msgs::SwitchController::Request::STRICT;
     request.request.start_asap = false;
@@ -106,7 +126,7 @@ private:
     policy_.recordStopAttempt(now, stop_succeeded);
     if (stop_succeeded) {
       ROS_WARN_STREAM("controller_watchdog: stopped controller '"
-                      << kControllerName << "' after HARD_FAULT");
+                      << controller_name_ << "' after HARD_FAULT");
     } else if (!call_succeeded) {
       ROS_ERROR_STREAM("controller_watchdog: switch_controller call failed; "
                        "will retry after "
@@ -120,7 +140,7 @@ private:
 
   ros::NodeHandle node_handle_;
   ros::NodeHandle private_node_handle_;
-  std::string status_topic_;
+  std::string controller_name_;
   std::string controller_manager_ns_;
   double poll_period_{0.02};
   double retry_period_{1.0};

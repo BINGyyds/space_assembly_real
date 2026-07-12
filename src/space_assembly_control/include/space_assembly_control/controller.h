@@ -12,6 +12,7 @@
 #include <hardware_interface/joint_command_interface.h>
 #include <ros/node_handle.h>
 
+#include "space_assembly_common/interface_names.h"
 #include "space_assembly_common/robot_profile.h"
 #include "space_assembly_control/compliance_frame_adapter.h"
 #include "space_assembly_control/controller_core.h"
@@ -66,6 +67,8 @@ private:
   std::string robot_config_ns_;
   std::string controller_config_ns_;
   std::string advanced_config_ns_;
+  std::string interface_namespace_;
+  space_assembly_common::InterfaceNames interface_names_;
   space_assembly_common::RobotKinematicsProfile robot_profile_;
   TorqueSafetyLimits torque_safety_limits_;
   ResolvedControllerConfiguration configuration_;

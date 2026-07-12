@@ -4,8 +4,11 @@
 #include <utility>
 
 #include <controller_manager_msgs/ListControllers.h>
+#include <ros/names.h>
 #include <ros/ros.h>
+#include <space_assembly_common/interface_names.h>
 #include <space_assembly_common/lie_group.h>
+#include <space_assembly_common/robot_profile.h>
 #include <space_assembly_common/ros_params.h>
 #include <space_assembly_msgs/PlannerStatus.h>
 #include <space_assembly_msgs/TrajectoryCommand.h>
@@ -35,6 +38,19 @@ std::uint8_t parseTargetType(const std::string &name) {
                    TARGET_TYPE_RELATIVE_TO_CURRENT_TCP;
 }
 
+std::string canonicalManagerNamespace(std::string manager_namespace) {
+  if (manager_namespace.size() > 1U && manager_namespace.back() == '/') {
+    manager_namespace.pop_back();
+  }
+  std::string detail;
+  if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
+          manager_namespace, &detail)) {
+    throw std::invalid_argument(
+        "planner_command_sender controller_manager_ns is invalid: " + detail);
+  }
+  return manager_namespace;
+}
+
 } // namespace
 
 class PlannerCommandSender {
@@ -44,11 +60,13 @@ public:
       : node_handle_(std::move(node_handle)),
         private_node_handle_(std::move(private_node_handle)) {
     loadParameters();
-    status_subscriber_ = node_handle_.subscribe(
-        status_topic_, 10, &PlannerCommandSender::statusCallback, this);
+    ros::NodeHandle public_node_handle(interface_namespace_);
+    status_subscriber_ = public_node_handle.subscribe(
+        interface_names_.planner_status, 10,
+        &PlannerCommandSender::statusCallback, this);
     command_publisher_ =
-        node_handle_.advertise<space_assembly_msgs::TrajectoryCommand>(
-            command_topic_, 1, false);
+        public_node_handle.advertise<space_assembly_msgs::TrajectoryCommand>(
+            interface_names_.planner_command, 1, false);
   }
 
   bool run() {
@@ -65,21 +83,31 @@ public:
 
 private:
   void loadParameters() {
-    ros::NodeHandle topics_node(private_node_handle_, "topics");
-    ros::NodeHandle controller_node(private_node_handle_, "controller");
     ros::NodeHandle planner_node(private_node_handle_, "planner");
     ros::NodeHandle sender_node(private_node_handle_, "command_sender");
 
-    topics_node.param<std::string>("command", command_topic_,
-                                   "/space_assembly/planner/command");
-    topics_node.param<std::string>("status", status_topic_,
-                                   "/space_assembly/planner/status");
-    controller_node.param<std::string>("name", controller_name_,
-                                       "space_assembly_controller");
-    controller_node.param<std::string>("manager_ns", controller_manager_ns_,
-                                       "/controller_manager");
-    controller_node.param("wait_timeout", controller_wait_timeout_,
-                          controller_wait_timeout_);
+    private_node_handle_.param<std::string>(
+        "interface_namespace", interface_namespace_, "/space_assembly");
+    std::string detail;
+    if (!space_assembly_common::makeInterfaceNames(
+            interface_namespace_, &interface_names_, &detail)) {
+      throw std::invalid_argument(
+          "planner_command_sender interface_namespace is invalid: " + detail);
+    }
+    private_node_handle_.param<std::string>(
+        "controller_name", controller_name_, "space_assembly_controller");
+    private_node_handle_.param<std::string>(
+        "controller_manager_ns", controller_manager_ns_,
+        "/controller_manager");
+    private_node_handle_.param("controller_wait_timeout",
+                               controller_wait_timeout_,
+                               controller_wait_timeout_);
+    if (controller_name_.empty()) {
+      throw std::invalid_argument(
+          "planner_command_sender controller_name must not be empty");
+    }
+    controller_manager_ns_ =
+        canonicalManagerNamespace(controller_manager_ns_);
     planner_node.param<std::string>("default_profile", default_profile_,
                                     "single_test");
     sender_node.param<std::string>("command_id", command_id_,
@@ -109,7 +137,7 @@ private:
 
   bool waitForController() const {
     const std::string service_name =
-        controller_manager_ns_ + "/list_controllers";
+        ros::names::append(controller_manager_ns_, "list_controllers");
     if (!ros::service::waitForService(
             service_name, ros::Duration(controller_wait_timeout_))) {
       ROS_ERROR_STREAM("planner_command_sender: unavailable service "
@@ -195,8 +223,8 @@ private:
 
   ros::NodeHandle node_handle_;
   ros::NodeHandle private_node_handle_;
-  std::string command_topic_;
-  std::string status_topic_;
+  std::string interface_namespace_;
+  space_assembly_common::InterfaceNames interface_names_;
   std::string controller_name_;
   std::string controller_manager_ns_;
   std::string default_profile_;

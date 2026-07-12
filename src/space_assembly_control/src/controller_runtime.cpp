@@ -110,8 +110,9 @@ bool validConfigSource(const ConfigSource source) noexcept {
 } // namespace
 
 bool ControllerRuntime::init(
-    ros::NodeHandle &node_handle,
+    ros::NodeHandle &private_node_handle, ros::NodeHandle &public_node_handle,
     const space_assembly_common::RobotKinematicsProfile &robot_profile,
+    const space_assembly_common::InterfaceNames &interface_names,
     const ControllerIdentity &identity) {
   if (!validControllerType(identity.controller_type) ||
       !validComplianceFrame(identity.compliance_frame) ||
@@ -128,18 +129,14 @@ bool ControllerRuntime::init(
   }
   base_frame_id_ = robot_profile.base_frame_id;
   home_joint_position_ = robot_profile.home_joint_position;
+  interface_names_ = interface_names;
 
-  ros::NodeHandle controller_nh(node_handle, "controller");
-  ros::NodeHandle safety_nh(node_handle, "safety");
-  ros::NodeHandle diagnostics_nh(node_handle, "diagnostics");
-  ros::NodeHandle legacy_wrench_nh(node_handle, "external_wrench_feedback");
+  ros::NodeHandle controller_nh(private_node_handle, "controller");
+  ros::NodeHandle safety_nh(private_node_handle, "safety");
+  ros::NodeHandle diagnostics_nh(private_node_handle, "diagnostics");
+  ros::NodeHandle legacy_wrench_nh(private_node_handle,
+                                   "external_wrench_feedback");
 
-  controller_nh.param<std::string>("trajectory_topic", trajectory_topic_,
-                                   trajectory_topic_);
-  controller_nh.param<std::string>("status_topic", status_topic_,
-                                   status_topic_);
-  controller_nh.param<std::string>("cancel_topic", cancel_topic_,
-                                   cancel_topic_);
   controller_nh.param("command_timeout", command_timeout_, command_timeout_);
   controller_nh.param("status_publish_rate", status_publish_rate_,
                       status_publish_rate_);
@@ -150,8 +147,6 @@ bool ControllerRuntime::init(
                       no_reference_joint_damping_,
                       no_reference_joint_damping_);
   diagnostics_nh.param("enabled", diagnostics_enabled_, diagnostics_enabled_);
-  diagnostics_nh.param<std::string>("topic", diagnostics_topic_,
-                                    diagnostics_topic_);
   diagnostics_nh.param("publish_rate", diagnostics_publish_rate_,
                        diagnostics_publish_rate_);
 
@@ -177,15 +172,17 @@ bool ControllerRuntime::init(
     return false;
   }
 
-  trajectory_subscriber_ = node_handle.subscribe(
-      trajectory_topic_, 1, &ControllerRuntime::trajectoryCallback, this,
+  trajectory_subscriber_ = public_node_handle.subscribe(
+      interface_names_.trajectory, 1, &ControllerRuntime::trajectoryCallback,
+      this,
       ros::TransportHints().reliable().tcpNoDelay());
-  cancel_subscriber_ = node_handle.subscribe(
-      cancel_topic_, 1, &ControllerRuntime::cancelCallback, this,
+  cancel_subscriber_ = public_node_handle.subscribe(
+      interface_names_.controller_cancel, 1, &ControllerRuntime::cancelCallback,
+      this,
       ros::TransportHints().reliable().tcpNoDelay());
   status_publisher_ = std::make_unique<
       realtime_tools::RealtimePublisher<space_assembly_msgs::ControllerStatus>>(
-      node_handle, status_topic_, 1);
+      public_node_handle, interface_names_.controller_status, 1);
   status_publisher_->msg_.detail = "see_state_and_fault_code";
   status_publisher_->msg_.controller_type =
       static_cast<std::uint8_t>(identity.controller_type);
@@ -201,8 +198,8 @@ bool ControllerRuntime::init(
       identity.controller_profile_name;
   if (diagnostics_enabled_) {
     diagnostics_publisher_ = std::make_unique<realtime_tools::RealtimePublisher<
-        space_assembly_msgs::ControllerDiagnostics>>(node_handle,
-                                                     diagnostics_topic_, 1);
+        space_assembly_msgs::ControllerDiagnostics>>(
+        public_node_handle, interface_names_.controller_diagnostics, 1);
     diagnostics_publisher_->msg_.controller_type =
         static_cast<std::uint8_t>(identity.controller_type);
     diagnostics_publisher_->msg_.compliance_frame =
@@ -501,15 +498,15 @@ void ControllerRuntime::publishDiagnostics(const ros::Time &time,
 }
 
 const std::string &ControllerRuntime::trajectoryTopic() const noexcept {
-  return trajectory_topic_;
+  return interface_names_.trajectory;
 }
 
 const std::string &ControllerRuntime::statusTopic() const noexcept {
-  return status_topic_;
+  return interface_names_.controller_status;
 }
 
 const std::string &ControllerRuntime::cancelTopic() const noexcept {
-  return cancel_topic_;
+  return interface_names_.controller_cancel;
 }
 
 const math::Vector7d &ControllerRuntime::nominalJointPosition() const noexcept {
