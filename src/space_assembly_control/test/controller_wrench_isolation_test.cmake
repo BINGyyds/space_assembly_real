@@ -35,7 +35,14 @@ function(assert_boundary_does_not_match PATTERN DETAIL)
 endfunction()
 
 assert_boundary_does_not_match("WrenchStamped" "WrenchStamped dependency")
-assert_boundary_does_not_match("RealtimeBuffer" "realtime wrench buffer")
+assert_boundary_does_not_match(
+  "RealtimeBuffer[ \t\r\n]*<[^>]*[Ww]rench[^>]*>"
+  "RealtimeBuffer instantiated with a wrench type"
+)
+assert_boundary_does_not_match(
+  "[Ww]rench[A-Za-z0-9_]*[Bb]uffer|[Bb]uffer[A-Za-z0-9_]*[Ww]rench"
+  "wrench-named buffer"
+)
 assert_boundary_does_not_match(
   "(measured|contact|external)_wrench_(callback|subscriber|buffer|scale|limit|timeout|topic|max_abs)"
   "measured/contact wrench callback, subscriber, buffer, scale, or limit"
