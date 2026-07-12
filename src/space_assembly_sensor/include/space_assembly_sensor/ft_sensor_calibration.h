@@ -1,11 +1,10 @@
 #pragma once
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
 #include <Eigen/Dense>
-
-#include <space_assembly_common/tcp_frame.h>
 
 namespace space_assembly_sensor {
 
@@ -29,6 +28,7 @@ struct FtSensorStaticSample
  */
 struct FtSensorCalibrationConfig
 {
+    std::string sensor_id;
     Eigen::Matrix3d rotation_tcp_sensor = Eigen::Matrix3d::Identity();
     Eigen::Vector3d position_tcp_sensor = Eigen::Vector3d::Zero();
     Eigen::Vector3d gravity_base = Eigen::Vector3d(0.0, 0.0, -9.80665);
@@ -41,7 +41,11 @@ struct FtSensorCalibrationConfig
  */
 struct FtSensorCalibrationResult
 {
+    std::string sensor_id;
+    int calibration_version = 0;
     bool valid = false;
+    bool approved = false;
+    std::string source;
     std::string detail;
     double mass = 0.0;
     Eigen::Vector3d center_of_mass_tcp = Eigen::Vector3d::Zero();
@@ -49,6 +53,8 @@ struct FtSensorCalibrationResult
     Eigen::Vector3d torque_bias_tcp = Eigen::Vector3d::Zero();
     double force_rmse = 0.0;
     double torque_rmse = 0.0;
+    double condition_number = 0.0;
+    std::size_t sample_count = 0;
 };
 
 /**
@@ -116,25 +122,16 @@ void writeFtSensorSinglePoseResultYaml(const std::string& output_path,
                                        const Eigen::Vector3d& torque_sensor);
 
 /**
- * @brief 写出可供 contact wrench publisher 使用的标定结果 YAML。
+ * @brief 写出可粘贴到 ft_compensation_calibration 下的直接 YAML map。
  * @param output_path 输出 YAML 路径。
- * @param tcp_config Franka O_T_EE 到 TCP 的固定外参。
- * @param config 固定的传感器安装几何参数。
  * @param result 多姿态静态标定结果。
- * @param raw_wrench_topic 原始 wrench topic。
- * @param state_topic Franka state topic；libfranka 自动标定时写入说明性名称。
- * @param output_topic 补偿后 contact wrench topic。
- * @param output_frame_id 输出 wrench frame。
+ * @param detail 成功时清空，失败时写入说明。
+ * @return 成功完整写出返回 true。
  */
-void writeFtSensorCalibrationResultYaml(
+bool writeFtSensorCalibrationResultYaml(
     const std::string& output_path,
-    const space_assembly_common::tcp_frame::TcpFrameConfig& tcp_config,
-    const FtSensorCalibrationConfig& config,
     const FtSensorCalibrationResult& result,
-    const std::string& raw_wrench_topic,
-    const std::string& state_topic,
-    const std::string& output_topic,
-    const std::string& output_frame_id);
+    std::string* detail);
 
 /**
  * @brief 运行时计算补偿后的接触 wrench。

@@ -2,7 +2,15 @@
   <arg name="serial_port" default="/dev/ttyUSB0" />
   <arg name="device_index" default="0" />
   <arg name="raw_wrench_topic" default="/space_assembly/ft_sensor/raw" />
-  <arg name="frame_id" default="ft_sensor" />
+  <arg name="robot_profile" default="panda_attachment_v1" />
+  <arg name="robot_config_ns" default="/space_assembly/profiles/robots/$(arg robot_profile)" />
+  <arg name="load_robot_profile" default="true" />
+
+  <include if="$(arg load_robot_profile)"
+           file="$(find space_assembly_bringup)/launch/load_robot_profile.launch">
+    <arg name="profile_name" value="$(arg robot_profile)" />
+    <arg name="robot_config_ns" value="$(arg robot_config_ns)" />
+  </include>
 
   <node pkg="space_assembly_sensor"
         type="ft_sensor_raw_publisher"
@@ -11,6 +19,6 @@
     <param name="serial_port" value="$(arg serial_port)" />
     <param name="device_index" value="$(arg device_index)" />
     <param name="raw_wrench_topic" value="$(arg raw_wrench_topic)" />
-    <param name="frame_id" value="$(arg frame_id)" />
+    <param name="robot_config_ns" value="$(arg robot_config_ns)" />
   </node>
 </launch>

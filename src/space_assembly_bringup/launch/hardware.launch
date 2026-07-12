@@ -6,6 +6,15 @@
   <arg name="xacro_args" default="" />
   <arg name="set_franka_load" default="true" />
   <arg name="franka_load_config" default="$(find space_assembly_bringup)/config/franka_load.yaml" />
+  <arg name="robot_profile" default="panda_attachment_v1" />
+  <arg name="robot_config_ns" default="/space_assembly/profiles/robots/$(arg robot_profile)" />
+  <arg name="load_robot_profile" default="true" />
+
+  <include if="$(arg load_robot_profile)"
+           file="$(find space_assembly_bringup)/launch/load_robot_profile.launch">
+    <arg name="profile_name" value="$(arg robot_profile)" />
+    <arg name="robot_config_ns" value="$(arg robot_config_ns)" />
+  </include>
 
   <include file="$(find franka_control)/launch/franka_control.launch">
     <arg name="robot_ip" value="$(arg robot_ip)" />
@@ -22,6 +31,8 @@
     <node pkg="space_assembly_runtime"
           type="set_franka_load"
           name="set_franka_load"
-          output="screen" />
+          output="screen">
+      <param name="robot_config_ns" value="$(arg robot_config_ns)" />
+    </node>
   </group>
 </launch>

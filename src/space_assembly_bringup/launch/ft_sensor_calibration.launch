@@ -10,6 +10,7 @@
 
   <arg name="config" default="$(find space_assembly_bringup)/config/ft_sensor_calibration.yaml" />
   <arg name="mode" default="collect_static_sample" />
+  <arg name="sensor_id_override" default="" />
 
   <include file="$(find space_assembly_bringup)/launch/load_robot_profile.launch">
     <arg name="profile_name" value="$(arg robot_profile)" />
@@ -22,6 +23,9 @@
     <arg name="arm_id" value="$(arg arm_id)" />
     <arg name="load_gripper" value="$(arg load_gripper)" />
     <arg name="xacro_args" value="$(arg xacro_args)" />
+    <arg name="robot_profile" value="$(arg robot_profile)" />
+    <arg name="robot_config_ns" value="$(arg robot_config_ns)" />
+    <arg name="load_robot_profile" value="false" />
   </include>
 
   <rosparam file="$(arg config)" command="load" subst_value="true" />
@@ -32,5 +36,6 @@
         output="screen">
     <param name="operation/mode" value="$(arg mode)" />
     <param name="robot_config_ns" value="$(arg robot_config_ns)" />
+    <param name="sensor_id_override" value="$(arg sensor_id_override)" />
   </node>
 </launch>

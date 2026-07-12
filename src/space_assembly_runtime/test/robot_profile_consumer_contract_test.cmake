@@ -74,6 +74,10 @@ read_contract_file(CALIBRATOR_SOURCE
   "${SOURCE_ROOT}/src/tools/ft_sensor_joint_pose_calibrator.cpp"
   "FT sensor joint-pose calibrator source"
 )
+read_contract_file(SET_LOAD_SOURCE
+  "${SOURCE_ROOT}/src/tools/set_franka_load.cpp"
+  "set_franka_load source"
+)
 read_contract_file(EXPERIMENT_RECORDER_SOURCE
   "${SOURCE_ROOT}/src/nodes/experiment_recorder.cpp"
   "experiment recorder source"
@@ -114,12 +118,40 @@ require_contract_match("${BUILDER_SOURCE}"
 
 require_single_robot_profile_load(PLANNER_SOURCE "cartesian_planner")
 require_single_robot_profile_load(RESET_HOME_SOURCE "reset_home")
-require_single_robot_profile_load(CALIBRATOR_SOURCE
-  "ft_sensor_joint_pose_calibrator")
 require_single_robot_profile_load(EXPERIMENT_RECORDER_SOURCE
   "experiment_recorder")
 require_single_robot_profile_load(TRACKING_RECORDER_SOURCE
   "trajectory_tracking_recorder")
+
+foreach(REQUIRED_TOKEN
+    robot_config_ns
+    validateAbsoluteRobotConfigNamespace
+    loadFrankaLoadConfig)
+  require_contract_match("${SET_LOAD_SOURCE}" "${REQUIRED_TOKEN}"
+    "set_franka_load startup token ${REQUIRED_TOKEN}"
+  )
+endforeach()
+forbid_contract_match("${SET_LOAD_SOURCE}"
+  "ros::NodeHandle[ \\t]+load_nh"
+  "set_franka_load legacy private load namespace"
+)
+
+foreach(REQUIRED_TOKEN
+    robot_config_ns
+    validateAbsoluteRobotConfigNamespace
+    loadFtSensorMountProfile)
+  require_contract_match("${CALIBRATOR_SOURCE}" "${REQUIRED_TOKEN}"
+    "ft_sensor_joint_pose_calibrator startup token ${REQUIRED_TOKEN}"
+  )
+endforeach()
+forbid_contract_match("${CALIBRATOR_SOURCE}"
+  "loadRobotKinematicsProfile[ \\t\\r\\n]*[(]"
+  "joint-pose calibrator second robot-profile snapshot"
+)
+forbid_contract_match("${CALIBRATOR_SOURCE}"
+  "ros::NodeHandle[ \\t]+(sensor_nh|gravity_nh)"
+  "joint-pose calibrator legacy physical namespace"
+)
 
 # Every value below must be consumed from the typed profile, rather than read
 # again from legacy frames/tcp/motion namespaces.
@@ -136,11 +168,11 @@ require_contract_match("${RESET_HOME_SOURCE}"
   "reset_home target from typed robot profile"
 )
 require_contract_match("${CALIBRATOR_SOURCE}"
-  "robot_profile_?[.]tcp[.]transform_ee_tcp"
+  "mount_profile[.]robot[.]tcp[.]transform_ee_tcp"
   "calibrator TCP transform from typed robot profile"
 )
 require_contract_match("${CALIBRATOR_SOURCE}"
-  "output_frame_id[ \\t\\r\\n]*=[ \\t\\r\\n]*robot_profile_?[.]tcp[.]frame_id"
+  "output_frame_id[ \\t\\r\\n]*=[ \\t\\r\\n]*mount_profile[.]robot[.]tcp[.]frame_id"
   "calibrator output frame from typed robot profile"
 )
 foreach(RECORDER_SOURCE_VARIABLE
@@ -203,6 +235,23 @@ require_contract_match("${RUNTIME_CMAKE}" "tf2_ros"
 require_contract_match("${RUNTIME_PACKAGE}"
   "<depend>tf2_ros</depend>"
   "runtime package tf2_ros dependency"
+)
+require_contract_match("${RUNTIME_CMAKE}"
+  "add_library[ \\t\\r\\n]*[(][ \\t\\r\\n]*space_assembly_runtime_bringup"
+  "runtime bringup config library target"
+)
+require_contract_match("${RUNTIME_CMAKE}"
+  "src/bringup/franka_bringup_config[.]cpp"
+  "Franka bringup config source wiring"
+)
+require_contract_match("${RUNTIME_CMAKE}" "xmlrpcpp"
+  "runtime xmlrpcpp CMake dependency"
+)
+require_contract_match("${RUNTIME_PACKAGE}" "<depend>xmlrpcpp</depend>"
+  "runtime xmlrpcpp package dependency"
+)
+require_contract_match("${RUNTIME_PACKAGE}" "<build_depend>eigen</build_depend>"
+  "runtime Eigen build dependency"
 )
 
 forbid_contract_match("${PLANNER_SOURCE}"

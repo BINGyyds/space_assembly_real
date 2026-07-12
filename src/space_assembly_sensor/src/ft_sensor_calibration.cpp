@@ -1,8 +1,12 @@
 #include "space_assembly_sensor/ft_sensor_calibration.h"
 
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <exception>
 #include <fstream>
+#include <iomanip>
+#include <limits>
 #include <sstream>
 
 #include <ros/console.h>
@@ -18,6 +22,7 @@ namespace {
 
 std::string formatVector(const std::vector<double> &values) {
   std::ostringstream stream;
+  stream << std::setprecision(17);
   stream << "[";
   for (std::size_t i = 0; i < values.size(); ++i) {
     if (i > 0) {
@@ -27,6 +32,61 @@ std::string formatVector(const std::vector<double> &values) {
   }
   stream << "]";
   return stream.str();
+}
+
+bool validRotation(const Eigen::Matrix3d &rotation) {
+  constexpr double kTolerance = 1.0e-6;
+  return rotation.allFinite() &&
+         (rotation.transpose() * rotation - Eigen::Matrix3d::Identity()).norm() <
+             kTolerance &&
+         std::abs(rotation.determinant() - 1.0) < kTolerance;
+}
+
+bool failResult(FtSensorCalibrationResult *result,
+                const std::string &detail) {
+  result->valid = false;
+  result->detail = detail;
+  return false;
+}
+
+bool fullRank(const Eigen::VectorXd &singular_values, Eigen::Index rows,
+              double *condition_number) {
+  if (singular_values.size() == 0 || !singular_values.allFinite() ||
+      !(singular_values[0] > 0.0)) {
+    return false;
+  }
+  const double threshold = std::numeric_limits<double>::epsilon() *
+                           static_cast<double>(std::max<Eigen::Index>(
+                               rows, singular_values.size())) *
+                           singular_values[0];
+  const double smallest = singular_values[singular_values.size() - 1];
+  if (!(smallest > threshold)) {
+    return false;
+  }
+  *condition_number = singular_values[0] / smallest;
+  return std::isfinite(*condition_number);
+}
+
+std::string yamlScalar(const std::string &value) {
+  const bool plain = !value.empty() &&
+                     std::all_of(value.begin(), value.end(), [](char character) {
+                       const unsigned char byte =
+                           static_cast<unsigned char>(character);
+                       return std::isalnum(byte) || character == '_' ||
+                              character == '-' || character == '.';
+                     });
+  if (plain) {
+    return value;
+  }
+  std::string quoted = "\"";
+  for (char character : value) {
+    if (character == '\\' || character == '\"') {
+      quoted.push_back('\\');
+    }
+    quoted.push_back(character);
+  }
+  quoted.push_back('\"');
+  return quoted;
 }
 
 bool parseCsvNumbers(const std::string &line, std::vector<double> *values) {
@@ -127,70 +187,127 @@ FtSensorCalibrationResult
 solveFtSensorStaticCalibration(const std::vector<FtSensorStaticSample> &samples,
                                const FtSensorCalibrationConfig &config) {
   FtSensorCalibrationResult result;
+  result.sensor_id = config.sensor_id;
+  result.calibration_version = 1;
+  result.approved = false;
+  result.source = "static_multi_pose";
+  result.sample_count = samples.size();
   const int sample_count = static_cast<int>(samples.size());
-  if (sample_count < 3) {
-    result.detail =
-        "需要至少 3 个静态姿态样本，真机第一版建议使用 4-6 个不同朝向";
+  if (config.sensor_id.empty()) {
+    failResult(&result,
+               "缺少物理 sensor_id；请在 robot profile 或一次性标定 override 中提供");
     return result;
+  }
+  if (sample_count < 3) {
+    failResult(&result,
+               "需要至少 3 个静态姿态样本，真机建议使用 4-6 个不同朝向");
+    return result;
+  }
+
+  if (!validRotation(config.rotation_tcp_sensor) ||
+      !config.position_tcp_sensor.allFinite() ||
+      !config.gravity_base.allFinite()) {
+    failResult(&result, "FT sensor 安装外参或重力向量无效");
+    return result;
+  }
+  const double gravity_norm = config.gravity_base.norm();
+  if (!std::isfinite(gravity_norm) || !(gravity_norm > 0.0)) {
+    failResult(&result, "重力向量范数必须为有限正数");
+    return result;
+  }
+
+  std::vector<Eigen::Vector3d> gravity_directions;
+  std::vector<FtSensorWrenchTcp> raw_wrenches_tcp;
+  gravity_directions.reserve(samples.size());
+  raw_wrenches_tcp.reserve(samples.size());
+  for (const FtSensorStaticSample &sample : samples) {
+    if (!validRotation(sample.rotation_base_tcp) ||
+        !sample.force_sensor.allFinite() || !sample.torque_sensor.allFinite()) {
+      failResult(&result, "静态标定样本包含无效旋转或非有限 wrench");
+      return result;
+    }
+    gravity_directions.push_back(sample.rotation_base_tcp.transpose() *
+                                 config.gravity_base / gravity_norm);
+    raw_wrenches_tcp.push_back(transformFtSensorWrenchToTcp(
+        config, sample.force_sensor, sample.torque_sensor));
   }
 
   Eigen::MatrixXd force_a(3 * sample_count, 4);
   Eigen::VectorXd force_b(3 * sample_count);
   for (int i = 0; i < sample_count; ++i) {
-    const Eigen::Vector3d gravity_tcp =
-        samples[i].rotation_base_tcp.transpose() * config.gravity_base;
-
-    // 力平衡：f_raw_T = mass * g_T + force_bias_T。
-    // 未知量为 [mass, force_bias_x, force_bias_y, force_bias_z]。
-    force_a.block<3, 1>(3 * i, 0) = gravity_tcp;
+    // q 为单位重力方向；未知量 weight=m|g| 与 bias 均为力单位。
+    force_a.block<3, 1>(3 * i, 0) =
+        gravity_directions[static_cast<std::size_t>(i)];
     force_a.block<3, 3>(3 * i, 1) = Eigen::Matrix3d::Identity();
     force_b.segment<3>(3 * i) =
-        config.rotation_tcp_sensor * samples[i].force_sensor;
+        raw_wrenches_tcp[static_cast<std::size_t>(i)].force;
   }
 
-  const Eigen::VectorXd force_solution =
-      force_a.completeOrthogonalDecomposition().solve(force_b);
-  result.mass = force_solution(0);
+  Eigen::JacobiSVD<Eigen::MatrixXd> force_svd(
+      force_a, Eigen::ComputeThinU | Eigen::ComputeThinV);
+  double force_condition = 0.0;
+  if (!fullRank(force_svd.singularValues(), force_a.rows(),
+                &force_condition)) {
+    failResult(&result, "静态姿态集合的 force 设计矩阵秩不足");
+    return result;
+  }
+  const Eigen::VectorXd force_solution = force_svd.solve(force_b);
+  if (!force_solution.allFinite() || !(force_solution(0) > 0.0)) {
+    failResult(&result,
+               "标定得到非正或非有限 weight，优先检查 wrench 符号和 frame");
+    return result;
+  }
+  const double weight = force_solution(0);
+  result.mass = weight / gravity_norm;
   result.force_bias_tcp = force_solution.segment<3>(1);
 
   const Eigen::VectorXd force_residual = force_a * force_solution - force_b;
   result.force_rmse = std::sqrt(force_residual.squaredNorm() /
-                                static_cast<double>(sample_count));
+                                static_cast<double>(3 * sample_count));
 
   Eigen::MatrixXd torque_a(3 * sample_count, 6);
   Eigen::VectorXd torque_b(3 * sample_count);
   for (int i = 0; i < sample_count; ++i) {
-    const Eigen::Vector3d gravity_tcp =
-        samples[i].rotation_base_tcp.transpose() * config.gravity_base;
-    const Eigen::Vector3d gravity_force_tcp = result.mass * gravity_tcp;
-    const FtSensorWrenchTcp raw_wrench_tcp = transformFtSensorWrenchToTcp(
-        config, samples[i].force_sensor, samples[i].torque_sensor);
-
-    // 力矩平衡：tau_raw_T = r_com_T x (mass * g_T) + torque_bias_T。
-    // 已由力方程得到 mass，未知量为 [r_com_T, torque_bias_T]。
-    torque_a.block<3, 3>(3 * i, 0) = -lie::skew(gravity_force_tcp);
+    // tau = -skew(q)*(weight*r_com) + torque_bias。
+    torque_a.block<3, 3>(3 * i, 0) =
+        -lie::skew(gravity_directions[static_cast<std::size_t>(i)]);
     torque_a.block<3, 3>(3 * i, 3) = Eigen::Matrix3d::Identity();
-    torque_b.segment<3>(3 * i) = raw_wrench_tcp.torque;
+    torque_b.segment<3>(3 * i) =
+        raw_wrenches_tcp[static_cast<std::size_t>(i)].torque;
   }
 
-  const Eigen::VectorXd torque_solution =
-      torque_a.completeOrthogonalDecomposition().solve(torque_b);
-  result.center_of_mass_tcp = torque_solution.segment<3>(0);
+  Eigen::JacobiSVD<Eigen::MatrixXd> torque_svd(
+      torque_a, Eigen::ComputeThinU | Eigen::ComputeThinV);
+  double torque_condition = 0.0;
+  if (!fullRank(torque_svd.singularValues(), torque_a.rows(),
+                &torque_condition)) {
+    failResult(&result, "静态姿态集合的 torque 设计矩阵秩不足");
+    return result;
+  }
+  const Eigen::VectorXd torque_solution = torque_svd.solve(torque_b);
+  if (!torque_solution.allFinite()) {
+    failResult(&result, "torque 标定解包含非有限值");
+    return result;
+  }
+  result.center_of_mass_tcp = torque_solution.segment<3>(0) / weight;
   result.torque_bias_tcp = torque_solution.segment<3>(3);
 
   const Eigen::VectorXd torque_residual = torque_a * torque_solution - torque_b;
   result.torque_rmse = std::sqrt(torque_residual.squaredNorm() /
-                                 static_cast<double>(sample_count));
+                                 static_cast<double>(3 * sample_count));
+  result.condition_number = std::max(force_condition, torque_condition);
 
-  std::ostringstream detail;
-  if (result.mass <= 0.0) {
-    detail << "标定得到非正质量，优先检查 raw wrench 符号和传感器坐标系定义";
-    result.valid = false;
-  } else {
-    detail << "static_calibration_ok";
-    result.valid = true;
+  if (!std::isfinite(result.mass) || !result.center_of_mass_tcp.allFinite() ||
+      !result.force_bias_tcp.allFinite() ||
+      !result.torque_bias_tcp.allFinite() ||
+      !std::isfinite(result.force_rmse) ||
+      !std::isfinite(result.torque_rmse) ||
+      !std::isfinite(result.condition_number)) {
+    failResult(&result, "静态标定结果包含非有限值");
+    return result;
   }
-  result.detail = detail.str();
+  result.valid = true;
+  result.detail = "static_calibration_ok";
   return result;
 }
 
@@ -267,57 +384,60 @@ void writeFtSensorSinglePoseResultYaml(const std::string &output_path,
        << formatVector(math_utils::vectorToStd(torque_sensor)) << "\n";
 }
 
-void writeFtSensorCalibrationResultYaml(
-    const std::string &output_path,
-    const space_assembly_common::tcp_frame::TcpFrameConfig &tcp_config,
-    const FtSensorCalibrationConfig &config,
-    const FtSensorCalibrationResult &result,
-    const std::string &raw_wrench_topic, const std::string &state_topic,
-    const std::string &output_topic, const std::string &output_frame_id) {
+bool writeFtSensorCalibrationResultYaml(
+    const std::string &output_path, const FtSensorCalibrationResult &result,
+    std::string *detail) {
+  if (result.sensor_id.empty() || result.calibration_version != 1 ||
+      result.sample_count == 0 || !std::isfinite(result.mass) ||
+      !result.center_of_mass_tcp.allFinite() ||
+      !result.force_bias_tcp.allFinite() ||
+      !result.torque_bias_tcp.allFinite() ||
+      !std::isfinite(result.force_rmse) ||
+      !std::isfinite(result.torque_rmse) ||
+      !std::isfinite(result.condition_number)) {
+    if (detail != nullptr) {
+      *detail = "calibration fragment requires complete finite solver metadata";
+    }
+    return false;
+  }
   std::ofstream file(output_path);
-  const Eigen::Matrix3d rotation_ee_tcp =
-      tcp_config.transform_ee_tcp.block<3, 3>(0, 0);
-  const Eigen::Vector3d position_ee_tcp =
-      tcp_config.transform_ee_tcp.block<3, 1>(0, 3);
-  file << "# 由 ft_sensor_calibrator 生成。确认 frame 和符号后，再复制到 "
-          "bringup 配置中使用。\n";
-  file << "ft_sensor_contact_wrench_publisher:\n";
-  file << "  topics:\n";
-  file << "    raw_wrench: " << raw_wrench_topic << "\n";
-  file << "    state: " << state_topic << "\n";
-  file << "    output: " << output_topic << "\n";
-  file << "  frames:\n";
-  file << "    output_frame_id: " << output_frame_id << "\n";
-  file << "    tcp:\n";
-  file << "      tcp_frame_id: " << tcp_config.frame_id << "\n";
-  file << "      rotation_ee_tcp: "
-       << formatVector(math_utils::matrixToRowMajorStd(rotation_ee_tcp))
-       << "\n";
-  file << "      position_ee_tcp: "
-       << formatVector(math_utils::vectorToStd(position_ee_tcp)) << "\n";
-  file << "    sensor:\n";
-  file << "      rotation_tcp_sensor: "
-       << formatVector(
-              math_utils::matrixToRowMajorStd(config.rotation_tcp_sensor))
-       << "\n";
-  file << "      position_tcp_sensor: "
-       << formatVector(math_utils::vectorToStd(config.position_tcp_sensor))
-       << "\n";
-  file << "  gravity:\n";
-  file << "    base: "
-       << formatVector(math_utils::vectorToStd(config.gravity_base)) << "\n";
-  file << "  calibration:\n";
-  file << "    mass: " << result.mass << "\n";
-  file << "    center_of_mass_tcp: "
+  if (!file.good()) {
+    if (detail != nullptr) {
+      *detail = "cannot open calibration fragment output: " + output_path;
+    }
+    return false;
+  }
+  file << std::setprecision(17);
+  file << "sensor_id: " << yamlScalar(result.sensor_id) << "\n";
+  file << "calibration_version: " << result.calibration_version << "\n";
+  file << "approved: false\n";
+  file << "valid: " << (result.valid ? "true" : "false") << "\n";
+  if (!result.source.empty()) {
+    file << "source: " << yamlScalar(result.source) << "\n";
+  }
+  file << "mass: " << result.mass << "\n";
+  file << "center_of_mass_tcp: "
        << formatVector(math_utils::vectorToStd(result.center_of_mass_tcp))
        << "\n";
-  file << "    force_bias_tcp: "
+  file << "force_bias_tcp: "
        << formatVector(math_utils::vectorToStd(result.force_bias_tcp)) << "\n";
-  file << "    torque_bias_tcp: "
+  file << "torque_bias_tcp: "
        << formatVector(math_utils::vectorToStd(result.torque_bias_tcp)) << "\n";
-  file << "    detail: " << result.detail << "\n";
-  file << "    force_rmse: " << result.force_rmse << "\n";
-  file << "    torque_rmse: " << result.torque_rmse << "\n";
+  file << "force_rmse: " << result.force_rmse << "\n";
+  file << "torque_rmse: " << result.torque_rmse << "\n";
+  file << "condition_number: " << result.condition_number << "\n";
+  file << "sample_count: " << result.sample_count << "\n";
+  file.flush();
+  if (!file.good()) {
+    if (detail != nullptr) {
+      *detail = "failed while writing calibration fragment: " + output_path;
+    }
+    return false;
+  }
+  if (detail != nullptr) {
+    detail->clear();
+  }
+  return true;
 }
 
 /**

@@ -6,6 +6,7 @@
 #include <ros/ros.h>
 
 #include <space_assembly_sensor/kwcapture.h>
+#include <space_assembly_sensor/ft_sensor_profile.h>
 
 namespace {
 
@@ -49,12 +50,29 @@ int main(int argc, char **argv)
     int device_index = 0;
     std::string serial_port;
     std::string raw_wrench_topic;
+    std::string robot_config_ns;
     std::string frame_id;
 
     private_nh.param("device_index", device_index, 0);
     private_nh.param<std::string>("serial_port", serial_port, "/dev/ttyUSB0");
     private_nh.param<std::string>("raw_wrench_topic", raw_wrench_topic, "/space_assembly/ft_sensor/raw");
-    private_nh.param<std::string>("frame_id", frame_id, "ft_sensor");
+    if (!private_nh.getParam("robot_config_ns", robot_config_ns)) {
+        ROS_FATAL("ft_sensor_raw_publisher: required private parameter `robot_config_ns` is missing");
+        return 1;
+    }
+    std::string detail;
+    if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(robot_config_ns, &detail)) {
+        ROS_FATAL_STREAM("ft_sensor_raw_publisher: invalid `robot_config_ns`: " << detail);
+        return 1;
+    }
+    ros::NodeHandle robot_profile_nh(robot_config_ns);
+    space_assembly_sensor::FtSensorMountProfile mount_profile;
+    if (!space_assembly_sensor::loadFtSensorMountProfile(robot_profile_nh, &mount_profile, &detail)) {
+        ROS_FATAL_STREAM("ft_sensor_raw_publisher: failed to load sensor mount from `"
+                         << robot_config_ns << "`: " << detail);
+        return 1;
+    }
+    frame_id = mount_profile.sensor_frame_id;
 
     SensorConfig config;
     config.linkMode = kSerialLinkMode;

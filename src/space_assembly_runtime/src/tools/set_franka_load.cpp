@@ -1,16 +1,14 @@
 #include <string>
-#include <vector>
 
 #include <controller_manager_msgs/LoadController.h>
 #include <controller_manager_msgs/SwitchController.h>
 #include <franka_msgs/SetFullCollisionBehavior.h>
 #include <franka_msgs/SetLoad.h>
 #include <ros/ros.h>
-#include <space_assembly_common/ros_params.h>
+#include <space_assembly_common/robot_profile.h>
+#include <space_assembly_runtime/franka_bringup_config.h>
 
 namespace {
-
-namespace ros_params = space_assembly_common::ros_params;
 
 /**
  * @brief 等待指定 ROS service 可用。
@@ -130,18 +128,34 @@ int main(int argc, char **argv) {
   ros::NodeHandle private_nh("~");
 
   std::string service_name;
+  std::string robot_config_ns;
   std::string controller_name;
   std::string controller_manager_ns;
   double wait_timeout = 5.0;
   double controller_switch_timeout = 5.0;
-  double mass = 0.0;
   bool start_controller = true;
-  std::vector<double> center_of_mass;
-  std::vector<double> inertia;
 
   ros::NodeHandle service_nh(private_nh, "service");
-  ros::NodeHandle load_nh(private_nh, "load");
   ros::NodeHandle controller_nh(private_nh, "controller");
+
+  if (!private_nh.getParam("robot_config_ns", robot_config_ns)) {
+    ROS_FATAL("set_franka_load: required private parameter `robot_config_ns` is missing");
+    return 1;
+  }
+  std::string detail;
+  if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
+          robot_config_ns, &detail)) {
+    ROS_FATAL_STREAM("set_franka_load: invalid `robot_config_ns`: " << detail);
+    return 1;
+  }
+  ros::NodeHandle robot_nh(robot_config_ns);
+  space_assembly_runtime::FrankaLoadConfig load_config;
+  if (!space_assembly_runtime::loadFrankaLoadConfig(robot_nh, &load_config,
+                                                     &detail)) {
+    ROS_FATAL_STREAM("set_franka_load: failed to load Franka model from `"
+                     << robot_config_ns << "`: " << detail);
+    return 1;
+  }
 
   service_nh.param<std::string>("name", service_name,
                                 "/franka_control/set_load");
@@ -152,7 +166,6 @@ int main(int argc, char **argv) {
   service_nh.param("wait_timeout", wait_timeout, wait_timeout);
   controller_nh.param("switch_timeout", controller_switch_timeout,
                       controller_switch_timeout);
-  load_nh.param("mass", mass, mass);
   controller_nh.param("start", start_controller, start_controller);
 
   if (service_name.empty()) {
@@ -167,41 +180,31 @@ int main(int argc, char **argv) {
     ROS_FATAL("set_franka_load: `controller_manager_ns` is empty");
     return 1;
   }
-  if (mass <= 0.0) {
-    ROS_FATAL_STREAM("set_franka_load: `mass` must be positive, got " << mass);
-    return 1;
-  }
-  if (!load_nh.hasParam("center_of_mass") || !load_nh.hasParam("inertia")) {
-    ROS_FATAL("set_franka_load: missing required `load/center_of_mass` or "
-              "`load/inertia` parameter");
-    return 1;
-  }
-  if (!ros_params::readVectorParam(load_nh, "center_of_mass",
-                                   std::vector<double>(3, 0.0),
-                                   &center_of_mass) ||
-      !ros_params::readVectorParam(load_nh, "inertia",
-                                   std::vector<double>(9, 0.0), &inertia)) {
-    return 1;
-  }
-
   if (!waitForService(service_name, wait_timeout)) {
     return 1;
   }
 
   franka_msgs::SetLoad request;
-  request.request.mass = mass;
-  for (std::size_t index = 0; index < center_of_mass.size(); ++index) {
-    request.request.F_x_center_load[index] = center_of_mass[index];
+  request.request.mass = load_config.mass;
+  for (Eigen::Index index = 0; index < 3; ++index) {
+    request.request.F_x_center_load[static_cast<std::size_t>(index)] =
+        load_config.center_of_mass_ee[index];
   }
-  for (std::size_t index = 0; index < inertia.size(); ++index) {
-    request.request.load_inertia[index] = inertia[index];
+  std::size_t inertia_index = 0;
+  for (Eigen::Index column = 0; column < 3; ++column) {
+    for (Eigen::Index row = 0; row < 3; ++row) {
+      request.request.load_inertia[inertia_index++] =
+          load_config.inertia_com_ee(row, column);
+    }
   }
 
   ros::ServiceClient client =
       private_nh.serviceClient<franka_msgs::SetLoad>(service_name);
   ROS_INFO_STREAM("set_franka_load: mass = "
-                  << mass << " kg, center_of_mass = [" << center_of_mass[0]
-                  << ", " << center_of_mass[1] << ", " << center_of_mass[2]
+                  << load_config.mass << " kg, center_of_mass = ["
+                  << load_config.center_of_mass_ee[0] << ", "
+                  << load_config.center_of_mass_ee[1] << ", "
+                  << load_config.center_of_mass_ee[2]
                   << "] m");
 
   if (!client.call(request)) {

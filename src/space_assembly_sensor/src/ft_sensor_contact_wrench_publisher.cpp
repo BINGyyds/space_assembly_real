@@ -8,21 +8,20 @@
 #include <franka_msgs/FrankaState.h>
 #include <geometry_msgs/WrenchStamped.h>
 #include <ros/ros.h>
-#include <space_assembly_common/robot_profile.h>
-#include <space_assembly_common/ros_params.h>
 #include <space_assembly_common/tcp_frame.h>
 #include <space_assembly_common/transformations.h>
 
 #include "space_assembly_sensor/ft_sensor_calibration.h"
+#include "space_assembly_sensor/ft_sensor_profile.h"
 
 namespace {
 
-namespace ros_params = space_assembly_common::ros_params;
 namespace transformations = space_assembly_common::transformations;
 namespace tcp_frame = space_assembly_common::tcp_frame;
 
 using space_assembly_sensor::FtSensorCalibrationConfig;
 using space_assembly_sensor::FtSensorCalibrationResult;
+using space_assembly_sensor::FtSensorProfile;
 using space_assembly_sensor::FtSensorWrenchTcp;
 
 /**
@@ -42,15 +41,23 @@ public:
      * @param output_frame_id 输出 WrenchStamped 使用的 frame_id。
      */
     FtSensorCompensator(FtSensorCalibrationConfig config, FtSensorCalibrationResult calibration,
-                        tcp_frame::TcpFrameConfig tcp_config, double filter_alpha, std::string output_frame_id)
+                        tcp_frame::TcpFrameConfig tcp_config, double filter_alpha, std::string output_frame_id,
+                        std::string sensor_frame_id)
         : config_(std::move(config)), calibration_(std::move(calibration)), tcp_config_(std::move(tcp_config)),
-          filter_alpha_(std::max(0.0, std::min(1.0, filter_alpha))), output_frame_id_(std::move(output_frame_id)) {}
+          filter_alpha_(std::max(0.0, std::min(1.0, filter_alpha))), output_frame_id_(std::move(output_frame_id)),
+          sensor_frame_id_(std::move(sensor_frame_id)) {}
 
     /**
      * @brief 缓存最新 raw wrench。
      * @param message 传感器原始六维力消息。
      */
     void wrenchCallback(const geometry_msgs::WrenchStampedConstPtr &message) {
+        if (message->header.frame_id != sensor_frame_id_) {
+            ROS_ERROR_STREAM_THROTTLE(1.0, "ft_sensor_contact_wrench_publisher: raw wrench frame `"
+                                               << message->header.frame_id << "` does not match canonical sensor frame `"
+                                               << sensor_frame_id_ << "`");
+            return;
+        }
         std::lock_guard<std::mutex> lock(mutex_);
         latest_wrench_ = *message;
         has_wrench_ = true;
@@ -138,6 +145,7 @@ private:
     tcp_frame::TcpFrameConfig tcp_config_;
     double filter_alpha_ = 0.2;
     std::string output_frame_id_;
+    std::string sensor_frame_id_;
     ros::Publisher publisher_;
     Eigen::Vector3d filtered_force_ = Eigen::Vector3d::Zero();
     Eigen::Vector3d filtered_torque_ = Eigen::Vector3d::Zero();
@@ -182,21 +190,22 @@ int main(int argc, char **argv) {
         return 1;
     }
     ros::NodeHandle robot_profile_nh(robot_config_ns);
-    space_assembly_common::RobotKinematicsProfile robot_profile;
-    if (!space_assembly_common::loadRobotKinematicsProfile(robot_profile_nh, &robot_profile, &detail)) {
+    FtSensorProfile sensor_profile;
+    if (!space_assembly_sensor::loadFtSensorProfile(robot_profile_nh, &sensor_profile, &detail)) {
         ROS_FATAL_STREAM("ft_sensor_contact_wrench_publisher: failed to load robot profile from `"
                          << robot_config_ns << "`: " << detail);
         return 1;
     }
-    tcp_frame::TcpFrameConfig tcp_config = robot_profile.tcp;
-    output_frame_id = robot_profile.tcp.frame_id;
+    if (!space_assembly_sensor::validateFtSensorCompensationReadiness(
+            sensor_profile, space_assembly_sensor::defaultFtSensorCompensationLimits(), &detail)) {
+        ROS_FATAL_STREAM("ft_sensor_contact_wrench_publisher: calibration is not ready: " << detail);
+        return 1;
+    }
+    tcp_frame::TcpFrameConfig tcp_config = sensor_profile.robot.tcp;
+    output_frame_id = sensor_profile.robot.tcp.frame_id;
 
     ros::NodeHandle topics_nh(private_nh, "topics");
-    ros::NodeHandle frames_nh(private_nh, "frames");
-    ros::NodeHandle sensor_nh(frames_nh, "sensor");
-    ros::NodeHandle gravity_nh(private_nh, "gravity");
     ros::NodeHandle publisher_nh(private_nh, "publisher");
-    ros::NodeHandle calibration_nh(private_nh, "calibration");
 
     topics_nh.param<std::string>("raw_wrench", raw_wrench_topic, "/space_assembly/ft_sensor/raw");
     topics_nh.param<std::string>("state", state_topic, "/franka_state_controller/franka_states");
@@ -205,30 +214,14 @@ int main(int argc, char **argv) {
     publisher_nh.param("filter_alpha", filter_alpha, filter_alpha);
 
     FtSensorCalibrationConfig config;
-    FtSensorCalibrationResult calibration;
+    config.sensor_id = sensor_profile.sensor_id;
+    config.rotation_tcp_sensor = sensor_profile.rotation_tcp_sensor;
+    config.position_tcp_sensor = sensor_profile.position_tcp_sensor;
+    config.gravity_base = sensor_profile.gravity_base;
+    const FtSensorCalibrationResult calibration = sensor_profile.calibration;
 
-    // 这些参数通常由 ft_sensor_calibrator 的输出复制回 bringup 配置。
-    if (!ros_params::readMatrix3Param(sensor_nh, "rotation_tcp_sensor", Eigen::Matrix3d::Identity(),
-                                      &config.rotation_tcp_sensor) ||
-        !ros_params::readVector3Param(sensor_nh, "position_tcp_sensor", Eigen::Vector3d::Zero(),
-                                      &config.position_tcp_sensor) ||
-        !ros_params::readVector3Param(gravity_nh, "base", Eigen::Vector3d(0.0, 0.0, -9.80665), &config.gravity_base) ||
-        !ros_params::readVector3Param(calibration_nh, "center_of_mass_tcp", Eigen::Vector3d::Zero(),
-                                      &calibration.center_of_mass_tcp) ||
-        !ros_params::readVector3Param(calibration_nh, "force_bias_tcp", Eigen::Vector3d::Zero(),
-                                      &calibration.force_bias_tcp) ||
-        !ros_params::readVector3Param(calibration_nh, "torque_bias_tcp", Eigen::Vector3d::Zero(),
-                                      &calibration.torque_bias_tcp)) {
-        return 1;
-    }
-    calibration_nh.param("mass", calibration.mass, calibration.mass);
-    calibration.valid = calibration.mass > 0.0;
-    if (!calibration.valid) {
-        ROS_WARN("ft_sensor_contact_wrench_publisher: mass <= 0，当前只会做坐标变换和零偏扣除，"
-                 "不会补偿工具重力。");
-    }
-
-    FtSensorCompensator compensator(config, calibration, tcp_config, filter_alpha, output_frame_id);
+    FtSensorCompensator compensator(config, calibration, tcp_config, filter_alpha, output_frame_id,
+                                    sensor_profile.sensor_frame_id);
     ros::Subscriber wrench_subscriber =
         nh.subscribe(raw_wrench_topic, 20, &FtSensorCompensator::wrenchCallback, &compensator);
     ros::Subscriber state_subscriber = nh.subscribe(state_topic, 20, &FtSensorCompensator::stateCallback, &compensator);

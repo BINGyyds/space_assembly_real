@@ -15,11 +15,10 @@
 #include <franka/robot.h>
 #include <geometry_msgs/WrenchStamped.h>
 #include <ros/ros.h>
-#include <space_assembly_common/robot_profile.h>
-#include <space_assembly_common/ros_params.h>
 #include <space_assembly_common/tcp_frame.h>
 #include <space_assembly_common/transformations.h>
 #include <space_assembly_sensor/ft_sensor_calibration.h>
+#include <space_assembly_sensor/ft_sensor_profile.h>
 
 namespace {
 
@@ -27,13 +26,13 @@ constexpr std::size_t kJointCount = 7;
 constexpr double kNominalMaxJointVelocity = 0.5;
 constexpr double kMinimumMotionDuration = 5.0;
 
-namespace ros_params = space_assembly_common::ros_params;
 namespace tcp_frame = space_assembly_common::tcp_frame;
 namespace transformations = space_assembly_common::transformations;
 
 using JointTarget = std::array<double, kJointCount>;
 using space_assembly_sensor::FtSensorCalibrationConfig;
 using space_assembly_sensor::FtSensorCalibrationResult;
+using space_assembly_sensor::FtSensorMountProfile;
 using space_assembly_sensor::FtSensorStaticSample;
 
 Eigen::Matrix4d
@@ -288,6 +287,7 @@ int main(int argc, char **argv) {
   std::string output_frame_id;
   std::string calibration_path;
   std::string samples_csv_path;
+  std::string sensor_id_override;
   double speed_factor = 0.10;
   double settle_time = 1.0;
   double sample_rate = 100.0;
@@ -310,24 +310,21 @@ int main(int argc, char **argv) {
     return 1;
   }
   ros::NodeHandle robot_profile_nh(robot_config_ns);
-  space_assembly_common::RobotKinematicsProfile robot_profile;
-  if (!space_assembly_common::loadRobotKinematicsProfile(
-          robot_profile_nh, &robot_profile, &detail)) {
+  FtSensorMountProfile mount_profile;
+  if (!space_assembly_sensor::loadFtSensorMountProfile(
+          robot_profile_nh, &mount_profile, &detail)) {
     ROS_FATAL_STREAM(
         "ft_sensor_joint_pose_calibrator: failed to load robot profile from `"
         << robot_config_ns << "`: " << detail);
     return 1;
   }
   tcp_frame::TcpFrameConfig tcp_config;
-  tcp_config.frame_id = robot_profile.tcp.frame_id;
-  tcp_config.transform_ee_tcp = robot_profile.tcp.transform_ee_tcp;
-  output_frame_id = robot_profile.tcp.frame_id;
+  tcp_config.frame_id = mount_profile.robot.tcp.frame_id;
+  tcp_config.transform_ee_tcp = mount_profile.robot.tcp.transform_ee_tcp;
+  output_frame_id = mount_profile.robot.tcp.frame_id;
 
   ros::NodeHandle motion_nh(private_nh, "motion");
   ros::NodeHandle topics_nh(private_nh, "topics");
-  ros::NodeHandle frames_nh(private_nh, "frames");
-  ros::NodeHandle sensor_nh(frames_nh, "sensor");
-  ros::NodeHandle gravity_nh(private_nh, "gravity");
   ros::NodeHandle sampling_nh(private_nh, "sampling");
   ros::NodeHandle outputs_nh(private_nh, "outputs");
 
@@ -347,6 +344,7 @@ int main(int argc, char **argv) {
       "/tmp/space_assembly_ft_sensor_calibration.yaml");
   outputs_nh.param<std::string>("samples_csv_path", samples_csv_path,
                                 "/tmp/space_assembly_ft_sensor_samples.csv");
+  private_nh.param<std::string>("sensor_id_override", sensor_id_override, "");
 
   if (robot_ip.empty()) {
     ROS_FATAL("ft_sensor_joint_pose_calibrator: `robot_ip` is empty");
@@ -368,15 +366,14 @@ int main(int argc, char **argv) {
   }
 
   FtSensorCalibrationConfig config;
-  if (!ros_params::readMatrix3Param(sensor_nh, "rotation_tcp_sensor",
-                                    Eigen::Matrix3d::Identity(),
-                                    &config.rotation_tcp_sensor) ||
-      !ros_params::readVector3Param(sensor_nh, "position_tcp_sensor",
-                                    Eigen::Vector3d::Zero(),
-                                    &config.position_tcp_sensor) ||
-      !ros_params::readVector3Param(gravity_nh, "base",
-                                    Eigen::Vector3d(0.0, 0.0, -9.80665),
-                                    &config.gravity_base)) {
+  config.sensor_id =
+      sensor_id_override.empty() ? mount_profile.sensor_id : sensor_id_override;
+  config.rotation_tcp_sensor = mount_profile.rotation_tcp_sensor;
+  config.position_tcp_sensor = mount_profile.position_tcp_sensor;
+  config.gravity_base = mount_profile.gravity_base;
+  if (config.sensor_id.empty()) {
+    ROS_FATAL("ft_sensor_joint_pose_calibrator: calibration requires a physical "
+              "sensor_id in the robot profile or ~sensor_id_override");
     return 1;
   }
 
@@ -394,6 +391,9 @@ int main(int argc, char **argv) {
                     << robot_ip);
     ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: raw wrench topic = "
                     << raw_wrench_topic);
+    ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: output context = "
+                    << output_topic << " [" << output_frame_id
+                    << "], state source = " << state_topic);
     ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: target count = "
                     << joint_targets.size());
     franka::Robot robot(robot_ip);
@@ -422,9 +422,13 @@ int main(int argc, char **argv) {
   space_assembly_sensor::writeFtSensorSamplesCsv(samples_csv_path, samples);
   const FtSensorCalibrationResult result =
       space_assembly_sensor::solveFtSensorStaticCalibration(samples, config);
-  space_assembly_sensor::writeFtSensorCalibrationResultYaml(
-      calibration_path, tcp_config, config, result, raw_wrench_topic,
-      state_topic, output_topic, output_frame_id);
+  if (!space_assembly_sensor::writeFtSensorCalibrationResultYaml(
+          calibration_path, result, &detail)) {
+    ROS_FATAL_STREAM(
+        "ft_sensor_joint_pose_calibrator: failed to write calibration fragment: "
+        << detail);
+    return 1;
+  }
 
   ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: samples written to "
                   << samples_csv_path);

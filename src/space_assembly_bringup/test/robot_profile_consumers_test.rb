@@ -11,6 +11,7 @@ class RobotProfileConsumersTest < Minitest::Test
   ROBOT_CONFIG_ARG = '$(arg robot_config_ns)'
   STANDALONE_ENTRYPOINTS = {
     'reset_home.launch' => 'reset_home',
+    'ft_sensor_raw_publisher.launch' => 'ft_sensor_raw_publisher',
     'ft_sensor_calibration.launch' => 'ft_sensor_calibrator',
     'ft_sensor_contact_wrench_publisher.launch' => 'ft_sensor_contact_wrench_publisher',
     'ft_sensor_joint_pose_calibration.launch' => 'ft_sensor_joint_pose_calibrator',
@@ -62,47 +63,50 @@ class RobotProfileConsumersTest < Minitest::Test
       forbidden: [
         %w[ft_sensor_calibrator frames output_frame_id],
         %w[ft_sensor_calibrator frames tcp],
+        %w[ft_sensor_calibrator frames sensor],
+        %w[ft_sensor_calibrator gravity],
         %w[ft_sensor_contact_wrench_publisher frames output_frame_id],
-        %w[ft_sensor_contact_wrench_publisher frames tcp]
+        %w[ft_sensor_contact_wrench_publisher frames tcp],
+        %w[ft_sensor_contact_wrench_publisher frames sensor],
+        %w[ft_sensor_contact_wrench_publisher gravity],
+        %w[ft_sensor_contact_wrench_publisher calibration]
       ],
       required: [
         %w[ft_sensor_calibrator operation mode],
         %w[ft_sensor_calibrator topics raw_wrench],
-        %w[ft_sensor_calibrator frames sensor rotation_tcp_sensor],
-        %w[ft_sensor_calibrator frames sensor position_tcp_sensor],
-        %w[ft_sensor_calibrator gravity base],
         %w[ft_sensor_calibrator sampling sample_count],
         %w[ft_sensor_calibrator sampling sample_rate],
         %w[ft_sensor_calibrator outputs calibration_path],
         %w[ft_sensor_calibrator outputs samples_csv_path],
         %w[ft_sensor_contact_wrench_publisher topics output],
-        %w[ft_sensor_contact_wrench_publisher frames sensor rotation_tcp_sensor],
-        %w[ft_sensor_contact_wrench_publisher frames sensor position_tcp_sensor],
-        %w[ft_sensor_contact_wrench_publisher gravity base],
         %w[ft_sensor_contact_wrench_publisher publisher publish_rate],
-        %w[ft_sensor_contact_wrench_publisher publisher filter_alpha],
-        %w[ft_sensor_contact_wrench_publisher calibration mass],
-        %w[ft_sensor_contact_wrench_publisher calibration center_of_mass_tcp],
-        %w[ft_sensor_contact_wrench_publisher calibration force_bias_tcp],
-        %w[ft_sensor_contact_wrench_publisher calibration torque_bias_tcp]
+        %w[ft_sensor_contact_wrench_publisher publisher filter_alpha]
       ]
     },
     'config/ft_sensor_joint_pose_calibration.yaml' => {
       forbidden: [
         %w[ft_sensor_joint_pose_calibrator frames output_frame_id],
-        %w[ft_sensor_joint_pose_calibrator frames tcp]
+        %w[ft_sensor_joint_pose_calibrator frames tcp],
+        %w[ft_sensor_joint_pose_calibrator frames sensor],
+        %w[ft_sensor_joint_pose_calibrator gravity]
       ],
       required: [
         %w[ft_sensor_joint_pose_calibrator motion speed_factor],
         %w[ft_sensor_joint_pose_calibrator motion joint_targets],
         %w[ft_sensor_joint_pose_calibrator topics raw_wrench],
-        %w[ft_sensor_joint_pose_calibrator frames sensor rotation_tcp_sensor],
-        %w[ft_sensor_joint_pose_calibrator frames sensor position_tcp_sensor],
-        %w[ft_sensor_joint_pose_calibrator gravity base],
         %w[ft_sensor_joint_pose_calibrator sampling sample_count],
         %w[ft_sensor_joint_pose_calibrator sampling sample_rate],
         %w[ft_sensor_joint_pose_calibrator outputs calibration_path],
         %w[ft_sensor_joint_pose_calibrator outputs samples_csv_path]
+      ]
+    },
+    'config/franka_load.yaml' => {
+      forbidden: [%w[set_franka_load load]],
+      required: [
+        %w[set_franka_load service name],
+        %w[set_franka_load service wait_timeout],
+        %w[set_franka_load collision_behavior configure],
+        %w[set_franka_load controller start]
       ]
     },
     'config/experiment_recording.yaml' => {
@@ -136,6 +140,7 @@ class RobotProfileConsumersTest < Minitest::Test
     space_assembly_runtime/src/nodes/robot_profile_static_tf_publisher.cpp
     space_assembly_sensor/src/ft_sensor_calibrator.cpp
     space_assembly_sensor/src/ft_sensor_contact_wrench_publisher.cpp
+    space_assembly_sensor/src/ft_sensor_raw_publisher.cpp
   ].freeze
 
   def launch_document(name)
@@ -241,6 +246,12 @@ class RobotProfileConsumersTest < Minitest::Test
         violations << 'contact load_robot_profile arg must default to true and allow false'
       end
       violations << 'contact robot-profile include must be conditional on load_robot_profile' unless loader&.attributes&.[]('if') == '$(arg load_robot_profile)'
+    end
+
+    if launch_name == 'ft_sensor_raw_publisher.launch'
+      load_arg = direct_arg(document, 'load_robot_profile')
+      violations << 'raw launch must expose load_robot_profile arg' if load_arg.nil?
+      violations << 'raw launch profile include must be conditional' unless loader&.attributes&.[]('if') == '$(arg load_robot_profile)'
     end
 
     if %w[experiment_recording.launch trajectory_tracking_recording.launch].include?(launch_name)
@@ -385,6 +396,77 @@ class RobotProfileConsumersTest < Minitest::Test
     violations << 'literal attachment transform remains' if xml.include?('0 0 0.107')
 
     assert_contract(violations, 'control_stack.launch robot-profile contract violations')
+  end
+
+  def test_hardware_routes_canonical_profile_to_set_load_once
+    document = launch_document('hardware.launch')
+    violations = []
+    violations << 'missing robot_profile arg' unless direct_arg(document, 'robot_profile')
+    violations << 'missing robot_config_ns arg' unless direct_arg(document, 'robot_config_ns')
+
+    loader = elements(document, '//include').find do |element|
+      element.attributes['file'].to_s.end_with?('/load_robot_profile.launch')
+    end
+    violations << 'hardware must conditionally load one robot profile' unless loader&.attributes&.[]('if') == '$(arg load_robot_profile)'
+
+    node = elements(document, "//node[@type='set_franka_load']").first
+    namespace = node&.elements&.to_a('param')&.find { |param| param.attributes['name'] == 'robot_config_ns' }
+    violations << 'set_franka_load must receive robot_config_ns' unless namespace&.attributes&.[]('value') == ROBOT_CONFIG_ARG
+
+    xml = File.read(File.join(PACKAGE_ROOT, 'launch/hardware.launch'))
+    assert_equal(1, xml.scan('load_robot_profile.launch').length)
+    assert_contract(violations, 'hardware.launch canonical-load contract violations')
+  end
+
+  def test_ft_launches_remove_raw_frame_override_and_share_loaded_namespace
+    %w[control_stack.launch ft_sensor_contact_wrench_publisher.launch
+       ft_sensor_joint_pose_calibration.launch].each do |name|
+      document = launch_document(name)
+      refute(direct_arg(document, 'raw_frame_id'), "#{name} must not expose raw_frame_id")
+    end
+
+
+    %w[ft_sensor_contact_wrench_publisher.launch
+       ft_sensor_joint_pose_calibration.launch].each do |name|
+      document = launch_document(name)
+      raw = elements(document, '//include').find do |element|
+        element.attributes['file'].to_s.end_with?('/ft_sensor_raw_publisher.launch')
+      end
+      refute_nil(raw, "#{name} must include the canonical raw publisher")
+      assert_equal('$(arg robot_profile)',
+                   nested_arg(raw, 'robot_profile')&.attributes&.[]('value'))
+      assert_equal(ROBOT_CONFIG_ARG,
+                   nested_arg(raw, 'robot_config_ns')&.attributes&.[]('value'))
+      assert_equal('false',
+                   nested_arg(raw, 'load_robot_profile')&.attributes&.[]('value'))
+    end
+
+    calibration = launch_document('ft_sensor_calibration.launch')
+    hardware = elements(calibration, '//include').find do |element|
+      element.attributes['file'].to_s.end_with?('/hardware.launch')
+    end
+    refute_nil(hardware)
+    assert_equal('false', nested_arg(hardware, 'load_robot_profile')&.attributes&.[]('value'))
+    assert_equal(ROBOT_CONFIG_ARG,
+                 nested_arg(hardware, 'robot_config_ns')&.attributes&.[]('value'))
+  end
+
+
+  def test_calibration_launches_expose_one_time_sensor_identity_override
+    {
+      'ft_sensor_calibration.launch' => 'ft_sensor_calibrator',
+      'ft_sensor_joint_pose_calibration.launch' => 'ft_sensor_joint_pose_calibrator'
+    }.each do |name, type|
+      document = launch_document(name)
+      override = direct_arg(document, 'sensor_id_override')
+      refute_nil(override, "#{name} must expose sensor_id_override")
+      assert_equal('', override.attributes['default'].to_s)
+      node = elements(document, "//node[@type='#{type}']").first
+      param = node&.elements&.to_a('param')&.find do |candidate|
+        candidate.attributes['name'] == 'sensor_id_override'
+      end
+      assert_equal('$(arg sensor_id_override)', param&.attributes&.[]('value'))
+    end
   end
 
   STANDALONE_ENTRYPOINTS.each do |launch_name, node_type|

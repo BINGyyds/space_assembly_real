@@ -8,6 +8,7 @@ find_package(catkin REQUIRED COMPONENTS
   geometry_msgs
   roscpp
   space_assembly_common
+  xmlrpcpp
 )
 
 find_package(Eigen3 REQUIRED)
@@ -24,6 +25,8 @@ catkin_package(
     geometry_msgs
     roscpp
     space_assembly_common
+    xmlrpcpp
+  DEPENDS Eigen3
 )
 
 include_directories(
@@ -41,6 +44,7 @@ set_target_properties(kw_sdk PROPERTIES
 
 add_library(${PROJECT_NAME}
   src/ft_sensor_calibration.cpp
+  src/ft_sensor_profile.cpp
 )
 
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_17)
@@ -109,6 +113,17 @@ if(CATKIN_ENABLE_TESTING)
   if(TARGET ft_sensor_calibration_test)
     target_compile_features(ft_sensor_calibration_test PRIVATE cxx_std_17)
     target_link_libraries(ft_sensor_calibration_test
+      ${PROJECT_NAME}
+      ${catkin_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(ft_sensor_profile_test
+    test/ft_sensor_profile_test.cpp
+  )
+  if(TARGET ft_sensor_profile_test)
+    target_compile_features(ft_sensor_profile_test PRIVATE cxx_std_17)
+    target_link_libraries(ft_sensor_profile_test
       ${PROJECT_NAME}
       ${catkin_LIBRARIES}
     )

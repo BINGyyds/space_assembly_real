@@ -25,21 +25,7 @@ ft_sensor_joint_pose_calibrator:
     state: libfranka_robot_state.O_T_EE
     output: /space_assembly/ft_sensor/contact_wrench
 
-  # Frame 配置说明：
-  # - TCP 和输出 frame 由 robot profile 唯一提供。
-  # - sensor.rotation_tcp_sensor: 将传感器 frame {S} 中的向量转到 TCP frame {T} 的 3x3 旋转矩阵，行主序。
-  # - sensor.position_tcp_sensor: 传感器测量原点相对 {T} 原点的位置，表达在 {T} 中，单位 m。
-  frames:
-    sensor:
-      rotation_tcp_sensor: [-1.0, 0.0, 0.0,
-                             0.0, -1.0, 0.0,
-                             0.0, 0.0, 1.0]
-      position_tcp_sensor: [0.0, 0.0, 0.0488]
-
-  # 重力配置说明：
-  # - base: Franka base/world frame 中的重力加速度向量，单位 m/s^2。
-  gravity:
-    base: [0.0, 0.0, -9.80665]
+  # TCP、sensor frame/安装外参、物理 sensor id 与重力只来自 robot profile。
 
   # 采样配置说明：
   # - settle_time: 每个关节目标到位后等待机械臂和线缆稳定的时间，单位 s。

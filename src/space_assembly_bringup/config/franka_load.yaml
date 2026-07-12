@@ -1,8 +1,6 @@
 # Franka 负载和碰撞阈值配置说明：
 # - service: Franka set_load 服务名称和等待时间。
-# - load.mass: Franka 末端负载质量，单位 kg。
-# - load.center_of_mass: 负载质心相对 {E}=O_T_EE/load frame 原点的位置，表达在 {E} 中，单位 m。
-# - load.inertia: 负载绕质心的 3x3 惯量矩阵，行主序，单位 kg*m^2。
+# - Franka mass/COM/inertia 只来自选中的 robot profile/franka_load。
 # - collision_behavior: Franka 内部碰撞/接触 reflex 阈值，启动 torque controller 前设置。
 # - controller: 设置负载和碰撞阈值后是否自动加载并启动 space_assembly_controller。
 # 当前质量估计：法兰 165 g、HPS74B 传感器 332 g、接口 41 g、螺丝等效 71 g，总计 609 g。
@@ -15,18 +13,6 @@ set_franka_load:
   service:
     name: /franka_control/set_load
     wait_timeout: 5.0
-
-  # 负载模型配置说明：
-  # - mass: 末端负载质量，单位 kg。
-  # - center_of_mass: 负载质心位置，表达在 {E}=O_T_EE/load frame 中，单位 m。
-  # - inertia: 负载绕质心的 3x3 惯量矩阵，行主序，单位 kg*m^2。
-  # 低速 hold / 小幅 笛卡尔轨迹阶段只需要数量级合理的正定惯量。
-  load:
-    mass: 0.609
-    center_of_mass: [0.0, 0.0, 0.132]
-    inertia: [3.0e-4, 0.0,    0.0,
-              0.0,    3.0e-4, 0.0,
-              0.0,    0.0,    2.0e-4]
 
   # 碰撞阈值配置说明：
   # - configure: true 时调用 set_full_collision_behavior；false 时保留 Desk/默认阈值。

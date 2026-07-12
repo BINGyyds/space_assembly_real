@@ -10,21 +10,20 @@
 #include <franka_msgs/FrankaState.h>
 #include <geometry_msgs/WrenchStamped.h>
 #include <ros/ros.h>
-#include <space_assembly_common/robot_profile.h>
-#include <space_assembly_common/ros_params.h>
 #include <space_assembly_common/tcp_frame.h>
 #include <space_assembly_common/transformations.h>
 
 #include "space_assembly_sensor/ft_sensor_calibration.h"
+#include "space_assembly_sensor/ft_sensor_profile.h"
 
 namespace {
 
-namespace ros_params = space_assembly_common::ros_params;
 namespace transformations = space_assembly_common::transformations;
 namespace tcp_frame = space_assembly_common::tcp_frame;
 
 using space_assembly_sensor::FtSensorCalibrationConfig;
 using space_assembly_sensor::FtSensorCalibrationResult;
+using space_assembly_sensor::FtSensorMountProfile;
 using space_assembly_sensor::FtSensorStaticSample;
 
 /**
@@ -147,6 +146,7 @@ int main(int argc, char **argv) {
     std::string output_frame_id;
     std::string output_path;
     std::string samples_csv_path;
+    std::string sensor_id_override;
     int pose_count = 15;
     int sample_count = 100;
     double sample_rate = 100.0;
@@ -163,20 +163,17 @@ int main(int argc, char **argv) {
         return 1;
     }
     ros::NodeHandle robot_profile_nh(robot_config_ns);
-    space_assembly_common::RobotKinematicsProfile robot_profile;
-    if (!space_assembly_common::loadRobotKinematicsProfile(robot_profile_nh, &robot_profile, &detail)) {
+    FtSensorMountProfile mount_profile;
+    if (!space_assembly_sensor::loadFtSensorMountProfile(robot_profile_nh, &mount_profile, &detail)) {
         ROS_FATAL_STREAM("ft_sensor_calibrator: failed to load robot profile from `"
                          << robot_config_ns << "`: " << detail);
         return 1;
     }
-    tcp_frame::TcpFrameConfig tcp_config = robot_profile.tcp;
-    output_frame_id = robot_profile.tcp.frame_id;
+    tcp_frame::TcpFrameConfig tcp_config = mount_profile.robot.tcp;
+    output_frame_id = mount_profile.robot.tcp.frame_id;
 
     ros::NodeHandle operation_nh(private_nh, "operation");
     ros::NodeHandle topics_nh(private_nh, "topics");
-    ros::NodeHandle frames_nh(private_nh, "frames");
-    ros::NodeHandle sensor_nh(frames_nh, "sensor");
-    ros::NodeHandle gravity_nh(private_nh, "gravity");
     ros::NodeHandle sampling_nh(private_nh, "sampling");
     ros::NodeHandle outputs_nh(private_nh, "outputs");
 
@@ -186,6 +183,7 @@ int main(int argc, char **argv) {
     topics_nh.param<std::string>("output", output_topic, "/space_assembly/ft_sensor/contact_wrench");
     outputs_nh.param<std::string>("calibration_path", output_path, "/tmp/space_assembly_ft_sensor_calibration.yaml");
     outputs_nh.param<std::string>("samples_csv_path", samples_csv_path, "/tmp/space_assembly_ft_sensor_samples.csv");
+    private_nh.param<std::string>("sensor_id_override", sensor_id_override, "");
     sampling_nh.param("pose_count", pose_count, pose_count);
     sampling_nh.param("sample_count", sample_count, sample_count);
     sampling_nh.param("sample_rate", sample_rate, sample_rate);
@@ -193,13 +191,10 @@ int main(int argc, char **argv) {
     sampling_nh.param("wait_timeout", wait_timeout, wait_timeout);
 
     FtSensorCalibrationConfig config;
-    if (!ros_params::readMatrix3Param(sensor_nh, "rotation_tcp_sensor", Eigen::Matrix3d::Identity(),
-                                      &config.rotation_tcp_sensor) ||
-        !ros_params::readVector3Param(sensor_nh, "position_tcp_sensor", Eigen::Vector3d::Zero(),
-                                      &config.position_tcp_sensor) ||
-        !ros_params::readVector3Param(gravity_nh, "base", Eigen::Vector3d(0.0, 0.0, -9.80665), &config.gravity_base)) {
-        return 1;
-    }
+    config.sensor_id = sensor_id_override.empty() ? mount_profile.sensor_id : sensor_id_override;
+    config.rotation_tcp_sensor = mount_profile.rotation_tcp_sensor;
+    config.position_tcp_sensor = mount_profile.position_tcp_sensor;
+    config.gravity_base = mount_profile.gravity_base;
 
     LatestMessages latest_messages;
     ros::Subscriber wrench_subscriber =
@@ -208,6 +203,8 @@ int main(int argc, char **argv) {
 
     ROS_INFO_STREAM("ft_sensor_calibrator: raw wrench topic = " << raw_wrench_topic);
     ROS_INFO_STREAM("ft_sensor_calibrator: Franka state topic = " << state_topic);
+    ROS_INFO_STREAM("ft_sensor_calibrator: output context = " << output_topic
+                                                               << " [" << output_frame_id << "]");
 
     if (mode == "collect_static_sample") {
         // 方案 B 使用：Desk 摆好姿态、FCI 恢复后，只采当前静态姿态的一行样本。
@@ -234,10 +231,16 @@ int main(int argc, char **argv) {
             return 1;
         }
 
+        if (config.sensor_id.empty()) {
+            ROS_FATAL("ft_sensor_calibrator: solve mode requires a physical sensor_id in the robot profile "
+                      "or ~sensor_id_override");
+            return 1;
+        }
         const FtSensorCalibrationResult result = space_assembly_sensor::solveFtSensorStaticCalibration(samples, config);
-        space_assembly_sensor::writeFtSensorCalibrationResultYaml(output_path, tcp_config, config, result,
-                                                                  raw_wrench_topic, state_topic, output_topic,
-                                                                  output_frame_id);
+        if (!space_assembly_sensor::writeFtSensorCalibrationResultYaml(output_path, result, &detail)) {
+            ROS_FATAL_STREAM("ft_sensor_calibrator: failed to write calibration fragment: " << detail);
+            return 1;
+        }
 
         ROS_INFO_STREAM("ft_sensor_calibrator: loaded " << samples.size() << " samples from " << samples_csv_path);
         ROS_INFO_STREAM("ft_sensor_calibrator: calibration written to " << output_path);
@@ -272,6 +275,11 @@ int main(int argc, char **argv) {
         ROS_FATAL_STREAM("ft_sensor_calibrator: unknown mode = " << mode);
         return 1;
     }
+    if (config.sensor_id.empty()) {
+        ROS_FATAL("ft_sensor_calibrator: multi_pose_static requires a physical sensor_id in the robot profile "
+                  "or ~sensor_id_override");
+        return 1;
+    }
 
     std::vector<FtSensorStaticSample> samples;
     samples.reserve(static_cast<std::size_t>(pose_count));
@@ -302,8 +310,10 @@ int main(int argc, char **argv) {
 
     const FtSensorCalibrationResult result = space_assembly_sensor::solveFtSensorStaticCalibration(samples, config);
     space_assembly_sensor::writeFtSensorSamplesCsv(samples_csv_path, samples);
-    space_assembly_sensor::writeFtSensorCalibrationResultYaml(output_path, tcp_config, config, result, raw_wrench_topic,
-                                                              state_topic, output_topic, output_frame_id);
+    if (!space_assembly_sensor::writeFtSensorCalibrationResultYaml(output_path, result, &detail)) {
+        ROS_FATAL_STREAM("ft_sensor_calibrator: failed to write calibration fragment: " << detail);
+        return 1;
+    }
 
     ROS_INFO_STREAM("ft_sensor_calibrator: samples written to " << samples_csv_path);
     ROS_INFO_STREAM("ft_sensor_calibrator: calibration written to " << output_path);

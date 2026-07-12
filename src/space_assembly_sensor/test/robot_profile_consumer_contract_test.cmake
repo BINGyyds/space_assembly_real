@@ -29,10 +29,10 @@ macro(forbid_contract_match CONTENT PATTERN DETAIL)
   endif()
 endmacro()
 
-macro(require_robot_profile_consumer SOURCE_VARIABLE CONSUMER_NAME)
+macro(require_typed_sensor_consumer SOURCE_VARIABLE CONSUMER_NAME LOADER)
   require_contract_match("${${SOURCE_VARIABLE}}"
-    "space_assembly_common/robot_profile[.]h"
-    "${CONSUMER_NAME} robot-profile include"
+    "space_assembly_sensor/ft_sensor_profile[.]h"
+    "${CONSUMER_NAME} typed FT profile include"
   )
   require_contract_match("${${SOURCE_VARIABLE}}"
     "getParam[ \\t\\r\\n]*[(][ \\t\\r\\n]*\"robot_config_ns\""
@@ -43,39 +43,30 @@ macro(require_robot_profile_consumer SOURCE_VARIABLE CONSUMER_NAME)
     "${CONSUMER_NAME} robot_config_ns validation"
   )
   require_contract_match("${${SOURCE_VARIABLE}}"
-    "loadRobotKinematicsProfile"
-    "${CONSUMER_NAME} typed robot-profile load"
+    "${LOADER}"
+    "${CONSUMER_NAME} ${LOADER} call"
   )
 
-  string(REGEX MATCHALL "loadRobotKinematicsProfile[ \\t\\r\\n]*[(]"
+  string(REGEX MATCHALL "${LOADER}[ \\t\\r\\n]*[(]"
     PROFILE_LOADS "${${SOURCE_VARIABLE}}")
   list(LENGTH PROFILE_LOADS PROFILE_LOAD_COUNT)
   if(NOT PROFILE_LOAD_COUNT EQUAL 1)
     list(APPEND VIOLATIONS
-      "expected exactly one ${CONSUMER_NAME} robot-profile load, found ${PROFILE_LOAD_COUNT}"
+      "expected exactly one ${CONSUMER_NAME} typed sensor-profile load, found ${PROFILE_LOAD_COUNT}"
     )
   endif()
 
-  require_contract_match("${${SOURCE_VARIABLE}}"
-    "tcp_config[ \\t\\r\\n]*=[ \\t\\r\\n]*robot_profile_?[.]tcp"
-    "${CONSUMER_NAME} TCP config from typed robot profile"
-  )
-  require_contract_match("${${SOURCE_VARIABLE}}"
-    "output_frame_id[ \\t\\r\\n]*=[ \\t\\r\\n]*robot_profile_?[.]tcp[.]frame_id"
-    "${CONSUMER_NAME} output frame from typed robot profile"
-  )
-
   forbid_contract_match("${${SOURCE_VARIABLE}}"
-    "readTcpFrameParameters[ \\t\\r\\n]*[(]"
-    "${CONSUMER_NAME} deprecated TCP reader"
+    "loadRobotKinematicsProfile[ \\t\\r\\n]*[(]"
+    "${CONSUMER_NAME} second robot-profile snapshot"
   )
   forbid_contract_match("${${SOURCE_VARIABLE}}"
     "ros::NodeHandle[ \\t]+tcp_nh[ \\t]*[(][ \\t]*frames_nh"
     "${CONSUMER_NAME} legacy frames/tcp namespace"
   )
   forbid_contract_match("${${SOURCE_VARIABLE}}"
-    "frames_nh[.]param[^;]*output_frame_id"
-    "${CONSUMER_NAME} legacy frames/output_frame_id read"
+    "ros::NodeHandle[ \\t]+(sensor_nh|gravity_nh|calibration_nh)"
+    "${CONSUMER_NAME} legacy physical parameter namespace"
   )
 endmacro()
 
@@ -87,14 +78,62 @@ read_contract_file(CONTACT_PUBLISHER_SOURCE
   "${SOURCE_ROOT}/src/ft_sensor_contact_wrench_publisher.cpp"
   "FT sensor contact-wrench publisher source"
 )
+read_contract_file(RAW_PUBLISHER_SOURCE
+  "${SOURCE_ROOT}/src/ft_sensor_raw_publisher.cpp"
+  "FT sensor raw publisher source"
+)
+read_contract_file(SENSOR_CMAKE
+  "${SOURCE_ROOT}/CMakeLists.txt"
+  "sensor CMakeLists"
+)
+read_contract_file(SENSOR_PACKAGE
+  "${SOURCE_ROOT}/package.xml"
+  "sensor package manifest"
+)
 
-require_robot_profile_consumer(CALIBRATOR_SOURCE "ft_sensor_calibrator")
-require_robot_profile_consumer(CONTACT_PUBLISHER_SOURCE
-  "ft_sensor_contact_wrench_publisher")
+require_typed_sensor_consumer(CALIBRATOR_SOURCE "ft_sensor_calibrator"
+  "loadFtSensorMountProfile")
+require_typed_sensor_consumer(CONTACT_PUBLISHER_SOURCE
+  "ft_sensor_contact_wrench_publisher" "loadFtSensorProfile")
+require_typed_sensor_consumer(RAW_PUBLISHER_SOURCE "ft_sensor_raw_publisher"
+  "loadFtSensorMountProfile")
 
-# Task 2 intentionally leaves the sensor extrinsics, gravity, and calibration
-# readers in their legacy namespaces. In particular, sensor_nh, gravity_nh,
-# and calibration_nh are allowed here until Task 3 introduces typed readers.
+require_contract_match("${CONTACT_PUBLISHER_SOURCE}"
+  "validateFtSensorCompensationReadiness"
+  "contact publisher compensation-readiness gate"
+)
+require_contract_match("${CONTACT_PUBLISHER_SOURCE}"
+  "header[.]frame_id[^;]*sensor_frame_id|sensor_frame_id[^;]*header[.]frame_id"
+  "contact publisher raw sensor-frame check"
+)
+require_contract_match("${RAW_PUBLISHER_SOURCE}"
+  "sensor_frame_id"
+  "raw publisher canonical frame use"
+)
+forbid_contract_match("${RAW_PUBLISHER_SOURCE}"
+  "private_nh[.]param[^;]*\"frame_id\""
+  "raw publisher frame-id scalar parameter"
+)
+require_contract_match("${SENSOR_CMAKE}"
+  "src/ft_sensor_profile[.]cpp"
+  "ft_sensor_profile library source"
+)
+require_contract_match("${SENSOR_CMAKE}" "xmlrpcpp"
+  "sensor xmlrpcpp CMake dependency"
+)
+require_contract_match("${SENSOR_CMAKE}" "DEPENDS[ \\t\\r\\n]+Eigen3"
+  "sensor Eigen3 export"
+)
+require_contract_match("${SENSOR_PACKAGE}" "<depend>xmlrpcpp</depend>"
+  "sensor xmlrpcpp package dependency"
+)
+require_contract_match("${SENSOR_PACKAGE}" "<build_depend>eigen</build_depend>"
+  "sensor Eigen build dependency"
+)
+require_contract_match("${SENSOR_PACKAGE}"
+  "<build_export_depend>eigen</build_export_depend>"
+  "sensor Eigen export dependency"
+)
 
 if(VIOLATIONS)
   list(JOIN VIOLATIONS "\n  - " VIOLATION_TEXT)

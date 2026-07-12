@@ -14,6 +14,7 @@ find_package(catkin REQUIRED COMPONENTS
   space_assembly_sensor
   std_msgs
   tf2_ros
+  xmlrpcpp
 )
 
 find_package(Eigen3 REQUIRED)
@@ -23,6 +24,7 @@ find_package(yaml-cpp REQUIRED)
 catkin_package(
   INCLUDE_DIRS include
   LIBRARIES
+    space_assembly_runtime_bringup
     space_assembly_runtime_trajectory
     space_assembly_runtime_recording
     space_assembly_runtime_watchdog
@@ -37,7 +39,8 @@ catkin_package(
     space_assembly_sensor
     std_msgs
     tf2_ros
-  DEPENDS Franka
+    xmlrpcpp
+  DEPENDS Eigen3 Franka
 )
 
 include_directories(
@@ -54,6 +57,10 @@ add_library(space_assembly_runtime_trajectory
   src/trajectory/profile_loader.cpp
   src/trajectory/spiral_trajectory_primitive.cpp
   src/trajectory/trajectory_primitive_utils.cpp
+)
+
+add_library(space_assembly_runtime_bringup
+  src/bringup/franka_bringup_config.cpp
 )
 
 add_library(space_assembly_runtime_recording
@@ -78,6 +85,7 @@ add_executable(set_franka_load src/tools/set_franka_load.cpp)
 add_executable(ft_sensor_joint_pose_calibrator src/tools/ft_sensor_joint_pose_calibrator.cpp)
 
 set(runtime_targets
+  space_assembly_runtime_bringup
   space_assembly_runtime_trajectory
   space_assembly_runtime_recording
   space_assembly_runtime_watchdog
@@ -103,6 +111,7 @@ foreach(target IN LISTS runtime_targets)
 endforeach()
 
 target_link_libraries(space_assembly_runtime_trajectory ${catkin_LIBRARIES} yaml-cpp)
+target_link_libraries(space_assembly_runtime_bringup ${catkin_LIBRARIES})
 target_link_libraries(space_assembly_runtime_recording ${catkin_LIBRARIES})
 target_link_libraries(space_assembly_runtime_watchdog ${catkin_LIBRARIES})
 target_link_libraries(cartesian_planner space_assembly_runtime_trajectory ${catkin_LIBRARIES} yaml-cpp)
@@ -116,7 +125,7 @@ target_link_libraries(robot_profile_static_tf_publisher ${catkin_LIBRARIES})
 target_link_libraries(experiment_recorder space_assembly_runtime_recording ${catkin_LIBRARIES})
 target_link_libraries(trajectory_tracking_recorder space_assembly_runtime_recording ${catkin_LIBRARIES})
 target_link_libraries(reset_home ${catkin_LIBRARIES} Franka::Franka)
-target_link_libraries(set_franka_load ${catkin_LIBRARIES})
+target_link_libraries(set_franka_load space_assembly_runtime_bringup ${catkin_LIBRARIES})
 target_link_libraries(ft_sensor_joint_pose_calibrator ${catkin_LIBRARIES} Franka::Franka)
 
 if(CATKIN_ENABLE_TESTING)
@@ -125,6 +134,17 @@ if(CATKIN_ENABLE_TESTING)
       -DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
       -P ${CMAKE_CURRENT_SOURCE_DIR}/test/robot_profile_consumer_contract_test.cmake
   )
+
+  catkin_add_gtest(franka_bringup_config_test
+    test/franka_bringup_config_test.cpp
+  )
+  if(TARGET franka_bringup_config_test)
+    target_compile_features(franka_bringup_config_test PRIVATE cxx_std_17)
+    target_link_libraries(franka_bringup_config_test
+      space_assembly_runtime_bringup
+      ${catkin_LIBRARIES}
+    )
+  endif()
 
   catkin_add_gtest(controller_watchdog_policy_test
     test/controller_watchdog_test.cpp

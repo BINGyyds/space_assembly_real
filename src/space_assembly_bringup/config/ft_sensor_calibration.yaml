@@ -1,11 +1,10 @@
 # 力传感器静态标定配置说明：
 # - operation.mode: 标定程序模式，可选 collect_static_sample、solve_static_calibration、single_pose_bias。
 # - topics: raw wrench、Franka state 和补偿后 contact wrench 的 ROS topic。
-# - frames.sensor: 传感器相对 TCP 的安装外参；TCP 与输出 frame 由 robot profile 提供。
-# - gravity.base: Franka base/world frame 中的重力加速度，单位 m/s^2。
+# - TCP、传感器安装外参、物理 sensor id 与重力只来自 robot profile。
 # - sampling: 多姿态静态采样参数，时间单位为 s，频率单位为 Hz。
 # - outputs: 标定结果 YAML 和样本 CSV 输出路径。
-# 使用前需要确认 CAD/实测得到的 R_T_S 和 p_T_S 与真实安装一致。
+# 使用前需要确认 robot profile 中的 CAD/实测外参与真实安装一致。
 ft_sensor_calibrator:
   # 标定操作配置说明：
   # - mode: collect_static_sample 追加当前静态姿态样本；solve_static_calibration 读取 CSV 并求解参数。
@@ -20,22 +19,6 @@ ft_sensor_calibrator:
     raw_wrench: /space_assembly/ft_sensor/raw
     state: /franka_state_controller/franka_states
     output: /space_assembly/ft_sensor/contact_wrench
-
-  # Frame 配置说明：
-  # - sensor.rotation_tcp_sensor: 将传感器 frame {S} 中的向量转到 TCP frame {T} 的 3x3 旋转矩阵，行主序。
-  # - sensor.position_tcp_sensor: 传感器测量原点相对 {T} 原点的位置，表达在 {T} 中，单位 m。
-  # 当前安装中，{S} 相对 {T} 绕 {T} 的 z 轴旋转 180 deg。
-  frames:
-    sensor:
-      rotation_tcp_sensor: [-1.0, 0.0, 0.0,
-                             0.0, -1.0, 0.0,
-                             0.0, 0.0, 1.0]
-      position_tcp_sensor: [0.0, 0.0, 0.0488]
-
-  # 重力配置说明：
-  # - base: Franka base/world frame 中的重力加速度向量，单位 m/s^2。
-  gravity:
-    base: [0.0, 0.0, -9.80665]
 
   # 采样配置说明：
   # - pose_count: 旧交互式 multi_pose_static 的目标姿态数；正式流程每次只采一个静态姿态。
@@ -59,10 +42,8 @@ ft_sensor_calibrator:
 
 # 力传感器补偿发布配置说明：
 # - topics: raw wrench、Franka state 和补偿后 contact wrench 的 ROS topic。
-# - frames.sensor: 与标定阶段一致的传感器安装外参；frame 不一致会直接导致补偿方向错误。
-# - gravity.base: Franka base/world frame 中的重力加速度，单位 m/s^2。
+# - 安装外参、重力与批准的标定只来自 robot profile。
 # - publisher: 输出频率和一阶低通滤波系数。
-# - calibration: 标定得到的负载质量、质心和等效 wrench 零偏。
 ft_sensor_contact_wrench_publisher:
   # Topic 配置说明：
   # - raw_wrench: 传感器原始 wrench topic，单位应为 N 和 N*m。
@@ -73,36 +54,9 @@ ft_sensor_contact_wrench_publisher:
     state: /franka_state_controller/franka_states
     output: /space_assembly/ft_sensor/contact_wrench
 
-  # Frame 配置说明：
-  # - sensor.rotation_tcp_sensor: 将传感器 frame {S} 中的向量转到 TCP frame {T} 的 3x3 旋转矩阵，行主序。
-  # - sensor.position_tcp_sensor: 传感器测量原点相对 {T} 原点的位置，表达在 {T} 中，单位 m。
-  frames:
-    sensor:
-      rotation_tcp_sensor: [-1.0, 0.0, 0.0,
-                             0.0, -1.0, 0.0,
-                             0.0, 0.0, 1.0]
-      position_tcp_sensor: [0.0, 0.0, 0.0488]
-
-  # 重力配置说明：
-  # - base: Franka base/world frame 中的重力加速度向量，单位 m/s^2。
-  gravity:
-    base: [0.0, 0.0, -9.80665]
-
   # 发布器配置说明：
   # - publish_rate: contact wrench 发布频率，单位 Hz。
   # - filter_alpha: 一阶低通滤波系数，0 表示几乎不更新，1 表示不过滤。
   publisher:
     publish_rate: 100.0
     filter_alpha: 0.2
-
-  # 标定参数配置说明：
-  # - mass: attachment 后端负载质量，单位 kg；mass <= 0 时不会做重力补偿。
-  # - center_of_mass_tcp: 负载质心相对 TCP/attachment 原点的位置，表达在 TCP frame 中，单位 m。
-  # - force_bias_tcp: raw force 转到 TCP frame 后的等效零偏，单位 N。
-  # - torque_bias_tcp: raw torque 转到 TCP frame 后的等效零偏，单位 N*m。
-  # 以下参数由 ft_sensor_calibrator 标定后更新。
-  calibration:
-    mass: 0.184227275
-    center_of_mass_tcp: [0.0, 0.0, 0.0461319336]
-    force_bias_tcp: [0.760384833, -1.02036425, 1.24905744]
-    torque_bias_tcp: [0.0442778993, 0.0284940364, 0.00120937]
