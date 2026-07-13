@@ -4,30 +4,16 @@
   <arg name="arm_id" default="$(arg robot)" />
   <arg name="load_gripper" default="false" />
   <arg name="xacro_args" default="" />
-  <arg name="interface_namespace" default="/space_assembly" />
-  <arg name="profile_root_ns" default="/space_assembly/profiles" />
-  <arg name="validated_profile_root_ns"
-       value="$(eval arg('profile_root_ns').rstrip('/') if arg('profile_root_ns').startswith('/') and arg('profile_root_ns').rstrip('/') else 1 / 0)" />
-  <arg name="robot_profile" default="panda_attachment_v1" />
-  <arg name="robot_config_ns" default="/space_assembly/profiles/robots/$(arg robot_profile)" />
-  <arg name="load_robot_profile" default="true" />
-  <arg name="collision_profile" default="panda_conservative_v1" />
-  <arg name="validated_collision_profile"
-       value="$(eval arg('collision_profile') if arg('collision_profile') and arg('collision_profile').isascii() and arg('collision_profile')[0].isalpha() and arg('collision_profile').replace('_', '').isalnum() else 1 / 0)" />
-  <arg name="collision_config_ns"
-       value="$(eval arg('validated_profile_root_ns') + '/collision/' + arg('validated_collision_profile'))" />
-  <arg name="franka_load_config" default="" />
 
-  <include if="$(arg load_robot_profile)"
-           file="$(find space_assembly_bringup)/launch/load_robot_profile.launch">
-    <arg name="profile_name" value="$(arg robot_profile)" />
-    <arg name="robot_config_ns" value="$(arg robot_config_ns)" />
-  </include>
-
-  <include file="$(find space_assembly_bringup)/launch/load_control_profiles.launch">
-    <arg name="profile_root_ns" value="$(arg validated_profile_root_ns)" />
-    <arg name="collision_profile" value="$(arg validated_collision_profile)" />
-  </include>
+  <!-- 硬件和安全配置只有一个正式来源。 -->
+  <group ns="/space_assembly/config/robot" clear_params="true">
+    <rosparam command="load"
+              file="$(find space_assembly_bringup)/config/robot.yaml" />
+  </group>
+  <group ns="/space_assembly/config/safety" clear_params="true">
+    <rosparam command="load"
+              file="$(find space_assembly_bringup)/config/safety.yaml" />
+  </group>
 
   <include file="$(find franka_control)/launch/franka_control.launch">
     <arg name="robot_ip" value="$(arg robot_ip)" />
@@ -37,25 +23,12 @@
     <arg name="xacro_args" value="$(arg xacro_args)" />
   </include>
 
-  <group ns="/space_assembly/legacy/franka_load_config" clear_params="true">
-    <rosparam if="$(eval arg('franka_load_config') != '')"
-              file="$(arg franka_load_config)"
-              command="load"
-              ns="/space_assembly/legacy/franka_load_config"
-              subst_value="true" />
-  </group>
-
+  <!-- load 与完整 collision 数组都成功后，此节点才发布 live safety 状态。 -->
   <node pkg="space_assembly_runtime"
         type="set_franka_load"
         name="set_franka_load"
         clear_params="true"
         output="screen"
         required="true">
-    <param name="robot_config_ns" value="$(arg robot_config_ns)" />
-    <param name="collision_config_ns" value="$(arg collision_config_ns)" />
-    <param name="interface_namespace" value="$(arg interface_namespace)" />
-    <param if="$(eval arg('franka_load_config') != '')"
-           name="legacy_franka_load_config_ns"
-           value="/space_assembly/legacy/franka_load_config/set_franka_load" />
   </node>
 </launch>

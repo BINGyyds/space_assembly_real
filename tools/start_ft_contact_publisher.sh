@@ -14,7 +14,6 @@ if [[ -f /home/developer/catkin_ws/devel/setup.bash ]]; then
   source /home/developer/catkin_ws/devel/setup.bash
 fi
 
-# 启动六维力传感器补偿入口，"$@" 会原样透传 launch 参数。
-# 默认会同时启动 raw publisher；如果 raw 已单独运行，可传入 start_raw_publisher:=false。
-# 输出 /space_assembly/ft_sensor/contact_wrench。
-exec roslaunch space_assembly_bringup ft_sensor_contact_wrench_publisher.launch "$@"
+# 启动 raw 与补偿后的 contact wrench 两个独立进程。
+# 需先启动 hardware + control 会话，以消费同一 robot/experiment 配置快照。
+exec roslaunch space_assembly_bringup sensor.launch mode:=contact "$@"

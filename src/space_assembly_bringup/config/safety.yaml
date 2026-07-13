@@ -1,0 +1,27 @@
+schema_version: 1
+profile_id: panda_safe
+profile_version: 1
+approved: true
+
+# 软件限幅不能超过控制器编译期 hard cap，超限时必须拒绝启动。
+software_torque_limits:
+  absolute_torque_limit: [60, 60, 60, 60, 10, 10, 10]
+  max_torque_rate: [800, 800, 800, 800, 800, 800, 800]
+
+trajectory_error_limits:
+  max_position_error: 0.05
+  max_orientation_error: 0.35
+
+# Franka collision/contact 数组必须整体应用成功后才允许加载力矩控制器。
+collision:
+  service:
+    name: /franka_control/set_full_collision_behavior
+    wait_timeout: 5.0
+  lower_torque_thresholds_acceleration: [20, 20, 18, 18, 16, 14, 12]
+  upper_torque_thresholds_acceleration: [20, 20, 18, 18, 16, 14, 12]
+  lower_torque_thresholds_nominal: [20, 20, 18, 18, 16, 14, 12]
+  upper_torque_thresholds_nominal: [20, 20, 18, 18, 16, 14, 12]
+  lower_force_thresholds_acceleration: [20, 20, 20, 25, 25, 25]
+  upper_force_thresholds_acceleration: [20, 20, 20, 25, 25, 25]
+  lower_force_thresholds_nominal: [20, 20, 20, 25, 25, 25]
+  upper_force_thresholds_nominal: [20, 20, 20, 25, 25, 25]

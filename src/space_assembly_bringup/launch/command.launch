@@ -1,0 +1,26 @@
+<launch>
+  <arg name="trajectory" default="" />
+  <arg name="mode" default="profile" />
+  <arg name="run_id" default="" />
+
+  <arg name="validated_trajectory"
+       value="$(eval arg('trajectory') if not arg('trajectory') or arg('trajectory').isascii() and arg('trajectory')[0].isalpha() and arg('trajectory').replace('_', '').isalnum() else 1 / 0)" />
+  <arg name="validated_mode"
+       value="$(eval arg('mode') if arg('mode') in ['profile', 'hold_current_tcp', 'single_cartesian', 'multi_cartesian'] else 1 / 0)" />
+
+  <!-- 命令必须使用 control.launch 已解析的同一份 experiment 快照。 -->
+  <node pkg="space_assembly_runtime"
+        type="planner_command_sender"
+        name="planner_command_sender"
+        clear_params="true"
+        output="screen">
+    <param name="interface_namespace" value="/space_assembly" />
+    <param if="$(eval arg('validated_trajectory') != '')"
+           name="trajectory"
+           value="$(arg validated_trajectory)" />
+    <param name="mode" value="$(arg validated_mode)" />
+    <param if="$(eval arg('run_id') != '')"
+           name="run_id"
+           value="$(arg run_id)" />
+  </node>
+</launch>

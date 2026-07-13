@@ -8,11 +8,11 @@ if [[ -f /opt/ros/noetic/setup.bash ]]; then
   source /opt/ros/noetic/setup.bash
 fi
 
-# 加载当前 catkin 工作区，保证 space_assembly_bringup 可见。
+# 加载当前 catkin 工作区，保证自定义消息类型可见。
 if [[ -f /home/developer/catkin_ws/devel/setup.bash ]]; then
   # shellcheck disable=SC1091
   source /home/developer/catkin_ws/devel/setup.bash
 fi
 
-# 启动 Foxglove bridge，"$@" 会原样透传 address、port 等参数。
-exec roslaunch space_assembly_bringup foxglove.launch "$@"
+# Foxglove 不占用本仓库的六个主要 launch 入口。
+exec roslaunch foxglove_bridge foxglove_bridge.launch "$@"

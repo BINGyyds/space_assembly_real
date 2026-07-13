@@ -3,11 +3,11 @@
 #include <string>
 
 #include <ros/ros.h>
-#include <space_assembly_common/interface_names.h>
+#include <space_assembly_common/ros_utils.h>
 #include <space_assembly_msgs/FtWrenchStamped.h>
 
 #include <space_assembly_sensor/kwcapture.h>
-#include <space_assembly_sensor/ft_sensor_profile.h>
+#include <space_assembly_sensor/ft_sensor.h>
 
 namespace {
 
@@ -15,14 +15,10 @@ constexpr int kSerialLinkMode = 0;
 constexpr int kDecodeMode28Bytes = 0;
 constexpr int kBaudRate = 460800;
 constexpr double g = 9.80665;
+constexpr const char *kRobotConfigNamespace =
+    "/space_assembly/config/robot";
 
-/**
- * @brief 将厂商 SDK 输出的 kgf / kgf*m 数据转换成 ROS 标准 SI wrench。
- * @param raw SDK 输出的六维数据，顺序为 Fx、Fy、Fz、Mx、My、Mz。
- * @param frame_id 发布消息使用的传感器坐标系名称。
- * @param stamp ROS 时间戳。
- * @return 单位为 N / N*m、带独立硬件帧号的 FT wrench。
- */
+// SDK 顺序为 Fx、Fy、Fz、Mx、My、Mz；发布前统一换算为 N 和 N*m。
 space_assembly_msgs::FtWrenchStamped
 makeWrenchMessage(const std::array<float, 6> &raw,
                   const std::string &frame_id, const ros::Time &stamp,
@@ -52,7 +48,6 @@ int main(int argc, char **argv)
     int device_index = 0;
     std::string serial_port;
     std::string interface_namespace;
-    std::string robot_config_ns;
     std::string frame_id;
 
     private_nh.param("device_index", device_index, 0);
@@ -63,24 +58,17 @@ int main(int argc, char **argv)
     std::string detail;
     if (!space_assembly_common::makeInterfaceNames(
             interface_namespace, &interface_names, &detail)) {
-        ROS_FATAL_STREAM("ft_sensor_raw_publisher: invalid `interface_namespace`: "
+        ROS_FATAL_STREAM("ft_sensor_raw_publisher: `interface_namespace` 无效: "
                          << detail);
         return 1;
     }
     ros::NodeHandle public_node_handle(interface_namespace);
-    if (!private_nh.getParam("robot_config_ns", robot_config_ns)) {
-        ROS_FATAL("ft_sensor_raw_publisher: required private parameter `robot_config_ns` is missing");
-        return 1;
-    }
-    if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(robot_config_ns, &detail)) {
-        ROS_FATAL_STREAM("ft_sensor_raw_publisher: invalid `robot_config_ns`: " << detail);
-        return 1;
-    }
-    ros::NodeHandle robot_profile_nh(robot_config_ns);
+    // 机器人与传感器安装参数只有一个正式来源，启动后不再切换。
+    ros::NodeHandle robot_profile_nh(kRobotConfigNamespace);
     space_assembly_sensor::FtSensorMountProfile mount_profile;
     if (!space_assembly_sensor::loadFtSensorMountProfile(robot_profile_nh, &mount_profile, &detail)) {
-        ROS_FATAL_STREAM("ft_sensor_raw_publisher: failed to load sensor mount from `"
-                         << robot_config_ns << "`: " << detail);
+        ROS_FATAL_STREAM("ft_sensor_raw_publisher: 无法从固定参数根读取传感器安装配置 `"
+                         << kRobotConfigNamespace << "`: " << detail);
         return 1;
     }
     frame_id = mount_profile.sensor_frame_id;
@@ -92,24 +80,25 @@ int main(int argc, char **argv)
     config.baudRate = kBaudRate;
 
     if (kwSetConfig(device_index, &config) != 0) {
-        ROS_FATAL_STREAM("ft_sensor_raw_publisher: failed to set SDK config, serial_port = " << serial_port);
+        ROS_FATAL_STREAM("ft_sensor_raw_publisher: SDK 配置失败，串口 = "
+                         << serial_port);
         return 1;
     }
 
     if (kwStartCapture(device_index) != 0) {
-        ROS_FATAL("ft_sensor_raw_publisher: failed to start SDK capture.");
+        ROS_FATAL("ft_sensor_raw_publisher: SDK 采集启动失败");
         kwResetConfig(device_index);
         return 1;
     }
 
-    ROS_INFO_STREAM("ft_sensor_raw_publisher: SDK version = " << kwGetSdkVersion());
-    ROS_INFO_STREAM("ft_sensor_raw_publisher: serial_port = " << serial_port);
-    ROS_INFO("ft_sensor_raw_publisher: SDK raw unit is treated as kgf / kgf*m, publishing N / N*m.");
+    ROS_INFO_STREAM("ft_sensor_raw_publisher: SDK 版本 = " << kwGetSdkVersion());
+    ROS_INFO_STREAM("ft_sensor_raw_publisher: 串口 = " << serial_port);
+    ROS_INFO("ft_sensor_raw_publisher: SDK 原始单位按 kgf / kgf*m 解释，发布单位为 N / N*m");
 
     ros::Publisher raw_wrench_publisher =
         public_node_handle.advertise<space_assembly_msgs::FtWrenchStamped>(
             interface_names.raw_wrench, 10);
-    ROS_INFO_STREAM("ft_sensor_raw_publisher: raw wrench topic = "
+    ROS_INFO_STREAM("ft_sensor_raw_publisher: 原始六维力 topic = "
                     << raw_wrench_publisher.getTopic());
 
     std::array<float, 6> raw{};
@@ -132,6 +121,6 @@ int main(int argc, char **argv)
 
     kwStopCapture(device_index);
     kwResetConfig(device_index);
-    ROS_INFO("ft_sensor_raw_publisher: capture stopped.");
+    ROS_INFO("ft_sensor_raw_publisher: 采集已停止");
     return 0;
 }

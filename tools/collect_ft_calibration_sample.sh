@@ -15,5 +15,8 @@ if [[ -f /home/developer/catkin_ws/devel/setup.bash ]]; then
 fi
 
 # 采集当前静止姿态的一行 FT sensor 静态样本，并追加到 CSV。
-# 运行前需要 raw publisher 和 franka_state_controller 已经正常发布 topic。
-exec roslaunch space_assembly_bringup ft_sensor_calibration.launch mode:=collect_static_sample "$@"
+# 运行前需保持 hardware 会话在线并确认末端静止；本脚本会自行启动 raw publisher。
+exec roslaunch space_assembly_bringup sensor.launch \
+  mode:=calibrate \
+  calibration_action:=collect_static_sample \
+  "$@"

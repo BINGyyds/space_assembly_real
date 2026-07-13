@@ -1,7 +1,7 @@
 #include <gtest/gtest.h>
 
-#include <space_assembly_common/reference_trajectory_sampler.h>
-#include <space_assembly_common/transformations.h>
+#include <space_assembly_common/trajectory.h>
+#include <space_assembly_common/geometry.h>
 
 namespace sampler = space_assembly_common::reference_trajectory;
 namespace transformations = space_assembly_common::transformations;
@@ -53,7 +53,7 @@ TEST(ReferenceTrajectorySampler, HoldsLastPointWhenRequested) {
 }
 
 TEST(ReferenceTrajectorySampler,
-     InterpolatesDesiredToolFeedforwardWrenchWhenBothPointsProvideIt) {
+     InterpolatesComplianceFrameFeedforwardWrenchWhenBothPointsProvideIt) {
   auto trajectory = makeTrajectory();
   trajectory.points[0].has_wrench = true;
   trajectory.points[0].wrench.force.x = 2.0;
@@ -67,13 +67,13 @@ TEST(ReferenceTrajectorySampler,
   sampler::ReferenceTrajectorySample sample;
   ASSERT_TRUE(sampler::sample(trajectory, ros::Time(11.0), 0.25, &sample));
   ASSERT_TRUE(sample.has_feedforward_wrench);
-  EXPECT_NEAR(sample.feedforward_wrench_desired_tool[0], 4.0, 1.0e-12);
-  EXPECT_NEAR(sample.feedforward_wrench_desired_tool[1], 0.0, 1.0e-12);
-  EXPECT_NEAR(sample.feedforward_wrench_desired_tool[5], 2.0, 1.0e-12);
+  EXPECT_NEAR(sample.feedforward_wrench_compliance_frame[0], 4.0, 1.0e-12);
+  EXPECT_NEAR(sample.feedforward_wrench_compliance_frame[1], 0.0, 1.0e-12);
+  EXPECT_NEAR(sample.feedforward_wrench_compliance_frame[5], 2.0, 1.0e-12);
 }
 
 TEST(ReferenceTrajectorySampler,
-     SelectsTheAvailableDesiredToolFeedforwardWrenchAtOneSidedSegments) {
+     SelectsAvailableComplianceFrameWrenchAtOneSidedSegments) {
   auto start_only = makeTrajectory();
   start_only.points[0].has_wrench = true;
   start_only.points[0].wrench.force.z = 3.0;
@@ -82,23 +82,23 @@ TEST(ReferenceTrajectorySampler,
   ASSERT_TRUE(
       sampler::sample(start_only, ros::Time(11.5), 0.25, &sample));
   ASSERT_TRUE(sample.has_feedforward_wrench);
-  EXPECT_NEAR(sample.feedforward_wrench_desired_tool[2], 3.0, 1.0e-12);
+  EXPECT_NEAR(sample.feedforward_wrench_compliance_frame[2], 3.0, 1.0e-12);
 
   auto end_only = makeTrajectory();
   end_only.points[1].has_wrench = true;
   end_only.points[1].wrench.torque.y = -5.0;
   ASSERT_TRUE(sampler::sample(end_only, ros::Time(10.5), 0.25, &sample));
   ASSERT_TRUE(sample.has_feedforward_wrench);
-  EXPECT_NEAR(sample.feedforward_wrench_desired_tool[4], -5.0, 1.0e-12);
+  EXPECT_NEAR(sample.feedforward_wrench_compliance_frame[4], -5.0, 1.0e-12);
 }
 
 TEST(ReferenceTrajectorySampler,
-     ReturnsZeroWhenNoDesiredToolFeedforwardWrenchIsPresent) {
+     ReturnsZeroWhenNoComplianceFrameFeedforwardWrenchIsPresent) {
   const auto trajectory = makeTrajectory();
   sampler::ReferenceTrajectorySample sample;
   ASSERT_TRUE(sampler::sample(trajectory, ros::Time(11.0), 0.25, &sample));
   EXPECT_FALSE(sample.has_feedforward_wrench);
-  EXPECT_TRUE(sample.feedforward_wrench_desired_tool.isZero());
+  EXPECT_TRUE(sample.feedforward_wrench_compliance_frame.isZero());
 }
 
 int main(int argc, char **argv) {

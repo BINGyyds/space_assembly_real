@@ -2,9 +2,8 @@
 
 #include <stdexcept>
 
-#include <space_assembly_common/transformations.h>
-#include <space_assembly_runtime/trajectory/cartesian_trajectory_builder.h>
-#include <space_assembly_runtime/trajectory/decoupled_trajectory.h>
+#include <space_assembly_common/geometry.h>
+#include <space_assembly_runtime/trajectory.h>
 
 namespace runtime = space_assembly_runtime;
 namespace transformations = space_assembly_common::transformations;

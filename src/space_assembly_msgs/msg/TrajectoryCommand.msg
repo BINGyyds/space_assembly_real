@@ -1,4 +1,4 @@
-# Type-safe command for the non-real-time Cartesian planner.
+# 非实时笛卡尔规划器使用的类型安全命令。
 std_msgs/Header header
 string command_id
 
@@ -8,7 +8,7 @@ uint8 MODE_SINGLE_CARTESIAN=2
 uint8 MODE_MULTI_CARTESIAN=3
 uint8 mode
 
-# MODE_PROFILE resolves all trajectory parameters from planner.yaml/profiles.
+# MODE_PROFILE 从 experiment.yaml 的命名轨迹配置解析全部参数。
 string profile_name
 
 uint8 TARGET_TYPE_ABSOLUTE=0

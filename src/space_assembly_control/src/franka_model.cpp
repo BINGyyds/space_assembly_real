@@ -3,8 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-#include <space_assembly_common/lie_group.h>
-#include <space_assembly_common/tcp_frame.h>
+#include <space_assembly_common/geometry.h>
 
 namespace space_assembly_control {
 namespace math {
@@ -94,7 +93,9 @@ Vector7d saturateTorqueRate(const Vector7d& desired,
     Vector7d output = desired;
     for (Eigen::Index index = 0; index < output.size(); ++index) {
         const double delta = desired[index] - previous[index];
-        output[index] = previous[index] + std::max(-max_delta_torque, std::min(delta, max_delta_torque));
+        output[index] = previous[index] +
+                        std::max(-max_delta_torque,
+                                 std::min(delta, max_delta_torque));
     }
     return output;
 }

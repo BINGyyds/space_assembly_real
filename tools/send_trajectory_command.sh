@@ -15,5 +15,5 @@ if [[ -f /home/developer/catkin_ws/devel/setup.bash ]]; then
 fi
 
 # 等待 controller/planner ready 后发送一次 TrajectoryCommand。
-# 例如：tools/send_trajectory_command.sh trajectory_profile:=circle_test
-exec roslaunch space_assembly_bringup planner_command.launch "$@"
+# 例如：tools/send_trajectory_command.sh trajectory:=circle_test
+exec roslaunch space_assembly_bringup command.launch "$@"

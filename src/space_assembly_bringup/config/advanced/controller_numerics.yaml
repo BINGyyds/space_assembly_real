@@ -1,4 +1,0 @@
-schema_version: 1
-pseudoinverse_damping: 1.0e-4
-operational_space_damping: 1.0e-4
-jacobian_dot_cutoff_hz: 10.0

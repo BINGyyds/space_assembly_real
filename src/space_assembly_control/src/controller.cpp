@@ -9,16 +9,16 @@
 #include <ros/service.h>
 #include <space_assembly_msgs/HardwareSafetyStatus.h>
 
-#include "space_assembly_control/controller_startup_validation.h"
-#include "space_assembly_control/hardware_safety_status_matcher.h"
-#include "space_assembly_control/impedance_algorithm_factory.h"
-#include "space_assembly_control/impedance_input_builder.h"
+#include "space_assembly_control/controller_configuration.h"
+#include "space_assembly_control/hardware_safety.h"
+#include "space_assembly_control/impedance_controller.h"
 
 namespace space_assembly_control {
 
 namespace {
 
-constexpr double kHardwareSafetyStatusWaitTimeoutSeconds = 5.0;
+// 覆盖硬件侧 load 与 collision 两段服务等待，并保留启动调度余量。
+constexpr double kHardwareSafetyStatusWaitTimeoutSeconds = 15.0;
 
 [[maybe_unused]] const char *
 hardwareSafetyStatusName(HardwareSafetyMatchStatus status) {
@@ -27,10 +27,10 @@ hardwareSafetyStatusName(HardwareSafetyMatchStatus status) {
     return "ready";
   case HardwareSafetyMatchStatus::kInvalidExpectedRobotProfileId:
     return "invalid_expected_robot_profile_id";
-  case HardwareSafetyMatchStatus::kInvalidExpectedCollisionProfileId:
-    return "invalid_expected_collision_profile_id";
-  case HardwareSafetyMatchStatus::kInvalidExpectedCollisionProfileVersion:
-    return "invalid_expected_collision_profile_version";
+  case HardwareSafetyMatchStatus::kInvalidExpectedSafetyProfileId:
+    return "invalid_expected_safety_profile_id";
+  case HardwareSafetyMatchStatus::kInvalidExpectedSafetyProfileVersion:
+    return "invalid_expected_safety_profile_version";
   case HardwareSafetyMatchStatus::kServiceUnavailable:
     return "service_unavailable";
   case HardwareSafetyMatchStatus::kTransportFailure:
@@ -41,12 +41,12 @@ hardwareSafetyStatusName(HardwareSafetyMatchStatus status) {
     return "empty_observed_robot_profile_id";
   case HardwareSafetyMatchStatus::kRobotProfileIdMismatch:
     return "robot_profile_id_mismatch";
-  case HardwareSafetyMatchStatus::kEmptyObservedCollisionProfileId:
-    return "empty_observed_collision_profile_id";
-  case HardwareSafetyMatchStatus::kCollisionProfileIdMismatch:
-    return "collision_profile_id_mismatch";
-  case HardwareSafetyMatchStatus::kCollisionProfileVersionMismatch:
-    return "collision_profile_version_mismatch";
+  case HardwareSafetyMatchStatus::kEmptyObservedSafetyProfileId:
+    return "empty_observed_safety_profile_id";
+  case HardwareSafetyMatchStatus::kSafetyProfileIdMismatch:
+    return "safety_profile_id_mismatch";
+  case HardwareSafetyMatchStatus::kSafetyProfileVersionMismatch:
+    return "safety_profile_version_mismatch";
   }
   return "unknown";
 }
@@ -55,6 +55,8 @@ ControllerFaultCode faultForRobotHealth(RobotHealthFault fault) noexcept {
   switch (fault) {
   case RobotHealthFault::kNone:
     return ControllerFaultCode::kNone;
+  case RobotHealthFault::kInvalidPeriod:
+    return ControllerFaultCode::kInvalidPeriod;
   case RobotHealthFault::kInvalidData:
     return ControllerFaultCode::kInvalidModel;
   case RobotHealthFault::kRobotError:
@@ -87,20 +89,6 @@ complianceFrameName(const ComplianceFrame frame) noexcept {
   return "invalid";
 }
 
-[[maybe_unused]] const char *configSourceName(const ConfigSource source) noexcept {
-  switch (source) {
-  case ConfigSource::kCodeDefault:
-    return "code_default";
-  case ConfigSource::kCanonical:
-    return "canonical";
-  case ConfigSource::kLegacy:
-    return "legacy";
-  case ConfigSource::kExplicitScalar:
-    return "explicit_scalar";
-  }
-  return "invalid";
-}
-
 } // namespace
 
 bool Controller::init(hardware_interface::RobotHW *robot_hw,
@@ -113,7 +101,7 @@ bool Controller::init(hardware_interface::RobotHW *robot_hw,
   }
   ros::NodeHandle public_node_handle(interface_namespace_);
   controller_core_ =
-      std::make_unique<ControllerCore>(torque_safety_limits_);
+      std::make_unique<ControllerCore>(configuration_.torque_safety_limits);
   if (!controller_core_->valid()) {
     ROS_ERROR_STREAM("Controller: invalid torque safety configuration");
     return false;
@@ -121,10 +109,8 @@ bool Controller::init(hardware_interface::RobotHW *robot_hw,
   ControllerIdentity identity;
   identity.controller_type = configuration_.algorithm_profile.controller_type;
   identity.compliance_frame = configuration_.compliance_frame;
-  identity.control_frame_source = configuration_.control_frame_source;
-  identity.controller_profile_name = configuration_.profile_name;
   if (!runtime_.init(node_handle, public_node_handle, robot_profile_,
-                     interface_names_, identity, runtime_configuration_)) {
+                     interface_names_, identity, configuration_.runtime)) {
     return false;
   }
 
@@ -133,30 +119,17 @@ bool Controller::init(hardware_interface::RobotHW *robot_hw,
   }
 
   ROS_INFO_STREAM(
-      "Controller: profile=" << configuration_.profile_name
-                              << ", controller_type="
-                              << controllerTypeName(
-                                     configuration_.algorithm_profile
-                                         .controller_type)
-                              << ", compliance_frame="
-                              << complianceFrameName(
-                                     configuration_.compliance_frame)
-                              << ", control_frame_source="
-                              << configSourceName(
-                                     configuration_.control_frame_source)
-                              << ", controller_config_ns="
-                              << controller_config_ns_
-                              << ", advanced_config_ns="
-                              << advanced_config_ns_
-                              << ", collision_config_ns="
-                              << collision_config_ns_
-                              << ", robot_config_ns=" << robot_config_ns_
-                              << ", TCP frame=" << robot_profile_.tcp.frame_id);
-  ROS_INFO_STREAM("Controller: listening on " << runtime_.trajectoryTopic()
-                                              << ", status on "
-                                              << runtime_.statusTopic()
-                                              << ", cancel on "
-                                              << runtime_.cancelTopic());
+      "控制器初始化完成：controller="
+      << controllerTypeName(identity.controller_type)
+      << ", force_frame="
+      << complianceFrameName(configuration_.compliance_frame)
+      << ", robot_id=" << robot_profile_.profile_name
+      << ", safety_id=" << configuration_.safety.profile_id << "_v"
+      << configuration_.safety.profile_version
+      << ", TCP=" << robot_profile_.tcp.frame_id);
+  ROS_INFO_STREAM("控制器接口：trajectory=" << runtime_.trajectoryTopic()
+                  << ", status=" << runtime_.statusTopic()
+                  << ", cancel=" << runtime_.cancelTopic());
   return true;
 }
 
@@ -183,7 +156,7 @@ void Controller::update(const ros::Time &time, const ros::Duration &period) {
       robot_profile_.tcp.transform_ee_tcp);
   const double steady_dt = period.toSec();
   if (!std::isfinite(steady_dt) || steady_dt <= 0.0 ||
-      steady_dt > torque_safety_limits_.max_period) {
+      steady_dt > configuration_.torque_safety_limits.max_period) {
     ++deadline_overrun_count_;
   }
   RobotHealthData health_data;
@@ -294,10 +267,30 @@ void Controller::update(const ros::Time &time, const ros::Duration &period) {
 void Controller::stopping(const ros::Time & /*time*/) {}
 
 bool Controller::loadParameters(ros::NodeHandle &node_handle) {
-  std::string candidate_interface_namespace;
-  node_handle.param<std::string>("interface_namespace",
-                                 candidate_interface_namespace,
-                                 "/space_assembly");
+  constexpr const char *kInterfaceNamespace = "/space_assembly";
+  constexpr const char *kRobotConfigNamespace =
+      "/space_assembly/config/robot";
+  constexpr const char *kSafetyConfigNamespace =
+      "/space_assembly/config/safety";
+  constexpr const char *kControllerNamespace =
+      "/space_assembly/config/control/controllers";
+
+  const std::string candidate_interface_namespace = kInterfaceNamespace;
+  std::string candidate_controller;
+  std::string candidate_force_frame;
+  if (!node_handle.getParam("controller", candidate_controller) ||
+      !node_handle.getParam("force_frame", candidate_force_frame)) {
+    ROS_ERROR_STREAM(
+        "Controller: controller and force_frame are required strings");
+    return false;
+  }
+  if (candidate_controller != "classical" && candidate_controller != "se3") {
+    ROS_ERROR_STREAM("Controller: controller must be classical or se3");
+    return false;
+  }
+  const std::string candidate_controller_config_ns =
+      std::string(kControllerNamespace) + "/" + candidate_controller;
+
   space_assembly_common::InterfaceNames candidate_interface_names;
   std::string detail;
   if (!space_assembly_common::makeInterfaceNames(
@@ -307,228 +300,47 @@ bool Controller::loadParameters(ros::NodeHandle &node_handle) {
     return false;
   }
 
-  if (!node_handle.getParam("robot_config_ns", robot_config_ns_)) {
-    ROS_ERROR_STREAM(
-        "Controller: required string parameter robot_config_ns is missing");
-    return false;
-  }
-  std::string namespace_detail;
-  if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
-          robot_config_ns_, &namespace_detail)) {
-    ROS_ERROR_STREAM(
-        "Controller: required robot_config_ns must be a non-empty, "
-        "syntactically valid absolute ROS namespace; received `"
-        << robot_config_ns_ << "`: " << namespace_detail);
-    return false;
-  }
-  ros::NodeHandle robot_profile_nh(robot_config_ns_);
+  ros::NodeHandle robot_profile_nh(kRobotConfigNamespace);
   XmlRpc::XmlRpcValue robot_profile_root;
   if (!robot_profile_nh.getParam("", robot_profile_root)) {
     ROS_ERROR_STREAM("Controller: robot profile namespace `"
-                     << robot_config_ns_ << "` is missing");
+                     << kRobotConfigNamespace << "` is missing");
     return false;
   }
   space_assembly_common::RobotKinematicsProfile candidate_robot_profile;
   if (!space_assembly_common::parseRobotKinematicsProfile(
           robot_profile_root, &candidate_robot_profile, &detail)) {
     ROS_ERROR_STREAM("Controller: failed to parse robot profile from `"
-                     << robot_config_ns_ << "`: " << detail);
-    return false;
-  }
-  const std::size_t robot_leaf_separator = robot_config_ns_.find_last_of('/');
-  if (candidate_robot_profile.profile_name !=
-      robot_config_ns_.substr(robot_leaf_separator + 1U)) {
-    ROS_ERROR_STREAM("Controller: robot profile_name does not match selected "
-                     "namespace leaf");
+                     << kRobotConfigNamespace << "`: " << detail);
     return false;
   }
 
-  if (!node_handle.getParam("controller_config_ns", controller_config_ns_)) {
-    ROS_ERROR_STREAM(
-        "Controller: required string parameter controller_config_ns is "
-        "missing");
-    return false;
-  }
-  if (!validateAbsoluteControllerNamespace(controller_config_ns_,
-                                           &namespace_detail)) {
-    ROS_ERROR_STREAM(
-        "Controller: required controller_config_ns must be a non-empty, "
-        "syntactically valid absolute ROS namespace; received `"
-        << controller_config_ns_ << "`: " << namespace_detail);
-    return false;
-  }
-  if (!node_handle.getParam("advanced_config_ns", advanced_config_ns_)) {
-    ROS_ERROR_STREAM(
-        "Controller: required string parameter advanced_config_ns is "
-        "missing");
-    return false;
-  }
-  if (!validateAbsoluteControllerNamespace(advanced_config_ns_,
-                                           &namespace_detail)) {
-    ROS_ERROR_STREAM(
-        "Controller: required advanced_config_ns must be a non-empty, "
-        "syntactically valid absolute ROS namespace; received `"
-        << advanced_config_ns_ << "`: " << namespace_detail);
-    return false;
-  }
-  std::string candidate_collision_config_ns;
-  if (!node_handle.getParam("collision_config_ns",
-                            candidate_collision_config_ns)) {
-    ROS_ERROR_STREAM(
-        "Controller: required string parameter collision_config_ns is "
-        "missing");
-    return false;
-  }
-  if (!validateAbsoluteControllerNamespace(candidate_collision_config_ns,
-                                           &namespace_detail)) {
-    ROS_ERROR_STREAM(
-        "Controller: collision_config_ns must be a valid absolute profile "
-        "namespace; received `"
-        << candidate_collision_config_ns << "`: " << namespace_detail);
-    return false;
-  }
-  HardwareSafetyExpectation candidate_hardware_safety_expectation;
-  if (!makeHardwareSafetyExpectationFromSelection(
-          candidate_robot_profile.profile_name,
-          candidate_collision_config_ns,
-          &candidate_hardware_safety_expectation, &detail)) {
-    ROS_ERROR_STREAM("Controller: invalid collision selection `"
-                     << candidate_collision_config_ns << "`: " << detail);
-    return false;
-  }
-
-  std::string candidate_legacy_controller_config_ns;
-  std::string candidate_legacy_impedance_config_ns;
-  std::string candidate_override_config_ns;
-  node_handle.param<std::string>("legacy_controller_config_ns",
-                                 candidate_legacy_controller_config_ns, "");
-  node_handle.param<std::string>("legacy_impedance_config_ns",
-                                 candidate_legacy_impedance_config_ns, "");
-  node_handle.param<std::string>(
-      "override_config_ns", candidate_override_config_ns,
-      candidate_interface_namespace +
-          "/overrides/space_assembly_controller");
-
-  auto validate_optional_namespace = [&](const std::string &parameter_name,
-                                         const std::string &value) {
-    (void)parameter_name;
-    if (value.empty()) {
-      return true;
-    }
-    std::string validation_detail;
-    if (!validateAbsoluteControllerNamespace(value, &validation_detail)) {
-      ROS_ERROR_STREAM("Controller: " << parameter_name
-                                       << " is invalid: "
-                                       << validation_detail);
-      return false;
-    }
-    return true;
-  };
-  if (!validate_optional_namespace("legacy_controller_config_ns",
-                                   candidate_legacy_controller_config_ns) ||
-      !validate_optional_namespace("legacy_impedance_config_ns",
-                                   candidate_legacy_impedance_config_ns) ||
-      !validate_optional_namespace("override_config_ns",
-                                   candidate_override_config_ns)) {
-    return false;
-  }
-
-  XmlRpc::XmlRpcValue legacy_controller_root;
-  XmlRpc::XmlRpcValue legacy_impedance_root;
-  XmlRpc::XmlRpcValue override_root;
-  const XmlRpc::XmlRpcValue *legacy_controller_ptr = nullptr;
-  const XmlRpc::XmlRpcValue *legacy_impedance_ptr = nullptr;
-  const XmlRpc::XmlRpcValue *override_ptr = nullptr;
-  if (!candidate_legacy_controller_config_ns.empty()) {
-    ros::NodeHandle legacy_controller_nh(
-        candidate_legacy_controller_config_ns);
-    if (!legacy_controller_nh.getParam("", legacy_controller_root)) {
-      ROS_ERROR_STREAM("Controller: explicit legacy controller namespace `"
-                       << candidate_legacy_controller_config_ns
-                       << "` is missing");
-      return false;
-    }
-    legacy_controller_ptr = &legacy_controller_root;
-  }
-  if (!candidate_legacy_impedance_config_ns.empty()) {
-    ros::NodeHandle legacy_impedance_nh(
-        candidate_legacy_impedance_config_ns);
-    if (!legacy_impedance_nh.getParam("", legacy_impedance_root)) {
-      ROS_ERROR_STREAM("Controller: explicit legacy impedance namespace `"
-                       << candidate_legacy_impedance_config_ns
-                       << "` is missing");
-      return false;
-    }
-    legacy_impedance_ptr = &legacy_impedance_root;
-  }
-  ros::NodeHandle override_nh(candidate_override_config_ns);
-  if (override_nh.getParam("", override_root)) {
-    override_ptr = &override_root;
-  }
-
-  ResolvedControllerSafetyConfiguration candidate_safety;
-  std::string safety_warning;
-  if (!resolveControllerSafetyConfiguration(
-          robot_profile_root, legacy_controller_ptr, legacy_impedance_ptr,
-          override_ptr, &candidate_safety, &safety_warning, &detail)) {
-    ROS_ERROR_STREAM("Controller: failed to resolve torque safety "
-                     "configuration: " << detail);
-    return false;
-  }
-  if (!safety_warning.empty()) {
-    ROS_WARN_STREAM("Controller: " << safety_warning);
-  }
-
-  ros::NodeHandle controller_config_nh(controller_config_ns_);
-  ros::NodeHandle advanced_config_nh(advanced_config_ns_);
+  ros::NodeHandle controller_config_nh(candidate_controller_config_ns);
+  ros::NodeHandle safety_config_nh(kSafetyConfigNamespace);
   ResolvedControllerConfiguration candidate_configuration;
   if (!loadControllerConfiguration(
-          controller_config_nh, advanced_config_nh, override_nh,
+          controller_config_nh, safety_config_nh, candidate_force_frame,
           &candidate_configuration, &detail)) {
-    ROS_ERROR_STREAM("Controller: failed to load startup strategy from `"
-                     << controller_config_ns_ << "` and `"
-                     << advanced_config_ns_ << "`: " << detail);
+    ROS_ERROR_STREAM("Controller: failed to load startup configuration: "
+                     << detail);
     return false;
-  }
-  if (legacy_impedance_ptr != nullptr &&
-      !applyLegacyImpedanceConfiguration(
-          *legacy_impedance_ptr, &candidate_configuration, &detail)) {
-    ROS_ERROR_STREAM("Controller: failed to convert explicit legacy "
-                     "impedance configuration: " << detail);
-    return false;
-  }
-  ResolvedControllerRuntimeConfiguration candidate_runtime_configuration;
-  std::string runtime_warning;
-  if (!resolveControllerRuntimeConfiguration(
-          legacy_controller_ptr, legacy_impedance_ptr, override_ptr,
-          &candidate_runtime_configuration, &runtime_warning, &detail)) {
-    ROS_ERROR_STREAM("Controller: failed to resolve strict runtime "
-                     "configuration: " << detail);
-    return false;
-  }
-  if (!runtime_warning.empty()) {
-    ROS_WARN_STREAM("Controller: " << runtime_warning);
   }
 
-  const std::size_t profile_separator = controller_config_ns_.find_last_of('/');
-  const std::string selected_profile_name =
-      controller_config_ns_.substr(profile_separator + 1);
-  if (candidate_configuration.profile_name != selected_profile_name) {
-    ROS_ERROR_STREAM(
-        "Controller: controller profile name mismatch in `"
-        << controller_config_ns_ << "` (profile_name=`"
-        << candidate_configuration.profile_name << "`, namespace selects `"
-        << selected_profile_name << "`); advanced namespace is `"
-        << advanced_config_ns_ << "`");
+  HardwareSafetyExpectation candidate_hardware_safety_expectation;
+  if (!makeHardwareSafetyExpectation(
+          candidate_robot_profile.profile_name,
+          candidate_configuration.safety.profile_id,
+          candidate_configuration.safety.profile_version,
+          &candidate_hardware_safety_expectation, &detail)) {
+    ROS_ERROR_STREAM("Controller: invalid robot/safety identity: " << detail);
     return false;
   }
 
   auto selected_algorithm = makeImpedanceAlgorithm(
       candidate_configuration.algorithm_profile, &detail);
   if (selected_algorithm == nullptr) {
-    ROS_ERROR_STREAM("Controller: failed to construct selected strategy from `"
-                     << controller_config_ns_ << "` with advanced settings `"
-                     << advanced_config_ns_ << "`: " << detail);
+    ROS_ERROR_STREAM("Controller: failed to construct selected strategy: "
+                     << detail);
     return false;
   }
   auto selected_frame_adapter = std::make_unique<ComplianceFrameAdapter>(
@@ -536,14 +348,11 @@ bool Controller::loadParameters(ros::NodeHandle &node_handle) {
       candidate_configuration.compliance_frame);
 
   robot_profile_ = std::move(candidate_robot_profile);
-  collision_config_ns_ = std::move(candidate_collision_config_ns);
   interface_namespace_ = std::move(candidate_interface_namespace);
   interface_names_ = std::move(candidate_interface_names);
   configuration_ = std::move(candidate_configuration);
-  runtime_configuration_ = std::move(candidate_runtime_configuration);
   hardware_safety_expectation_ =
       std::move(candidate_hardware_safety_expectation);
-  torque_safety_limits_ = candidate_safety.limits;
   frame_adapter_ = std::move(selected_frame_adapter);
   impedance_algorithm_ = std::move(selected_algorithm);
   return true;
@@ -565,10 +374,9 @@ bool Controller::verifyHardwareSafetyStatus(ros::NodeHandle &node_handle) {
     if (observation.transport_ok) {
       observation.ready = service.response.ready;
       observation.robot_profile_id = service.response.robot_profile_id;
-      observation.collision_profile_id =
-          service.response.collision_profile_id;
-      observation.collision_profile_version =
-          service.response.collision_profile_version;
+      observation.safety_profile_id = service.response.safety_profile_id;
+      observation.safety_profile_version =
+          service.response.safety_profile_version;
     }
   }
 
@@ -582,9 +390,9 @@ bool Controller::verifyHardwareSafetyStatus(ros::NodeHandle &node_handle) {
     return false;
   }
   ROS_INFO_STREAM("Controller: live hardware safety gate matched robot `"
-                  << observation.robot_profile_id << "` and collision `"
-                  << observation.collision_profile_id << "` v"
-                  << observation.collision_profile_version);
+                  << observation.robot_profile_id << "` and safety `"
+                  << observation.safety_profile_id << "` v"
+                  << observation.safety_profile_version);
   return true;
 }
 
@@ -634,8 +442,8 @@ bool Controller::computeImpedanceCommand(
   reference.desired_transform = desired.transform;
   reference.desired_body_twist = desired.body_twist;
   reference.desired_body_acceleration = desired.body_acceleration;
-  reference.feedforward_wrench_desired_tool =
-      desired.feedforward_wrench_desired_tool;
+  reference.feedforward_wrench_compliance_frame =
+      desired.feedforward_wrench_compliance_frame;
   reference.q_nominal = desired.q_nominal;
   ImpedanceInput input;
   if (!buildImpedanceInput(

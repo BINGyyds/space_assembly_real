@@ -12,18 +12,14 @@
 #include <hardware_interface/joint_command_interface.h>
 #include <ros/node_handle.h>
 
-#include "space_assembly_common/interface_names.h"
-#include "space_assembly_common/robot_profile.h"
-#include "space_assembly_control/compliance_frame_adapter.h"
-#include "space_assembly_control/controller_core.h"
-#include "space_assembly_control/controller_profile.h"
-#include "space_assembly_control/controller_runtime_configuration.h"
+#include "space_assembly_common/ros_utils.h"
+#include "space_assembly_common/robot_config.h"
+#include "space_assembly_control/controller_configuration.h"
 #include "space_assembly_control/controller_runtime.h"
-#include "space_assembly_control/controller_safety_configuration.h"
+#include "space_assembly_control/controller_safety.h"
 #include "space_assembly_control/franka_model.h"
-#include "space_assembly_control/hardware_safety_status_matcher.h"
-#include "space_assembly_control/impedance_algorithm.h"
-#include "space_assembly_control/robot_health_gate.h"
+#include "space_assembly_control/hardware_safety.h"
+#include "space_assembly_control/impedance_controller.h"
 
 namespace space_assembly_control {
 
@@ -31,7 +27,7 @@ namespace space_assembly_control {
  * @brief Space Assembly 通用 ROS-control 控制层。
  *
  * 控制器负责 ROS/hardware 集成、reference 选择和限幅，并把力矩计算委托给
- * 选定的阻抗算法。导纳控制接口先预留，后续再实现。
+ * 启动时选定的阻抗算法。
  */
 class Controller
     : public controller_interface::MultiInterfaceController<
@@ -68,16 +64,10 @@ private:
                                CommandResult *result);
   void resetSelectedAlgorithm();
 
-  std::string robot_config_ns_;
-  std::string controller_config_ns_;
-  std::string advanced_config_ns_;
-  std::string collision_config_ns_;
   std::string interface_namespace_;
   space_assembly_common::InterfaceNames interface_names_;
   space_assembly_common::RobotKinematicsProfile robot_profile_;
-  TorqueSafetyLimits torque_safety_limits_;
   ResolvedControllerConfiguration configuration_;
-  ResolvedControllerRuntimeConfiguration runtime_configuration_;
   HardwareSafetyExpectation hardware_safety_expectation_;
 
   ControllerRuntime runtime_;

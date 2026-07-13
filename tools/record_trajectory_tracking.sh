@@ -15,4 +15,4 @@ if [[ -f /home/developer/catkin_ws/devel/setup.bash ]]; then
 fi
 
 # 记录 planner 期望轨迹、Franka 实际 attachment 轨迹和对应误差 CSV。
-exec roslaunch space_assembly_bringup trajectory_tracking_recording.launch "$@"
+exec roslaunch space_assembly_bringup experiment.launch recording:=trajectory "$@"

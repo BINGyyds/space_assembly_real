@@ -1,0 +1,49 @@
+<launch>
+  <arg name="action" default="reset_home" />
+  <arg name="robot_ip" default="$(optenv FRANKA_ROBOT_IP 172.16.1.2)" />
+  <arg name="serial_port" default="/dev/ttyUSB0" />
+  <arg name="device_index" default="0" />
+
+  <arg name="validated_action"
+       value="$(eval arg('action') if arg('action') == 'reset_home' or arg('action') == 'ft_joint_calibration' else 1 / 0)" />
+
+  <group ns="/space_assembly/config/robot" clear_params="true">
+    <rosparam command="load"
+              file="$(find space_assembly_bringup)/config/robot.yaml" />
+  </group>
+  <group ns="/space_assembly/config/maintenance" clear_params="true">
+    <rosparam command="load"
+              file="$(find space_assembly_bringup)/config/maintenance.yaml" />
+  </group>
+
+  <!-- action 的严格二选一保证两个直连 FCI 工具不会同时启动。 -->
+  <node if="$(eval arg('validated_action') == 'reset_home')"
+        pkg="space_assembly_runtime"
+        type="reset_home"
+        name="reset_home"
+        clear_params="true"
+        output="screen">
+    <param name="robot_ip" value="$(arg robot_ip)" />
+  </node>
+
+  <node if="$(eval arg('validated_action') == 'ft_joint_calibration')"
+        pkg="space_assembly_sensor"
+        type="ft_sensor_raw_publisher"
+        name="ft_sensor_raw_publisher"
+        output="screen"
+        required="true">
+    <param name="serial_port" value="$(arg serial_port)" />
+    <param name="device_index" value="$(arg device_index)" />
+    <param name="interface_namespace" value="/space_assembly" />
+  </node>
+
+  <node if="$(eval arg('validated_action') == 'ft_joint_calibration')"
+        pkg="space_assembly_runtime"
+        type="ft_sensor_joint_pose_calibrator"
+        name="ft_sensor_joint_pose_calibrator"
+        clear_params="true"
+        output="screen"
+        required="true">
+    <param name="robot_ip" value="$(arg robot_ip)" />
+  </node>
+</launch>

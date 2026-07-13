@@ -7,10 +7,9 @@
 #include <controller_manager_msgs/ListControllers.h>
 #include <ros/names.h>
 #include <ros/ros.h>
-#include <space_assembly_common/interface_names.h>
-#include <space_assembly_common/lie_group.h>
-#include <space_assembly_common/robot_profile.h>
-#include <space_assembly_common/ros_params.h>
+#include <space_assembly_common/ros_utils.h>
+#include <space_assembly_common/geometry.h>
+#include <space_assembly_common/robot_config.h>
 #include <space_assembly_msgs/PlannerStatus.h>
 #include <space_assembly_msgs/TrajectoryCommand.h>
 #include <xmlrpcpp/XmlRpcValue.h>
@@ -19,6 +18,9 @@ namespace lie = space_assembly_common::lie_group;
 namespace ros_params = space_assembly_common::ros_params;
 
 namespace {
+
+constexpr const char *kExperimentConfigRoot =
+    "/space_assembly/config/experiment";
 
 std::uint8_t parseMode(const std::string &name) {
   if (name == "hold_current_tcp") {
@@ -84,27 +86,16 @@ public:
   }
 
 private:
-  void loadPlannerSection(const ros::NodeHandle &catalog_node) {
-    ros::NodeHandle planner_node(catalog_node, "planner");
-    planner_node.param<std::string>("default_profile", default_profile_,
-                                    default_profile_);
+  void loadPlannerSection(const ros::NodeHandle &trajectory_node) {
+    trajectory_node.param<std::string>("default_profile", default_profile_,
+                                       default_profile_);
   }
 
-  void loadSenderSection(const ros::NodeHandle &catalog_node,
-                         bool legacy_source) {
-    ros::NodeHandle sender_node(catalog_node, "command_sender");
+  void loadSenderSection(const ros::NodeHandle &trajectory_node) {
+    ros::NodeHandle sender_node(trajectory_node, "command");
     sender_node.param<std::string>("command_id", command_id_, command_id_);
-    if (legacy_source) {
-      std::string legacy_profile;
-      if (sender_node.getParam("profile_name", legacy_profile) &&
-          !legacy_profile.empty()) {
-        trajectory_profile_ = legacy_profile;
-      }
-    } else {
-      sender_node.param<std::string>("trajectory_profile",
-                                     trajectory_profile_,
-                                     trajectory_profile_);
-    }
+    sender_node.param<std::string>("trajectory_profile", trajectory_profile_,
+                                   trajectory_profile_);
     sender_node.param<std::string>("mode", mode_name_, mode_name_);
     sender_node.param<std::string>("target_type", target_type_name_,
                                    target_type_name_);
@@ -120,52 +111,6 @@ private:
     }
   }
 
-  void loadExplicitOverrides(const ros::NodeHandle &override_node) {
-    override_node.param<std::string>("controller_name", controller_name_,
-                                     controller_name_);
-    override_node.param<std::string>("controller_manager_ns",
-                                     controller_manager_ns_,
-                                     controller_manager_ns_);
-    override_node.param("controller_wait_timeout", controller_wait_timeout_,
-                        controller_wait_timeout_);
-    override_node.param<std::string>("command_id", command_id_, command_id_);
-    override_node.param<std::string>("mode", mode_name_, mode_name_);
-    override_node.param<std::string>("target_type", target_type_name_,
-                                     target_type_name_);
-    override_node.param("hold_last_point", hold_last_point_,
-                        hold_last_point_);
-
-    std::string explicit_profile;
-    std::string legacy_profile_alias;
-    const bool has_explicit_profile =
-        override_node.getParam("trajectory_profile", explicit_profile) &&
-        !explicit_profile.empty();
-    const bool has_legacy_alias =
-        override_node.getParam("profile_name", legacy_profile_alias) &&
-        !legacy_profile_alias.empty();
-    if (has_explicit_profile) {
-      trajectory_profile_ = explicit_profile;
-      if (has_legacy_alias && legacy_profile_alias != explicit_profile) {
-        ROS_WARN_STREAM(
-            "planner_command_sender: ignored deprecated profile_name=`"
-            << legacy_profile_alias << "` because trajectory_profile=`"
-            << explicit_profile << "` has explicit-scalar precedence");
-      }
-    } else if (has_legacy_alias) {
-      trajectory_profile_ = legacy_profile_alias;
-      ROS_WARN_STREAM(
-          "planner_command_sender: profile_name is deprecated; use "
-          "trajectory_profile");
-    }
-    if (!ros_params::readVector6Param(override_node, "relative_delta_body",
-                                      relative_delta_body_,
-                                      &relative_delta_body_)) {
-      throw std::runtime_error(
-          "planner_command_sender failed to read explicit "
-          "relative_delta_body");
-    }
-  }
-
   void loadParameters() {
     private_node_handle_.param<std::string>(
         "interface_namespace", interface_namespace_, "/space_assembly");
@@ -176,73 +121,30 @@ private:
           "planner_command_sender interface_namespace is invalid: " + detail);
     }
 
-    if (!private_node_handle_.getParam("trajectory_config_ns",
-                                       trajectory_config_ns_)) {
-      throw std::invalid_argument(
-          "planner_command_sender requires trajectory_config_ns");
-    }
-    if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
-            trajectory_config_ns_, &detail)) {
-      throw std::invalid_argument(
-          "planner_command_sender trajectory_config_ns is invalid: " +
-          detail);
-    }
-    private_node_handle_.param<std::string>(
-        "legacy_planner_config_ns", legacy_planner_config_ns_, "");
-    if (!legacy_planner_config_ns_.empty() &&
-        !space_assembly_common::validateAbsoluteRobotConfigNamespace(
-            legacy_planner_config_ns_, &detail)) {
-      throw std::invalid_argument(
-          "planner_command_sender legacy_planner_config_ns is invalid: " +
-          detail);
-    }
-    private_node_handle_.param<std::string>(
-        "override_config_ns", override_config_ns_,
-        interface_namespace_ + "/overrides/planner_command_sender");
-    if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
-            override_config_ns_, &detail)) {
-      throw std::invalid_argument(
-          "planner_command_sender override_config_ns is invalid: " + detail);
-    }
-
-    ros::NodeHandle canonical_catalog_node(trajectory_config_ns_);
+    ros::NodeHandle experiment_node(kExperimentConfigRoot);
     int schema_version = 0;
-    std::string catalog_name;
-    if (!canonical_catalog_node.getParam("schema_version", schema_version) ||
-        schema_version != 1 ||
-        !canonical_catalog_node.getParam("catalog_name", catalog_name) ||
-        catalog_name.empty()) {
+    if (!experiment_node.getParam("schema_version", schema_version) ||
+        schema_version != 1) {
       throw std::invalid_argument(
-          "planner_command_sender requires a canonical trajectory catalog");
-    }
-    const std::size_t leaf_separator =
-        trajectory_config_ns_.find_last_of('/');
-    if (catalog_name !=
-        trajectory_config_ns_.substr(leaf_separator + 1U)) {
-      throw std::invalid_argument(
-          "planner_command_sender catalog_name does not match namespace "
-          "selection");
+          "planner_command_sender 要求 experiment.yaml schema_version=1");
     }
 
-    loadPlannerSection(canonical_catalog_node);
+    ros::NodeHandle trajectory_node(experiment_node, "trajectory");
+    loadPlannerSection(trajectory_node);
     trajectory_profile_ = default_profile_;
-    loadSenderSection(canonical_catalog_node, false);
-    if (!legacy_planner_config_ns_.empty()) {
-      ros::NodeHandle legacy_catalog_node(legacy_planner_config_ns_);
-      XmlRpc::XmlRpcValue legacy_root;
-      if (!legacy_catalog_node.getParam("", legacy_root) ||
-          legacy_root.getType() != XmlRpc::XmlRpcValue::TypeStruct) {
-        throw std::invalid_argument(
-            "planner_command_sender explicit legacy planner root is missing");
-      }
-      loadPlannerSection(legacy_catalog_node);
-      trajectory_profile_ = default_profile_;
-      loadSenderSection(legacy_catalog_node, true);
-      ROS_WARN_STREAM(
-          "planner_command_sender: explicit legacy planner config overrides "
-          "canonical catalog `" << catalog_name << "`");
+    loadSenderSection(trajectory_node);
+
+    // 仅允许 launch 在启动时覆盖本次命令的轨迹、模式和运行标识。
+    std::string startup_trajectory;
+    if (private_node_handle_.getParam("trajectory", startup_trajectory) &&
+        !startup_trajectory.empty()) {
+      trajectory_profile_ = startup_trajectory;
     }
-    loadExplicitOverrides(ros::NodeHandle(override_config_ns_));
+    private_node_handle_.param<std::string>("mode", mode_name_, mode_name_);
+    std::string run_id;
+    if (private_node_handle_.getParam("run_id", run_id) && !run_id.empty()) {
+      command_id_ = run_id;
+    }
 
     if (controller_name_.empty()) {
       throw std::invalid_argument(
@@ -360,10 +262,7 @@ private:
   space_assembly_common::InterfaceNames interface_names_;
   std::string controller_name_ = "space_assembly_controller";
   std::string controller_manager_ns_ = "/controller_manager";
-  std::string trajectory_config_ns_;
-  std::string legacy_planner_config_ns_;
-  std::string override_config_ns_;
-  std::string default_profile_ = "single_test";
+  std::string default_profile_ = "benchmark";
   std::string command_id_ = "trajectory_command";
   std::string trajectory_profile_;
   std::string mode_name_ = "profile";

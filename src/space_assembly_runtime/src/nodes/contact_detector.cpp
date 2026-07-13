@@ -6,17 +6,19 @@
 #include <utility>
 
 #include <ros/ros.h>
-#include <space_assembly_common/interface_names.h>
-#include <space_assembly_common/robot_profile.h>
+#include <space_assembly_common/ros_utils.h>
 #include <space_assembly_msgs/ContactState.h>
 #include <space_assembly_msgs/FtWrenchStamped.h>
 #include <std_msgs/Header.h>
-#include <xmlrpcpp/XmlRpcValue.h>
 
-#include "space_assembly_runtime/contact_detector_policy.h"
-#include "space_assembly_runtime/recording/recording_profile.h"
+#include "space_assembly_runtime/policies.h"
 
 namespace runtime = space_assembly_runtime;
+
+namespace {
+constexpr const char *kExperimentConfigRoot =
+    "/space_assembly/config/experiment";
+}  // namespace
 
 class ContactDetector {
 public:
@@ -42,13 +44,11 @@ public:
     watchdog_timer_ = node_handle_.createWallTimer(
         ros::WallDuration(0.010), &ContactDetector::watchdogCallback, this);
 
-    ROS_INFO_STREAM(
-        "contact_detector: contact wrench topic = "
-        << contact_subscriber_.getTopic());
-    ROS_INFO_STREAM(
-        "contact_detector: contact state topic = "
-        << state_publisher_.getTopic());
-    ROS_INFO_STREAM("contact_detector: on/off threshold = "
+    ROS_INFO_STREAM("contact_detector: 接触力话题 = "
+                    << contact_subscriber_.getTopic());
+    ROS_INFO_STREAM("contact_detector: 接触状态话题 = "
+                    << state_publisher_.getTopic());
+    ROS_INFO_STREAM("contact_detector: 接通/释放阈值 = "
                     << on_threshold_ << " / " << off_threshold_);
   }
 
@@ -63,47 +63,14 @@ private:
           "contact_detector interface_namespace is invalid: " + detail);
     }
 
-    std::string recording_config_ns;
-    if (!private_node_handle_.getParam("recording_config_ns",
-                                       recording_config_ns) ||
-        !space_assembly_common::validateAbsoluteRobotConfigNamespace(
-            recording_config_ns, &detail)) {
+    ros::NodeHandle experiment_node(kExperimentConfigRoot);
+    int schema_version = 0;
+    if (!experiment_node.getParam("schema_version", schema_version) ||
+        schema_version != 1) {
       throw std::runtime_error(
-          "contact_detector requires a valid recording_config_ns: " +
-          detail);
+          "contact_detector 要求 experiment.yaml schema_version=1");
     }
-    ros::NodeHandle selected_config(recording_config_ns);
-    XmlRpc::XmlRpcValue canonical_root;
-    if (!selected_config.getParam("", canonical_root) ||
-        !space_assembly_runtime::recording::
-            validateCanonicalRecordingProfile(
-                canonical_root, recording_config_ns, &detail)) {
-      throw std::runtime_error(
-          "contact_detector canonical recording profile is invalid: " +
-          detail);
-    }
-    std::string legacy_recording_config_ns;
-    private_node_handle_.param<std::string>(
-        "legacy_recording_config_ns", legacy_recording_config_ns, "");
-    if (!legacy_recording_config_ns.empty()) {
-      if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
-              legacy_recording_config_ns, &detail)) {
-        throw std::runtime_error(
-            "contact_detector legacy recording namespace is invalid: " +
-            detail);
-      }
-      selected_config = ros::NodeHandle(legacy_recording_config_ns);
-      ROS_WARN_STREAM(
-          "contact_detector: explicit legacy recording config overrides `"
-          << recording_config_ns << "`");
-    }
-    XmlRpc::XmlRpcValue selected_root;
-    if (!selected_config.getParam("", selected_root) ||
-        selected_root.getType() != XmlRpc::XmlRpcValue::TypeStruct) {
-      throw std::runtime_error(
-          "contact_detector selected recording configuration is missing");
-    }
-    ros::NodeHandle detector_nh(selected_config, "contact_detector");
+    ros::NodeHandle detector_nh(experiment_node, "contact_detector");
 
     detector_nh.param("contact_on_threshold", on_threshold_, on_threshold_);
     detector_nh.param("contact_off_threshold", off_threshold_, off_threshold_);
@@ -182,8 +149,7 @@ private:
     if (!has_live_state_) {
       return;
     }
-    // Fail closed without erasing the last accepted source identity.  A
-    // repeated/replayed wrench must remain rejected after this invalid state.
+    // 失效时保留最后一次有效源身份，防止重复或重放样本重新变为有效。
     policy_.invalidate();
     watchdog_.disarm();
     space_assembly_msgs::ContactState state;
@@ -198,7 +164,7 @@ private:
     state.off_threshold = off_threshold_;
     state_publisher_.publish(state);
     has_live_state_ = false;
-    ROS_WARN_STREAM("contact_detector: invalidated contact state: " << reason);
+    ROS_WARN_STREAM("contact_detector: 接触状态已失效: " << reason);
   }
 
   ros::NodeHandle node_handle_;

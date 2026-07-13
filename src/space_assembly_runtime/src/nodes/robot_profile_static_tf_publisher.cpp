@@ -3,36 +3,20 @@
 #include <Eigen/Geometry>
 #include <geometry_msgs/TransformStamped.h>
 #include <ros/ros.h>
-#include <space_assembly_common/robot_profile.h>
+#include <space_assembly_common/robot_config.h>
 #include <tf2_ros/static_transform_broadcaster.h>
 
 int main(int argc, char **argv) {
   ros::init(argc, argv, "robot_profile_static_tf_publisher");
-  ros::NodeHandle private_node_handle("~");
-
-  std::string robot_config_ns;
-  if (!private_node_handle.getParam("robot_config_ns", robot_config_ns)) {
-    ROS_FATAL("robot_profile_static_tf_publisher: required private parameter "
-              "`robot_config_ns` is missing");
-    return 1;
-  }
-
+  constexpr const char *kRobotConfigRoot = "/space_assembly/config/robot";
   std::string detail;
-  if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
-          robot_config_ns, &detail)) {
-    ROS_FATAL_STREAM(
-        "robot_profile_static_tf_publisher: invalid `robot_config_ns`: "
-        << detail);
-    return 1;
-  }
-
-  ros::NodeHandle robot_profile_node_handle(robot_config_ns);
+  ros::NodeHandle robot_profile_node_handle(kRobotConfigRoot);
   space_assembly_common::RobotKinematicsProfile robot_profile;
   if (!space_assembly_common::loadRobotKinematicsProfile(
           robot_profile_node_handle, &robot_profile, &detail)) {
     ROS_FATAL_STREAM(
-        "robot_profile_static_tf_publisher: failed to load robot profile from `"
-        << robot_config_ns << "`: " << detail);
+        "robot_profile_static_tf_publisher: 无法读取固定 robot.yaml: "
+        << detail);
     return 1;
   }
 
@@ -58,10 +42,10 @@ int main(int argc, char **argv) {
 
   tf2_ros::StaticTransformBroadcaster broadcaster;
   broadcaster.sendTransform(transform);
-  ROS_INFO_STREAM("robot_profile_static_tf_publisher: published "
+  ROS_INFO_STREAM("robot_profile_static_tf_publisher: 已发布 "
                   << transform.header.frame_id << " -> "
-                  << transform.child_frame_id << " from `" << robot_config_ns
-                  << "`");
+                  << transform.child_frame_id << "，配置根="
+                  << kRobotConfigRoot);
   ros::spin();
   return 0;
 }

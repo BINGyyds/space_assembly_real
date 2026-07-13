@@ -17,4 +17,4 @@ fi
 # 启动控制栈：加载自研 torque controller，并启动常驻 planner。
 # 使用前需要另一个终端已经启动 tools/start_hardware.sh。
 # 本脚本不会自动发送 hold 或 trajectory command，避免启动后机械臂立即运动。
-exec roslaunch space_assembly_bringup control_stack.launch "$@"
+exec roslaunch space_assembly_bringup control.launch "$@"

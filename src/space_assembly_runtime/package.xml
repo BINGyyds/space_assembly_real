@@ -19,7 +19,6 @@
   <depend>roscpp</depend>
   <depend>sensor_msgs</depend>
   <depend>space_assembly_common</depend>
-  <depend>space_assembly_control</depend>
   <depend>space_assembly_msgs</depend>
   <depend>space_assembly_sensor</depend>
   <depend>std_msgs</depend>
@@ -30,5 +29,4 @@
   <build_export_depend>yaml-cpp</build_export_depend>
   <exec_depend>yaml-cpp</exec_depend>
 
-  <test_depend>rostest</test_depend>
 </package>

@@ -1,127 +1,104 @@
 # Space Assembly Real
 
-Franka Panda 真机实验仓库，基于 ROS1 Noetic，提供笛卡尔阻抗控制、轨迹规划与跟踪、HPS74B 六维力传感器接入和实验数据记录。
+Franka Panda 真机实验仓库，基于 ROS1 Noetic，包含笛卡尔阻抗控制、轨迹规划、HPS74B 六维力传感器和实验数据记录。
 
-## Overview and Code Structure
+## 仓库结构
 
-实时控制只位于 `space_assembly_control`；规划、记录和 libfranka 独立工具统一位于非实时 `space_assembly_runtime`。正常控制时只有官方 `franka_control` 占用 FCI。
-
-| Package | 核心职责 |
+| Package | 职责 |
 | --- | --- |
-| `space_assembly_msgs` | 控制、轨迹、规划、接触和诊断消息 |
-| `space_assembly_common` | 李群、数学、坐标变换、ROS 参数和轨迹采样工具 |
-| `space_assembly_control` | 1 kHz `ros_control` torque controller、阻抗算法和力矩安全 |
-| `space_assembly_sensor` | HPS74B 驱动、FT 标定和 contact wrench 补偿 |
-| `space_assembly_runtime` | 笛卡尔规划、命令编排、实验记录和 libfranka 工具 |
-| `space_assembly_bringup` | YAML、launch 和系统组合 |
+| `space_assembly_msgs` | 控制、轨迹、接触和诊断消息 |
+| `space_assembly_common` | 几何、机器人固定配置、ROS 工具和轨迹采样 |
+| `space_assembly_control` | 1 kHz `ros_control` 力矩控制器和安全约束 |
+| `space_assembly_sensor` | HPS74B 驱动、FT 标定和接触力补偿 |
+| `space_assembly_runtime` | 规划、命令、记录和 libfranka 独立工具 |
+| `space_assembly_bringup` | 5 个 YAML 和 6 个 launch 入口 |
 
-## Dependencies
+实时控制只位于 `space_assembly_control`。规划、记录、传感器处理和 libfranka 工具均在非实时进程中；正常控制时只有官方 `franka_control` 占用 FCI。
 
-- Ubuntu 20.04、ROS Noetic、catkin tools
-- `franka_ros` / libfranka
-- Eigen3、yaml-cpp
-- Docker Engine 与 Docker Compose
-- HPS74B 厂商 SDK（已随 `space_assembly_sensor` 集成）
+## 配置
 
-## Development
+日常实验只维护以下 5 个文件：
+
+| 文件 | 需要修改的场景 |
+| --- | --- |
+| `config/robot.yaml` | 机器人、TCP、负载或传感器安装发生变化 |
+| `config/safety.yaml` | 经审核后调整软件限幅或 Franka 碰撞阈值 |
+| `config/control.yaml` | 调整 classical / SE(3) 增益 |
+| `config/experiment.yaml` | 修改轨迹、接触判定、滤波或记录参数 |
+| `config/maintenance.yaml` | 修改回位或 FT 标定流程 |
+
+配置固定加载到 `/space_assembly/config/{robot,safety,control,experiment,maintenance}`。仓库不再维护 profile 目录、legacy 覆盖树或运行时配置解析器。
+
+## 构建
 
 ```bash
 cp .env.example .env
 docker compose build
 docker compose up -d
 docker exec -it space_assembly_real_dev bash
-```
 
-容器内使用 Release 构建：
-
-```bash
 cd /home/developer/catkin_ws
 catkin config --cmake-args -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 catkin build
 source devel/setup.bash
 ```
 
-## Real Robot
+## 真机启动
 
-正常控制链路分终端启动：
+正常控制链路分三个终端启动：
 
 ```bash
-# Terminal 1: franka_control，唯一正式 FCI 客户端，并设置 load/collision
+# 终端 1：启动 franka_control，并强制应用 load 和完整 collision 数组
 tools/start_hardware.sh
 
-# Terminal 2: torque controller 与常驻 Cartesian planner
-tools/start_control_stack.sh
+# 终端 2：确认终端 1 已显示 safety ready，再选择控制器和力控坐标系
+tools/start_control_stack.sh controller:=se3 force_frame:=tool
 
-# Terminal 3: 发送 hold 或 planner profile 命令
+# 终端 3：保持当前位置，或发送 experiment.yaml 中的命名轨迹
 tools/send_hold_command.sh
-tools/send_trajectory_command.sh trajectory_profile:=single_test
+tools/send_trajectory_command.sh trajectory:=benchmark
 ```
 
-日常实验只需要选择少量启动期 profile：
+可选组合为：
 
 ```bash
-tools/start_hardware.sh \
-  robot_profile:=panda_attachment_v1 \
-  collision_profile:=panda_conservative_v1
-tools/start_control_stack.sh \
-  robot_profile:=panda_attachment_v1 \
-  controller_profile:=se3_default \
-  control_frame:=tool \
-  trajectory_catalog:=default_profiles
+tools/start_control_stack.sh controller:=classical force_frame:=base
+tools/start_control_stack.sh controller:=classical force_frame:=tool
+tools/start_control_stack.sh controller:=se3 force_frame:=base
+tools/start_control_stack.sh controller:=se3 force_frame:=tool
 ```
 
-`controller_config`、`impedance_config`、`planner_config`、
-`franka_load_config` 和 FT/recording 的旧 `config` 参数默认都是空字符串。
-它们仅用于显式迁移旧实验，不会在普通启动时生成 legacy 参数树。解析优先级为
-显式 scalar > 显式 legacy 文件 > canonical profile > 代码默认；任何来源都不能
-放宽编译期 hard cap、恢复 scalar collision 阈值或启用 measured-wrench torque
-feedback。每个 launch 在写入前会清空自己拥有的 legacy/override/private 参数树，
-因此前一次实验的条件参数不会污染下一次启动。
+`controller` 和 `force_frame` 只在控制器启动时读取。切换任一项都需要停止并重新加载控制器，控制周期内不存在字符串判断、参数读取或控制策略切换。
 
-`hardware.launch` 会从 robot profile 应用 Franka load，并从已审批的
-`collision_profile` 逐项应用八组碰撞数组；两步都成功后才常驻发布
-`/space_assembly/hardware/safety_status`。控制器只在该 live service 的 robot / collision
-身份与本次启动选择完全一致时初始化。若显式选择非默认碰撞 profile，hardware 与
-control stack 两个启动命令必须传入同一个 `collision_profile:=...`。
-`control_stack.launch` 启动时会运行一次 `print_resolved_config`，固定打印所选
-profile/namespace、algorithm/frame、TCP checksum、软件力矩限位、FT calibration
-状态和 collision identity，不输出完整变换或高频数据。
+`hardware.launch` 只有在负载和八组碰撞数组全部成功应用后才发布 live safety 状态。控制器会核对机器人身份和 `safety.yaml` 的安全身份；不匹配时拒绝启动。修改 `robot.yaml` 或 `safety.yaml` 后必须停止并重启整套 hardware + control 会话，同时递增相应身份/版本，不能只重载控制器。
 
-可选记录：
+## 传感器、记录与维护
+
+以下传感器和记录入口消费当前 hardware/control 会话的同一配置快照，应在前述两个终端就绪后启动；维护入口则必须先停止它们。
 
 ```bash
-tools/record_trajectory_tracking.sh
+# FT 原始数据或补偿后的接触力
+tools/start_ft_raw_publisher.sh
+tools/start_ft_contact_publisher.sh
+
+# 记录
+tools/record_trajectory_tracking.sh run_id:=tracking_001
 tools/record_experiment.sh run_id:=benchmark_001
-```
 
-实验结束后先停止 `control_stack` 和 `hardware/franka_control`，再运行直连 FCI 的回位工具：
+# 标定
+tools/collect_ft_calibration_sample.sh
+tools/solve_ft_calibration.sh
+tools/calibrate_ft_joint_poses.sh
 
-```bash
+# 停止 franka_control 后，独占 FCI 回位
 tools/reset_home.sh
 ```
 
-## FT Sensor
+FT 补偿标定只有在 `valid`、`approved`、身份和质量指标全部通过时才启用。仓库当前保留的历史标定未经确认，因此接触力发布会按安全策略拒绝启动，直至完成并审核新标定。
 
-```bash
-sudo chmod 666 /dev/ttyUSB0
-tools/start_ft_raw_publisher.sh
-tools/start_ft_contact_publisher.sh
-```
-
-标定流程和 frame 定义见 [末端六维力传感器标定](docs/ft_sensor_calibration.md)。
-
-## Foxglove
-
-```bash
-tools/start_foxglove.sh
-```
-
-在工控机本机连接 `ws://localhost:8765`。
-
-## Documentation
+## 文档
 
 - [架构总览](docs/architecture.md)
 - [调试与排障](docs/debugging.md)
 - [末端六维力传感器标定](docs/ft_sensor_calibration.md)
-- [实验路线与待办](docs/todo.md)
 - [Remote SSH 与 Dev Container](docs/remote_ssh_devcontainer.md)

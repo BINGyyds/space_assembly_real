@@ -1,8 +1,8 @@
 std_msgs/Header header
-# Hardware frame identity copied from the triggering FtWrenchStamped.
+# 从触发本次检测的 FtWrenchStamped 复制硬件帧身份。
 uint64 source_frame_number
-# False means the detector explicitly invalidated its last state after a
-# rejected sample or a steady-time input gap; consumers must fail closed.
+# false 表示检测器因拒绝样本或稳态时间断流而主动使上次状态失效；
+# 消费者必须按 fail-closed 处理。
 bool valid
 bool in_contact
 bool rising_edge

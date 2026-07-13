@@ -1,5 +1,21 @@
 #pragma once
 
+namespace space_assembly_control {
+
+class ControllerStatusPublishGate {
+public:
+  void reset() noexcept;
+  bool shouldAttempt(bool hard_fault_stop_requested, double control_period,
+                     double publish_interval) noexcept;
+  void recordPublished(bool hard_fault_stop_requested) noexcept;
+
+private:
+  double accumulated_period_{0.0};
+  bool hard_fault_status_published_{false};
+};
+
+} // namespace space_assembly_control
+
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -13,22 +29,18 @@
 #include <space_assembly_msgs/ReferenceTrajectory.h>
 #include <std_msgs/Empty.h>
 
-#include "space_assembly_common/interface_names.h"
-#include "space_assembly_common/robot_profile.h"
-#include "space_assembly_control/controller_core.h"
-#include "space_assembly_control/controller_profile.h"
-#include "space_assembly_control/controller_runtime_configuration.h"
-#include "space_assembly_control/controller_status_publish_gate.h"
+#include "space_assembly_common/ros_utils.h"
+#include "space_assembly_common/robot_config.h"
+#include "space_assembly_control/controller_safety.h"
+#include "space_assembly_control/controller_configuration.h"
 #include "space_assembly_control/franka_model.h"
-#include "space_assembly_control/trajectory_command_mailbox.h"
+#include "space_assembly_control/trajectory_command.h"
 
 namespace space_assembly_control {
 
 struct ControllerIdentity {
   ControllerType controller_type = ControllerType::kClassicalImpedance;
   ComplianceFrame compliance_frame = ComplianceFrame::kBase;
-  ConfigSource control_frame_source = ConfigSource::kCodeDefault;
-  std::string controller_profile_name;
 };
 
 class ControllerRuntime {
@@ -56,7 +68,7 @@ public:
             const space_assembly_common::RobotKinematicsProfile &robot_profile,
             const space_assembly_common::InterfaceNames &interface_names,
             const ControllerIdentity &identity,
-            const ResolvedControllerRuntimeConfiguration &configuration);
+            const ControllerRuntimeConfiguration &configuration);
   void starting(const ros::Time &time, const math::ModelData &model_data);
 
   ReferenceSelectionResult selectReference(
@@ -110,6 +122,7 @@ private:
   TrajectoryContinuityLimits trajectory_continuity_limits_;
   TrajectoryReceiptCounter receipt_counter_;
   TrajectoryCommandMailbox trajectory_mailbox_;
+  std::atomic<std::uint64_t> cancel_generation_{0};
   std::atomic<bool> cancel_requested_{false};
   ros::Subscriber trajectory_subscriber_;
   ros::Subscriber cancel_subscriber_;

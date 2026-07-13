@@ -14,5 +14,5 @@ if [[ -f /home/developer/catkin_ws/devel/setup.bash ]]; then
   source /home/developer/catkin_ws/devel/setup.bash
 fi
 
-# 启动 Home reset。"$@" 会原样透传 robot_ip、reset_config 等 roslaunch 参数。
-exec roslaunch space_assembly_bringup reset_home.launch "$@"
+# 启动 Home reset。"$@" 会原样透传 robot_ip 等硬件连接参数。
+exec roslaunch space_assembly_bringup maintenance.launch action:=reset_home "$@"

@@ -1,0 +1,41 @@
+<launch>
+  <arg name="recording" default="experiment" />
+  <arg name="run_id" default="experiment" />
+  <arg name="franka_state_topic"
+       default="/franka_state_controller/franka_states" />
+
+  <arg name="validated_recording"
+       value="$(eval arg('recording') if arg('recording') in ['none', 'experiment', 'trajectory'] else 1 / 0)" />
+
+  <!-- 记录进程只消费当前 hardware/control 会话的不可变配置快照。 -->
+  <node if="$(eval arg('validated_recording') == 'experiment')"
+        pkg="space_assembly_runtime"
+        type="contact_detector"
+        name="contact_detector"
+        clear_params="true"
+        output="screen">
+    <param name="interface_namespace" value="/space_assembly" />
+  </node>
+
+  <node if="$(eval arg('validated_recording') == 'experiment')"
+        pkg="space_assembly_runtime"
+        type="experiment_recorder"
+        name="experiment_recorder"
+        clear_params="true"
+        output="screen">
+    <param name="run_id" value="$(arg run_id)" />
+    <param name="interface_namespace" value="/space_assembly" />
+    <remap from="franka_states" to="$(arg franka_state_topic)" />
+  </node>
+
+  <node if="$(eval arg('validated_recording') == 'trajectory')"
+        pkg="space_assembly_runtime"
+        type="trajectory_tracking_recorder"
+        name="trajectory_tracking_recorder"
+        clear_params="true"
+        output="screen">
+    <param name="run_id" value="$(arg run_id)" />
+    <param name="interface_namespace" value="/space_assembly" />
+    <remap from="franka_states" to="$(arg franka_state_topic)" />
+  </node>
+</launch>

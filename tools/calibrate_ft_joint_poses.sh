@@ -17,4 +17,6 @@ fi
 # 使用 libfranka 直连 Franka，按 YAML 中配置的关节目标逐点运动、
 # 采集 FT sensor raw wrench 均值，并自动求解标定结果。
 # 运行时不要同时启动 tools/start_hardware.sh 或 tools/start_control_stack.sh。
-exec roslaunch space_assembly_bringup ft_sensor_joint_pose_calibration.launch "$@"
+exec roslaunch space_assembly_bringup maintenance.launch \
+  action:=ft_joint_calibration \
+  "$@"

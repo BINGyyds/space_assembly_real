@@ -32,15 +32,10 @@ include_directories(
 )
 
 add_library(${PROJECT_NAME}
-  src/config_resolution.cpp
-  src/interface_names.cpp
-  src/lie_group.cpp
-  src/math_utils.cpp
-  src/reference_trajectory_sampler.cpp
-  src/robot_profile.cpp
-  src/ros_params.cpp
-  src/tcp_frame.cpp
-  src/transformations.cpp
+  src/geometry.cpp
+  src/robot_config.cpp
+  src/ros_utils.cpp
+  src/trajectory.cpp
 )
 
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_17)
@@ -52,58 +47,28 @@ target_link_libraries(${PROJECT_NAME}
 )
 
 if(CATKIN_ENABLE_TESTING)
-  add_test(NAME ${PROJECT_NAME}_robot_profile_package_contract_test
-    COMMAND ${CMAKE_COMMAND}
-      -DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/test/robot_profile_package_contract_test.cmake
-  )
-
-  catkin_add_gtest(${PROJECT_NAME}_config_resolution_test
-    test/config_resolution_test.cpp
-  )
-  if(TARGET ${PROJECT_NAME}_config_resolution_test)
-    target_compile_features(${PROJECT_NAME}_config_resolution_test
-      PRIVATE cxx_std_17
-    )
-    target_link_libraries(${PROJECT_NAME}_config_resolution_test
-      ${PROJECT_NAME}
-      ${catkin_LIBRARIES}
-    )
-  endif()
-
-  catkin_add_gtest(${PROJECT_NAME}_robot_profile_test
-    test/robot_profile_test.cpp
-  )
-  if(TARGET ${PROJECT_NAME}_robot_profile_test)
-    target_compile_features(${PROJECT_NAME}_robot_profile_test PRIVATE cxx_std_17)
-    target_link_libraries(${PROJECT_NAME}_robot_profile_test ${PROJECT_NAME} ${catkin_LIBRARIES})
-  endif()
-
-  catkin_add_gtest(${PROJECT_NAME}_interface_names_test
-    test/interface_names_test.cpp
-  )
-  if(TARGET ${PROJECT_NAME}_interface_names_test)
-    target_compile_features(${PROJECT_NAME}_interface_names_test PRIVATE cxx_std_17)
-    target_link_libraries(${PROJECT_NAME}_interface_names_test
-      ${PROJECT_NAME}
-      ${catkin_LIBRARIES}
-    )
-  endif()
-
   catkin_add_gtest(${PROJECT_NAME}_geometry_test
     test/geometry_test.cpp
   )
   if(TARGET ${PROJECT_NAME}_geometry_test)
     target_compile_features(${PROJECT_NAME}_geometry_test PRIVATE cxx_std_17)
-    target_link_libraries(${PROJECT_NAME}_geometry_test ${PROJECT_NAME} ${catkin_LIBRARIES})
+    target_link_libraries(${PROJECT_NAME}_geometry_test
+      ${PROJECT_NAME}
+      ${catkin_LIBRARIES}
+    )
   endif()
 
   catkin_add_gtest(${PROJECT_NAME}_reference_trajectory_sampler_test
     test/reference_trajectory_sampler_test.cpp
   )
   if(TARGET ${PROJECT_NAME}_reference_trajectory_sampler_test)
-    target_compile_features(${PROJECT_NAME}_reference_trajectory_sampler_test PRIVATE cxx_std_17)
-    target_link_libraries(${PROJECT_NAME}_reference_trajectory_sampler_test ${PROJECT_NAME} ${catkin_LIBRARIES})
+    target_compile_features(${PROJECT_NAME}_reference_trajectory_sampler_test
+      PRIVATE cxx_std_17
+    )
+    target_link_libraries(${PROJECT_NAME}_reference_trajectory_sampler_test
+      ${PROJECT_NAME}
+      ${catkin_LIBRARIES}
+    )
   endif()
 endif()
 

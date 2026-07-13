@@ -1,7 +1,7 @@
-# Read-only live status for the hardware safety startup gate.
+# 硬件安全启动门使用的只读实时状态。
 ---
 bool ready
 string robot_profile_id
-string collision_profile_id
-int32 collision_profile_version
+string safety_profile_id
+int32 safety_profile_version
 string detail

@@ -1,9 +1,9 @@
 1. [x] FT sensor 示教/关节目标标定，并发布补偿后的 contact wrench。
-2. [x] 完成六包重构、类型化轨迹命令、profile 配置和统一 trajectory sampler。
+2. [x] 完成六包重构、类型化轨迹命令、固定配置根和统一 trajectory sampler。
 3. [x] 修正 body/world 几何 twist 语义、轨迹启动延迟和螺旋首末连续性。
 4. [ ] 用 `single_test` 依次验证 10 mm 单轴平移和 5 deg 单轴旋转，达到首轮跟踪验收指标。
-5. [ ] 用 `benchmark` profile 完成多点 approach -> final baseline，并冻结 controller/planner 参数。
-6. [ ] 用 `spiral_collection` profile 采集真实接触边界点，完成离线流形校准和最终论文实验。
+5. [ ] 用 `benchmark` 轨迹完成多点 approach -> final baseline，并冻结 controller/planner 参数。
+6. [ ] 用 `spiral_collection` 轨迹采集真实接触边界点，完成离线流形校准和最终论文实验。
 
 
 ## 真机数据采集与接触边界点云
@@ -61,7 +61,7 @@ C++ 优先原则：
 
 benchmark 与螺旋探索轨迹：
 
-- benchmark 使用 `tools/send_trajectory_command.sh profile_name:=benchmark`。
+- benchmark 使用 `tools/send_trajectory_command.sh trajectory:=benchmark`。
 - 当前默认 benchmark 轨迹为当前 attachment -> approach waypoint -> final waypoint；waypoint 用当前 attachment body-frame 相对位姿表达。
 - 离线接触流形采集新增 `spiral_exploration` planner 模式，手动触发，不做接触自动触发状态机。
 - `spiral_exploration` 参考仿真 `PegSpiralPoseTrajectory`：stage1/stage2 两段半径和 z 深度变化，并叠加 roll/pitch/yaw 正弦姿态振荡。

@@ -1,0 +1,55 @@
+schema_version: 1
+profile_name: panda_attachment_v1
+arm_id: panda
+joint_names:
+  - panda_joint1
+  - panda_joint2
+  - panda_joint3
+  - panda_joint4
+  - panda_joint5
+  - panda_joint6
+  - panda_joint7
+base_frame_id: panda_link0
+ee_frame_id: panda_EE
+
+# TCP 位姿表达在 Franka 末端 {E} 坐标系中。
+tcp:
+  tcp_frame_id: attachment
+  rotation_ee_tcp: [-0.70710678, -0.70710678, 0.0,
+                     0.70710678, -0.70710678, 0.0,
+                     0.0, 0.0, 1.0]
+  position_ee_tcp: [0.0, 0.0, 0.107]
+
+home_joint_position: [0.0, -0.7853981633974483, 0.0,
+                      -2.356194490192345, 0.0, 1.5707963267948966,
+                      0.7853981633974483]
+
+# 传感器测量原点相对于 attachment/TCP 的安装外参。
+# 首次正式标定前请在本段加入真实的 sensor_id；缺失时求解与补偿会安全拒绝。
+sensor_extrinsics:
+  sensor_frame_id: ft_sensor
+  rotation_tcp_sensor: [-1.0, 0.0, 0.0,
+                         0.0, -1.0, 0.0,
+                         0.0, 0.0, 1.0]
+  position_tcp_sensor: [0.0, 0.0, 0.0488]
+
+gravity:
+  base: [0.0, 0.0, -9.80665]
+
+# Franka load 均表达在 {E} 坐标系中。
+franka_load:
+  mass: 0.609
+  center_of_mass_ee: [0.0, 0.0, 0.132]
+  inertia_com_ee: [0.0003, 0.0, 0.0,
+                   0.0, 0.0003, 0.0,
+                   0.0, 0.0, 0.0002]
+
+# 这组历史 FT 标定缺少可信身份和质量指标，因此保持未批准状态。
+ft_compensation_calibration:
+  approved: false
+  valid: false
+  source: legacy_unverified
+  mass: 0.184227275
+  center_of_mass_tcp: [0.0, 0.0, 0.0461319336]
+  force_bias_tcp: [0.760384833, -1.02036425, 1.24905744]
+  torque_bias_tcp: [0.0442778993, 0.0284940364, 0.00120937]

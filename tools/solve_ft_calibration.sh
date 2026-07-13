@@ -15,4 +15,8 @@ if [[ -f /home/developer/catkin_ws/devel/setup.bash ]]; then
 fi
 
 # 从已采集的静态样本 CSV 中求解 FT sensor 零偏、负载质量和质心。
-exec roslaunch space_assembly_bringup ft_sensor_calibration.launch mode:=solve_static_calibration "$@"
+# 应在采样所用的同一 ROS 配置会话中运行，避免 robot 身份或安装外参变化。
+exec roslaunch space_assembly_bringup sensor.launch \
+  mode:=calibrate \
+  calibration_action:=solve_static_calibration \
+  "$@"

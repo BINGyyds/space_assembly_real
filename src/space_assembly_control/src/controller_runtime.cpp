@@ -1,14 +1,54 @@
 #include "space_assembly_control/controller_runtime.h"
 
+#include <cmath>
+
+namespace space_assembly_control {
+
+void ControllerStatusPublishGate::reset() noexcept {
+  accumulated_period_ = 0.0;
+  hard_fault_status_published_ = false;
+}
+
+bool ControllerStatusPublishGate::shouldAttempt(
+    bool hard_fault_stop_requested, double control_period,
+    double publish_interval) noexcept {
+  const bool valid_control_period =
+      std::isfinite(control_period) && control_period > 0.0;
+  if (valid_control_period) {
+    accumulated_period_ += control_period;
+    if (!std::isfinite(accumulated_period_)) {
+      accumulated_period_ =
+          std::isfinite(publish_interval) && publish_interval > 0.0
+              ? publish_interval
+              : 0.0;
+    }
+  }
+  if (hard_fault_stop_requested &&
+      (!hard_fault_status_published_ || !valid_control_period)) {
+    return true;
+  }
+  return std::isfinite(publish_interval) && publish_interval > 0.0 &&
+         accumulated_period_ >= publish_interval;
+}
+
+void ControllerStatusPublishGate::recordPublished(
+    bool hard_fault_stop_requested) noexcept {
+  accumulated_period_ = 0.0;
+  if (hard_fault_stop_requested) {
+    hard_fault_status_published_ = true;
+  }
+}
+
+} // namespace space_assembly_control
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <utility>
 
 #include <ros/console.h>
-#include <space_assembly_common/lie_group.h>
-#include <space_assembly_common/reference_trajectory_sampler.h>
-#include <space_assembly_common/transformations.h>
+#include <space_assembly_common/geometry.h>
+#include <space_assembly_common/trajectory.h>
 
 namespace space_assembly_control {
 
@@ -17,6 +57,7 @@ namespace reference_trajectory = space_assembly_common::reference_trajectory;
 namespace transformations = space_assembly_common::transformations;
 
 namespace {
+namespace controller_runtime_detail {
 
 static_assert(
     static_cast<std::uint8_t>(ControllerType::kClassicalImpedance) ==
@@ -29,18 +70,6 @@ static_assert(static_cast<std::uint8_t>(ComplianceFrame::kBase) ==
               space_assembly_msgs::ControllerStatus::COMPLIANCE_FRAME_BASE);
 static_assert(static_cast<std::uint8_t>(ComplianceFrame::kTool) ==
               space_assembly_msgs::ControllerStatus::COMPLIANCE_FRAME_TOOL);
-static_assert(static_cast<std::uint8_t>(ConfigSource::kCodeDefault) ==
-              space_assembly_msgs::ControllerStatus::
-                  CONTROL_FRAME_SOURCE_CODE_DEFAULT);
-static_assert(static_cast<std::uint8_t>(ConfigSource::kCanonical) ==
-              space_assembly_msgs::ControllerStatus::
-                  CONTROL_FRAME_SOURCE_CANONICAL);
-static_assert(static_cast<std::uint8_t>(ConfigSource::kLegacy) ==
-              space_assembly_msgs::ControllerStatus::
-                  CONTROL_FRAME_SOURCE_LEGACY);
-static_assert(static_cast<std::uint8_t>(ConfigSource::kExplicitScalar) ==
-              space_assembly_msgs::ControllerStatus::
-                  CONTROL_FRAME_SOURCE_EXPLICIT_SCALAR);
 static_assert(
     space_assembly_msgs::ControllerStatus::
         CONTROLLER_TYPE_CLASSICAL_IMPEDANCE ==
@@ -61,23 +90,6 @@ static_assert(space_assembly_msgs::ControllerStatus::ERROR_FRAME_BASE ==
 static_assert(
     space_assembly_msgs::ControllerStatus::ERROR_FRAME_CURRENT_TCP ==
     space_assembly_msgs::ControllerDiagnostics::ERROR_FRAME_CURRENT_TCP);
-static_assert(
-    space_assembly_msgs::ControllerStatus::CONTROL_FRAME_SOURCE_CODE_DEFAULT ==
-    space_assembly_msgs::ControllerDiagnostics::
-        CONTROL_FRAME_SOURCE_CODE_DEFAULT);
-static_assert(
-    space_assembly_msgs::ControllerStatus::CONTROL_FRAME_SOURCE_CANONICAL ==
-    space_assembly_msgs::ControllerDiagnostics::
-        CONTROL_FRAME_SOURCE_CANONICAL);
-static_assert(
-    space_assembly_msgs::ControllerStatus::CONTROL_FRAME_SOURCE_LEGACY ==
-    space_assembly_msgs::ControllerDiagnostics::CONTROL_FRAME_SOURCE_LEGACY);
-static_assert(
-    space_assembly_msgs::ControllerStatus::
-        CONTROL_FRAME_SOURCE_EXPLICIT_SCALAR ==
-    space_assembly_msgs::ControllerDiagnostics::
-        CONTROL_FRAME_SOURCE_EXPLICIT_SCALAR);
-
 bool validControllerType(const ControllerType type) noexcept {
   switch (type) {
   case ControllerType::kClassicalImpedance:
@@ -96,30 +108,18 @@ bool validComplianceFrame(const ComplianceFrame frame) noexcept {
   return false;
 }
 
-bool validConfigSource(const ConfigSource source) noexcept {
-  switch (source) {
-  case ConfigSource::kCodeDefault:
-  case ConfigSource::kCanonical:
-  case ConfigSource::kLegacy:
-  case ConfigSource::kExplicitScalar:
-    return true;
-  }
-  return false;
-}
-
+} // namespace controller_runtime_detail
 } // namespace
-
+using namespace controller_runtime_detail;
 bool ControllerRuntime::init(
     ros::NodeHandle &private_node_handle, ros::NodeHandle &public_node_handle,
     const space_assembly_common::RobotKinematicsProfile &robot_profile,
     const space_assembly_common::InterfaceNames &interface_names,
     const ControllerIdentity &identity,
-    const ResolvedControllerRuntimeConfiguration &configuration) {
+    const ControllerRuntimeConfiguration &configuration) {
   (void)private_node_handle;
   if (!validControllerType(identity.controller_type) ||
-      !validComplianceFrame(identity.compliance_frame) ||
-      !validConfigSource(identity.control_frame_source) ||
-      identity.controller_profile_name.empty()) {
+      !validComplianceFrame(identity.compliance_frame)) {
     ROS_ERROR_STREAM("ControllerRuntime: invalid fixed controller identity");
     return false;
   }
@@ -186,10 +186,6 @@ bool ControllerRuntime::init(
       identity.controller_type == ControllerType::kClassicalImpedance
           ? space_assembly_msgs::ControllerStatus::ERROR_FRAME_BASE
           : space_assembly_msgs::ControllerStatus::ERROR_FRAME_CURRENT_TCP;
-  status_publisher_->msg_.control_frame_source =
-      static_cast<std::uint8_t>(identity.control_frame_source);
-  status_publisher_->msg_.controller_profile_name =
-      identity.controller_profile_name;
   if (diagnostics_enabled_) {
     diagnostics_publisher_ = std::make_unique<realtime_tools::RealtimePublisher<
         space_assembly_msgs::ControllerDiagnostics>>(
@@ -203,10 +199,6 @@ bool ControllerRuntime::init(
             ? space_assembly_msgs::ControllerDiagnostics::ERROR_FRAME_BASE
             : space_assembly_msgs::ControllerDiagnostics::
                   ERROR_FRAME_CURRENT_TCP;
-    diagnostics_publisher_->msg_.control_frame_source =
-        static_cast<std::uint8_t>(identity.control_frame_source);
-    diagnostics_publisher_->msg_.controller_profile_name =
-        identity.controller_profile_name;
   }
   return true;
 }
@@ -215,7 +207,9 @@ void ControllerRuntime::starting(const ros::Time &time,
                                  const math::ModelData &model_data) {
   hold_joint_position_ = model_data.q;
   startup_transform_ = model_data.transform;
-  trajectory_mailbox_.markStarted(receipt_counter_.snapshot());
+  const std::uint64_t startup_generation = receipt_counter_.snapshot();
+  trajectory_mailbox_.markStarted(startup_generation);
+  cancel_generation_.store(startup_generation, std::memory_order_release);
   cancel_requested_.store(false, std::memory_order_release);
   status_publish_gate_.reset();
   last_diagnostics_publish_time_ = time;
@@ -262,6 +256,15 @@ void ControllerRuntime::trajectoryCallback(
 void ControllerRuntime::cancelCallback(
     const std_msgs::EmptyConstPtr &message) {
   (void)message;
+  std::uint64_t observed_generation =
+      cancel_generation_.load(std::memory_order_acquire);
+  const std::uint64_t cancel_generation = receipt_counter_.snapshot();
+  // 多个取消回调可能合并，切割线只能向前推进，不能被较旧回调回退。
+  while (observed_generation < cancel_generation &&
+         !cancel_generation_.compare_exchange_weak(
+             observed_generation, cancel_generation,
+             std::memory_order_acq_rel, std::memory_order_acquire)) {
+  }
   cancel_requested_.store(true, std::memory_order_release);
 }
 
@@ -281,6 +284,9 @@ ReferenceSelectionResult ControllerRuntime::selectReferenceAtSteadyTime(
 
   const auto *active_before_cancel = trajectory_mailbox_.active();
   if (cancel_requested_.exchange(false, std::memory_order_acq_rel)) {
+    const std::uint64_t cancel_generation =
+        cancel_generation_.load(std::memory_order_acquire);
+    result.generation = cancel_generation;
     if (active_before_cancel != nullptr) {
       result.generation = active_before_cancel->generation;
       result.command_age = std::max(
@@ -288,13 +294,15 @@ ReferenceSelectionResult ControllerRuntime::selectReferenceAtSteadyTime(
                                              active_before_cancel->receipt_steady)
                    .count());
     }
-    trajectory_mailbox_.clearActive();
+    // 清除取消请求到达前的 active/READY；之后收到的更高代际命令保留。
+    trajectory_mailbox_.markStarted(cancel_generation);
     result.event = ReferenceEvent::kCancelled;
     return result;
   }
 
   const bool had_active = trajectory_mailbox_.active() != nullptr;
-  const auto ready = trajectory_mailbox_.latestReady();
+  // 只有到达计划起点的命令才会在此处做连续性检查并原子切换。
+  const auto ready = trajectory_mailbox_.latestReady(steady_now);
   if (ready) {
     const geometry_msgs::Pose current_pose =
         transformations::poseFromTransform(model_data.transform);
@@ -347,9 +355,9 @@ ReferenceSelectionResult ControllerRuntime::selectReferenceAtSteadyTime(
   result.desired.transform = sample.transform;
   result.desired.body_twist = sample.body_twist;
   result.desired.body_acceleration = sample.body_acceleration;
-  result.desired.feedforward_wrench_desired_tool =
+  result.desired.feedforward_wrench_compliance_frame =
       sample.has_feedforward_wrench
-          ? sample.feedforward_wrench_desired_tool
+          ? sample.feedforward_wrench_compliance_frame
           : math::Vector6d::Zero();
   result.desired.q_nominal = nominalJointPosition();
   result.desired.trajectory_elapsed_time = elapsed;
@@ -436,8 +444,8 @@ void ControllerRuntime::publishStatus(
   for (std::size_t index = 0; index < math::kTaskDof; ++index) {
     message.error[index] = error[static_cast<Eigen::Index>(index)];
     message.error_dot[index] = error_dot[static_cast<Eigen::Index>(index)];
-    message.feedforward_wrench_desired_tool[index] =
-        selection.desired.feedforward_wrench_desired_tool[
+    message.feedforward_wrench_compliance_frame[index] =
+        selection.desired.feedforward_wrench_compliance_frame[
             static_cast<Eigen::Index>(index)];
   }
   for (std::size_t index = 0; index < math::kJointDof; ++index) {

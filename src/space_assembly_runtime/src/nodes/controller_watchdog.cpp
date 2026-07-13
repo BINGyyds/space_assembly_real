@@ -6,11 +6,11 @@
 #include <controller_manager_msgs/SwitchController.h>
 #include <ros/names.h>
 #include <ros/ros.h>
-#include <space_assembly_common/interface_names.h>
-#include <space_assembly_common/robot_profile.h>
+#include <space_assembly_common/ros_utils.h>
+#include <space_assembly_common/robot_config.h>
 #include <space_assembly_msgs/ControllerStatus.h>
 
-#include "space_assembly_runtime/controller_watchdog_policy.h"
+#include "space_assembly_runtime/policies.h"
 
 namespace space_assembly_runtime {
 namespace {
@@ -125,16 +125,14 @@ private:
     const bool stop_succeeded = call_succeeded && request.response.ok;
     policy_.recordStopAttempt(now, stop_succeeded);
     if (stop_succeeded) {
-      ROS_WARN_STREAM("controller_watchdog: stopped controller '"
-                      << controller_name_ << "' after HARD_FAULT");
+      ROS_WARN_STREAM("controller_watchdog: HARD_FAULT 后已停止控制器 '"
+                      << controller_name_ << "'");
     } else if (!call_succeeded) {
-      ROS_ERROR_STREAM("controller_watchdog: switch_controller call failed; "
-                       "will retry after "
-                       << retry_period_ << " s");
+      ROS_ERROR_STREAM("controller_watchdog: switch_controller 调用失败，将在 "
+                       << retry_period_ << " s 后重试");
     } else {
-      ROS_ERROR_STREAM("controller_watchdog: switch_controller rejected the "
-                       "stop request; will retry after "
-                       << retry_period_ << " s");
+      ROS_ERROR_STREAM("controller_watchdog: switch_controller 拒绝停止请求，将在 "
+                       << retry_period_ << " s 后重试");
     }
   }
 

@@ -2,10 +2,10 @@
 
 本仓库将末端六维力传感器作为独立传感器链路接入。HPS74B 通过 RS422 转串口读取，raw wrench 先发布为 ROS topic，标定与重力补偿在 `space_assembly_sensor` 中完成。补偿结果用于监测、接触检测和实验记录，不进入 `space_assembly_control` 的控制 torque。
 
-controller 的 `controller_profile` 与 `control_frame` 是启动期阻抗策略/柔顺轴
+controller 的 `controller` 与 `force_frame` 是启动期阻抗策略/柔顺轴
 选择，不是 FT feedback 开关。classical/base、classical/tool、SE(3)/base 和
 SE(3)/tool 四种组合都保持 measured/contact wrench 与 torque 路径隔离；只有
-trajectory 自带的 desired-tool wrench 作为正号前馈命令进入算法。
+trajectory 自带、按启动 `force_frame` 解释的 wrench 作为正号前馈命令进入算法。
 
 ## 参考方法
 
@@ -102,10 +102,9 @@ rostopic hz /space_assembly/ft_sensor/raw
 
 当前推荐使用示教采样入口：现场操作者用 Franka Desk / 示教模式手动摆到一个安全静止姿态，然后运行采样脚本。每次脚本只采集当前姿态的一行 raw wrench 均值并追加到 CSV，不自动控制机械臂运动。
 
-先启动 raw publisher 和 Franka hardware，使 raw wrench 与 Franka state 都可用：
+先启动 Franka hardware，使 Franka state 可用。采样入口会自行启动唯一的 raw publisher：
 
 ```bash
-tools/start_ft_raw_publisher.sh
 tools/start_hardware.sh
 ```
 
@@ -142,7 +141,7 @@ tools/solve_ft_calibration.sh
 /tmp/space_assembly_ft_sensor_calibration.yaml
 ```
 
-将生成 YAML 中 `ft_sensor_contact_wrench_publisher.calibration` 下的 `mass`、`center_of_mass_tcp`、`force_bias_tcp`、`torque_bias_tcp` 复制回 bringup 配置后，再启动补偿节点。
+求解器输出一段未批准的标定 YAML。核对传感器序列号、残差、条件数、样本数和物理参数后，将整段复制到 `robot.yaml/ft_compensation_calibration`，再由审核人员把 `approved` 改为 `true`。不要只复制质量、质心和零偏而丢失身份及质量字段。
 
 如果需要清空旧样本，直接删除旧 CSV 后重新采集：
 
@@ -154,26 +153,34 @@ rm -f /tmp/space_assembly_ft_sensor_samples.csv
 
 ## 关节目标自动采样
 
-如果已经确认一组 4-6 个安全关节姿态，也可以使用 libfranka 直连工具自动完成“逐点运动、静止采样、求解标定”。这条链路类似 `reset_home`，直接占用 Franka FCI，不启动 `franka_control`、`control_stack` 或自研 controller。
+如果已经确认一组 4-6 个安全关节姿态，也可以使用 libfranka 直连工具自动完成“逐点运动、静止采样、求解标定”。这条链路类似 `reset_home`，直接占用 Franka FCI，不启动 `franka_control`、`control.launch` 或自研 controller。
 
 配置文件：
 
 ```text
-src/space_assembly_bringup/config/ft_sensor_joint_pose_calibration.yaml
+src/space_assembly_bringup/config/maintenance.yaml
 ```
 
 重点配置：
 
 ```yaml
-motion:
+ft_calibration:
+  sample_count: 100
+  sample_rate_hz: 100.0
+  settle_time: 1.0
+  wait_timeout: 30.0
+  calibration_path: /tmp/space_assembly_ft_sensor_calibration.yaml
+  samples_csv: /tmp/space_assembly_ft_sensor_samples.csv
+
+ft_joint_calibration:
   speed_factor: 0.10
   joint_targets:
     - [q1, q2, q3, q4, q5, q6, q7]
-sampling:
-  settle_time: 1.0
-  sample_count: 100
-  sample_rate: 100.0
 ```
+
+手动示教和自动关节姿态标定共用 `ft_calibration` 的采样质量与输出参数；
+`ft_joint_calibration` 只保留自动运动真正特有的速度和关节目标。字段缺失、拼写
+错误或超出代码内固定上限都会在启动时被拒绝，不会回退到隐藏默认值。
 
 `joint_targets` 必须由现场确认安全。工具不会做 IK、碰撞检测或自动目标筛选。
 启动前仍会按 Panda 官方硬关节位置限位内缩 `1 mrad` 做 fail-closed 校验；
@@ -181,7 +188,8 @@ sampling:
 轨迹的派生时长和每周期命令也有不可放宽的有限范围检查。官方位置限位与
 FCI 轨迹必要条件见 [Franka robot specifications](https://frankarobotics.github.io/docs/robot_specifications.html)。
 
-raw `frame_id` 必须与 robot profile 的 `sensor_frame_id` 完全一致。采样中若
+raw `frame_id` 必须与 `robot.yaml/sensor_extrinsics/sensor_frame_id` 完全一致。
+正式求解前还必须在同一段配置中填写真实、稳定的 `sensor_id`。采样中若
 硬件帧号重启/回绕、ROS/steady 时钟回拨，或 source/steady 数据间隔超过
 50 ms，当前姿态已经累计的均值会清零并从新 epoch 重新采集，不会跨断流混样。
 
@@ -191,16 +199,9 @@ raw `frame_id` 必须与 robot profile 的 `sensor_frame_id` 完全一致。采�
 tools/calibrate_ft_joint_poses.sh
 ```
 
-如果 raw publisher 已经单独启动：
+运行期间可以同时打开 Foxglove；不要再启动第二个 raw publisher：
 
 ```bash
-tools/calibrate_ft_joint_poses.sh start_raw_publisher:=false
-```
-
-运行期间可以同时打开：
-
-```bash
-tools/start_ft_raw_publisher.sh
 tools/start_foxglove.sh
 ```
 
@@ -227,12 +228,6 @@ tools/start_control_stack.sh
 tools/start_ft_contact_publisher.sh
 ```
 
-如果 raw publisher 已经在另一个终端运行：
-
-```bash
-tools/start_ft_contact_publisher.sh start_raw_publisher:=false
-```
-
 `ft_sensor_contact_wrench_publisher` 仍然需要订阅 `/franka_state_controller/franka_states` 来计算当前 `attachment` 姿态。实际实验时，需要先由 `tools/start_hardware.sh` 提供 Franka state；补偿入口本身不启动 `franka_control`。
 
 补偿公式为：
@@ -243,17 +238,15 @@ wrench_contact_T = wrench_raw_T - wrench_bias_T - wrench_gravity_T
 
 其中重力 wrench 根据当前 `O_T_EE * T_EE_attachment`、标定质量和 `{T}` 中的质心实时计算。
 
-补偿后的 contact wrench 会做一阶低通滤波，参数在 `ft_sensor_calibration.yaml` 中配置：
+补偿后的 contact wrench 会做一阶低通滤波，参数在 `experiment.yaml` 中配置：
 
 ```yaml
-ft_sensor_contact_wrench_publisher:
-  publisher:
-    filter_cutoff_hz: 3.5514399210736487
+ft_contact:
+  filter_cutoff_hz: 3.5514399210736487
 ```
 
 `filter_cutoff_hz` 是连续时间一阶低通的物理截止频率，滤波系数会按相邻 raw
-源时间戳间隔计算。示例值与旧版在 100 Hz 下的 `filter_alpha=0.2` 等效；
-旧 `filter_alpha` 或 `publish_rate` 若仍存在，节点会拒绝启动并提示迁移。
+源时间戳间隔计算。示例值与 100 Hz 采样下的离散系数 0.2 等效。
 `/space_assembly/ft_sensor/raw` 始终保持原始发布，不做滤波。
 
 ## 接触监测与控制隔离
@@ -272,11 +265,11 @@ Franka 位姿同样使用 50 ms source/receipt TTL，并在 FT source stamp 两�
 容量受限的两级 pending 队列最多等待 50 ms；硬件 epoch/时钟/gap 变化会清除
 旧 pending，边界点不会跨断流或 source frame 跳变插值。
 
-旧配置兼容检查仍然 fail closed：若启动时显式设置 `external_wrench_feedback:=true`，控制器会拒绝启动。当前控制器唯一的六维前馈输入来自 `ReferenceTrajectoryPoint.has_wrench/wrench`；采样后在 `/space_assembly/control/status` 中发布为 `feedforward_wrench_desired_tool`。这个字段是 trajectory 命令数据，不是 FT 测量值。
+当前控制器唯一的六维前馈输入来自 `ReferenceTrajectoryPoint.has_wrench/wrench`；采样后在 `/space_assembly/control/status` 中发布为 `feedforward_wrench_compliance_frame`。其数值按启动时固定的 `force_frame` 解释，是 trajectory 命令数据，不是 FT 测量值。
 
 ## 验证
 
 - 无接触、多姿态下，`/space_assembly/ft_sensor/contact_wrench` 应接近零。
 - 手动沿传感器已知轴向轻推，Foxglove 中显示的力方向必须和坐标系定义一致。
 - 如果标定得到非正质量，优先检查 raw wrench 的符号、单位和 `R_T_S` 定义。
-- contact wrench 只用于监测、检测和记录；不要设置 `external_wrench_feedback:=true`，该 legacy 请求会拒绝控制器启动。
+- contact wrench 只用于监测、检测和记录，不进入实时控制力矩路径。

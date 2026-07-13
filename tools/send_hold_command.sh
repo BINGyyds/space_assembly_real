@@ -15,7 +15,6 @@ if [[ -f /home/developer/catkin_ws/devel/setup.bash ]]; then
 fi
 
 # 发送保持当前 attachment 位姿的类型化命令。
-exec roslaunch space_assembly_bringup planner_command.launch \
-  command_id:=hold_current_pose \
+exec roslaunch space_assembly_bringup command.launch \
   mode:=hold_current_tcp \
   "$@"

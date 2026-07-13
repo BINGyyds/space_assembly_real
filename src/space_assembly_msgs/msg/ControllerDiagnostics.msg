@@ -9,16 +9,9 @@ uint8 COMPLIANCE_FRAME_TOOL=1
 uint8 ERROR_FRAME_BASE=0
 uint8 ERROR_FRAME_CURRENT_TCP=1
 
-uint8 CONTROL_FRAME_SOURCE_CODE_DEFAULT=0
-uint8 CONTROL_FRAME_SOURCE_CANONICAL=1
-uint8 CONTROL_FRAME_SOURCE_LEGACY=2
-uint8 CONTROL_FRAME_SOURCE_EXPLICIT_SCALAR=3
-
 uint8 controller_type
 uint8 compliance_frame
 uint8 error_frame
-uint8 control_frame_source
-string controller_profile_name
 
 float64[6] desired_body_twist
 float64[6] current_body_twist

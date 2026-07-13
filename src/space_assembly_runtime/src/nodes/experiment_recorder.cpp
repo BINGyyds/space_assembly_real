@@ -8,18 +8,15 @@
 
 #include <franka_msgs/FrankaState.h>
 #include <ros/ros.h>
-#include <space_assembly_common/interface_names.h>
-#include <space_assembly_common/reference_trajectory_sampler.h>
-#include <space_assembly_common/robot_profile.h>
-#include <space_assembly_common/tcp_frame.h>
-#include <space_assembly_common/transformations.h>
+#include <space_assembly_common/ros_utils.h>
+#include <space_assembly_common/trajectory.h>
+#include <space_assembly_common/robot_config.h>
+#include <space_assembly_common/geometry.h>
 #include <space_assembly_msgs/ContactState.h>
 #include <space_assembly_msgs/FtWrenchStamped.h>
 #include <space_assembly_msgs/ReferenceTrajectory.h>
-#include <xmlrpcpp/XmlRpcValue.h>
 
-#include "space_assembly_runtime/recording/recording_utils.h"
-#include "space_assembly_runtime/recording/recording_profile.h"
+#include "space_assembly_runtime/recording.h"
 
 namespace {
 
@@ -28,14 +25,17 @@ namespace reference_trajectory = space_assembly_common::reference_trajectory;
 namespace tcp_frame = space_assembly_common::tcp_frame;
 namespace transformations = space_assembly_common::transformations;
 
+constexpr const char *kRobotConfigRoot = "/space_assembly/config/robot";
+constexpr const char *kExperimentConfigRoot =
+    "/space_assembly/config/experiment";
+
 class ExperimentRecorder {
 public:
   ExperimentRecorder(ros::NodeHandle node_handle,
                      ros::NodeHandle private_node_handle)
       : node_handle_(std::move(node_handle)),
         private_node_handle_(std::move(private_node_handle)),
-        robot_profile_(
-            loadRobotProfile(private_node_handle_, &robot_config_ns_)),
+        robot_profile_(loadRobotProfile()),
         run_start_time_(ros::Time::now()) {
     loadParameters();
     openRunDirectory();
@@ -64,25 +64,14 @@ public:
 
 private:
   static space_assembly_common::RobotKinematicsProfile
-  loadRobotProfile(const ros::NodeHandle &private_node_handle,
-                   std::string *robot_config_ns) {
-    if (!private_node_handle.getParam("robot_config_ns", *robot_config_ns)) {
-      throw std::runtime_error(
-          "experiment_recorder requires private parameter robot_config_ns");
-    }
+  loadRobotProfile() {
     std::string detail;
-    if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
-            *robot_config_ns, &detail)) {
-      throw std::runtime_error(
-          "experiment_recorder robot_config_ns is invalid: " + detail);
-    }
-    ros::NodeHandle robot_profile_nh(*robot_config_ns);
+    ros::NodeHandle robot_profile_nh(kRobotConfigRoot);
     space_assembly_common::RobotKinematicsProfile robot_profile;
     if (!space_assembly_common::loadRobotKinematicsProfile(
             robot_profile_nh, &robot_profile, &detail)) {
       throw std::runtime_error(
-          "experiment_recorder failed to load robot profile from `" +
-          *robot_config_ns + "`: " + detail);
+          "experiment_recorder 无法读取固定 robot.yaml: " + detail);
     }
     return robot_profile;
   }
@@ -97,62 +86,21 @@ private:
           "experiment_recorder interface_namespace is invalid: " + detail);
     }
 
-    std::string recording_config_ns;
-    if (!private_node_handle_.getParam("recording_config_ns",
-                                       recording_config_ns) ||
-        !space_assembly_common::validateAbsoluteRobotConfigNamespace(
-            recording_config_ns, &detail)) {
+    ros::NodeHandle experiment_node(kExperimentConfigRoot);
+    int schema_version = 0;
+    if (!experiment_node.getParam("schema_version", schema_version) ||
+        schema_version != 1) {
       throw std::runtime_error(
-          "experiment_recorder requires a valid recording_config_ns: " +
-          detail);
+          "experiment_recorder 要求 experiment.yaml schema_version=1");
     }
-    ros::NodeHandle selected_config(recording_config_ns);
-    XmlRpc::XmlRpcValue canonical_root;
-    if (!selected_config.getParam("", canonical_root) ||
-        !recording::validateCanonicalRecordingProfile(
-            canonical_root, recording_config_ns, &detail)) {
-      throw std::runtime_error(
-          "experiment_recorder canonical recording profile is invalid: " +
-          detail);
-    }
-    std::string legacy_recording_config_ns;
-    private_node_handle_.param<std::string>(
-        "legacy_recording_config_ns", legacy_recording_config_ns, "");
-    if (!legacy_recording_config_ns.empty()) {
-      if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
-              legacy_recording_config_ns, &detail)) {
-        throw std::runtime_error(
-            "experiment_recorder legacy recording namespace is invalid: " +
-            detail);
-      }
-      selected_config = ros::NodeHandle(legacy_recording_config_ns);
-      ROS_WARN_STREAM(
-          "experiment_recorder: explicit legacy recording config overrides `"
-          << recording_config_ns << "`");
-    }
-    XmlRpc::XmlRpcValue selected_root;
-    if (!selected_config.getParam("", selected_root) ||
-        selected_root.getType() != XmlRpc::XmlRpcValue::TypeStruct) {
-      throw std::runtime_error(
-          "experiment_recorder selected recording configuration is missing");
-    }
-    ros::NodeHandle recorder_nh(selected_config, "recorder");
+    ros::NodeHandle recorder_nh(experiment_node, "recording/experiment");
 
     recorder_nh.param<std::string>("output_root", output_root_, output_root_);
     recorder_nh.param<std::string>("run_id", run_id_, run_id_);
     recorder_nh.param("record_interval", record_interval_, record_interval_);
     recorder_nh.param("write_header", write_header_, write_header_);
-    std::string override_config_ns;
-    private_node_handle_.param<std::string>(
-        "override_config_ns", override_config_ns,
-        interface_namespace_ + "/overrides/experiment_recorder");
-    if (!space_assembly_common::validateAbsoluteRobotConfigNamespace(
-            override_config_ns, &detail)) {
-      throw std::runtime_error(
-          "experiment_recorder override_config_ns is invalid: " + detail);
-    }
-    ros::NodeHandle override_recorder(override_config_ns, "recorder");
-    override_recorder.param<std::string>("run_id", run_id_, run_id_);
+    // run_id 是本次实验标识，只允许 launch 在启动时覆盖。
+    private_node_handle_.param<std::string>("run_id", run_id_, run_id_);
     record_interval_ = std::max(0.001, record_interval_);
     run_id_ = recording::sanitizePathToken(run_id_);
   }
@@ -508,7 +456,6 @@ private:
 
   ros::NodeHandle node_handle_;
   ros::NodeHandle private_node_handle_;
-  std::string robot_config_ns_;
   std::string interface_namespace_;
   const space_assembly_common::RobotKinematicsProfile robot_profile_;
   ros::Subscriber state_subscriber_;

@@ -7,8 +7,7 @@
 
 #include <gtest/gtest.h>
 
-#include <space_assembly_common/math_utils.h>
-#include <space_assembly_common/transformations.h>
+#include <space_assembly_common/geometry.h>
 
 namespace math_utils = space_assembly_common::math_utils;
 namespace transformations = space_assembly_common::transformations;

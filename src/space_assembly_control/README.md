@@ -1,55 +1,38 @@
 # space_assembly_control
 
-本包包含 Space Assembly 真机实验使用的 C++ `ros_control` 控制器插件。
+本包提供 Space Assembly 真机实验的单个 C++ `ros_control` 力矩控制器插件：
 
-当前注册的控制器：
-
-- `space_assembly_control/Controller`
-
-该控制器基于 `franka_hw`、`hardware_interface` 和 `pluginlib` 实现，在
-`franka_ros` 的控制循环中输出关节力矩命令。控制器层负责 ROS/hardware 集成、
-reference 选择和限幅；阻抗算法层当前提供 classical 和李群两种实现。
-
-控制器保持一个 plugin，在 `init()` 中根据 canonical controller profile
-只构造一个算法和一个柔顺坐标适配器。日常启动接口为：
-
-```bash
-tools/start_control_stack.sh \
-  controller_profile:=se3_default \
-  control_frame:=tool
+```text
+space_assembly_control/Controller
 ```
 
-- `controller_profile` 选择 `classical_default` 或 `se3_default`；默认
-  `se3_default`。
-- `control_frame` 可显式设为 `base` 或 `tool`。空字符串表示使用 profile
-  默认值：classical 为 `base`，SE(3) 为 `tool`。
-- 两项只在 controller 初始化时解析；没有 service、dynamic reconfigure 或
-  运行中切换接口。切换必须重启 controller。
-- controller 初始化还会等待 canonical hardware safety service，并核对
-  `robot_profile_id`、`collision_profile_id` 和版本；service 缺失、transport
-  失败、`ready=false` 或任一身份不一致都会拒绝加载。该检查只发生在
-  `init()`，不进入 1 kHz `update()`。
-- `control_frame` 只定义 K/D 的柔顺轴。classical 的 error/native frame 始终
-  为 base，SE(3) 的 error/native frame 始终为 current TCP；两者不会混为一谈。
-- tool 柔顺轴与 trajectory wrench 都跟随期望 TCP 姿态。trajectory wrench
-  是 desired-tool 前馈命令；FT measured/contact wrench 只用于监测、接触检测
-  和记录，不进入控制 torque。显式启用 legacy
-  `external_wrench_feedback/enabled` 会拒绝启动。
+插件运行在 `franka_control` 的 1 kHz 控制循环中。启动期负责严格加载配置、取得硬件 handle、构造唯一算法并完成 live safety 身份握手；实时周期只执行模型读取、轨迹采样、阻抗计算、力矩安全约束和命令写入。
 
-普通启动不再加载 `config/controller.yaml` 或旧 impedance YAML。控制器的
-K/D/algorithm 来自 canonical controller profile，软件 absolute/rate torque
-limit 来自所选 robot profile 的 `software_torque_limits`，通用 timeout/diagnostic
-参数使用代码默认。只有显式传入 `controller_config:=...` 或
-`impedance_config:=...` 才会读取隔离在 `/space_assembly/legacy/...` 下的旧配置；
-它们仍需通过相同 hard cap 和安全例外校验，绝不裁剪超限值。
-轨迹误差门也只能收紧：平移和转动上限分别固定为 `0.05 m`、`0.35 rad`，
-legacy/override 超出上限会拒绝控制器初始化。
+## 启动选择
 
-启动时的实际解析结果由 `space_assembly_runtime/print_resolved_config` 输出。
-`control_frame` 等 scalar 位于 `/space_assembly/overrides/...`，不会覆盖 canonical
-profile 参数树。controller/diagnostics/error-gate 的显式字段使用严格 `XmlRpc`
-allowlist 和类型检查；拼写错误或把数字写成字符串都会拒绝启动，不会静默退回默认值。
+```bash
+tools/start_control_stack.sh controller:=se3 force_frame:=tool
+```
 
-`ControllerStatus` 与 `ControllerDiagnostics` 固定发布 controller type、
-compliance frame、error frame、control-frame 配置来源和 profile name。这些
-identity 字段在 realtime publisher 创建后只初始化一次。
+- `controller`：`classical` 或 `se3`，默认 `se3`。
+- `force_frame`：`base` 或 `tool`，默认 `tool`。
+- 两项仅在 `Controller::init()` 读取；没有 service、dynamic reconfigure 或运行时切换接口。
+- `force_frame=base` 时刚度/阻尼轴固定在基座，前馈 wrench 数值按基座轴解释；`tool` 时两者均按期望 TCP 轴解释。classical 的内部误差仍在 base，SE(3) 的内部误差仍在当前 TCP。
+- 当前 SE(3) 默认 K/D 是沿用真机基线的各向同性参数；在前馈 wrench 为零时，旋转各向同性矩阵不会改变输出。要实验柔顺轴差异，应先审核一组各向异性增益。
+- trajectory wrench 是期望前馈命令；FT measured/contact wrench 只用于监测、接触检测和记录，不进入力矩方程。
+
+## 配置与安全
+
+控制器只读取固定配置根：
+
+```text
+/space_assembly/config/robot
+/space_assembly/config/safety
+/space_assembly/config/control/controllers/<controller>
+```
+
+`control.yaml` 保存两种算法的 K/D、SE(3) apparent inertia 和 nullspace 增益；完整根、两个算法分支及 filters 都会一次性严格校验。`safety.yaml` 保存软件力矩限幅及轨迹误差门。未知键、缺失键、错误 schema 或超出编译期 hard cap 的值都会使初始化失败，不会被忽略或静默裁剪。
+
+初始化还会等待 `/space_assembly/hardware/safety_status`，并核对机器人身份和安全配置身份。service 缺失、传输失败、`ready=false` 或身份不一致都会拒绝加载；该检查不进入实时周期。
+
+`ControllerStatus` 与 `ControllerDiagnostics` 低频发布控制器类型、柔顺坐标系、算法误差坐标系、轨迹状态和力矩限幅状态。

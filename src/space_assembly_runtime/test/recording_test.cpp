@@ -5,7 +5,7 @@
 #include <limits>
 #include <sstream>
 
-#include <space_assembly_runtime/recording/recording_utils.h>
+#include <space_assembly_runtime/recording.h>
 
 namespace recording = space_assembly_runtime::recording;
 

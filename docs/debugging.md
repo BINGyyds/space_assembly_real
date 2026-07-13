@@ -1,283 +1,172 @@
 # 调试与排障
 
-真机调试按阶段推进，先确认底层通信，再启动自定义控制器。
+真机调试按硬件通信、官方控制链、配置、安全握手、自定义控制器、轨迹和传感器的顺序进行。以下命令应在工控机现场终端或工控机容器中执行。
 
-本文件中的 Franka 通信、控制器启停和 Foxglove 操作只在工控机现场终端或工控机容器中执行。远程个人电脑工作流只用于代码编辑、镜像构建和容器内编译。
+## 1. FCI 与 franka_control
 
-## 1. FCI Baseline
-
-先确认 libfranka 可以和 Franka Control 通信：
+先确认 libfranka 通信：
 
 ```bash
 echo_robot_state "$ROBOT_IP"
 print_joint_poses "$ROBOT_IP"
 ```
 
-如果这里失败，优先检查 Franka Desk 中 FCI 是否激活、工控机到 Franka Control 的网段和 IP 配置。
-
-## 2. franka_control Baseline
-
-启动官方 ROS bringup：
-
-```bash
-roslaunch franka_control franka_control.launch \
-  robot_ip:="$FRANKA_ROBOT_IP" \
-  load_gripper:=false \
-  robot:=panda
-```
-
-另开终端检查：
-
-```bash
-rostopic echo -n1 /franka_state_controller/franka_states
-rostopic echo -n1 /joint_states
-rosservice call /controller_manager/list_controllers
-```
-
-如果没有 `/controller_manager` service，说明 `franka_control` 尚未正常初始化。
-
-## 3. 自定义控制器
-
-检查插件是否可见：
-
-```bash
-rospack plugins --attrib=plugin controller_interface | grep space_assembly_control
-```
-
-在工控机现场容器中按三终端启动当前控制链路：
+再启动仓库硬件入口：
 
 ```bash
 tools/start_hardware.sh
-tools/start_control_stack.sh controller_profile:=se3_default control_frame:=tool
-tools/send_hold_command.sh
 ```
 
-这条链路会启动 `franka_control`，自动设置 Franka 末端负载模型和碰撞阈值，启动自研 torque controller，启动常驻 planner，并通过 planner command 发布当前 `attachment` 位姿的 hold trajectory。
-
-确认 `space_assembly_controller` 处于 running：
-
-```bash
-rosservice call /controller_manager/list_controllers
-```
-
-controller profile 与柔顺坐标只在启动时解析。可分别验证：
-
-```bash
-tools/start_control_stack.sh controller_profile:=classical_default control_frame:=base
-tools/start_control_stack.sh controller_profile:=classical_default control_frame:=tool
-tools/start_control_stack.sh controller_profile:=se3_default control_frame:=base
-tools/start_control_stack.sh controller_profile:=se3_default control_frame:=tool
-```
-
-省略 `control_frame` 时使用 profile 默认值（classical/base、SE(3)/tool）。
-切换配置需停止并重新加载 controller；不存在运行时切换 service。
-
-## 4. Trajectory 链路
-
-检查 trajectory 是否已经发布：
-
-```bash
-rostopic echo -n1 /space_assembly/control/trajectory
-rostopic info /space_assembly/control/trajectory
-```
-
-轨迹 tracking 正式链路为：
-
-```text
-planner_command_sender -> Cartesian planner -> /space_assembly/control/trajectory -> controller
-```
-
-现场正式流程建议三终端启动：
-
-```bash
-tools/start_hardware.sh
-tools/start_control_stack.sh
-tools/send_hold_command.sh
-# 或
-tools/send_trajectory_command.sh
-```
-
-hardware safety 配置不可跳过；可以显式重选已审批 profile，再通过 control launch
-参数隔离上层组件：
-
-```bash
-roslaunch space_assembly_bringup hardware.launch collision_profile:=panda_conservative_v1
-roslaunch space_assembly_bringup control_stack.launch start_controller:=false
-roslaunch space_assembly_bringup control_stack.launch start_planner:=false
-```
-
-每一步可以分别检查：
+检查状态和控制器管理服务：
 
 ```bash
 rostopic echo -n1 /franka_state_controller/franka_states
+rosservice call /controller_manager/list_controllers
 rosservice call /space_assembly/hardware/safety_status "{}"
+```
+
+若 safety service 不存在或 `ready=false`，检查：
+
+- `/space_assembly/config/robot/franka_load` 是否为合法刚体参数。
+- `/space_assembly/config/safety` 是否 `approved: true`。
+- 八组 collision 数组长度、上下界和 hard cap 是否满足约束。
+- Franka load 与 collision service 是否都返回成功。
+
+不要绕过该握手直接加载力矩控制器。
+
+## 2. 固定配置根
+
+确认本次启动实际加载的配置：
+
+```bash
+rosparam get /space_assembly/config/robot
+rosparam get /space_assembly/config/safety
+rosparam get /space_assembly/config/control
+rosparam get /space_assembly/config/experiment
+rosparam get /space_assembly/config/maintenance
+```
+
+仓库没有 profile、legacy 或 override 配置树。配置 owner 为：hardware 负责 robot/safety，control 负责 control/experiment，传感器标定或独占维护流程负责 maintenance。若参数与 YAML 不一致，应停止 owner 及全部下游后重启；不要在会话运行中手工 `rosparam load`。
+
+`robot.yaml` 或 `safety.yaml` 内容变化时必须同时更新相应身份/版本，并重启完整 hardware + control 会话。只修改磁盘文件或只重启 Controller 都不构成一次有效的新硬件安全会话。
+
+## 3. 控制器与力控坐标系
+
+按四种组合分别验证启动：
+
+```bash
+tools/start_control_stack.sh controller:=classical force_frame:=base
+tools/start_control_stack.sh controller:=classical force_frame:=tool
+tools/start_control_stack.sh controller:=se3 force_frame:=base
+tools/start_control_stack.sh controller:=se3 force_frame:=tool
+```
+
+检查控制器：
+
+```bash
 rosservice call /controller_manager/list_controllers
+rostopic echo -n1 /space_assembly/control/status
+```
+
+`controller` 或 `force_frame` 写错时 launch 会立即拒绝。两者只在启动时解析，切换时必须停止并重新加载 Controller，不存在运行时切换 service。
+
+控制器加载失败时依次检查：
+
+1. 插件是否可见：`rospack plugins --attrib=plugin controller_interface | grep space_assembly_control`。
+2. `robot.yaml` 的 joint、TCP 和 robot identity 是否完整。
+3. `control.yaml` 的 schema、两个算法分支、filters、增益、阻尼和 SE(3) apparent inertia 是否全部通过严格校验。
+4. `safety.yaml` 软件限幅是否等于或严于编译期上限。
+5. live safety 返回的机器人身份与安全身份是否与本次配置一致。
+
+## 4. 轨迹链路
+
+先发送保持命令：
+
+```bash
+tools/send_hold_command.sh
+```
+
+再发送 `experiment.yaml/trajectory/profiles` 中的命名轨迹：
+
+```bash
+tools/send_trajectory_command.sh trajectory:=single_test
+tools/send_trajectory_command.sh trajectory:=benchmark
+```
+
+逐段检查：
+
+```bash
+rostopic echo -n1 /space_assembly/planner/command
 rostopic echo -n1 /space_assembly/planner/status
 rostopic echo -n1 /space_assembly/control/trajectory
 rostopic echo -n1 /space_assembly/control/status
 ```
 
-默认 profile、轨迹离散参数和 command sender 等待参数来自 canonical catalog：
+若 `active_reference=false`，检查命令是否到达、轨迹 stamp 是否过旧、点时间是否严格递增以及轨迹误差是否超过 `safety.yaml/trajectory_error_limits`。
 
-```text
-src/space_assembly_bringup/config/trajectories/default_profiles.yaml
-```
+控制器状态中：
 
-`config/planner.yaml` 仅在显式传入 `planner_config:=...` 时作为 legacy 迁移输入。
-启动时可直接查看 `print_resolved_config` 的一次性摘要，确认实际生效的
-controller/frame、trajectory、torque limit、FT calibration 与 collision profile。
+- `compliance_frame` 表示本次启动选择的力控坐标系。
+- `error_frame` 表示算法内部误差坐标系。
+- `feedforward_wrench_compliance_frame` 是按本次 `force_frame` 解释的轨迹前馈，不是 FT 测量值。
+- `torque_rate_saturated` 或持续限幅说明期望运动、增益或模型需要重新检查。
 
-检查 planner 状态：
+## 5. FT 传感器
 
-```bash
-rostopic echo -n1 /space_assembly/planner/status
-rostopic info /space_assembly/planner/command
-```
-
-## 5. Controller Status
-
-检查控制器状态：
+检查原始数据：
 
 ```bash
-rostopic echo -n1 /space_assembly/control/status
-rostopic hz /space_assembly/control/status
-```
-
-重点看：
-
-```text
-active_reference
-controller_type
-controller_profile_name
-compliance_frame
-error_frame
-control_frame_source
-detail
-error
-error_dot
-feedforward_wrench_desired_tool
-commanded_torque
-measured_external_torque
-torque_rate_saturated
-```
-
-如果 `active_reference=false`，优先检查 reference 是否超时或未发布。
-`compliance_frame` 是 K/D 柔顺轴，`error_frame` 是算法 native error frame；
-classical/tool 仍报告 base error，SE(3)/base 仍报告 current-TCP error。
-`feedforward_wrench_desired_tool` 是 trajectory 中采样出的期望工具轴前馈命令，不是 FT 传感器测量值。`measured_external_torque` 是 Franka 状态提供的关节外力矩估计，也不会作为本控制器的 wrench 反馈输入。
-
-排查轨迹抖动时，在 `controller.yaml` 中临时设置 `diagnostics/enabled: true`，再观察：
-
-```bash
-rostopic echo /space_assembly/control/diagnostics
-```
-
-依次比较 `desired_body_twist`、`current_body_twist`、`task_torque`、`nullspace_torque`、`jacobian_dot_q_dot`、`pre_limit_torque` 和 `commanded_torque`。该 topic 不写入默认论文 CSV。
-
-## 6. Reset Home
-
-实验结束后先停止当前控制链路：
-
-```text
-reference 发布节点 -> space_assembly_controller -> franka_control
-```
-
-然后运行：
-
-```bash
-tools/reset_home.sh
-```
-
-该脚本直接使用 libfranka 连接 FCI 并回到固定 Home 关节位姿。如果 `franka_control` 仍在运行，FCI 连接会被占用，reset 会失败。
-
-检查回 Home 后的关节角：
-
-```bash
-print_joint_poses "$ROBOT_IP"
-```
-
-如果机器人已经进入 reflex/error，需要先在 Franka Desk 或官方恢复流程中清错；`reset_home` 不负责错误恢复。
-
-## 7. 末端六维力传感器
-
-先确认传感器驱动已经发布 raw wrench：
-
-```bash
+tools/start_ft_raw_publisher.sh
 rostopic echo -n1 /space_assembly/ft_sensor/raw
 rostopic hz /space_assembly/ft_sensor/raw
 ```
 
-手动示教摆到一个安全静止姿态后，采集当前姿态的一行均值样本：
-
-```bash
-tools/collect_ft_calibration_sample.sh
-```
-
-重复 4-6 个不同末端朝向后，求解标定结果：
-
-```bash
-tools/solve_ft_calibration.sh
-```
-
-求解完成后，启动补偿节点：
+检查补偿数据：
 
 ```bash
 tools/start_ft_contact_publisher.sh
 rostopic echo -n1 /space_assembly/ft_sensor/contact_wrench
 ```
 
-`tools/start_ft_contact_publisher.sh` 默认会同时启动 raw publisher。如果 raw publisher 已经单独运行，使用：
+补偿节点拒绝启动时，重点检查 `robot.yaml/ft_compensation_calibration`：必须同时满足 `valid`、`approved`、传感器身份、版本、有限值、RMSE、条件数和样本数约束。不能把历史未验证结果直接改成 `approved: true`；应重新采集并人工审核。
+
+配对或输出频率异常时检查：
+
+- raw 与 Franka state 的源时间戳是否单调。
+- 两条 topic 的接收间隔是否小于 50 ms freshness 窗口。
+- 传感器进程重启后是否产生重复或回退时间戳。
+- `experiment.yaml/ft_contact/filter_cutoff_hz` 是否为有限正数。
+
+## 6. 记录与回位
 
 ```bash
-tools/start_ft_contact_publisher.sh start_raw_publisher:=false
+tools/record_trajectory_tracking.sh run_id:=tracking_001
+tools/record_experiment.sh run_id:=experiment_001
 ```
 
-补偿节点仍然需要 `/franka_state_controller/franka_states`，但它只订阅状态 topic，不占用 FCI 控制权。补偿后的 contact wrench 默认做一阶低通滤波，raw wrench 不滤波。
+输出目录由 `experiment.yaml/recording` 管理。若文件未生成，检查目录权限、`run_id`、输入 topic 和 recorder 状态。
 
-如果无接触时补偿 wrench 随末端姿态明显漂移，优先检查传感器坐标系、力方向符号、`rotation_tcp_sensor` 和 `position_tcp_sensor`。
-
-如果要使用关节目标自动标定，先停止 `franka_control` 和 `control_stack`，只保留 raw publisher 或由自动标定 launch 启动 raw publisher：
+实验结束回位前，必须先停止 Controller 和 `franka_control`：
 
 ```bash
-tools/calibrate_ft_joint_poses.sh
+tools/reset_home.sh
 ```
 
-该入口直接使用 libfranka 占用 FCI，不能和 `tools/start_hardware.sh` 同时运行。若 raw publisher 已经单独运行：
+`reset_home` 独占 FCI；若 `franka_control` 仍在运行会连接失败。机器人处于 reflex/error 时先按 Franka 官方流程恢复，回位工具不负责自动清错。
+工具会在连接 FCI 前拒绝超出 Panda 固定关节限位或侵入 `1 mrad` 安全余量的
+`robot.yaml/home_joint_position`。回位轨迹与自动 FT 标定共用同一套五次平滑规划，
+时长已计入 `1.875` 峰值斜率，并逐周期检查控制周期和关节位置命令。
+
+## 7. 构建诊断
 
 ```bash
-tools/calibrate_ft_joint_poses.sh start_raw_publisher:=false
+catkin clean -y
+catkin config --cmake-args -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+catkin build
 ```
 
-补偿后的 `/space_assembly/ft_sensor/contact_wrench` 只用于 Foxglove 监测、接触检测和实验记录，不订阅进 `ControllerRuntime`，也不进入控制 torque。若旧启动入口显式设置 `external_wrench_feedback:=true`，控制器会 fail closed 并拒绝启动；不要把该参数当作启用力反馈的开关。
+构建失败时先处理最早出现的编译错误，再检查对应 package 的 `CMakeLists.txt` 与 `package.xml`。真机前至少确认 YAML、launch、shell 语法和 Release 构建均通过。
 
-控制器状态中的 `feedforward_wrench_desired_tool` 只对应 trajectory/reference 自带的前馈命令。检查 contact wrench 时直接观察传感器 topic 或 contact detector/recorder 输出，不要用控制器 status 判断传感器反馈是否生效。
-
-## 8. Foxglove
-
-在工控机现场启动：
-
-```bash
-tools/start_foxglove.sh
-```
-
-工控机本机 Foxglove 界面连接：
-
-```text
-ws://localhost:8765
-```
-
-推荐观察：
-
-```text
-/space_assembly/control/trajectory
-/space_assembly/control/status
-/space_assembly/planner/status
-/space_assembly/ft_sensor/raw
-/space_assembly/ft_sensor/contact_wrench
-/franka_state_controller/franka_states
-/joint_states
-/tf
-/tf_static
-```
-
-如果本机连接不上，确认 `FOXGLOVE_ADDRESS=0.0.0.0`、端口为 `8765`，并检查 bridge 是否已经启动。
+修改 `.msg` 或 `.srv` 字段后必须执行一次完整 `catkin clean -y`。例如安全握手服务使用
+`safety_profile_id` / `safety_profile_version`，残留的旧消息头会造成 ROS MD5 不一致，
+不能通过只重编译单个 package 解决。

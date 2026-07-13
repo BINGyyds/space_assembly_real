@@ -1,0 +1,93 @@
+schema_version: 1
+
+trajectory:
+  default_profile: benchmark
+  planner:
+    backend: decoupled
+    trajectory_dt: 0.005
+    trajectory_start_delay: 0.1
+    hold_command_duration: 0.25
+    hold_last_point: true
+    prepend_current_pose_to_target_commands: true
+    max_translation_delta: 0.0
+    max_rotation_delta: 0.0
+    status_publish_rate: 2.0
+    default_segment_durations: [10.0]
+  command:
+    command_id: trajectory_command
+    trajectory_profile: benchmark
+    mode: profile
+    target_type: relative_to_current_tcp
+    relative_delta_body: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    hold_last_point: true
+    wait_timeout: 30.0
+    result_timeout: 10.0
+  profiles:
+    single_test:
+      mode: single_cartesian
+      relative_delta_body: [-0.01, 0.0, 0.0, 0.0, 0.0, 0.0]
+      segment_durations: [5.0]
+      trajectory_dt: 0.005
+    benchmark:
+      mode: multi_cartesian
+      prepend_current_pose: true
+      hold_last_point: true
+      segment_durations: [20.0, 11.0]
+      trajectory_dt: 0.005
+      waypoints:
+        - position: [-0.107439320, -0.094432253, 0.335264111]
+          orientation: [-0.037002647, -0.011199266, 0.287840776]
+        - position: [-0.107439320, -0.094432253, 0.235264111]
+          orientation: [-0.037002647, -0.011199266, 0.287840776]
+    circle_test:
+      mode: circle_xy
+      hold_last_point: true
+      circle:
+        radius: 0.02
+        approach_duration: 4.0
+        duration: 10.0
+        return_duration: 4.0
+        revolutions: 1.0
+        direction: cw
+        trajectory_dt: 0.005
+        start_phase: 0.0
+    spiral_collection:
+      mode: spiral_exploration
+      hold_last_point: true
+      spiral:
+        approach_z: 0.005
+        approach_duration: 4.0
+        stage1_duration: 4.0
+        stage2_duration: 6.0
+        return_duration: 4.0
+        stage1_z: 0.001
+        stage2_z: 0.0
+        stage1_radius: 0.01
+        stage2_radius: 0.005
+        spiral_frequency: 0.2
+        stage1_rotation_amplitude: [0.0, 0.0, 0.0]
+        stage2_rotation_amplitude: [0.0, 0.0, 0.0]
+        rotation_frequency: [0.4, 0.4, 0.5]
+        trajectory_dt: 0.005
+        random_phase: false
+
+contact_detector:
+  contact_on_threshold: 5.0
+  contact_off_threshold: 3.0
+  contact_on_duration: 0.02
+  contact_off_duration: 0.05
+
+ft_contact:
+  filter_cutoff_hz: 3.5514399210736487
+
+recording:
+  experiment:
+    output_root: /home/developer/catkin_ws/output/runs
+    run_id: experiment
+    record_interval: 0.01
+    write_header: true
+  trajectory_tracking:
+    output_root: /home/developer/catkin_ws/output/trajectory_tracking
+    record_interval: 0.01
+    post_record_duration: 0.0
+    write_header: true
