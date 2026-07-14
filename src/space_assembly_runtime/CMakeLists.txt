@@ -162,6 +162,24 @@ target_link_libraries(benchmark_runner
   ${catkin_LIBRARIES}
 )
 if(CATKIN_ENABLE_TESTING)
+  find_package(rostest REQUIRED)
+
+  add_rostest_gtest(space_assembly_runtime_benchmark_runner_rostest
+    test/benchmark_runner.test
+    test/benchmark_runner_rostest.cpp
+  )
+  if(TARGET space_assembly_runtime_benchmark_runner_rostest)
+    target_compile_features(space_assembly_runtime_benchmark_runner_rostest
+      PRIVATE cxx_std_17
+    )
+    add_dependencies(space_assembly_runtime_benchmark_runner_rostest
+      ${catkin_EXPORTED_TARGETS}
+    )
+    target_link_libraries(space_assembly_runtime_benchmark_runner_rostest
+      ${catkin_LIBRARIES}
+    )
+  endif()
+
   catkin_add_gtest(space_assembly_runtime_benchmark_test
     test/benchmark_test.cpp
   )
