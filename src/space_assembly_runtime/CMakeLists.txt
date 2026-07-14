@@ -85,6 +85,7 @@ add_executable(ft_sensor_joint_pose_calibrator src/tools/ft_joint_calibrator.cpp
 add_executable(capture_benchmark_target
   src/tools/capture_benchmark_target.cpp
 )
+add_executable(benchmark_runner src/nodes/benchmark_runner.cpp)
 
 set(runtime_targets
   space_assembly_runtime_startup_config
@@ -103,6 +104,7 @@ set(runtime_targets
   set_franka_load
   ft_sensor_joint_pose_calibrator
   capture_benchmark_target
+  benchmark_runner
 )
 foreach(target IN LISTS runtime_targets)
   if("${target}" STREQUAL "space_assembly_runtime_policies" OR
@@ -148,6 +150,10 @@ target_link_libraries(ft_sensor_joint_pose_calibrator
   Franka::Franka
 )
 target_link_libraries(capture_benchmark_target
+  space_assembly_runtime_benchmark
+  ${catkin_LIBRARIES}
+)
+target_link_libraries(benchmark_runner
   space_assembly_runtime_benchmark
   ${catkin_LIBRARIES}
 )
