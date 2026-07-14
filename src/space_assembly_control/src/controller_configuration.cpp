@@ -465,7 +465,6 @@ bool parseControllerConfiguration(
     const XmlRpc::XmlRpcValue &controller,
     const XmlRpc::XmlRpcValue &safety,
     const std::string &controller_leaf,
-    const std::string &force_frame,
     const XmlRpc::XmlRpcValue *filters,
     ResolvedControllerConfiguration *output, std::string *detail) {
   if (output == nullptr) {
@@ -473,13 +472,6 @@ bool parseControllerConfiguration(
   }
 
   ResolvedControllerConfiguration candidate;
-  if (force_frame == "base") {
-    candidate.compliance_frame = ComplianceFrame::kBase;
-  } else if (force_frame == "tool") {
-    candidate.compliance_frame = ComplianceFrame::kTool;
-  } else {
-    return fail(detail, "force_frame must be exactly base or tool");
-  }
 
   double jacobian_dot_cutoff_hz = kDefaultJacobianDotCutoffHz;
   if (!parseFilters(filters, &jacobian_dot_cutoff_hz, detail) ||
@@ -501,7 +493,6 @@ bool parseControlRootConfiguration(
     const XmlRpc::XmlRpcValue &control,
     const XmlRpc::XmlRpcValue &safety,
     const std::string &controller_leaf,
-    const std::string &force_frame,
     ResolvedControllerConfiguration *output, std::string *detail) {
   if (output == nullptr) {
     return fail(detail, "control configuration output is null");
@@ -554,14 +545,13 @@ bool parseControlRootConfiguration(
   }
 
   return parseControllerConfiguration(
-      controllers[controller_leaf], safety, controller_leaf, force_frame,
-      &filters, output, detail);
+      controllers[controller_leaf], safety, controller_leaf, &filters, output,
+      detail);
 }
 
 bool loadControllerConfiguration(
     const ros::NodeHandle &controller_nh,
     const ros::NodeHandle &safety_nh,
-    const std::string &force_frame,
     ResolvedControllerConfiguration *output, std::string *detail) {
   if (output == nullptr) {
     return fail(detail, "controller configuration output is null");
@@ -595,8 +585,7 @@ bool loadControllerConfiguration(
   std::string parse_detail;
   ResolvedControllerConfiguration candidate;
   if (!parseControlRootConfiguration(control, safety, controller_leaf,
-                                     force_frame, &candidate,
-                                     &parse_detail)) {
+                                     &candidate, &parse_detail)) {
     return fail(detail, "control '" + control_root + "', safety '" +
                             safety_nh.getNamespace() + "': " +
                             parse_detail);

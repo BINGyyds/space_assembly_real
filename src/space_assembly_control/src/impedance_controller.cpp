@@ -155,92 +155,6 @@ math::Matrix6d taskRotation(const Eigen::Matrix3d &rotation) noexcept {
   return result;
 }
 
-bool adaptWithRotations(const ComplianceFrameInput &input,
-                        const Eigen::Matrix3d &gain_rotation,
-                        const Eigen::Matrix3d &wrench_rotation,
-                        ComplianceFrameOutput *output) noexcept {
-  if (output == nullptr ||
-      !isValidRotation(input.current_rotation_base_tcp) ||
-      !isValidRotation(input.desired_rotation_base_tcp) ||
-      !input.nominal_stiffness.allFinite() ||
-      !input.nominal_damping.allFinite() ||
-      !input.feedforward_wrench_compliance_frame.allFinite()) {
-    return false;
-  }
-
-  const math::Matrix6d gain_task_rotation = taskRotation(gain_rotation);
-  const math::Matrix6d wrench_task_rotation = taskRotation(wrench_rotation);
-  ComplianceFrameOutput candidate;
-  candidate.native_stiffness = gain_task_rotation * input.nominal_stiffness *
-                               gain_task_rotation.transpose();
-  candidate.native_damping = gain_task_rotation * input.nominal_damping *
-                             gain_task_rotation.transpose();
-  candidate.native_feedforward_wrench =
-      wrench_task_rotation * input.feedforward_wrench_compliance_frame;
-  if (!candidate.native_stiffness.allFinite() ||
-      !candidate.native_damping.allFinite() ||
-      !candidate.native_feedforward_wrench.allFinite()) {
-    return false;
-  }
-  *output = candidate;
-  return true;
-}
-
-bool adaptClassicalBase(const ComplianceFrameInput &input,
-                        ComplianceFrameOutput *output) noexcept {
-  return adaptWithRotations(input, Eigen::Matrix3d::Identity(),
-                            Eigen::Matrix3d::Identity(), output);
-}
-
-bool adaptClassicalTool(const ComplianceFrameInput &input,
-                        ComplianceFrameOutput *output) noexcept {
-  return adaptWithRotations(input, input.desired_rotation_base_tcp,
-                            input.desired_rotation_base_tcp, output);
-}
-
-bool adaptSe3Base(const ComplianceFrameInput &input,
-                  ComplianceFrameOutput *output) noexcept {
-  const Eigen::Matrix3d current_to_base =
-      input.current_rotation_base_tcp.transpose();
-  return adaptWithRotations(input, current_to_base, current_to_base, output);
-}
-
-bool adaptSe3Tool(const ComplianceFrameInput &input,
-                  ComplianceFrameOutput *output) noexcept {
-  const Eigen::Matrix3d desired_in_current =
-      input.current_rotation_base_tcp.transpose() *
-      input.desired_rotation_base_tcp;
-  return adaptWithRotations(input, desired_in_current, desired_in_current,
-                            output);
-}
-
-using AdapterFunction = bool (*)(const ComplianceFrameInput &,
-                                 ComplianceFrameOutput *) noexcept;
-
-AdapterFunction selectAdapterFunction(
-    const ControllerType controller_type,
-    const ComplianceFrame compliance_frame) noexcept {
-  switch (controller_type) {
-  case ControllerType::kClassicalImpedance:
-    switch (compliance_frame) {
-    case ComplianceFrame::kBase:
-      return &adaptClassicalBase;
-    case ComplianceFrame::kTool:
-      return &adaptClassicalTool;
-    }
-    return nullptr;
-  case ControllerType::kSe3Impedance:
-    switch (compliance_frame) {
-    case ComplianceFrame::kBase:
-      return &adaptSe3Base;
-    case ComplianceFrame::kTool:
-      return &adaptSe3Tool;
-    }
-    return nullptr;
-  }
-  return nullptr;
-}
-
 } // namespace
 
 std::unique_ptr<ImpedanceAlgorithm>
@@ -286,76 +200,65 @@ makeImpedanceAlgorithm(const AlgorithmProfile &profile, std::string *detail) {
   }
 }
 
-ComplianceFrameAdapter::ComplianceFrameAdapter(
-    const ControllerType controller_type,
-    const ComplianceFrame compliance_frame) noexcept
-    : adapt_function_(selectAdapterFunction(controller_type,
-                                            compliance_frame)) {}
-
-bool ComplianceFrameAdapter::adapt(
-    const ComplianceFrameInput &input,
-    ComplianceFrameOutput *output) const noexcept {
-  return adapt_function_ != nullptr && adapt_function_(input, output);
-}
-
-bool buildImpedanceInput(
-    const math::ModelData &model, const ImpedanceReference &reference,
-    const math::Matrix6d &nominal_stiffness,
-    const math::Matrix6d &nominal_damping, const double dt,
-    const ComplianceFrameAdapter &adapter, ImpedanceInput *output) noexcept {
-  if (output == nullptr || !math::allFinite(model) ||
-      !reference.desired_transform.allFinite() ||
-      !reference.desired_body_twist.allFinite() ||
-      !reference.desired_body_acceleration.allFinite() ||
-      !reference.feedforward_wrench_compliance_frame.allFinite() ||
-      !reference.q_nominal.allFinite() || !nominal_stiffness.allFinite() ||
-      !nominal_damping.allFinite() || !std::isfinite(dt) || dt <= 0.0) {
-    return false;
-  }
-
-  ComplianceFrameInput frame_input;
-  frame_input.current_rotation_base_tcp =
-      model.transform.topLeftCorner<3, 3>();
-  frame_input.desired_rotation_base_tcp =
-      reference.desired_transform.topLeftCorner<3, 3>();
-  frame_input.nominal_stiffness = nominal_stiffness;
-  frame_input.nominal_damping = nominal_damping;
-  frame_input.feedforward_wrench_compliance_frame =
-      reference.feedforward_wrench_compliance_frame;
-  ComplianceFrameOutput frame_output;
-  if (!adapter.adapt(frame_input, &frame_output)) {
-    return false;
-  }
-
-  ImpedanceInput candidate;
-  candidate.model = model;
-  candidate.desired_transform = reference.desired_transform;
-  candidate.desired_body_twist = reference.desired_body_twist;
-  candidate.desired_body_acceleration = reference.desired_body_acceleration;
-  candidate.native_stiffness = frame_output.native_stiffness;
-  candidate.native_damping = frame_output.native_damping;
-  candidate.native_feedforward_wrench =
-      frame_output.native_feedforward_wrench;
-  candidate.q_nominal = reference.q_nominal;
-  candidate.dt = dt;
-  *output = candidate;
-  return true;
-}
-
 bool buildImpedanceInput(
     const math::ModelData &model, const ImpedanceReference &reference,
     const math::Matrix6d &desired_tcp_stiffness,
     const math::Matrix6d &desired_tcp_damping,
     const ControllerType controller_type, const double dt,
     ImpedanceInput *output) noexcept {
-  ImpedanceReference desired_tcp_reference = reference;
-  desired_tcp_reference.feedforward_wrench_compliance_frame =
-      reference.feedforward_wrench_desired_tcp;
-  const ComplianceFrameAdapter desired_tcp_adapter(controller_type,
-                                                    ComplianceFrame::kTool);
-  return buildImpedanceInput(model, desired_tcp_reference,
-                             desired_tcp_stiffness, desired_tcp_damping, dt,
-                             desired_tcp_adapter, output);
+  if (output == nullptr || !math::allFinite(model) ||
+      !reference.desired_transform.allFinite() ||
+      !reference.desired_body_twist.allFinite() ||
+      !reference.desired_body_acceleration.allFinite() ||
+      !reference.feedforward_wrench_desired_tcp.allFinite() ||
+      !reference.q_nominal.allFinite() ||
+      !desired_tcp_stiffness.allFinite() ||
+      !desired_tcp_damping.allFinite() || !std::isfinite(dt) || dt <= 0.0) {
+    return false;
+  }
+
+  const Eigen::Matrix3d current_rotation =
+      model.transform.topLeftCorner<3, 3>();
+  const Eigen::Matrix3d desired_rotation =
+      reference.desired_transform.topLeftCorner<3, 3>();
+  if (!isValidRotation(current_rotation) ||
+      !isValidRotation(desired_rotation)) {
+    return false;
+  }
+
+  Eigen::Matrix3d native_rotation;
+  switch (controller_type) {
+  case ControllerType::kClassicalImpedance:
+    native_rotation = desired_rotation;
+    break;
+  case ControllerType::kSe3Impedance:
+    native_rotation = current_rotation.transpose() * desired_rotation;
+    break;
+  default:
+    return false;
+  }
+  const math::Matrix6d task_rotation = taskRotation(native_rotation);
+
+  ImpedanceInput candidate;
+  candidate.model = model;
+  candidate.desired_transform = reference.desired_transform;
+  candidate.desired_body_twist = reference.desired_body_twist;
+  candidate.desired_body_acceleration = reference.desired_body_acceleration;
+  candidate.native_stiffness =
+      task_rotation * desired_tcp_stiffness * task_rotation.transpose();
+  candidate.native_damping =
+      task_rotation * desired_tcp_damping * task_rotation.transpose();
+  candidate.native_feedforward_wrench =
+      task_rotation * reference.feedforward_wrench_desired_tcp;
+  candidate.q_nominal = reference.q_nominal;
+  candidate.dt = dt;
+  if (!candidate.native_stiffness.allFinite() ||
+      !candidate.native_damping.allFinite() ||
+      !candidate.native_feedforward_wrench.allFinite()) {
+    return false;
+  }
+  *output = candidate;
+  return true;
 }
 
 } // namespace space_assembly_control

@@ -78,17 +78,6 @@ controllerTypeName(const ControllerType type) noexcept {
   return "invalid";
 }
 
-[[maybe_unused]] const char *
-complianceFrameName(const ComplianceFrame frame) noexcept {
-  switch (frame) {
-  case ComplianceFrame::kBase:
-    return "base";
-  case ComplianceFrame::kTool:
-    return "tool";
-  }
-  return "invalid";
-}
-
 } // namespace
 
 bool Controller::init(hardware_interface::RobotHW *robot_hw,
@@ -108,7 +97,6 @@ bool Controller::init(hardware_interface::RobotHW *robot_hw,
   }
   ControllerIdentity identity;
   identity.controller_type = configuration_.algorithm_profile.controller_type;
-  identity.compliance_frame = configuration_.compliance_frame;
   if (!runtime_.init(node_handle, public_node_handle, robot_profile_,
                      interface_names_, identity, configuration_.runtime)) {
     return false;
@@ -121,8 +109,6 @@ bool Controller::init(hardware_interface::RobotHW *robot_hw,
   ROS_INFO_STREAM(
       "控制器初始化完成：controller="
       << controllerTypeName(identity.controller_type)
-      << ", force_frame="
-      << complianceFrameName(configuration_.compliance_frame)
       << ", robot_id=" << robot_profile_.profile_name
       << ", safety_id=" << configuration_.safety.profile_id << "_v"
       << configuration_.safety.profile_version
@@ -244,8 +230,10 @@ void Controller::update(const ros::Time &time, const ros::Duration &period) {
   }
 
   ControllerRuntime::Diagnostics diagnostics;
-  const bool tracking = core_output.state == ControllerState::kTracking ||
-                        core_output.state == ControllerState::kTrackingHold;
+  const bool tracking =
+      core_output.state == space_assembly_control::ControllerState::kTracking ||
+      core_output.state ==
+          space_assembly_control::ControllerState::kTrackingHold;
   diagnostics.desired_body_twist =
       tracking ? selection.desired.body_twist : math::Vector6d::Zero();
   diagnostics.current_body_twist = model_data.body_twist;
@@ -277,11 +265,8 @@ bool Controller::loadParameters(ros::NodeHandle &node_handle) {
 
   const std::string candidate_interface_namespace = kInterfaceNamespace;
   std::string candidate_controller;
-  std::string candidate_force_frame;
-  if (!node_handle.getParam("controller", candidate_controller) ||
-      !node_handle.getParam("force_frame", candidate_force_frame)) {
-    ROS_ERROR_STREAM(
-        "Controller: controller and force_frame are required strings");
+  if (!node_handle.getParam("controller", candidate_controller)) {
+    ROS_ERROR_STREAM("Controller: controller is a required string");
     return false;
   }
   if (candidate_controller != "classical" && candidate_controller != "se3") {
@@ -318,9 +303,8 @@ bool Controller::loadParameters(ros::NodeHandle &node_handle) {
   ros::NodeHandle controller_config_nh(candidate_controller_config_ns);
   ros::NodeHandle safety_config_nh(kSafetyConfigNamespace);
   ResolvedControllerConfiguration candidate_configuration;
-  if (!loadControllerConfiguration(
-          controller_config_nh, safety_config_nh, candidate_force_frame,
-          &candidate_configuration, &detail)) {
+  if (!loadControllerConfiguration(controller_config_nh, safety_config_nh,
+                                   &candidate_configuration, &detail)) {
     ROS_ERROR_STREAM("Controller: failed to load startup configuration: "
                      << detail);
     return false;
@@ -343,17 +327,12 @@ bool Controller::loadParameters(ros::NodeHandle &node_handle) {
                      << detail);
     return false;
   }
-  auto selected_frame_adapter = std::make_unique<ComplianceFrameAdapter>(
-      candidate_configuration.algorithm_profile.controller_type,
-      candidate_configuration.compliance_frame);
-
   robot_profile_ = std::move(candidate_robot_profile);
   interface_namespace_ = std::move(candidate_interface_namespace);
   interface_names_ = std::move(candidate_interface_names);
   configuration_ = std::move(candidate_configuration);
   hardware_safety_expectation_ =
       std::move(candidate_hardware_safety_expectation);
-  frame_adapter_ = std::move(selected_frame_adapter);
   impedance_algorithm_ = std::move(selected_algorithm);
   return true;
 }
@@ -433,8 +412,7 @@ bool Controller::computeImpedanceCommand(
     const ControllerRuntime::DesiredState &desired, const ros::Duration &period,
     CommandResult *result) {
   if (result == nullptr || !math::allFinite(model_data) ||
-      !allFinite(desired) || frame_adapter_ == nullptr ||
-      impedance_algorithm_ == nullptr) {
+      !allFinite(desired) || impedance_algorithm_ == nullptr) {
     return false;
   }
 
@@ -442,15 +420,15 @@ bool Controller::computeImpedanceCommand(
   reference.desired_transform = desired.transform;
   reference.desired_body_twist = desired.body_twist;
   reference.desired_body_acceleration = desired.body_acceleration;
-  reference.feedforward_wrench_compliance_frame =
+  reference.feedforward_wrench_desired_tcp =
       desired.feedforward_wrench_compliance_frame;
   reference.q_nominal = desired.q_nominal;
   ImpedanceInput input;
   if (!buildImpedanceInput(
-          model_data, reference,
-          configuration_.algorithm_profile.nominal_stiffness,
-          configuration_.algorithm_profile.nominal_damping, period.toSec(),
-          *frame_adapter_, &input)) {
+      model_data, reference,
+      configuration_.algorithm_profile.nominal_stiffness,
+      configuration_.algorithm_profile.nominal_damping,
+      impedance_algorithm_->type(), period.toSec(), &input)) {
     return false;
   }
   ImpedanceOutput output;

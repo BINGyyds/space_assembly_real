@@ -72,7 +72,6 @@ private:
 
   ControllerRuntime runtime_;
   std::unique_ptr<ControllerCore> controller_core_;
-  std::unique_ptr<ComplianceFrameAdapter> frame_adapter_;
   std::unique_ptr<ImpedanceAlgorithm> impedance_algorithm_;
   RobotHealthGate robot_health_gate_;
 

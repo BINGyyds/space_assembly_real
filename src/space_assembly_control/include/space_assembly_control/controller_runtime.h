@@ -40,7 +40,6 @@ namespace space_assembly_control {
 
 struct ControllerIdentity {
   ControllerType controller_type = ControllerType::kClassicalImpedance;
-  ComplianceFrame compliance_frame = ComplianceFrame::kBase;
 };
 
 class ControllerRuntime {

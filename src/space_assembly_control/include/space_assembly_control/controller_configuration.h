@@ -54,7 +54,6 @@ struct ResolvedControllerConfiguration {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
   AlgorithmProfile algorithm_profile;
-  ComplianceFrame compliance_frame = ComplianceFrame::kBase;
   ControllerRuntimeConfiguration runtime;
   TorqueSafetyLimits torque_safety_limits;
   SafetyProfileIdentity safety;
@@ -66,7 +65,6 @@ bool parseControllerConfiguration(
     const XmlRpc::XmlRpcValue &controller,
     const XmlRpc::XmlRpcValue &safety,
     const std::string &controller_leaf,
-    const std::string &force_frame,
     const XmlRpc::XmlRpcValue *filters,
     ResolvedControllerConfiguration *output, std::string *detail);
 
@@ -76,14 +74,12 @@ bool parseControlRootConfiguration(
     const XmlRpc::XmlRpcValue &control,
     const XmlRpc::XmlRpcValue &safety,
     const std::string &controller_leaf,
-    const std::string &force_frame,
     ResolvedControllerConfiguration *output, std::string *detail);
 
 // 单一正式加载入口：一次读取完整 control root，再从同一快照选择启动控制器。
 bool loadControllerConfiguration(
     const ros::NodeHandle &controller_nh,
     const ros::NodeHandle &safety_nh,
-    const std::string &force_frame,
     ResolvedControllerConfiguration *output, std::string *detail);
 
 bool validateAbsoluteControllerNamespace(const std::string &value,

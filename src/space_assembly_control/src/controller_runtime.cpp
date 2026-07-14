@@ -66,10 +66,6 @@ static_assert(
 static_assert(static_cast<std::uint8_t>(ControllerType::kSe3Impedance) ==
               space_assembly_msgs::ControllerStatus::
                   CONTROLLER_TYPE_SE3_IMPEDANCE);
-static_assert(static_cast<std::uint8_t>(ComplianceFrame::kBase) ==
-              space_assembly_msgs::ControllerStatus::COMPLIANCE_FRAME_BASE);
-static_assert(static_cast<std::uint8_t>(ComplianceFrame::kTool) ==
-              space_assembly_msgs::ControllerStatus::COMPLIANCE_FRAME_TOOL);
 static_assert(
     space_assembly_msgs::ControllerStatus::
         CONTROLLER_TYPE_CLASSICAL_IMPEDANCE ==
@@ -79,12 +75,6 @@ static_assert(space_assembly_msgs::ControllerStatus::
                   CONTROLLER_TYPE_SE3_IMPEDANCE ==
               space_assembly_msgs::ControllerDiagnostics::
                   CONTROLLER_TYPE_SE3_IMPEDANCE);
-static_assert(space_assembly_msgs::ControllerStatus::COMPLIANCE_FRAME_BASE ==
-              space_assembly_msgs::ControllerDiagnostics::
-                  COMPLIANCE_FRAME_BASE);
-static_assert(space_assembly_msgs::ControllerStatus::COMPLIANCE_FRAME_TOOL ==
-              space_assembly_msgs::ControllerDiagnostics::
-                  COMPLIANCE_FRAME_TOOL);
 static_assert(space_assembly_msgs::ControllerStatus::ERROR_FRAME_BASE ==
               space_assembly_msgs::ControllerDiagnostics::ERROR_FRAME_BASE);
 static_assert(
@@ -94,15 +84,6 @@ bool validControllerType(const ControllerType type) noexcept {
   switch (type) {
   case ControllerType::kClassicalImpedance:
   case ControllerType::kSe3Impedance:
-    return true;
-  }
-  return false;
-}
-
-bool validComplianceFrame(const ComplianceFrame frame) noexcept {
-  switch (frame) {
-  case ComplianceFrame::kBase:
-  case ComplianceFrame::kTool:
     return true;
   }
   return false;
@@ -118,8 +99,7 @@ bool ControllerRuntime::init(
     const ControllerIdentity &identity,
     const ControllerRuntimeConfiguration &configuration) {
   (void)private_node_handle;
-  if (!validControllerType(identity.controller_type) ||
-      !validComplianceFrame(identity.compliance_frame)) {
+  if (!validControllerType(identity.controller_type)) {
     ROS_ERROR_STREAM("ControllerRuntime: invalid fixed controller identity");
     return false;
   }
@@ -180,8 +160,6 @@ bool ControllerRuntime::init(
   status_publisher_->msg_.detail = "see_state_and_fault_code";
   status_publisher_->msg_.controller_type =
       static_cast<std::uint8_t>(identity.controller_type);
-  status_publisher_->msg_.compliance_frame =
-      static_cast<std::uint8_t>(identity.compliance_frame);
   status_publisher_->msg_.error_frame =
       identity.controller_type == ControllerType::kClassicalImpedance
           ? space_assembly_msgs::ControllerStatus::ERROR_FRAME_BASE
@@ -192,8 +170,6 @@ bool ControllerRuntime::init(
         public_node_handle, interface_names_.controller_diagnostics, 1);
     diagnostics_publisher_->msg_.controller_type =
         static_cast<std::uint8_t>(identity.controller_type);
-    diagnostics_publisher_->msg_.compliance_frame =
-        static_cast<std::uint8_t>(identity.compliance_frame);
     diagnostics_publisher_->msg_.error_frame =
         identity.controller_type == ControllerType::kClassicalImpedance
             ? space_assembly_msgs::ControllerDiagnostics::ERROR_FRAME_BASE

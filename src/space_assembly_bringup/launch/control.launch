@@ -1,12 +1,9 @@
 <launch>
   <arg name="controller" default="se3" />
-  <arg name="force_frame" default="tool" />
   <arg name="start_planner" default="true" />
 
   <arg name="validated_controller"
        value="$(eval arg('controller') if arg('controller') == 'classical' or arg('controller') == 'se3' else 1 / 0)" />
-  <arg name="validated_force_frame"
-       value="$(eval arg('force_frame') if arg('force_frame') == 'base' or arg('force_frame') == 'tool' else 1 / 0)" />
 
   <!-- robot/safety 由仍在运行的 hardware.launch 唯一加载；这里仅消费同一快照。 -->
   <group ns="/space_assembly/config/control" clear_params="true">
@@ -23,8 +20,6 @@
          value="space_assembly_control/Controller" />
   <param name="space_assembly_controller/controller"
          value="$(arg validated_controller)" />
-  <param name="space_assembly_controller/force_frame"
-         value="$(arg validated_force_frame)" />
 
   <node pkg="space_assembly_runtime"
         type="robot_profile_static_tf_publisher"
