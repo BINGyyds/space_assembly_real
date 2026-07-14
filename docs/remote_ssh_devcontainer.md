@@ -183,7 +183,7 @@ rospack find space_assembly_bringup
 rospack find space_assembly_control
 rospack plugins --attrib=plugin controller_interface | grep space_assembly_control
 
-roslaunch --dump-params space_assembly_bringup control.launch controller:=se3 force_frame:=tool start_planner:=false
+roslaunch --dump-params space_assembly_bringup control.launch controller:=se3 start_planner:=false
 roslaunch --dump-params space_assembly_bringup command.launch mode:=hold_current_tcp
 ```
 

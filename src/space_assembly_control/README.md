@@ -11,14 +11,13 @@ space_assembly_control/Controller
 ## 启动选择
 
 ```bash
-tools/start_control_stack.sh controller:=se3 force_frame:=tool
+tools/start_control_stack.sh controller:=se3
 ```
 
 - `controller`：`classical` 或 `se3`，默认 `se3`。
-- `force_frame`：`base` 或 `tool`，默认 `tool`。
-- 两项仅在 `Controller::init()` 读取；没有 service、dynamic reconfigure 或运行时切换接口。
-- `force_frame=base` 时刚度/阻尼轴固定在基座，前馈 wrench 数值按基座轴解释；`tool` 时两者均按期望 TCP 轴解释。classical 的内部误差仍在 base，SE(3) 的内部误差仍在当前 TCP。
-- 当前 SE(3) 默认 K/D 是沿用真机基线的各向同性参数；在前馈 wrench 为零时，旋转各向同性矩阵不会改变输出。要实验柔顺轴差异，应先审核一组各向异性增益。
+- 该选项仅在 `Controller::init()` 读取；没有 service、dynamic reconfigure 或运行时切换接口。
+- 刚度、阻尼和轨迹前馈 wrench 始终沿当前期望 `attachment` 轴定义。classical 内部转换到 base/world，SE(3) 内部转换到当前 TCP body frame。
+- 当前 SE(3) 默认 K/D 是沿用真机基线的各向同性参数。要实验方向柔顺性，应先审核一组各向异性增益。
 - trajectory wrench 是期望前馈命令；FT measured/contact wrench 只用于监测、接触检测和记录，不进入力矩方程。
 
 ## 配置与安全
@@ -35,4 +34,4 @@ tools/start_control_stack.sh controller:=se3 force_frame:=tool
 
 初始化还会等待 `/space_assembly/hardware/safety_status`，并核对机器人身份和安全配置身份。service 缺失、传输失败、`ready=false` 或身份不一致都会拒绝加载；该检查不进入实时周期。
 
-`ControllerStatus` 与 `ControllerDiagnostics` 低频发布控制器类型、柔顺坐标系、算法误差坐标系、轨迹状态和力矩限幅状态。
+`ControllerStatus` 与 `ControllerDiagnostics` 低频发布控制器类型、轨迹状态、算法误差和力矩限幅状态。

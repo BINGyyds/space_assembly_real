@@ -2,10 +2,10 @@
 
 本仓库将末端六维力传感器作为独立传感器链路接入。HPS74B 通过 RS422 转串口读取，raw wrench 先发布为 ROS topic，标定与重力补偿在 `space_assembly_sensor` 中完成。补偿结果用于监测、接触检测和实验记录，不进入 `space_assembly_control` 的控制 torque。
 
-controller 的 `controller` 与 `force_frame` 是启动期阻抗策略/柔顺轴
-选择，不是 FT feedback 开关。classical/base、classical/tool、SE(3)/base 和
-SE(3)/tool 四种组合都保持 measured/contact wrench 与 torque 路径隔离；只有
-trajectory 自带、按启动 `force_frame` 解释的 wrench 作为正号前馈命令进入算法。
+controller 的 `controller` 参数只选择 classical 或 SE(3) 阻抗算法，不是 FT
+feedback 开关。两种算法都保持 measured/contact wrench 与 torque 路径隔离；
+只有 trajectory 自带、沿当前期望 attachment 轴表达的 wrench 作为正号前馈
+命令进入算法。
 
 ## 参考方法
 
@@ -265,7 +265,7 @@ Franka 位姿同样使用 50 ms source/receipt TTL，并在 FT source stamp 两�
 容量受限的两级 pending 队列最多等待 50 ms；硬件 epoch/时钟/gap 变化会清除
 旧 pending，边界点不会跨断流或 source frame 跳变插值。
 
-当前控制器唯一的六维前馈输入来自 `ReferenceTrajectoryPoint.has_wrench/wrench`；采样后在 `/space_assembly/control/status` 中发布为 `feedforward_wrench_compliance_frame`。其数值按启动时固定的 `force_frame` 解释，是 trajectory 命令数据，不是 FT 测量值。
+当前控制器唯一的六维前馈输入来自 `ReferenceTrajectoryPoint.has_wrench/wrench`；采样后在 `/space_assembly/control/status` 中发布为 `feedforward_wrench_desired_tcp`。其数值沿当前期望 attachment/TCP 轴表达，是 trajectory 命令数据，不是 FT 测量值。
 
 ## 验证
 

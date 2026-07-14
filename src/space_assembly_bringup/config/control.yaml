@@ -1,6 +1,9 @@
 schema_version: 1
 
-# controller 与 force frame 均由 launch 在启动时选择，不在运行中切换。
+# 阻抗参数坐标说明：
+# - stiffness / damping 顺序固定为 [x, y, z, rx, ry, rz]。
+# - 六个方向始终沿轨迹当前期望 attachment/TCP 坐标轴定义，不提供运行时 frame 选择。
+# - classical 算法内部转换到 base/world；SE(3) 算法内部转换到当前 TCP body frame。
 controllers:
   classical:
     algorithm: classical
@@ -11,8 +14,7 @@ controllers:
       damping: 0.5
   se3:
     algorithm: se3
-    # 保留已在真机使用的各向同性 SE(3) 基线。零前馈 wrench 时，base/tool
-    # 的 K/D 旋转在数学上等价；若要研究方向柔顺性，应先审核再改成各向异性增益。
+    # 保留已在真机使用的各向同性 SE(3) 基线。
     stiffness: [2000.0, 2000.0, 2000.0, 500.0, 500.0, 500.0]
     damping: [100.0, 100.0, 100.0, 50.0, 50.0, 50.0]
     apparent_inertia: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]

@@ -50,15 +50,13 @@ rosparam get /space_assembly/config/maintenance
 
 `robot.yaml` 或 `safety.yaml` 内容变化时必须同时更新相应身份/版本，并重启完整 hardware + control 会话。只修改磁盘文件或只重启 Controller 都不构成一次有效的新硬件安全会话。
 
-## 3. 控制器与力控坐标系
+## 3. 控制器与柔顺轴
 
-按四种组合分别验证启动：
+分别验证两种算法启动：
 
 ```bash
-tools/start_control_stack.sh controller:=classical force_frame:=base
-tools/start_control_stack.sh controller:=classical force_frame:=tool
-tools/start_control_stack.sh controller:=se3 force_frame:=base
-tools/start_control_stack.sh controller:=se3 force_frame:=tool
+tools/start_control_stack.sh controller:=classical
+tools/start_control_stack.sh controller:=se3
 ```
 
 检查控制器：
@@ -68,7 +66,7 @@ rosservice call /controller_manager/list_controllers
 rostopic echo -n1 /space_assembly/control/status
 ```
 
-`controller` 或 `force_frame` 写错时 launch 会立即拒绝。两者只在启动时解析，切换时必须停止并重新加载 Controller，不存在运行时切换 service。
+`controller` 写错时 launch 会立即拒绝。该参数只在启动时解析，切换时必须停止并重新加载 Controller，不存在运行时切换 service。刚度、阻尼和轨迹前馈 wrench 固定沿当前期望 `attachment` 轴定义。
 
 控制器加载失败时依次检查：
 
@@ -106,9 +104,8 @@ rostopic echo -n1 /space_assembly/control/status
 
 控制器状态中：
 
-- `compliance_frame` 表示本次启动选择的力控坐标系。
-- `error_frame` 表示算法内部误差坐标系。
-- `feedforward_wrench_compliance_frame` 是按本次 `force_frame` 解释的轨迹前馈，不是 FT 测量值。
+- `controller_type` 表示当前加载的是 classical 还是 SE(3) 算法。
+- `feedforward_wrench_desired_tcp` 是沿当前期望 TCP 轴表达的轨迹前馈，不是 FT 测量值。
 - `torque_rate_saturated` 或持续限幅说明期望运动、增益或模型需要重新检查。
 
 ## 5. FT 传感器

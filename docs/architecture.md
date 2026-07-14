@@ -44,30 +44,29 @@ planner_command_sender
 - `controller_runtime`：轨迹回调、实时采样和低频状态发布。
 - `controller_configuration`：启动期严格解析固定配置根。
 - `controller_safety`：控制状态机、轨迹/机器人健康门和力矩软件安全约束。
-- `impedance_controller`：classical / SE(3) 算法及坐标适配。
+- `impedance_controller`：两种阻抗算法的公共输入、输出和固定坐标映射。
+- `classical_impedance_algorithm`：base/world 几何误差形式的传统笛卡尔阻抗。
+- `se3_impedance_algorithm`：当前 TCP body-frame 误差形式的 SE(3) 阻抗。
 - `franka_model`：把 Franka 模型量转换到业务 TCP。
 - `trajectory_command`：非实时 mailbox、验证和实时采样。
 - `hardware_safety`：启动期 live safety 身份匹配。
 
-## 控制器与力控坐标系
+## 控制器与柔顺轴
 
-`control.launch` 只提供两个控制相关选择：
+`control.launch` 只提供阻抗算法选择：
 
 ```bash
 controller:=classical|se3
-force_frame:=base|tool
 ```
 
-二者均为启动期不可变配置。控制器初始化后，实时路径只持有已构造的算法对象和枚举化坐标系，不读取 rosparam，也不允许运行时切换。
+该选择为启动期不可变配置。控制器初始化后，实时路径只持有已构造的算法对象，不读取 rosparam，也不允许运行时切换。
 
-`force_frame` 同时表示刚度、阻尼柔顺轴以及轨迹期望前馈 wrench 的数值表达坐标系：
+刚度、阻尼和轨迹期望前馈 wrench 的六维方向固定沿轨迹当前期望 `attachment` 坐标轴定义：
 
-- `base`：柔顺方向固定在机器人基座坐标系，wrench 数值按基座轴解释。
-- `tool`：柔顺方向随期望 TCP 姿态旋转，wrench 数值按期望 TCP 轴解释。
+- classical 算法把这些量旋转到 base/world，再与 base/world 几何误差组合。
+- SE(3) 算法把这些量旋转到当前 TCP body frame，再与 body error 组合。
 
-它不改变算法内部误差定义：classical 使用 base/world 几何误差，SE(3) 使用当前 TCP body-frame 误差。
-
-当前 SE(3) 默认 K/D 沿用已使用的各向同性基线；当轨迹前馈 wrench 为零时，base/tool 对各向同性矩阵的旋转等价。坐标系选择本身仍有效，但若实验目标是观察方向柔顺差异，应先审核并配置各向异性增益。
+该定义使轨迹接口只有一种明确语义，同时保留两种算法各自的数学误差坐标。当前 SE(3) 默认 K/D 沿用已使用的各向同性基线；若实验目标是观察方向柔顺差异，应先审核并配置各向异性增益。
 
 ## 坐标与轨迹语义
 
@@ -79,7 +78,7 @@ T_O_attachment = T_O_EE * T_EE_attachment
 
 controller、planner、FT 补偿和 recorder 都读取 `robot.yaml/tcp`。Franka `set_load` 的质心和惯量仍表达在 Franka `{E}` 坐标系中。
 
-轨迹点中的 body twist 和 body acceleration 均表达在 TCP 坐标系；前馈 wrench 按启动时选定的 `force_frame` 解释并适配到算法原生坐标后进入 `J^T F`。传感器测得的 contact wrench 与实时力矩控制完全隔离，本仓库当前不是闭环测力控制器。
+轨迹点中的 body twist 和 body acceleration 均表达在 TCP 坐标系；前馈 wrench 表达在该点的期望 TCP 坐标系，适配到算法原生坐标后进入 `J^T F`。传感器测得的 contact wrench 与实时力矩控制完全隔离，本仓库当前不是闭环测力控制器。
 
 ## 传感器链路
 

@@ -51,24 +51,22 @@ source devel/setup.bash
 # 终端 1：启动 franka_control，并强制应用 load 和完整 collision 数组
 tools/start_hardware.sh
 
-# 终端 2：确认终端 1 已显示 safety ready，再选择控制器和力控坐标系
-tools/start_control_stack.sh controller:=se3 force_frame:=tool
+# 终端 2：确认终端 1 已显示 safety ready，再选择阻抗算法
+tools/start_control_stack.sh controller:=se3
 
 # 终端 3：保持当前位置，或发送 experiment.yaml 中的命名轨迹
 tools/send_hold_command.sh
 tools/send_trajectory_command.sh trajectory:=benchmark
 ```
 
-可选组合为：
+可选算法为：
 
 ```bash
-tools/start_control_stack.sh controller:=classical force_frame:=base
-tools/start_control_stack.sh controller:=classical force_frame:=tool
-tools/start_control_stack.sh controller:=se3 force_frame:=base
-tools/start_control_stack.sh controller:=se3 force_frame:=tool
+tools/start_control_stack.sh controller:=classical
+tools/start_control_stack.sh controller:=se3
 ```
 
-`controller` 和 `force_frame` 只在控制器启动时读取。切换任一项都需要停止并重新加载控制器，控制周期内不存在字符串判断、参数读取或控制策略切换。
+`controller` 只在控制器启动时读取，切换算法需要停止并重新加载控制器。刚度、阻尼和轨迹前馈 wrench 的六维方向固定沿当前期望 `attachment` 轴定义，不提供运行时坐标系选择。
 
 `hardware.launch` 只有在负载和八组碰撞数组全部成功应用后才发布 live safety 状态。控制器会核对机器人身份和 `safety.yaml` 的安全身份；不匹配时拒绝启动。修改 `robot.yaml` 或 `safety.yaml` 后必须停止并重启整套 hardware + control 会话，同时递增相应身份/版本，不能只重载控制器。
 
