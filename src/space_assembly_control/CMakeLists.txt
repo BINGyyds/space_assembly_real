@@ -51,6 +51,7 @@ include_directories(
 )
 
 add_library(${PROJECT_NAME}_controllers
+  src/classical_impedance_algorithm.cpp
   src/controller.cpp
   src/controller_configuration.cpp
   src/controller_runtime.cpp
@@ -58,6 +59,7 @@ add_library(${PROJECT_NAME}_controllers
   src/franka_model.cpp
   src/hardware_safety.cpp
   src/impedance_controller.cpp
+  src/se3_impedance_algorithm.cpp
   src/trajectory_command.cpp
 )
 

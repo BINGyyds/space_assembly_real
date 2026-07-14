@@ -4,8 +4,10 @@
 
 #include <Eigen/Geometry>
 
-#include <space_assembly_control/impedance_controller.h>
+#include <space_assembly_control/classical_impedance_algorithm.h>
 #include <space_assembly_control/franka_model.h>
+#include <space_assembly_control/impedance_controller.h>
+#include <space_assembly_control/se3_impedance_algorithm.h>
 
 namespace control = space_assembly_control;
 
