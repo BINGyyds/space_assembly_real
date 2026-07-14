@@ -1,17 +1,22 @@
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
+#include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <iomanip>
 #include <stdexcept>
 #include <string>
+#include <unordered_set>
 #include <utility>
 
 #include <franka_msgs/FrankaState.h>
 #include <ros/ros.h>
+#include <space_assembly_common/geometry.h>
+#include <space_assembly_common/robot_config.h>
 #include <space_assembly_common/ros_utils.h>
 #include <space_assembly_common/trajectory.h>
-#include <space_assembly_common/robot_config.h>
-#include <space_assembly_common/geometry.h>
+#include <space_assembly_msgs/BenchmarkStatus.h>
 #include <space_assembly_msgs/ContactState.h>
 #include <space_assembly_msgs/FtWrenchStamped.h>
 #include <space_assembly_msgs/ReferenceTrajectory.h>
@@ -30,13 +35,12 @@ constexpr const char *kExperimentConfigRoot =
     "/space_assembly/config/experiment";
 
 class ExperimentRecorder {
-public:
+ public:
   ExperimentRecorder(ros::NodeHandle node_handle,
                      ros::NodeHandle private_node_handle)
       : node_handle_(std::move(node_handle)),
         private_node_handle_(std::move(private_node_handle)),
-        robot_profile_(loadRobotProfile()),
-        run_start_time_(ros::Time::now()) {
+        robot_profile_(loadRobotProfile()), run_start_time_(ros::Time::now()) {
     loadParameters();
     openRunDirectory();
     writeHeaders();
@@ -47,13 +51,15 @@ public:
     contact_wrench_subscriber_ = public_node_handle.subscribe(
         interface_names_.contact_wrench, 50,
         &ExperimentRecorder::contactWrenchCallback, this);
-    contact_state_subscriber_ =
-        public_node_handle.subscribe(interface_names_.contact_state, 50,
-                                     &ExperimentRecorder::contactStateCallback,
-                                     this);
+    contact_state_subscriber_ = public_node_handle.subscribe(
+        interface_names_.contact_state, 50,
+        &ExperimentRecorder::contactStateCallback, this);
     trajectory_subscriber_ = public_node_handle.subscribe(
-        interface_names_.trajectory, 1,
-        &ExperimentRecorder::trajectoryCallback, this);
+        interface_names_.trajectory, 1, &ExperimentRecorder::trajectoryCallback,
+        this);
+    benchmark_status_subscriber_ = public_node_handle.subscribe(
+        interface_names_.benchmark_status, 10,
+        &ExperimentRecorder::benchmarkStatusCallback, this);
     writeMetadata();
     record_timer_ = node_handle_.createTimer(
         ros::Duration(record_interval_),
@@ -62,16 +68,15 @@ public:
         "experiment_recorder: output directory = " << output_directory_);
   }
 
-private:
-  static space_assembly_common::RobotKinematicsProfile
-  loadRobotProfile() {
+ private:
+  static space_assembly_common::RobotKinematicsProfile loadRobotProfile() {
     std::string detail;
     ros::NodeHandle robot_profile_nh(kRobotConfigRoot);
     space_assembly_common::RobotKinematicsProfile robot_profile;
     if (!space_assembly_common::loadRobotKinematicsProfile(
             robot_profile_nh, &robot_profile, &detail)) {
-      throw std::runtime_error(
-          "experiment_recorder 无法读取固定 robot.yaml: " + detail);
+      throw std::runtime_error("experiment_recorder 无法读取固定 robot.yaml: " +
+                               detail);
     }
     return robot_profile;
   }
@@ -132,13 +137,12 @@ private:
                      << '\n';
     metadata_stream_ << "base_frame_id: " << robot_profile_.base_frame_id
                      << '\n';
-    metadata_stream_ << "tcp_frame_id: " << robot_profile_.tcp.frame_id
-                     << '\n';
+    metadata_stream_ << "tcp_frame_id: " << robot_profile_.tcp.frame_id << '\n';
     metadata_stream_ << "record_interval: " << record_interval_ << '\n';
     metadata_stream_ << "ft_source_past_ttl: "
                      << recording::kFtSourcePastTtlSeconds << '\n';
-    metadata_stream_ << "ft_receipt_ttl: "
-                     << recording::kFtReceiptTtlSeconds << '\n';
+    metadata_stream_ << "ft_receipt_ttl: " << recording::kFtReceiptTtlSeconds
+                     << '\n';
     metadata_stream_ << "ft_future_tolerance: "
                      << recording::kFtFutureToleranceSeconds << '\n';
     metadata_stream_ << "robot_pose_source_past_ttl: "
@@ -155,8 +159,10 @@ private:
                      << contact_wrench_subscriber_.getTopic() << '\n';
     metadata_stream_ << "  contact_state: "
                      << contact_state_subscriber_.getTopic() << '\n';
-    metadata_stream_ << "  trajectory: "
-                     << trajectory_subscriber_.getTopic() << '\n';
+    metadata_stream_ << "  trajectory: " << trajectory_subscriber_.getTopic()
+                     << '\n';
+    metadata_stream_ << "  benchmark_status: "
+                     << benchmark_status_subscriber_.getTopic() << '\n';
   }
 
   void writeHeaders() {
@@ -176,8 +182,9 @@ private:
         << ",contact_fx,contact_fy,contact_fz,contact_tx,contact_ty,contact_tz";
     robot_stream_ << ",force_norm,in_contact\n";
 
-    boundary_stream_ << "t,ros_time,alpha,contact_source_time,contact_source_"
-                        "frame_number,contact_source_age,force_norm,on_threshold";
+    boundary_stream_
+        << "t,ros_time,alpha,contact_source_time,contact_source_"
+           "frame_number,contact_source_age,force_norm,on_threshold";
     boundary_stream_ << ",O_T_attachment_x,O_T_attachment_y,O_T_attachment_z,O_"
                         "T_attachment_roll,";
     boundary_stream_ << "O_T_attachment_pitch,O_T_attachment_yaw";
@@ -202,8 +209,7 @@ private:
     retryPendingContactStates(ros::Time::now(), steady_now_seconds);
   }
 
-  void
-  contactWrenchCallback(
+  void contactWrenchCallback(
       const space_assembly_msgs::FtWrenchStampedConstPtr &message) {
     if (!message) {
       return;
@@ -216,8 +222,8 @@ private:
     snapshot.wrench = recording::wrenchRowFromWrench(message->wrench);
     snapshot.receipt_steady_seconds = receipt_steady_seconds;
     if (contact_wrench_history_.add(snapshot)) {
-      contact_epochs_.advanceFromWrenchReset(
-          &pending_contact_states_, &pending_boundaries_);
+      contact_epochs_.advanceFromWrenchReset(&pending_contact_states_,
+                                             &pending_boundaries_);
       previous_sample_ = recording::ContactSample{};
       latest_contact_state_ = space_assembly_msgs::ContactState{};
       latest_contact_state_receipt_steady_seconds_ = recording::kNaN;
@@ -239,8 +245,8 @@ private:
     const bool identical_duplicate =
         pending_contact_states_.lastAddWasIdenticalDuplicate();
     if (epoch_reset) {
-      contact_epochs_.advanceFromStateReset(
-          &contact_wrench_history_, &pending_boundaries_);
+      contact_epochs_.advanceFromStateReset(&contact_wrench_history_,
+                                            &pending_boundaries_);
       previous_sample_ = recording::ContactSample{};
       latest_contact_state_ = space_assembly_msgs::ContactState{};
       latest_contact_state_receipt_steady_seconds_ = recording::kNaN;
@@ -270,6 +276,44 @@ private:
     active_trajectory_valid_ = true;
   }
 
+  void benchmarkStatusCallback(
+      const space_assembly_msgs::BenchmarkStatusConstPtr &message) {
+    if (!message || !message->terminal || message->trial_id.empty() ||
+        recorded_benchmark_trial_ids_.count(message->trial_id) != 0U) {
+      return;
+    }
+
+    const std::string final_path =
+        output_directory_ + "/benchmark_summary.yaml";
+    const std::string temporary_path = final_path + ".tmp";
+    try {
+      std::ofstream stream(temporary_path, std::ios::out | std::ios::trunc);
+      if (!stream) {
+        throw std::runtime_error("cannot open temporary summary");
+      }
+      stream << recording::benchmarkSummaryYaml(*message) << '\n';
+      stream.flush();
+      if (!stream) {
+        throw std::runtime_error("failed to write temporary summary");
+      }
+      stream.close();
+      if (!stream) {
+        throw std::runtime_error("failed to close temporary summary");
+      }
+      if (std::rename(temporary_path.c_str(), final_path.c_str()) != 0) {
+        throw std::runtime_error(std::string("atomic rename failed: ") +
+                                 std::strerror(errno));
+      }
+      recorded_benchmark_trial_ids_.insert(message->trial_id);
+      ROS_INFO_STREAM("experiment_recorder: wrote " << final_path);
+    } catch (const std::exception &error) {
+      std::remove(temporary_path.c_str());
+      ROS_ERROR_STREAM("experiment_recorder: failed to write benchmark "
+                       "summary: "
+                       << error.what());
+    }
+  }
+
   void recordTimerCallback(const ros::TimerEvent &event) {
     const ros::Time ros_now = ros::Time::now();
     const double steady_now_seconds = steadyNowSeconds();
@@ -294,13 +338,13 @@ private:
     if (!has_contact_state_) {
       return recording::ContactStateSnapshot{};
     }
-    return contactStateSnapshot(
-        latest_contact_state_, latest_contact_state_receipt_steady_seconds_);
+    return contactStateSnapshot(latest_contact_state_,
+                                latest_contact_state_receipt_steady_seconds_);
   }
 
-  static recording::ContactStateSnapshot contactStateSnapshot(
-      const space_assembly_msgs::ContactState &message,
-      double receipt_steady_seconds) {
+  static recording::ContactStateSnapshot
+  contactStateSnapshot(const space_assembly_msgs::ContactState &message,
+                       double receipt_steady_seconds) {
     recording::ContactStateSnapshot snapshot;
     snapshot.received = true;
     snapshot.valid = message.valid;
@@ -316,11 +360,11 @@ private:
     return snapshot;
   }
 
-  recording::ContactSample makeCurrentSample(
-      const ros::Time &stamp, const ros::Time &ros_now,
-      double steady_now_seconds,
-      const recording::ContactObservation *matched_observation,
-      const recording::RobotPoseObservation *matched_pose) {
+  recording::ContactSample
+  makeCurrentSample(const ros::Time &stamp, const ros::Time &ros_now,
+                    double steady_now_seconds,
+                    const recording::ContactObservation *matched_observation,
+                    const recording::RobotPoseObservation *matched_pose) {
     recording::ContactSample sample;
     sample.stamp = stamp;
     const recording::ContactStateSnapshot state = latestContactStateSnapshot();
@@ -351,8 +395,8 @@ private:
     if (matched_pose != nullptr) {
       pose = *matched_pose;
     } else if (observation.wrench_valid) {
-      pose = robot_pose_history_.matching(
-          observation.source_stamp, ros_now, steady_now_seconds);
+      pose = robot_pose_history_.matching(observation.source_stamp, ros_now,
+                                          steady_now_seconds);
     } else {
       pose = robot_pose_history_.latest(ros_now, steady_now_seconds);
     }
@@ -369,9 +413,9 @@ private:
     const auto ready = pending_boundaries_.takeReady(
         &robot_pose_history_, ros_now, steady_now_seconds);
     for (const recording::PendingContactBoundaryMatch &match : ready) {
-      const recording::ContactSample current = makeCurrentSample(
-          match.contact.source_stamp, ros_now, steady_now_seconds,
-          &match.contact, &match.pose);
+      const recording::ContactSample current =
+          makeCurrentSample(match.contact.source_stamp, ros_now,
+                            steady_now_seconds, &match.contact, &match.pose);
       if (current.valid && current.contact_wrench_valid &&
           current.contact_state_valid) {
         writeBoundaryPoint(match.previous, current);
@@ -462,6 +506,7 @@ private:
   ros::Subscriber contact_wrench_subscriber_;
   ros::Subscriber contact_state_subscriber_;
   ros::Subscriber trajectory_subscriber_;
+  ros::Subscriber benchmark_status_subscriber_;
   ros::Timer record_timer_;
 
   space_assembly_common::InterfaceNames interface_names_;
@@ -488,6 +533,7 @@ private:
   bool active_trajectory_valid_{false};
   space_assembly_msgs::ReferenceTrajectory active_trajectory_;
   recording::ContactSample previous_sample_;
+  std::unordered_set<std::string> recorded_benchmark_trial_ids_;
 };
 
 } // namespace

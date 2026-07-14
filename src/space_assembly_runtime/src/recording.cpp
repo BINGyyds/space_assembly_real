@@ -9,16 +9,68 @@
 #include <cmath>
 #include <ctime>
 #include <iomanip>
+#include <stdexcept>
 #include <sys/stat.h>
 #include <sys/types.h>
 
 #include <space_assembly_common/geometry.h>
+#include <yaml-cpp/yaml.h>
 
 namespace space_assembly_runtime {
 namespace recording {
 
 namespace math_utils = space_assembly_common::math_utils;
 namespace transformations = space_assembly_common::transformations;
+
+namespace {
+
+const char *benchmarkStateName(std::uint8_t state) {
+  switch (state) {
+  case space_assembly_msgs::BenchmarkStatus::STATE_WAITING_READY:
+    return "waiting_ready";
+  case space_assembly_msgs::BenchmarkStatus::STATE_CHECKING_HOME:
+    return "checking_home";
+  case space_assembly_msgs::BenchmarkStatus::STATE_CAPTURING_OBSERVATION:
+    return "capturing_observation";
+  case space_assembly_msgs::BenchmarkStatus::STATE_EXECUTING:
+    return "executing";
+  case space_assembly_msgs::BenchmarkStatus::STATE_STABILIZING:
+    return "stabilizing";
+  case space_assembly_msgs::BenchmarkStatus::STATE_SUCCESS:
+    return "success";
+  case space_assembly_msgs::BenchmarkStatus::STATE_FAILED:
+    return "failed";
+  case space_assembly_msgs::BenchmarkStatus::STATE_ABORTED:
+    return "aborted";
+  default:
+    return "unknown";
+  }
+}
+
+YAML::Node vectorNode(double x, double y, double z) {
+  YAML::Node output(YAML::NodeType::Sequence);
+  output.push_back(x);
+  output.push_back(y);
+  output.push_back(z);
+  return output;
+}
+
+YAML::Node poseNode(const geometry_msgs::Pose &pose,
+                    const std::string &frame_id) {
+  YAML::Node output(YAML::NodeType::Map);
+  output["frame_id"] = frame_id;
+  output["position"] =
+      vectorNode(pose.position.x, pose.position.y, pose.position.z);
+  YAML::Node orientation(YAML::NodeType::Sequence);
+  orientation.push_back(pose.orientation.x);
+  orientation.push_back(pose.orientation.y);
+  orientation.push_back(pose.orientation.z);
+  orientation.push_back(pose.orientation.w);
+  output["orientation_xyzw"] = orientation;
+  return output;
+}
+
+} // namespace
 
 std::string sanitizePathToken(const std::string &value) {
   std::string output;
@@ -71,6 +123,43 @@ bool createDirectories(const std::string &path) {
   return true;
 }
 
+std::string
+benchmarkSummaryYaml(const space_assembly_msgs::BenchmarkStatus &status) {
+  YAML::Node summary(YAML::NodeType::Map);
+  summary["trial_id"] = status.trial_id;
+  summary["bias_id"] = status.bias_id;
+  summary["repeat_index"] = status.repeat_index;
+  summary["state"] = benchmarkStateName(status.state);
+  summary["success"] = static_cast<bool>(status.success);
+  summary["failure_reason"] = status.failure_reason;
+  summary["elapsed_time"] = status.elapsed_time;
+  summary["axial_error"] = status.axial_error;
+  summary["force_norm"] = status.force_norm;
+  summary["peak_force_norm"] = status.peak_force_norm;
+  summary["stable_elapsed_time"] = status.stable_elapsed_time;
+  summary["home_camera_target_distance"] = status.home_camera_target_distance;
+
+  YAML::Node bias(YAML::NodeType::Map);
+  bias["translation_camera"] = vectorNode(status.bias_translation_camera.x,
+                                          status.bias_translation_camera.y,
+                                          status.bias_translation_camera.z);
+  bias["rpy_camera_deg"] =
+      vectorNode(status.bias_rpy_camera_deg.x, status.bias_rpy_camera_deg.y,
+                 status.bias_rpy_camera_deg.z);
+  summary["bias"] = bias;
+  summary["true_target"] =
+      poseNode(status.true_target_pose, status.header.frame_id);
+  summary["estimated_target"] =
+      poseNode(status.estimated_target_pose, status.header.frame_id);
+
+  YAML::Emitter emitter;
+  emitter << summary;
+  if (!emitter.good()) {
+    throw std::runtime_error("failed to emit benchmark summary YAML");
+  }
+  return emitter.c_str();
+}
+
 PoseRow poseRowFromTransform(const Eigen::Matrix4d &transform, double t) {
   const Eigen::Vector3d rpy =
       transformations::rollPitchYawZyx(transform.block<3, 3>(0, 0));
@@ -97,8 +186,9 @@ PoseRow poseError(const PoseRow &desired, const PoseRow &actual) {
   return error;
 }
 
-JointStateTorqueRow jointStateTorqueRowFromFrankaState(
-    const franka_msgs::FrankaState &state, double t) {
+JointStateTorqueRow
+jointStateTorqueRowFromFrankaState(const franka_msgs::FrankaState &state,
+                                   double t) {
   JointStateTorqueRow row;
   row.t = t;
   for (std::size_t index = 0; index < 7; ++index) {
@@ -119,15 +209,13 @@ bool isFinite(const WrenchRow &wrench) {
 }
 
 bool sameWrench(const WrenchRow &left, const WrenchRow &right) {
-  return left.fx == right.fx && left.fy == right.fy &&
-         left.fz == right.fz && left.tx == right.tx &&
-         left.ty == right.ty && left.tz == right.tz;
+  return left.fx == right.fx && left.fy == right.fy && left.fz == right.fz &&
+         left.tx == right.tx && left.ty == right.ty && left.tz == right.tz;
 }
 
 bool isRejectedContactIdentity(
     const std::deque<ContactSourceIdentity> &rejected_identities,
-    const ros::Time &source_stamp,
-    std::uint64_t source_frame_number) {
+    const ros::Time &source_stamp, std::uint64_t source_frame_number) {
   return std::any_of(
       rejected_identities.begin(), rejected_identities.end(),
       [&](const ContactSourceIdentity &identity) {
@@ -138,8 +226,7 @@ bool isRejectedContactIdentity(
 
 void rememberRejectedContactIdentity(
     std::deque<ContactSourceIdentity> *rejected_identities,
-    const ros::Time &source_stamp,
-    std::uint64_t source_frame_number) {
+    const ros::Time &source_stamp, std::uint64_t source_frame_number) {
   if (rejected_identities == nullptr ||
       isRejectedContactIdentity(*rejected_identities, source_stamp,
                                 source_frame_number)) {
@@ -153,15 +240,13 @@ void rememberRejectedContactIdentity(
 }
 
 bool isFinite(const ContactStateSnapshot &state) {
-  return std::isfinite(state.force_norm) &&
-         std::isfinite(state.on_threshold) &&
+  return std::isfinite(state.force_norm) && std::isfinite(state.on_threshold) &&
          std::isfinite(state.off_threshold);
 }
 
 bool isFreshStampedSample(const ros::Time &source_stamp,
                           double receipt_steady_seconds,
-                          const ros::Time &ros_now,
-                          double steady_now_seconds,
+                          const ros::Time &ros_now, double steady_now_seconds,
                           double source_past_ttl_seconds,
                           double receipt_ttl_seconds,
                           double future_tolerance_seconds) {
@@ -188,10 +273,9 @@ bool isFreshStampedSample(const ros::Time &source_stamp,
              receipt_ttl_seconds + kComparisonToleranceSeconds;
 }
 
-RobotPoseObservation evaluateRobotPoseSnapshot(
-    const RobotPoseSnapshot &snapshot,
-    const ros::Time &ros_now,
-    double steady_now_seconds) {
+RobotPoseObservation
+evaluateRobotPoseSnapshot(const RobotPoseSnapshot &snapshot,
+                          const ros::Time &ros_now, double steady_now_seconds) {
   if (!isFreshStampedSample(
           snapshot.source_stamp, snapshot.receipt_steady_seconds, ros_now,
           steady_now_seconds, kRobotPoseSourcePastTtlSeconds,
@@ -201,8 +285,7 @@ RobotPoseObservation evaluateRobotPoseSnapshot(
   RobotPoseObservation observation;
   observation.valid = true;
   observation.source_stamp = snapshot.source_stamp;
-  observation.source_age_seconds =
-      (ros_now - snapshot.source_stamp).toSec();
+  observation.source_age_seconds = (ros_now - snapshot.source_stamp).toSec();
   observation.transform = snapshot.transform;
   return observation;
 }
@@ -210,21 +293,18 @@ RobotPoseObservation evaluateRobotPoseSnapshot(
 bool isFreshPendingContact(const ContactObservation &contact,
                            const ros::Time &ros_now,
                            double steady_now_seconds) {
-  return contact.wrench_valid && contact.state_valid &&
-         contact.rising_edge &&
+  return contact.wrench_valid && contact.state_valid && contact.rising_edge &&
          isFreshStampedSample(
-             contact.source_stamp,
-             contact.wrench_receipt_steady_seconds, ros_now,
-             steady_now_seconds, kFtSourcePastTtlSeconds,
+             contact.source_stamp, contact.wrench_receipt_steady_seconds,
+             ros_now, steady_now_seconds, kFtSourcePastTtlSeconds,
              kFtReceiptTtlSeconds, kFtFutureToleranceSeconds) &&
-         isFreshStampedSample(
-             contact.source_stamp,
-             contact.state_receipt_steady_seconds, ros_now,
-             steady_now_seconds, kFtSourcePastTtlSeconds,
-             kFtReceiptTtlSeconds, kFtFutureToleranceSeconds);
+         isFreshStampedSample(contact.source_stamp,
+                              contact.state_receipt_steady_seconds, ros_now,
+                              steady_now_seconds, kFtSourcePastTtlSeconds,
+                              kFtReceiptTtlSeconds, kFtFutureToleranceSeconds);
 }
 
-}  // namespace recording_utils_detail
+} // namespace recording_utils_detail
 using namespace recording_utils_detail;
 
 WrenchRow wrenchRowFromWrench(const geometry_msgs::Wrench &wrench) {
@@ -245,12 +325,10 @@ double forceNorm(const WrenchRow &wrench) {
 
 bool isFreshSourceSample(const ros::Time &source_stamp,
                          double receipt_steady_seconds,
-                         const ros::Time &ros_now,
-                         double steady_now_seconds) {
-  return isFreshStampedSample(
-      source_stamp, receipt_steady_seconds, ros_now, steady_now_seconds,
-      kFtSourcePastTtlSeconds, kFtReceiptTtlSeconds,
-      kFtFutureToleranceSeconds);
+                         const ros::Time &ros_now, double steady_now_seconds) {
+  return isFreshStampedSample(source_stamp, receipt_steady_seconds, ros_now,
+                              steady_now_seconds, kFtSourcePastTtlSeconds,
+                              kFtReceiptTtlSeconds, kFtFutureToleranceSeconds);
 }
 
 bool contactStateSnapshotsEqual(const ContactStateSnapshot &left,
@@ -267,15 +345,12 @@ bool contactStateSnapshotsEqual(const ContactStateSnapshot &left,
 }
 
 ContactObservation evaluateContactObservation(
-    const ContactWrenchSnapshot &wrench,
-    const ContactStateSnapshot *state,
-    const ros::Time &ros_now,
-    double steady_now_seconds) {
+    const ContactWrenchSnapshot &wrench, const ContactStateSnapshot *state,
+    const ros::Time &ros_now, double steady_now_seconds) {
   ContactObservation observation;
   if (!wrench.received || !isFinite(wrench.wrench) ||
-      !isFreshSourceSample(wrench.source_stamp,
-                           wrench.receipt_steady_seconds, ros_now,
-                           steady_now_seconds)) {
+      !isFreshSourceSample(wrench.source_stamp, wrench.receipt_steady_seconds,
+                           ros_now, steady_now_seconds)) {
     return observation;
   }
 
@@ -283,8 +358,7 @@ ContactObservation evaluateContactObservation(
   observation.source_stamp = wrench.source_stamp;
   observation.source_frame_number = wrench.source_frame_number;
   observation.source_age_seconds = (ros_now - wrench.source_stamp).toSec();
-  observation.wrench_receipt_steady_seconds =
-      wrench.receipt_steady_seconds;
+  observation.wrench_receipt_steady_seconds = wrench.receipt_steady_seconds;
   observation.wrench = wrench.wrench;
   observation.force_norm = forceNorm(wrench.wrench);
   if (!std::isfinite(observation.force_norm)) {
@@ -295,15 +369,13 @@ ContactObservation evaluateContactObservation(
       (state->source_stamp - wrench.source_stamp).toSec() != 0.0 ||
       state->source_frame_number != wrench.source_frame_number ||
       !isFinite(*state) ||
-      !isFreshSourceSample(state->source_stamp,
-                           state->receipt_steady_seconds, ros_now,
-                           steady_now_seconds)) {
+      !isFreshSourceSample(state->source_stamp, state->receipt_steady_seconds,
+                           ros_now, steady_now_seconds)) {
     return observation;
   }
 
   observation.state_valid = true;
-  observation.state_receipt_steady_seconds =
-      state->receipt_steady_seconds;
+  observation.state_receipt_steady_seconds = state->receipt_steady_seconds;
   observation.in_contact = state->in_contact;
   observation.rising_edge = state->rising_edge;
   observation.falling_edge = state->falling_edge;
@@ -318,9 +390,8 @@ bool ContactWrenchHistory::add(const ContactWrenchSnapshot &snapshot) {
       !std::isfinite(snapshot.receipt_steady_seconds)) {
     return false;
   }
-  if (isRejectedContactIdentity(
-          rejected_identities_, snapshot.source_stamp,
-          snapshot.source_frame_number)) {
+  if (isRejectedContactIdentity(rejected_identities_, snapshot.source_stamp,
+                                snapshot.source_frame_number)) {
     clear();
     return true;
   }
@@ -336,8 +407,7 @@ bool ContactWrenchHistory::add(const ContactWrenchSnapshot &snapshot) {
         snapshot.source_frame_number == last.source_frame_number &&
         source_delta_seconds == 0.0;
     const bool repeated_receipt_is_continuous =
-        std::isfinite(receipt_delta_seconds) &&
-        receipt_delta_seconds >= 0.0 &&
+        std::isfinite(receipt_delta_seconds) && receipt_delta_seconds >= 0.0 &&
         receipt_delta_seconds <=
             kFtReceiptTtlSeconds + kComparisonToleranceSeconds;
     if (repeated_identity && sameWrench(snapshot.wrench, last.wrench) &&
@@ -346,19 +416,17 @@ bool ContactWrenchHistory::add(const ContactWrenchSnapshot &snapshot) {
     }
     if (repeated_identity) {
       clear();
-      rememberRejectedContactIdentity(
-          &rejected_identities_, snapshot.source_stamp,
-          snapshot.source_frame_number);
+      rememberRejectedContactIdentity(&rejected_identities_,
+                                      snapshot.source_stamp,
+                                      snapshot.source_frame_number);
       return true;
     }
     const bool discontinuity =
         snapshot.source_frame_number <= last.source_frame_number ||
-        !std::isfinite(source_delta_seconds) ||
-        source_delta_seconds <= 0.0 ||
+        !std::isfinite(source_delta_seconds) || source_delta_seconds <= 0.0 ||
         source_delta_seconds >
             kFtSourcePastTtlSeconds + kComparisonToleranceSeconds ||
-        !std::isfinite(receipt_delta_seconds) ||
-        receipt_delta_seconds < 0.0 ||
+        !std::isfinite(receipt_delta_seconds) || receipt_delta_seconds < 0.0 ||
         receipt_delta_seconds >
             kFtReceiptTtlSeconds + kComparisonToleranceSeconds;
     if (discontinuity) {
@@ -374,10 +442,10 @@ bool ContactWrenchHistory::add(const ContactWrenchSnapshot &snapshot) {
   return epoch_reset;
 }
 
-ContactObservation ContactWrenchHistory::latest(
-    const ContactStateSnapshot *state,
-    const ros::Time &ros_now,
-    double steady_now_seconds) {
+ContactObservation
+ContactWrenchHistory::latest(const ContactStateSnapshot *state,
+                             const ros::Time &ros_now,
+                             double steady_now_seconds) {
   if (!prepareEvaluation(steady_now_seconds) || snapshots_.empty()) {
     return ContactObservation{};
   }
@@ -385,10 +453,10 @@ ContactObservation ContactWrenchHistory::latest(
                                     steady_now_seconds);
 }
 
-ContactObservation ContactWrenchHistory::matching(
-    const ContactStateSnapshot &state,
-    const ros::Time &ros_now,
-    double steady_now_seconds) {
+ContactObservation
+ContactWrenchHistory::matching(const ContactStateSnapshot &state,
+                               const ros::Time &ros_now,
+                               double steady_now_seconds) {
   if (!prepareEvaluation(steady_now_seconds)) {
     return ContactObservation{};
   }
@@ -451,18 +519,18 @@ void RobotPoseHistory::add(const RobotPoseSnapshot &snapshot) {
   }
 }
 
-RobotPoseObservation RobotPoseHistory::matching(
-    const ros::Time &reference_stamp,
-    const ros::Time &ros_now,
-    double steady_now_seconds) {
+RobotPoseObservation
+RobotPoseHistory::matching(const ros::Time &reference_stamp,
+                           const ros::Time &ros_now,
+                           double steady_now_seconds) {
   constexpr double kComparisonToleranceSeconds = 1.0e-12;
   if (reference_stamp.isZero() || !prepareEvaluation(steady_now_seconds) ||
       snapshots_.empty()) {
     return RobotPoseObservation{};
   }
 
-  const RobotPoseObservation watermark = evaluateRobotPoseSnapshot(
-      snapshots_.back(), ros_now, steady_now_seconds);
+  const RobotPoseObservation watermark =
+      evaluateRobotPoseSnapshot(snapshots_.back(), ros_now, steady_now_seconds);
   const double watermark_delta_seconds =
       (last_source_stamp_ - reference_stamp).toSec();
   if (!watermark.valid || !std::isfinite(watermark_delta_seconds) ||
@@ -474,8 +542,8 @@ RobotPoseObservation RobotPoseHistory::matching(
   double best_skew_seconds = kNaN;
   for (auto iterator = snapshots_.crbegin(); iterator != snapshots_.crend();
        ++iterator) {
-    const RobotPoseObservation candidate = evaluateRobotPoseSnapshot(
-        *iterator, ros_now, steady_now_seconds);
+    const RobotPoseObservation candidate =
+        evaluateRobotPoseSnapshot(*iterator, ros_now, steady_now_seconds);
     if (!candidate.valid) {
       continue;
     }
@@ -506,9 +574,8 @@ RobotPoseObservation RobotPoseHistory::matching(
   return observation;
 }
 
-RobotPoseObservation RobotPoseHistory::latest(
-    const ros::Time &ros_now,
-    double steady_now_seconds) {
+RobotPoseObservation RobotPoseHistory::latest(const ros::Time &ros_now,
+                                              double steady_now_seconds) {
   if (!prepareEvaluation(steady_now_seconds) || snapshots_.empty()) {
     return RobotPoseObservation{};
   }
@@ -542,11 +609,10 @@ void RobotPoseHistory::clear() noexcept {
   last_evaluation_steady_seconds_ = kNaN;
 }
 
-void PendingContactBoundaryQueue::add(
-    const ContactObservation &contact,
-    const ContactSample &previous) {
-  if (!contact.wrench_valid || !contact.state_valid ||
-      !contact.rising_edge || contact.source_stamp.isZero() ||
+void PendingContactBoundaryQueue::add(const ContactObservation &contact,
+                                      const ContactSample &previous) {
+  if (!contact.wrench_valid || !contact.state_valid || !contact.rising_edge ||
+      contact.source_stamp.isZero() ||
       !std::isfinite(contact.wrench_receipt_steady_seconds) ||
       !std::isfinite(contact.state_receipt_steady_seconds)) {
     return;
@@ -567,8 +633,7 @@ void PendingContactBoundaryQueue::add(
         (entry.contact.source_stamp - contact.source_stamp).toSec() == 0.0) {
       entry.contact = contact;
       last_source_stamp_ = contact.source_stamp;
-      last_receipt_steady_seconds_ =
-          contact.state_receipt_steady_seconds;
+      last_receipt_steady_seconds_ = contact.state_receipt_steady_seconds;
       return;
     }
   }
@@ -582,10 +647,9 @@ void PendingContactBoundaryQueue::add(
 }
 
 std::vector<PendingContactBoundaryMatch>
-PendingContactBoundaryQueue::takeReady(
-    RobotPoseHistory *pose_history,
-    const ros::Time &ros_now,
-    double steady_now_seconds) {
+PendingContactBoundaryQueue::takeReady(RobotPoseHistory *pose_history,
+                                       const ros::Time &ros_now,
+                                       double steady_now_seconds) {
   std::vector<PendingContactBoundaryMatch> ready;
   if (!std::isfinite(steady_now_seconds)) {
     return ready;
@@ -617,10 +681,9 @@ PendingContactBoundaryQueue::takeReady(
       continue;
     }
     ContactObservation contact = iterator->contact;
-    contact.source_age_seconds =
-        (ros_now - contact.source_stamp).toSec();
-    ready.push_back(PendingContactBoundaryMatch{
-        contact, iterator->previous, pose});
+    contact.source_age_seconds = (ros_now - contact.source_stamp).toSec();
+    ready.push_back(
+        PendingContactBoundaryMatch{contact, iterator->previous, pose});
     iterator = entries_.erase(iterator);
   }
   return ready;
@@ -633,15 +696,13 @@ void PendingContactBoundaryQueue::clear() noexcept {
   last_evaluation_steady_seconds_ = kNaN;
 }
 
-bool PendingRisingContactStateQueue::add(
-    const ContactStateSnapshot &state,
-    const ContactSample &previous) {
+bool PendingRisingContactStateQueue::add(const ContactStateSnapshot &state,
+                                         const ContactSample &previous) {
   constexpr double kComparisonToleranceSeconds = 1.0e-12;
   last_add_was_identical_duplicate_ = false;
   if (state.received &&
-      isRejectedContactIdentity(
-          rejected_identities_, state.source_stamp,
-          state.source_frame_number)) {
+      isRejectedContactIdentity(rejected_identities_, state.source_stamp,
+                                state.source_frame_number)) {
     clear();
     return true;
   }
@@ -649,9 +710,8 @@ bool PendingRisingContactStateQueue::add(
       (!state.valid || state.source_stamp.isZero() ||
        !std::isfinite(state.receipt_steady_seconds) || !isFinite(state))) {
     clear();
-    rememberRejectedContactIdentity(
-        &rejected_identities_, state.source_stamp,
-        state.source_frame_number);
+    rememberRejectedContactIdentity(&rejected_identities_, state.source_stamp,
+                                    state.source_frame_number);
     return true;
   }
   if (!state.received) {
@@ -671,8 +731,7 @@ bool PendingRisingContactStateQueue::add(
       state.source_frame_number == last_source_frame_number_ &&
       source_delta_seconds == 0.0;
   const bool repeated_receipt_is_continuous =
-      std::isfinite(receipt_delta_seconds) &&
-      receipt_delta_seconds >= 0.0 &&
+      std::isfinite(receipt_delta_seconds) && receipt_delta_seconds >= 0.0 &&
       receipt_delta_seconds <=
           kFtReceiptTtlSeconds + kComparisonToleranceSeconds;
   if (repeated_identity) {
@@ -682,21 +741,18 @@ bool PendingRisingContactStateQueue::add(
       return false;
     }
     clear();
-    rememberRejectedContactIdentity(
-        &rejected_identities_, state.source_stamp,
-        state.source_frame_number);
+    rememberRejectedContactIdentity(&rejected_identities_, state.source_stamp,
+                                    state.source_frame_number);
     return true;
   }
 
   const bool epoch_reset =
       has_last_source_frame_number_ &&
       (state.source_frame_number <= last_source_frame_number_ ||
-       !std::isfinite(source_delta_seconds) ||
-       source_delta_seconds <= 0.0 ||
+       !std::isfinite(source_delta_seconds) || source_delta_seconds <= 0.0 ||
        source_delta_seconds >
            kFtSourcePastTtlSeconds + kComparisonToleranceSeconds ||
-       !std::isfinite(receipt_delta_seconds) ||
-       receipt_delta_seconds < 0.0 ||
+       !std::isfinite(receipt_delta_seconds) || receipt_delta_seconds < 0.0 ||
        receipt_delta_seconds >
            kFtReceiptTtlSeconds + kComparisonToleranceSeconds);
   if (epoch_reset) {
@@ -710,8 +766,7 @@ bool PendingRisingContactStateQueue::add(
   last_receipt_steady_seconds_ = state.receipt_steady_seconds;
 
   if (state.rising_edge) {
-    entries_.push_back(
-        Entry{state, epoch_reset ? ContactSample{} : previous});
+    entries_.push_back(Entry{state, epoch_reset ? ContactSample{} : previous});
     while (entries_.size() > kPendingContactStateCapacity) {
       entries_.pop_front();
     }
@@ -721,8 +776,7 @@ bool PendingRisingContactStateQueue::add(
 
 std::vector<PendingContactStateMatch>
 PendingRisingContactStateQueue::takeMatched(
-    ContactWrenchHistory *wrench_history,
-    const ros::Time &ros_now,
+    ContactWrenchHistory *wrench_history, const ros::Time &ros_now,
     double steady_now_seconds) {
   std::vector<PendingContactStateMatch> matched;
   if (!std::isfinite(steady_now_seconds)) {
@@ -741,8 +795,8 @@ PendingRisingContactStateQueue::takeMatched(
   auto iterator = entries_.begin();
   while (iterator != entries_.end()) {
     if (!isFreshSourceSample(iterator->state.source_stamp,
-                             iterator->state.receipt_steady_seconds,
-                             ros_now, steady_now_seconds)) {
+                             iterator->state.receipt_steady_seconds, ros_now,
+                             steady_now_seconds)) {
       iterator = entries_.erase(iterator);
       continue;
     }
@@ -798,9 +852,7 @@ void ContactEpochCoordinator::advanceFromWrenchReset(
   }
 }
 
-void ContactEpochCoordinator::advance() noexcept {
-  ++generation_;
-}
+void ContactEpochCoordinator::advance() noexcept { ++generation_; }
 
 ContactBoundary interpolateContactBoundary(const ContactSample &previous,
                                            const ContactSample &current,
@@ -818,8 +870,7 @@ ContactBoundary interpolateContactBoundary(const ContactSample &previous,
   const double source_delta_seconds =
       (current.contact_source_stamp - previous.contact_source_stamp).toSec();
   if (!previous.valid || !current.valid || !previous.contact_wrench_valid ||
-      !current.contact_wrench_valid ||
-      previous.contact_source_stamp.isZero() ||
+      !current.contact_wrench_valid || previous.contact_source_stamp.isZero() ||
       current.contact_source_stamp.isZero() ||
       !std::isfinite(source_delta_seconds) || source_delta_seconds <= 0.0 ||
       source_delta_seconds >
@@ -884,12 +935,12 @@ void writeJointStateTorqueCsvHeader(std::ostream &stream) {
 void writeJointStateTorqueCsvRow(std::ostream &stream,
                                  const JointStateTorqueRow &row) {
   stream << std::fixed << std::setprecision(9) << row.t;
-  const auto write_vector = [&stream](
-      const Eigen::Matrix<double, 7, 1> &values) {
-    for (Eigen::Index index = 0; index < 7; ++index) {
-      stream << ',' << values[index];
-    }
-  };
+  const auto write_vector =
+      [&stream](const Eigen::Matrix<double, 7, 1> &values) {
+        for (Eigen::Index index = 0; index < 7; ++index) {
+          stream << ',' << values[index];
+        }
+      };
   write_vector(row.q);
   write_vector(row.dq);
   write_vector(row.tau_commanded);

@@ -14,6 +14,7 @@
 #include <franka_msgs/FrankaState.h>
 #include <geometry_msgs/Wrench.h>
 #include <ros/time.h>
+#include <space_assembly_msgs/BenchmarkStatus.h>
 
 namespace space_assembly_runtime {
 namespace recording {
@@ -56,10 +57,8 @@ struct JointStateTorqueRow {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
   double t = kNaN;
-  Eigen::Matrix<double, 7, 1> q =
-      Eigen::Matrix<double, 7, 1>::Constant(kNaN);
-  Eigen::Matrix<double, 7, 1> dq =
-      Eigen::Matrix<double, 7, 1>::Constant(kNaN);
+  Eigen::Matrix<double, 7, 1> q = Eigen::Matrix<double, 7, 1>::Constant(kNaN);
+  Eigen::Matrix<double, 7, 1> dq = Eigen::Matrix<double, 7, 1>::Constant(kNaN);
   Eigen::Matrix<double, 7, 1> tau_commanded =
       Eigen::Matrix<double, 7, 1>::Constant(kNaN);
   Eigen::Matrix<double, 7, 1> tau_measured =
@@ -112,15 +111,13 @@ struct ContactObservation {
 
 bool isFreshSourceSample(const ros::Time &source_stamp,
                          double receipt_steady_seconds,
-                         const ros::Time &ros_now,
-                         double steady_now_seconds);
+                         const ros::Time &ros_now, double steady_now_seconds);
 bool contactStateSnapshotsEqual(const ContactStateSnapshot &left,
                                 const ContactStateSnapshot &right);
-ContactObservation evaluateContactObservation(
-    const ContactWrenchSnapshot &wrench,
-    const ContactStateSnapshot *state,
-    const ros::Time &ros_now,
-    double steady_now_seconds);
+ContactObservation
+evaluateContactObservation(const ContactWrenchSnapshot &wrench,
+                           const ContactStateSnapshot *state,
+                           const ros::Time &ros_now, double steady_now_seconds);
 
 class ContactWrenchHistory {
  public:
@@ -207,12 +204,10 @@ struct PendingContactBoundaryMatch {
 
 class PendingContactBoundaryQueue {
  public:
-  void add(const ContactObservation &contact,
-           const ContactSample &previous);
-  std::vector<PendingContactBoundaryMatch> takeReady(
-      RobotPoseHistory *pose_history,
-      const ros::Time &ros_now,
-      double steady_now_seconds);
+  void add(const ContactObservation &contact, const ContactSample &previous);
+  std::vector<PendingContactBoundaryMatch>
+  takeReady(RobotPoseHistory *pose_history, const ros::Time &ros_now,
+            double steady_now_seconds);
   std::size_t size() const noexcept { return entries_.size(); }
   void clear() noexcept;
 
@@ -236,12 +231,10 @@ struct PendingContactStateMatch {
 class PendingRisingContactStateQueue {
  public:
   // 非法或回退输入触发待定 epoch 复位时返回 true。
-  bool add(const ContactStateSnapshot &state,
-           const ContactSample &previous);
-  std::vector<PendingContactStateMatch> takeMatched(
-      ContactWrenchHistory *wrench_history,
-      const ros::Time &ros_now,
-      double steady_now_seconds);
+  bool add(const ContactStateSnapshot &state, const ContactSample &previous);
+  std::vector<PendingContactStateMatch>
+  takeMatched(ContactWrenchHistory *wrench_history, const ros::Time &ros_now,
+              double steady_now_seconds);
   bool lastAddWasIdenticalDuplicate() const noexcept {
     return last_add_was_identical_duplicate_;
   }
@@ -296,11 +289,14 @@ struct ContactBoundary {
 std::string sanitizePathToken(const std::string &value);
 std::string localTimestampString();
 bool createDirectories(const std::string &path);
+std::string
+benchmarkSummaryYaml(const space_assembly_msgs::BenchmarkStatus &status);
 
 PoseRow poseRowFromTransform(const Eigen::Matrix4d &transform, double t = kNaN);
 PoseRow poseError(const PoseRow &desired, const PoseRow &actual);
-JointStateTorqueRow jointStateTorqueRowFromFrankaState(
-    const franka_msgs::FrankaState &state, double t = kNaN);
+JointStateTorqueRow
+jointStateTorqueRowFromFrankaState(const franka_msgs::FrankaState &state,
+                                   double t = kNaN);
 WrenchRow wrenchRowFromWrench(const geometry_msgs::Wrench &wrench);
 double forceNorm(const WrenchRow &wrench);
 ContactBoundary interpolateContactBoundary(const ContactSample &previous,

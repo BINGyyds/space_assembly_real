@@ -119,7 +119,7 @@ endforeach()
 target_link_libraries(space_assembly_runtime_trajectory ${catkin_LIBRARIES} yaml-cpp)
 target_link_libraries(space_assembly_runtime_startup_config ${catkin_LIBRARIES})
 target_link_libraries(space_assembly_runtime_policies ${catkin_LIBRARIES})
-target_link_libraries(space_assembly_runtime_recording ${catkin_LIBRARIES})
+target_link_libraries(space_assembly_runtime_recording ${catkin_LIBRARIES} yaml-cpp)
 target_link_libraries(space_assembly_runtime_benchmark ${catkin_LIBRARIES})
 target_link_libraries(cartesian_planner space_assembly_runtime_trajectory ${catkin_LIBRARIES} yaml-cpp)
 target_link_libraries(planner_command_sender ${catkin_LIBRARIES} yaml-cpp)
@@ -132,7 +132,11 @@ target_link_libraries(controller_watchdog
   ${catkin_LIBRARIES}
 )
 target_link_libraries(robot_profile_static_tf_publisher ${catkin_LIBRARIES})
-target_link_libraries(experiment_recorder space_assembly_runtime_recording ${catkin_LIBRARIES})
+target_link_libraries(experiment_recorder
+  space_assembly_runtime_recording
+  ${catkin_LIBRARIES}
+  yaml-cpp
+)
 target_link_libraries(trajectory_tracking_recorder space_assembly_runtime_recording ${catkin_LIBRARIES})
 target_link_libraries(reset_home
   space_assembly_runtime_policies
@@ -198,6 +202,7 @@ if(CATKIN_ENABLE_TESTING)
     target_link_libraries(space_assembly_runtime_recording_test
       space_assembly_runtime_recording
       ${catkin_LIBRARIES}
+      yaml-cpp
     )
   endif()
 endif()
