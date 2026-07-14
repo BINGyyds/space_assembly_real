@@ -11,6 +11,7 @@
 #include <vector>
 
 #include <Eigen/Core>
+#include <franka_msgs/FrankaState.h>
 #include <geometry_msgs/Wrench.h>
 #include <ros/time.h>
 
@@ -49,6 +50,20 @@ struct WrenchRow {
   double tx = kNaN;
   double ty = kNaN;
   double tz = kNaN;
+};
+
+struct JointStateTorqueRow {
+  EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+
+  double t = kNaN;
+  Eigen::Matrix<double, 7, 1> q =
+      Eigen::Matrix<double, 7, 1>::Constant(kNaN);
+  Eigen::Matrix<double, 7, 1> dq =
+      Eigen::Matrix<double, 7, 1>::Constant(kNaN);
+  Eigen::Matrix<double, 7, 1> tau_commanded =
+      Eigen::Matrix<double, 7, 1>::Constant(kNaN);
+  Eigen::Matrix<double, 7, 1> tau_measured =
+      Eigen::Matrix<double, 7, 1>::Constant(kNaN);
 };
 
 struct ContactWrenchSnapshot {
@@ -284,6 +299,8 @@ bool createDirectories(const std::string &path);
 
 PoseRow poseRowFromTransform(const Eigen::Matrix4d &transform, double t = kNaN);
 PoseRow poseError(const PoseRow &desired, const PoseRow &actual);
+JointStateTorqueRow jointStateTorqueRowFromFrankaState(
+    const franka_msgs::FrankaState &state, double t = kNaN);
 WrenchRow wrenchRowFromWrench(const geometry_msgs::Wrench &wrench);
 double forceNorm(const WrenchRow &wrench);
 ContactBoundary interpolateContactBoundary(const ContactSample &previous,
@@ -292,6 +309,9 @@ ContactBoundary interpolateContactBoundary(const ContactSample &previous,
 
 void writePoseCsvHeader(std::ostream &stream);
 void writePoseCsvRow(std::ostream &stream, const PoseRow &row);
+void writeJointStateTorqueCsvHeader(std::ostream &stream);
+void writeJointStateTorqueCsvRow(std::ostream &stream,
+                                 const JointStateTorqueRow &row);
 void writePoseColumns(std::ostream &stream, const PoseRow &pose);
 void writeWrenchColumns(std::ostream &stream, const WrenchRow &wrench);
 void writeContactColumns(std::ostream &stream, const ContactSample &sample);

@@ -97,6 +97,19 @@ PoseRow poseError(const PoseRow &desired, const PoseRow &actual) {
   return error;
 }
 
+JointStateTorqueRow jointStateTorqueRowFromFrankaState(
+    const franka_msgs::FrankaState &state, double t) {
+  JointStateTorqueRow row;
+  row.t = t;
+  for (std::size_t index = 0; index < 7; ++index) {
+    row.q[index] = state.q[index];
+    row.dq[index] = state.dq[index];
+    row.tau_commanded[index] = state.tau_J_d[index];
+    row.tau_measured[index] = state.tau_J[index];
+  }
+  return row;
+}
+
 namespace recording_utils_detail {
 
 bool isFinite(const WrenchRow &wrench) {
@@ -857,6 +870,31 @@ void writePoseCsvRow(std::ostream &stream, const PoseRow &row) {
   stream << std::fixed << std::setprecision(9) << row.t << ',' << row.x << ','
          << row.y << ',' << row.z << ',' << row.roll << ',' << row.pitch << ','
          << row.yaw << '\n';
+}
+
+void writeJointStateTorqueCsvHeader(std::ostream &stream) {
+  stream << "t,q1,q2,q3,q4,q5,q6,q7,dq1,dq2,dq3,dq4,dq5,dq6,dq7,"
+            "tau_commanded_1,tau_commanded_2,tau_commanded_3,"
+            "tau_commanded_4,tau_commanded_5,tau_commanded_6,"
+            "tau_commanded_7,tau_measured_1,tau_measured_2,"
+            "tau_measured_3,tau_measured_4,tau_measured_5,"
+            "tau_measured_6,tau_measured_7\n";
+}
+
+void writeJointStateTorqueCsvRow(std::ostream &stream,
+                                 const JointStateTorqueRow &row) {
+  stream << std::fixed << std::setprecision(9) << row.t;
+  const auto write_vector = [&stream](
+      const Eigen::Matrix<double, 7, 1> &values) {
+    for (Eigen::Index index = 0; index < 7; ++index) {
+      stream << ',' << values[index];
+    }
+  };
+  write_vector(row.q);
+  write_vector(row.dq);
+  write_vector(row.tau_commanded);
+  write_vector(row.tau_measured);
+  stream << '\n';
 }
 
 void writePoseColumns(std::ostream &stream, const PoseRow &pose) {

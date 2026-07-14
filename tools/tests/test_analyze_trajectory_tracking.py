@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 
+import csv
+import contextlib
+import io
 import importlib.util
 import math
 import struct
@@ -24,6 +27,31 @@ def pose_row(t, x=0.0, y=0.0, z=0.0, roll=0.0, pitch=0.0, yaw=0.0):
         "pitch": pitch,
         "yaw": yaw,
     }
+
+
+def joint_row(t):
+    row = {"t": t}
+    for index in range(1, 8):
+        row[f"q{index}"] = float(index)
+        row[f"dq{index}"] = float(10 + index)
+        row[f"tau_commanded_{index}"] = float(20 + index)
+        row[f"tau_measured_{index}"] = float(30 + index)
+    return row
+
+
+def write_joint_csv(path, rows):
+    write_csv(path, ANALYZER.JOINT_STATE_TORQUE_FIELDS, rows)
+
+
+def write_csv(path, fieldnames, rows):
+    with path.open("w", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def write_pose_csv(path, rows):
+    write_csv(path, ("t",) + ANALYZER.FIELDS, rows)
 
 
 def png_dimensions(path):
@@ -85,9 +113,106 @@ class TrajectoryAnalysisTest(unittest.TestCase):
 
         self.assertAlmostEqual(plot_data["actual_orientation_deg"]["yaw"][0], 2.0, places=9)
 
+    def test_orientation_norm_and_rms_use_so3_minimum_rotation_angle(self):
+        desired = [pose_row(0.0, roll=math.pi / 2.0, pitch=math.pi / 2.0)]
+        actual = [pose_row(0.0)]
+        error = [pose_row(0.0, roll=math.pi / 2.0, pitch=math.pi / 2.0)]
+
+        plot_data = ANALYZER.prepare_plot_data(desired, actual, error)
+        summary = ANALYZER.summarize(desired, actual, error)
+
+        expected_angle = 2.0 * math.pi / 3.0
+        self.assertAlmostEqual(
+            plot_data["orientation_error_norm_deg"][0],
+            math.degrees(expected_angle),
+            places=9,
+        )
+        self.assertAlmostEqual(summary["orientation_error_rms_rad"], expected_angle, places=9)
+        self.assertAlmostEqual(summary["orientation_error_max_rad"], expected_angle, places=9)
+        self.assertAlmostEqual(plot_data["orientation_error_deg"]["roll"][0], 90.0, places=9)
+        self.assertAlmostEqual(plot_data["orientation_error_deg"]["pitch"][0], 90.0, places=9)
+
     def test_candidate_roots_include_host_mounted_nested_output_directory(self):
         expected = ANALYZER.script_repo_root() / "output" / "output" / "trajectory_tracking"
         self.assertIn(expected, ANALYZER.candidate_output_roots())
+
+    def test_read_joint_state_torque_csv_reads_all_joint_data_fields(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            csv_path = Path(temporary_directory) / "joint_state_torque.csv"
+            write_joint_csv(csv_path, [joint_row(0.25)])
+
+            rows = ANALYZER.read_joint_state_torque_csv(csv_path)
+
+        self.assertEqual(rows[0]["q7"], 7.0)
+        self.assertEqual(rows[0]["tau_commanded_1"], 21.0)
+        self.assertEqual(rows[0]["tau_measured_7"], 37.0)
+
+    def test_read_joint_state_torque_csv_rejects_nonexact_headers(self):
+        valid_fields = ANALYZER.JOINT_STATE_TORQUE_FIELDS
+        cases = {
+            "missing": valid_fields[:-1],
+            "extra": valid_fields + ("unexpected",),
+            "duplicate": valid_fields + ("q7",),
+            "reordered": (valid_fields[1], valid_fields[0]) + valid_fields[2:],
+        }
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            temporary_path = Path(temporary_directory)
+            for case_name, fieldnames in cases.items():
+                with self.subTest(case=case_name):
+                    csv_path = temporary_path / f"{case_name}.csv"
+                    row = joint_row(0.25)
+                    if case_name == "extra":
+                        row["unexpected"] = 1.0
+                    with csv_path.open("w", newline="") as stream:
+                        writer = csv.writer(stream)
+                        writer.writerow(fieldnames)
+                        writer.writerow([row[field] for field in fieldnames])
+
+                    with self.assertRaises(ValueError):
+                        ANALYZER.read_joint_state_torque_csv(csv_path)
+
+    def test_read_joint_state_torque_csv_rejects_empty_data(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            csv_path = Path(temporary_directory) / "empty.csv"
+            write_joint_csv(csv_path, [])
+
+            with self.assertRaises(ValueError):
+                ANALYZER.read_joint_state_torque_csv(csv_path)
+
+    def test_read_joint_state_torque_csv_rejects_non_float_values(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            csv_path = Path(temporary_directory) / "invalid-value.csv"
+            row = joint_row(0.25)
+            row["dq3"] = "not-a-float"
+            write_joint_csv(csv_path, [row])
+
+            with self.assertRaises(ValueError):
+                ANALYZER.read_joint_state_torque_csv(csv_path)
+
+    def test_read_joint_state_torque_csv_rejects_nonexact_data_row_widths(self):
+        fields = ANALYZER.JOINT_STATE_TORQUE_FIELDS
+        values = [joint_row(0.25)[field] for field in fields]
+        cases = {
+            "extra": values + [38.0],
+            "missing": values[:-1],
+        }
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            temporary_path = Path(temporary_directory)
+            for case_name, row_values in cases.items():
+                with self.subTest(case=case_name):
+                    csv_path = temporary_path / f"{case_name}-row.csv"
+                    with csv_path.open("w", newline="") as stream:
+                        writer = csv.writer(stream)
+                        writer.writerow(fields)
+                        writer.writerow(row_values)
+
+                    with self.assertRaisesRegex(
+                        ValueError,
+                        rf"row 2 has {len(row_values)} columns; expected {len(fields)}",
+                    ):
+                        ANALYZER.read_joint_state_torque_csv(csv_path)
 
     @unittest.skipUnless(importlib.util.find_spec("matplotlib"), "matplotlib is not installed")
     def test_overview_legends_are_anchored_above_plot_area(self):
@@ -114,7 +239,7 @@ class TrajectoryAnalysisTest(unittest.TestCase):
         plt.close(figure)
 
     @unittest.skipUnless(importlib.util.find_spec("matplotlib"), "matplotlib is not installed")
-    def test_write_plots_generates_one_double_column_high_resolution_png(self):
+    def test_write_plots_generates_one_double_column_high_resolution_png_without_joint_rows(self):
         desired = [
             pose_row(0.0),
             pose_row(0.01, x=0.001, pitch=math.radians(0.2)),
@@ -133,13 +258,88 @@ class TrajectoryAnalysisTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temporary_directory:
             analysis_dir = Path(temporary_directory)
-            ANALYZER.write_plots(desired, actual, error, analysis_dir)
+            ANALYZER.write_plots(desired, actual, error, None, analysis_dir)
 
             png_files = sorted(analysis_dir.glob("*.png"))
             self.assertEqual([path.name for path in png_files], ["trajectory_tracking_overview.png"])
             width, height = png_dimensions(png_files[0])
             self.assertGreaterEqual(width, 4200)
             self.assertGreaterEqual(height, 2800)
+
+    @unittest.skipUnless(importlib.util.find_spec("matplotlib"), "matplotlib is not installed")
+    def test_write_plots_generates_joint_figure_when_joint_rows_are_provided(self):
+        desired = [pose_row(0.0), pose_row(0.01, x=0.001)]
+        actual = [pose_row(0.0), pose_row(0.01, x=0.0008)]
+        error = [pose_row(0.0), pose_row(0.01, x=0.0002)]
+        joint_rows = [joint_row(0.0), joint_row(0.01)]
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            analysis_dir = Path(temporary_directory)
+            ANALYZER.write_plots(desired, actual, error, joint_rows, analysis_dir)
+
+            self.assertEqual(
+                sorted(path.name for path in analysis_dir.glob("*.png")),
+                ["trajectory_tracking_joints.png", "trajectory_tracking_overview.png"],
+            )
+
+    @unittest.skipUnless(importlib.util.find_spec("matplotlib"), "matplotlib is not installed")
+    def test_joint_figure_uses_fixed_joint_colors_line_styles_and_nonoverlapping_legends(self):
+        plt = ANALYZER.load_matplotlib()
+        figure, axes = ANALYZER.create_joint_state_torque_figure(
+            plt,
+            [joint_row(0.0), joint_row(0.01)],
+        )
+        figure.canvas.draw()
+
+        self.assertEqual(len(axes), 3)
+        for axis in axes[:2]:
+            self.assertEqual([line.get_color() for line in axis.lines], list(ANALYZER.JOINT_COLORS))
+            self.assertTrue(all(line.get_linestyle() == "-" for line in axis.lines))
+
+        torque_axis = axes[2]
+        self.assertEqual(
+            [line.get_color() for line in torque_axis.lines[::2]],
+            list(ANALYZER.JOINT_COLORS),
+        )
+        self.assertEqual(
+            [line.get_color() for line in torque_axis.lines[1::2]],
+            list(ANALYZER.JOINT_COLORS),
+        )
+        self.assertTrue(all(line.get_linestyle() == "-" for line in torque_axis.lines[::2]))
+        self.assertTrue(all(line.get_linestyle() == "--" for line in torque_axis.lines[1::2]))
+
+        renderer = figure.canvas.get_renderer()
+        for axis in axes:
+            legend_bounds = axis.get_legend().get_window_extent(renderer)
+            axis_bounds = axis.get_window_extent(renderer)
+            self.assertFalse(legend_bounds.overlaps(axis_bounds))
+        plt.close(figure)
+
+    @unittest.skipUnless(importlib.util.find_spec("matplotlib"), "matplotlib is not installed")
+    def test_main_old_run_without_joint_csv_is_silent_and_writes_only_overview(self):
+        rows = [pose_row(0.0), pose_row(0.01, x=0.001)]
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            run_dir = Path(temporary_directory) / "run"
+            analysis_dir = Path(temporary_directory) / "analysis"
+            run_dir.mkdir()
+            write_pose_csv(run_dir / "desired_trajectory.csv", rows)
+            write_pose_csv(run_dir / "actual_trajectory.csv", rows)
+            write_pose_csv(run_dir / "tracking_error.csv", rows)
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                self.assertEqual(
+                    ANALYZER.main([str(run_dir), "--analysis-dir", str(analysis_dir)]),
+                    0,
+                )
+
+            self.assertEqual(stderr.getvalue(), "")
+            self.assertNotIn("trajectory_tracking_joints.png", stdout.getvalue())
+            self.assertEqual(
+                sorted(path.name for path in analysis_dir.glob("*.png")),
+                ["trajectory_tracking_overview.png"],
+            )
 
 
 if __name__ == "__main__":

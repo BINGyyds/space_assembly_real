@@ -23,4 +23,13 @@ controllers:
       damping: 0.5
 
 filters:
+  # 设为 0.0 时禁用 Jdot*qdot 补偿，用于真机 A/B 排查数值微分噪声。
   jacobian_dot_cutoff_hz: 10.0
+
+# 非实时控制诊断：
+# - enabled: 发布控制中间量，不改变 1 kHz 控制律。
+# - publish_rate: diagnostics topic 发布频率，单位 Hz。
+# - topic 包含期望/实际 body twist、任务/零空间/Coriolis 力矩、限幅前后力矩和 Jdot*qdot。
+diagnostics:
+  enabled: true
+  publish_rate: 100.0

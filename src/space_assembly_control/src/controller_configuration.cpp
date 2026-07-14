@@ -36,11 +36,10 @@ bool validIdentifier(const std::string &value) noexcept {
     return false;
   }
   for (std::size_t index = 0; index < value.size(); ++index) {
-    const unsigned char character =
-        static_cast<unsigned char>(value[index]);
+    const unsigned char character = static_cast<unsigned char>(value[index]);
     if ((index == 0U && !asciiLetter(character)) ||
-        (index > 0U && !asciiLetter(character) &&
-         !asciiDigit(character) && character != '_')) {
+        (index > 0U && !asciiLetter(character) && !asciiDigit(character) &&
+         character != '_')) {
       return false;
     }
   }
@@ -62,8 +61,7 @@ bool hasOnlyKeys(const XmlValue &value,
       }
     }
     if (!known) {
-      return fail(detail, path + "." + iterator->first +
-                              ": unknown key");
+      return fail(detail, path + "." + iterator->first + ": unknown key");
     }
   }
   return true;
@@ -71,12 +69,11 @@ bool hasOnlyKeys(const XmlValue &value,
 
 bool requireMember(const XmlValue &value, const std::string &key,
                    const std::string &path, std::string *detail) {
-  return value.hasMember(key) ||
-         fail(detail, path + ": missing required key");
+  return value.hasMember(key) || fail(detail, path + ": missing required key");
 }
 
-bool parseNumber(const XmlValue &value, const std::string &path,
-                 double *output, std::string *detail) {
+bool parseNumber(const XmlValue &value, const std::string &path, double *output,
+                 std::string *detail) {
   if (output == nullptr) {
     return fail(detail, path + ": internal output is null");
   }
@@ -133,12 +130,11 @@ bool parseDiagonal6(const XmlValue &value, const std::string &path,
   math::Matrix6d candidate = math::Matrix6d::Zero();
   for (int index = 0; index < 6; ++index) {
     double parsed = 0.0;
-    const std::string element_path =
-        path + "[" + std::to_string(index) + "]";
+    const std::string element_path = path + "[" + std::to_string(index) + "]";
     const bool valid =
-        positive ? parsePositive(value[index], element_path, &parsed, detail)
-                 : parseNonnegative(value[index], element_path, &parsed,
-                                    detail);
+        positive
+            ? parsePositive(value[index], element_path, &parsed, detail)
+            : parseNonnegative(value[index], element_path, &parsed, detail);
     if (!valid) {
       return false;
     }
@@ -160,8 +156,7 @@ bool parseVector7WithinCap(const XmlValue &value, const std::string &path,
   math::Vector7d candidate = math::Vector7d::Zero();
   for (int index = 0; index < 7; ++index) {
     double parsed = 0.0;
-    const std::string element_path =
-        path + "[" + std::to_string(index) + "]";
+    const std::string element_path = path + "[" + std::to_string(index) + "]";
     if (!parsePositive(value[index], element_path, &parsed, detail)) {
       return false;
     }
@@ -191,12 +186,10 @@ bool parseControllerLeaf(const XmlValue &controller,
   } else if (controller_leaf == "se3") {
     selected_type = ControllerType::kSe3Impedance;
   } else {
-    return fail(detail,
-                "controller leaf must be exactly classical or se3");
+    return fail(detail, "controller leaf must be exactly classical or se3");
   }
 
-  for (const char *key :
-       {"algorithm", "stiffness", "damping", "nullspace"}) {
+  for (const char *key : {"algorithm", "stiffness", "damping", "nullspace"}) {
     if (!requireMember(controller, key, std::string("controller.") + key,
                        detail)) {
       return false;
@@ -218,8 +211,8 @@ bool parseControllerLeaf(const XmlValue &controller,
       return false;
     }
   } else if (!hasOnlyKeys(controller,
-                          {"algorithm", "stiffness", "damping",
-                           "nullspace", "apparent_inertia"},
+                          {"algorithm", "stiffness", "damping", "nullspace",
+                           "apparent_inertia"},
                           "controller", detail)) {
     return false;
   }
@@ -234,17 +227,16 @@ bool parseControllerLeaf(const XmlValue &controller,
   }
 
   const XmlValue &nullspace = controller["nullspace"];
-  if (!hasOnlyKeys(nullspace, {"stiffness", "damping"},
-                   "controller.nullspace", detail) ||
-      !requireMember(nullspace, "stiffness",
-                     "controller.nullspace.stiffness", detail) ||
-      !requireMember(nullspace, "damping",
-                     "controller.nullspace.damping", detail) ||
+  if (!hasOnlyKeys(nullspace, {"stiffness", "damping"}, "controller.nullspace",
+                   detail) ||
+      !requireMember(nullspace, "stiffness", "controller.nullspace.stiffness",
+                     detail) ||
+      !requireMember(nullspace, "damping", "controller.nullspace.damping",
+                     detail) ||
       !parseNonnegative(nullspace["stiffness"],
                         "controller.nullspace.stiffness",
                         &candidate.nullspace.stiffness, detail) ||
-      !parseNonnegative(nullspace["damping"],
-                        "controller.nullspace.damping",
+      !parseNonnegative(nullspace["damping"], "controller.nullspace.damping",
                         &candidate.nullspace.damping, detail)) {
     return false;
   }
@@ -261,18 +253,14 @@ bool parseControllerLeaf(const XmlValue &controller,
   }
 
   candidate.classical_config.nullspace = candidate.nullspace;
-  candidate.classical_config.pseudoinverse_damping =
-      kPseudoinverseDamping;
-  candidate.classical_config.jacobian_dot_cutoff_hz =
-      jacobian_dot_cutoff_hz;
+  candidate.classical_config.pseudoinverse_damping = kPseudoinverseDamping;
+  candidate.classical_config.jacobian_dot_cutoff_hz = jacobian_dot_cutoff_hz;
   candidate.se3_config.nullspace = candidate.nullspace;
   candidate.se3_config.native_apparent_inertia =
       candidate.native_apparent_inertia;
   candidate.se3_config.pseudoinverse_damping = kPseudoinverseDamping;
-  candidate.se3_config.operational_space_damping =
-      kOperationalSpaceDamping;
-  candidate.se3_config.jacobian_dot_cutoff_hz =
-      jacobian_dot_cutoff_hz;
+  candidate.se3_config.operational_space_damping = kOperationalSpaceDamping;
+  candidate.se3_config.jacobian_dot_cutoff_hz = jacobian_dot_cutoff_hz;
   *output = std::move(candidate);
   return true;
 }
@@ -287,16 +275,43 @@ bool parseFilters(const XmlValue *filters, double *cutoff,
     *cutoff = candidate;
     return true;
   }
-  if (!hasOnlyKeys(*filters, {"jacobian_dot_cutoff_hz"}, "filters",
-                   detail)) {
+  if (!hasOnlyKeys(*filters, {"jacobian_dot_cutoff_hz"}, "filters", detail)) {
     return false;
   }
   if (filters->hasMember("jacobian_dot_cutoff_hz") &&
-      !parsePositive((*filters)["jacobian_dot_cutoff_hz"],
-                     "filters.jacobian_dot_cutoff_hz", &candidate, detail)) {
+      !parseNonnegative((*filters)["jacobian_dot_cutoff_hz"],
+                        "filters.jacobian_dot_cutoff_hz", &candidate, detail)) {
     return false;
   }
   *cutoff = candidate;
+  return true;
+}
+
+bool parseDiagnostics(const XmlValue &diagnostics,
+                      ControllerRuntimeConfiguration *runtime,
+                      std::string *detail) {
+  if (runtime == nullptr) {
+    return fail(detail, "diagnostics: internal runtime output is null");
+  }
+  if (!hasOnlyKeys(diagnostics, {"enabled", "publish_rate"},
+                   "control.diagnostics", detail) ||
+      !requireMember(diagnostics, "enabled", "control.diagnostics.enabled",
+                     detail) ||
+      !requireMember(diagnostics, "publish_rate",
+                     "control.diagnostics.publish_rate", detail)) {
+    return false;
+  }
+  if (diagnostics["enabled"].getType() != XmlValue::TypeBoolean) {
+    return fail(detail, "control.diagnostics.enabled: expected boolean");
+  }
+  double publish_rate = 0.0;
+  if (!parsePositive(diagnostics["publish_rate"],
+                     "control.diagnostics.publish_rate", &publish_rate,
+                     detail)) {
+    return false;
+  }
+  runtime->diagnostics_enabled = static_cast<bool>(diagnostics["enabled"]);
+  runtime->diagnostics_publish_rate = publish_rate;
   return true;
 }
 
@@ -306,11 +321,11 @@ bool parseSafetyRoot(const XmlValue &safety,
   if (output == nullptr) {
     return fail(detail, "safety: internal output is null");
   }
-  if (!hasOnlyKeys(
-          safety,
-          {"schema_version", "profile_id", "profile_version", "approved",
-           "software_torque_limits", "trajectory_error_limits", "collision"},
-          "safety", detail)) {
+  if (!hasOnlyKeys(safety,
+                   {"schema_version", "profile_id", "profile_version",
+                    "approved", "software_torque_limits",
+                    "trajectory_error_limits", "collision"},
+                   "safety", detail)) {
     return false;
   }
   for (const char *key :
@@ -327,8 +342,7 @@ bool parseSafetyRoot(const XmlValue &safety,
   if (safety["profile_id"].getType() != XmlValue::TypeString) {
     return fail(detail, "safety.profile_id: expected identifier string");
   }
-  const std::string profile_id =
-      static_cast<std::string>(safety["profile_id"]);
+  const std::string profile_id = static_cast<std::string>(safety["profile_id"]);
   if (!validIdentifier(profile_id)) {
     return fail(detail, "safety.profile_id: expected "
                         "[A-Za-z][A-Za-z0-9_]*");
@@ -350,34 +364,29 @@ bool parseSafetyRoot(const XmlValue &safety,
   }
 
   const XmlValue &torque = safety["software_torque_limits"];
-  if (!hasOnlyKeys(torque,
-                   {"absolute_torque_limit", "max_torque_rate"},
+  if (!hasOnlyKeys(torque, {"absolute_torque_limit", "max_torque_rate"},
                    "safety.software_torque_limits", detail) ||
       !requireMember(torque, "absolute_torque_limit",
                      "safety.software_torque_limits.absolute_torque_limit",
                      detail) ||
       !requireMember(torque, "max_torque_rate",
-                     "safety.software_torque_limits.max_torque_rate",
-                     detail)) {
+                     "safety.software_torque_limits.max_torque_rate", detail)) {
     return false;
   }
-  const TorqueSafetyHardLimits &hard_caps =
-      approvedTorqueSafetyHardLimits();
+  const TorqueSafetyHardLimits &hard_caps = approvedTorqueSafetyHardLimits();
   TorqueSafetyLimits limits;
   if (!parseVector7WithinCap(
           torque["absolute_torque_limit"],
           "safety.software_torque_limits.absolute_torque_limit",
           hard_caps.absolute, &limits.absolute, detail) ||
-      !parseVector7WithinCap(
-          torque["max_torque_rate"],
-          "safety.software_torque_limits.max_torque_rate",
-          hard_caps.rate, &limits.rate, detail)) {
+      !parseVector7WithinCap(torque["max_torque_rate"],
+                             "safety.software_torque_limits.max_torque_rate",
+                             hard_caps.rate, &limits.rate, detail)) {
     return false;
   }
 
   const XmlValue &trajectory = safety["trajectory_error_limits"];
-  if (!hasOnlyKeys(trajectory,
-                   {"max_position_error", "max_orientation_error"},
+  if (!hasOnlyKeys(trajectory, {"max_position_error", "max_orientation_error"},
                    "safety.trajectory_error_limits", detail) ||
       !requireMember(trajectory, "max_position_error",
                      "safety.trajectory_error_limits.max_position_error",
@@ -389,14 +398,12 @@ bool parseSafetyRoot(const XmlValue &safety,
   }
   double max_position_error = 0.0;
   double max_orientation_error = 0.0;
-  if (!parsePositive(
-          trajectory["max_position_error"],
-          "safety.trajectory_error_limits.max_position_error",
-          &max_position_error, detail) ||
-      !parsePositive(
-          trajectory["max_orientation_error"],
-          "safety.trajectory_error_limits.max_orientation_error",
-          &max_orientation_error, detail)) {
+  if (!parsePositive(trajectory["max_position_error"],
+                     "safety.trajectory_error_limits.max_position_error",
+                     &max_position_error, detail) ||
+      !parsePositive(trajectory["max_orientation_error"],
+                     "safety.trajectory_error_limits.max_orientation_error",
+                     &max_orientation_error, detail)) {
     return false;
   }
   if (max_position_error > kMaxPositionErrorHardCap) {
@@ -415,8 +422,7 @@ bool parseSafetyRoot(const XmlValue &safety,
   output->runtime.max_orientation_error = max_orientation_error;
   output->safety.schema_version = 1;
   output->safety.profile_id = profile_id;
-  output->safety.profile_version =
-      static_cast<std::int32_t>(profile_version);
+  output->safety.profile_version = static_cast<std::int32_t>(profile_version);
   output->safety.approved = true;
   return true;
 }
@@ -446,11 +452,9 @@ bool controllerSelectionFromNamespace(const std::string &controller_namespace,
   const std::string leaf =
       controller_namespace.substr(marker_position + marker.size());
   if (leaf != "classical" && leaf != "se3") {
-    return fail(detail,
-                "controller namespace leaf must be classical or se3");
+    return fail(detail, "controller namespace leaf must be classical or se3");
   }
-  const std::string root =
-      controller_namespace.substr(0U, marker_position);
+  const std::string root = controller_namespace.substr(0U, marker_position);
   if (root.empty()) {
     return fail(detail, "controller namespace control root is empty");
   }
@@ -459,14 +463,14 @@ bool controllerSelectionFromNamespace(const std::string &controller_namespace,
   return true;
 }
 
-}  // namespace
+} // namespace
 
-bool parseControllerConfiguration(
-    const XmlRpc::XmlRpcValue &controller,
-    const XmlRpc::XmlRpcValue &safety,
-    const std::string &controller_leaf,
-    const XmlRpc::XmlRpcValue *filters,
-    ResolvedControllerConfiguration *output, std::string *detail) {
+bool parseControllerConfiguration(const XmlRpc::XmlRpcValue &controller,
+                                  const XmlRpc::XmlRpcValue &safety,
+                                  const std::string &controller_leaf,
+                                  const XmlRpc::XmlRpcValue *filters,
+                                  ResolvedControllerConfiguration *output,
+                                  std::string *detail) {
   if (output == nullptr) {
     return fail(detail, "controller configuration output is null");
   }
@@ -475,8 +479,7 @@ bool parseControllerConfiguration(
 
   double jacobian_dot_cutoff_hz = kDefaultJacobianDotCutoffHz;
   if (!parseFilters(filters, &jacobian_dot_cutoff_hz, detail) ||
-      !parseControllerLeaf(controller, controller_leaf,
-                           jacobian_dot_cutoff_hz,
+      !parseControllerLeaf(controller, controller_leaf, jacobian_dot_cutoff_hz,
                            &candidate.algorithm_profile, detail) ||
       !parseSafetyRoot(safety, &candidate, detail)) {
     return false;
@@ -489,21 +492,22 @@ bool parseControllerConfiguration(
   return true;
 }
 
-bool parseControlRootConfiguration(
-    const XmlRpc::XmlRpcValue &control,
-    const XmlRpc::XmlRpcValue &safety,
-    const std::string &controller_leaf,
-    ResolvedControllerConfiguration *output, std::string *detail) {
+bool parseControlRootConfiguration(const XmlRpc::XmlRpcValue &control,
+                                   const XmlRpc::XmlRpcValue &safety,
+                                   const std::string &controller_leaf,
+                                   ResolvedControllerConfiguration *output,
+                                   std::string *detail) {
   if (output == nullptr) {
     return fail(detail, "control configuration output is null");
   }
-  if (!hasOnlyKeys(control, {"schema_version", "controllers", "filters"},
+  if (!hasOnlyKeys(control,
+                   {"schema_version", "controllers", "filters", "diagnostics"},
                    "control", detail)) {
     return false;
   }
-  for (const char *key : {"schema_version", "controllers", "filters"}) {
-    if (!requireMember(control, key, std::string("control.") + key,
-                       detail)) {
+  for (const char *key :
+       {"schema_version", "controllers", "filters", "diagnostics"}) {
+    if (!requireMember(control, key, std::string("control.") + key, detail)) {
       return false;
     }
   }
@@ -513,22 +517,20 @@ bool parseControlRootConfiguration(
   }
 
   const XmlValue &controllers = control["controllers"];
-  if (!hasOnlyKeys(controllers, {"classical", "se3"},
-                   "control.controllers", detail) ||
-      !requireMember(controllers, "classical",
-                     "control.controllers.classical", detail) ||
-      !requireMember(controllers, "se3", "control.controllers.se3",
-                     detail)) {
+  if (!hasOnlyKeys(controllers, {"classical", "se3"}, "control.controllers",
+                   detail) ||
+      !requireMember(controllers, "classical", "control.controllers.classical",
+                     detail) ||
+      !requireMember(controllers, "se3", "control.controllers.se3", detail)) {
     return false;
   }
   if (controller_leaf != "classical" && controller_leaf != "se3") {
-    return fail(detail,
-                "controller leaf must be exactly classical or se3");
+    return fail(detail, "controller leaf must be exactly classical or se3");
   }
 
   const XmlValue &filters = control["filters"];
-  if (!hasOnlyKeys(filters, {"jacobian_dot_cutoff_hz"},
-                   "control.filters", detail) ||
+  if (!hasOnlyKeys(filters, {"jacobian_dot_cutoff_hz"}, "control.filters",
+                   detail) ||
       !requireMember(filters, "jacobian_dot_cutoff_hz",
                      "control.filters.jacobian_dot_cutoff_hz", detail)) {
     return false;
@@ -537,22 +539,28 @@ bool parseControlRootConfiguration(
   AlgorithmProfile classical_profile;
   AlgorithmProfile se3_profile;
   if (!parseFilters(&filters, &cutoff_hz, detail) ||
-      !parseControllerLeaf(controllers["classical"], "classical",
-                           cutoff_hz, &classical_profile, detail) ||
-      !parseControllerLeaf(controllers["se3"], "se3", cutoff_hz,
-                           &se3_profile, detail)) {
+      !parseControllerLeaf(controllers["classical"], "classical", cutoff_hz,
+                           &classical_profile, detail) ||
+      !parseControllerLeaf(controllers["se3"], "se3", cutoff_hz, &se3_profile,
+                           detail)) {
     return false;
   }
 
-  return parseControllerConfiguration(
-      controllers[controller_leaf], safety, controller_leaf, &filters, output,
-      detail);
+  ResolvedControllerConfiguration candidate;
+  if (!parseControllerConfiguration(controllers[controller_leaf], safety,
+                                    controller_leaf, &filters, &candidate,
+                                    detail) ||
+      !parseDiagnostics(control["diagnostics"], &candidate.runtime, detail)) {
+    return false;
+  }
+  *output = std::move(candidate);
+  return true;
 }
 
-bool loadControllerConfiguration(
-    const ros::NodeHandle &controller_nh,
-    const ros::NodeHandle &safety_nh,
-    ResolvedControllerConfiguration *output, std::string *detail) {
+bool loadControllerConfiguration(const ros::NodeHandle &controller_nh,
+                                 const ros::NodeHandle &safety_nh,
+                                 ResolvedControllerConfiguration *output,
+                                 std::string *detail) {
   if (output == nullptr) {
     return fail(detail, "controller configuration output is null");
   }
@@ -574,8 +582,7 @@ bool loadControllerConfiguration(
   XmlValue safety;
   ros::NodeHandle control_nh(control_root);
   if (!control_nh.getParam("", control)) {
-    return fail(detail, "control namespace root is missing: " +
-                            control_root);
+    return fail(detail, "control namespace root is missing: " + control_root);
   }
   if (!safety_nh.getParam("", safety)) {
     return fail(detail, "safety namespace root is missing: " +
@@ -587,8 +594,7 @@ bool loadControllerConfiguration(
   if (!parseControlRootConfiguration(control, safety, controller_leaf,
                                      &candidate, &parse_detail)) {
     return fail(detail, "control '" + control_root + "', safety '" +
-                            safety_nh.getNamespace() + "': " +
-                            parse_detail);
+                            safety_nh.getNamespace() + "': " + parse_detail);
   }
 
   *output = std::move(candidate);
@@ -601,9 +607,8 @@ bool loadControllerConfiguration(
 bool validateAbsoluteControllerNamespace(const std::string &value,
                                          std::string *detail) {
   if (value.size() <= 1U || value.front() != '/' || value.back() == '/') {
-    return fail(detail,
-                "namespace must be absolute, non-root, and have no "
-                "trailing slash");
+    return fail(detail, "namespace must be absolute, non-root, and have no "
+                        "trailing slash");
   }
   std::size_t segment_begin = 1U;
   while (segment_begin < value.size()) {
@@ -627,4 +632,4 @@ bool validateAbsoluteControllerNamespace(const std::string &value,
   return true;
 }
 
-}  // namespace space_assembly_control
+} // namespace space_assembly_control

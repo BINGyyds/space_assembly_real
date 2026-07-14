@@ -1,10 +1,12 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
 #include <sstream>
 
+#include <franka_msgs/FrankaState.h>
 #include <space_assembly_runtime/recording.h>
 
 namespace recording = space_assembly_runtime::recording;
@@ -96,6 +98,64 @@ recording::ContactObservation risingObservation(
 }
 
 }  // namespace
+
+TEST(RecordingUtils, WritesJointStateTorqueHeaderInStableOrder) {
+  std::ostringstream stream;
+  recording::writeJointStateTorqueCsvHeader(stream);
+  EXPECT_EQ(
+      "t,q1,q2,q3,q4,q5,q6,q7,dq1,dq2,dq3,dq4,dq5,dq6,dq7,"
+      "tau_commanded_1,tau_commanded_2,tau_commanded_3,"
+      "tau_commanded_4,tau_commanded_5,tau_commanded_6,"
+      "tau_commanded_7,tau_measured_1,tau_measured_2,"
+      "tau_measured_3,tau_measured_4,tau_measured_5,"
+      "tau_measured_6,tau_measured_7\n",
+      stream.str());
+}
+
+TEST(RecordingUtils, WritesJointStateTorqueValuesWithoutColumnLoss) {
+  recording::JointStateTorqueRow row;
+  row.t = 0.25;
+  for (Eigen::Index index = 0; index < 7; ++index) {
+    row.q[index] = 1.0 + static_cast<double>(index);
+    row.dq[index] = 11.0 + static_cast<double>(index);
+    row.tau_commanded[index] = 21.0 + static_cast<double>(index);
+    row.tau_measured[index] = 31.0 + static_cast<double>(index);
+  }
+  row.dq[3] = recording::kNaN;
+
+  std::ostringstream stream;
+  recording::writeJointStateTorqueCsvRow(stream, row);
+
+  const std::string output = stream.str();
+  EXPECT_EQ(28U, static_cast<std::size_t>(
+                     std::count(output.begin(), output.end(), ',')));
+  EXPECT_NE(std::string::npos, output.find(",nan,"));
+  EXPECT_NE(std::string::npos, output.find(",27.000000000,"));
+  EXPECT_NE(std::string::npos, output.find(",37.000000000\n"));
+}
+
+TEST(RecordingUtils, MapsFrankaJointStateAndTorqueWithoutUsingQDesired) {
+  franka_msgs::FrankaState state;
+  for (std::size_t index = 0; index < 7; ++index) {
+    state.q[index] = 1.0 + static_cast<double>(index);
+    state.dq[index] = 11.0 + static_cast<double>(index);
+    state.q_d[index] = 101.0 + static_cast<double>(index);
+    state.tau_J_d[index] = 21.0 + static_cast<double>(index);
+    state.tau_J[index] = 31.0 + static_cast<double>(index);
+  }
+
+  const recording::JointStateTorqueRow row =
+      recording::jointStateTorqueRowFromFrankaState(state, 0.25);
+
+  EXPECT_DOUBLE_EQ(row.t, 0.25);
+  for (std::size_t index = 0; index < 7; ++index) {
+    EXPECT_DOUBLE_EQ(row.q[index], state.q[index]);
+    EXPECT_DOUBLE_EQ(row.dq[index], state.dq[index]);
+    EXPECT_DOUBLE_EQ(row.tau_commanded[index], state.tau_J_d[index]);
+    EXPECT_DOUBLE_EQ(row.tau_measured[index], state.tau_J[index]);
+  }
+  EXPECT_NE(row.q[0], state.q_d[0]);
+}
 
 TEST(RecordingFreshness, AcceptsExactPastAndSteadyTtlBoundaries) {
   EXPECT_TRUE(recording::isFreshSourceSample(

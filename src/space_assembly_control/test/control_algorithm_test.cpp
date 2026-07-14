@@ -5,6 +5,7 @@
 #include <Eigen/Geometry>
 
 #include <space_assembly_control/classical_impedance_algorithm.h>
+#include <space_assembly_control/controller_configuration.h>
 #include <space_assembly_control/franka_model.h>
 #include <space_assembly_control/impedance_controller.h>
 #include <space_assembly_control/se3_impedance_algorithm.h>
@@ -31,6 +32,55 @@ bool allFinite(const control::ImpedanceOutput &output) {
          output.jacobian_dot_q_dot.allFinite();
 }
 
+XmlRpc::XmlRpcValue xmlArray(std::initializer_list<double> values) {
+  XmlRpc::XmlRpcValue output;
+  output.setSize(static_cast<int>(values.size()));
+  int index = 0;
+  for (const double value : values) {
+    output[index++] = value;
+  }
+  return output;
+}
+
+XmlRpc::XmlRpcValue validControlConfiguration() {
+  XmlRpc::XmlRpcValue control_root;
+  control_root["schema_version"] = 1;
+  control_root["filters"]["jacobian_dot_cutoff_hz"] = 0.0;
+  control_root["diagnostics"]["enabled"] = true;
+  control_root["diagnostics"]["publish_rate"] = 100.0;
+
+  auto &classical = control_root["controllers"]["classical"];
+  classical["algorithm"] = "classical";
+  classical["stiffness"] = xmlArray({2000, 2000, 300, 100, 100, 100});
+  classical["damping"] = xmlArray({100, 100, 100, 20, 20, 20});
+  classical["nullspace"]["stiffness"] = 1.0;
+  classical["nullspace"]["damping"] = 0.5;
+
+  auto &se3 = control_root["controllers"]["se3"];
+  se3["algorithm"] = "se3";
+  se3["stiffness"] = xmlArray({2000, 2000, 2000, 500, 500, 500});
+  se3["damping"] = xmlArray({100, 100, 100, 50, 50, 50});
+  se3["apparent_inertia"] = xmlArray({1, 1, 1, 1, 1, 1});
+  se3["nullspace"]["stiffness"] = 1.0;
+  se3["nullspace"]["damping"] = 0.5;
+  return control_root;
+}
+
+XmlRpc::XmlRpcValue validSafetyConfiguration() {
+  XmlRpc::XmlRpcValue safety_root;
+  safety_root["schema_version"] = 1;
+  safety_root["profile_id"] = "panda_safe";
+  safety_root["profile_version"] = 1;
+  safety_root["approved"] = true;
+  safety_root["software_torque_limits"]["absolute_torque_limit"] =
+      xmlArray({60, 60, 60, 60, 10, 10, 10});
+  safety_root["software_torque_limits"]["max_torque_rate"] =
+      xmlArray({800, 800, 800, 800, 800, 800, 800});
+  safety_root["trajectory_error_limits"]["max_position_error"] = 0.05;
+  safety_root["trajectory_error_limits"]["max_orientation_error"] = 0.35;
+  return safety_root;
+}
+
 void expectClassicalRejected(
     const control::ImpedanceInput &input,
     const control::ClassicalAlgorithmConfig &config = {}) {
@@ -50,6 +100,22 @@ void expectSe3Rejected(const control::ImpedanceInput &input,
 
 } // namespace
 
+TEST(ControllerConfiguration,
+     ParsesDiagnosticsAndDisabledJacobianDerivativeFilter) {
+  const XmlRpc::XmlRpcValue control_root = validControlConfiguration();
+  const XmlRpc::XmlRpcValue safety_root = validSafetyConfiguration();
+  control::ResolvedControllerConfiguration configuration;
+  std::string detail;
+
+  ASSERT_TRUE(control::parseControlRootConfiguration(
+      control_root, safety_root, "se3", &configuration, &detail))
+      << detail;
+  EXPECT_TRUE(configuration.runtime.diagnostics_enabled);
+  EXPECT_DOUBLE_EQ(configuration.runtime.diagnostics_publish_rate, 100.0);
+  EXPECT_DOUBLE_EQ(
+      configuration.algorithm_profile.se3_config.jacobian_dot_cutoff_hz, 0.0);
+}
+
 TEST(ImpedanceInputBuilder, ClassicalRotatesDesiredTcpAxesIntoBase) {
   auto model = validInput().model;
   model.transform.topLeftCorner<3, 3>().setIdentity();
@@ -59,8 +125,7 @@ TEST(ImpedanceInputBuilder, ClassicalRotatesDesiredTcpAxesIntoBase) {
   constexpr double kHalfPi = 1.57079632679489661923;
   reference.desired_transform.topLeftCorner<3, 3>() =
       Eigen::AngleAxisd(kHalfPi, Eigen::Vector3d::UnitZ()).toRotationMatrix();
-  reference.feedforward_wrench_desired_tcp << 1.0, 2.0, 3.0, 4.0, 5.0,
-      6.0;
+  reference.feedforward_wrench_desired_tcp << 1.0, 2.0, 3.0, 4.0, 5.0, 6.0;
 
   control::math::Matrix6d stiffness = control::math::Matrix6d::Zero();
   stiffness.diagonal() << 10.0, 20.0, 30.0, 40.0, 50.0, 60.0;
@@ -73,8 +138,7 @@ TEST(ImpedanceInputBuilder, ClassicalRotatesDesiredTcpAxesIntoBase) {
   EXPECT_NEAR(output.native_stiffness(1, 1), 10.0, 1.0e-12);
   EXPECT_NEAR(output.native_stiffness(2, 2), 30.0, 1.0e-12);
   EXPECT_TRUE(output.native_feedforward_wrench.isApprox(
-      (control::math::Vector6d() << -2.0, 1.0, 3.0, -5.0, 4.0, 6.0)
-          .finished(),
+      (control::math::Vector6d() << -2.0, 1.0, 3.0, -5.0, 4.0, 6.0).finished(),
       1.0e-12));
 }
 
@@ -86,8 +150,7 @@ TEST(ImpedanceInputBuilder, Se3RotatesDesiredTcpAxesIntoCurrentBody) {
 
   control::ImpedanceReference reference;
   reference.desired_transform.setIdentity();
-  reference.feedforward_wrench_desired_tcp << 1.0, 2.0, 3.0, 4.0, 5.0,
-      6.0;
+  reference.feedforward_wrench_desired_tcp << 1.0, 2.0, 3.0, 4.0, 5.0, 6.0;
 
   control::math::Matrix6d stiffness = control::math::Matrix6d::Zero();
   stiffness.diagonal() << 10.0, 20.0, 30.0, 40.0, 50.0, 60.0;
@@ -100,8 +163,7 @@ TEST(ImpedanceInputBuilder, Se3RotatesDesiredTcpAxesIntoCurrentBody) {
   EXPECT_NEAR(output.native_stiffness(1, 1), 10.0, 1.0e-12);
   EXPECT_NEAR(output.native_stiffness(2, 2), 30.0, 1.0e-12);
   EXPECT_TRUE(output.native_feedforward_wrench.isApprox(
-      (control::math::Vector6d() << 2.0, -1.0, 3.0, 5.0, -4.0, 6.0)
-          .finished(),
+      (control::math::Vector6d() << 2.0, -1.0, 3.0, 5.0, -4.0, 6.0).finished(),
       1.0e-12));
 }
 
@@ -349,8 +411,7 @@ TEST(Se3ImpedanceAlgorithm, RejectsIllConditionedApparentInertiaSolve) {
 TEST(ImpedanceAlgorithmOutputs, FiniteContractChecksEveryField) {
   control::ImpedanceOutput output;
   EXPECT_TRUE(allFinite(output));
-  output.jacobian_dot_q_dot[0] =
-      std::numeric_limits<double>::quiet_NaN();
+  output.jacobian_dot_q_dot[0] = std::numeric_limits<double>::quiet_NaN();
   EXPECT_FALSE(allFinite(output));
   output = {};
   output.task_torque[0] = std::numeric_limits<double>::infinity();

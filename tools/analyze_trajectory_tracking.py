@@ -21,6 +21,21 @@ from pathlib import Path
 FIELDS = ("x", "y", "z", "roll", "pitch", "yaw")
 POSITION_FIELDS = ("x", "y", "z")
 ORIENTATION_FIELDS = ("roll", "pitch", "yaw")
+JOINT_POSITION_FIELDS = tuple(f"q{index}" for index in range(1, 8))
+JOINT_VELOCITY_FIELDS = tuple(f"dq{index}" for index in range(1, 8))
+JOINT_COMMANDED_TORQUE_FIELDS = tuple(
+    f"tau_commanded_{index}" for index in range(1, 8)
+)
+JOINT_MEASURED_TORQUE_FIELDS = tuple(
+    f"tau_measured_{index}" for index in range(1, 8)
+)
+JOINT_STATE_TORQUE_FIELDS = (
+    ("t",)
+    + JOINT_POSITION_FIELDS
+    + JOINT_VELOCITY_FIELDS
+    + JOINT_COMMANDED_TORQUE_FIELDS
+    + JOINT_MEASURED_TORQUE_FIELDS
+)
 FIGURE_SIZE_IN = (7.16, 4.9)
 PLOT_DPI = 600
 
@@ -83,8 +98,89 @@ def read_pose_csv(path):
     return rows
 
 
+def read_joint_state_torque_csv(path):
+    rows = []
+    with path.open(newline="") as stream:
+        reader = csv.DictReader(stream)
+        fieldnames = tuple(reader.fieldnames or ())
+        duplicate_fields = sorted(
+            {field for field in fieldnames if fieldnames.count(field) > 1}
+        )
+        if duplicate_fields:
+            raise ValueError(f"{path} duplicate columns: {', '.join(duplicate_fields)}")
+        if fieldnames != JOINT_STATE_TORQUE_FIELDS:
+            missing = [field for field in JOINT_STATE_TORQUE_FIELDS if field not in fieldnames]
+            unexpected = [field for field in fieldnames if field not in JOINT_STATE_TORQUE_FIELDS]
+            details = []
+            if missing:
+                details.append(f"missing columns: {', '.join(missing)}")
+            if unexpected:
+                details.append(f"unexpected columns: {', '.join(unexpected)}")
+            if not details:
+                details.append("columns are not in the required order")
+            raise ValueError(f"{path} {'; '.join(details)}")
+        for row_number, raw_row in enumerate(reader, start=2):
+            extra_values = raw_row.get(None, [])
+            missing_fields = [
+                field for field in JOINT_STATE_TORQUE_FIELDS if raw_row[field] is None
+            ]
+            if extra_values or missing_fields:
+                row_width = (
+                    len(JOINT_STATE_TORQUE_FIELDS)
+                    + len(extra_values)
+                    - len(missing_fields)
+                )
+                raise ValueError(
+                    f"{path} row {row_number} has {row_width} columns; "
+                    f"expected {len(JOINT_STATE_TORQUE_FIELDS)}"
+                )
+            rows.append({field: float(raw_row[field]) for field in JOINT_STATE_TORQUE_FIELDS})
+    if not rows:
+        raise ValueError(f"{path} has no data rows")
+    return rows
+
+
 def vector_norm(row, fields):
     return math.sqrt(sum(row[field] * row[field] for field in fields))
+
+
+def rotation_matrix_zyx(row):
+    """Build Rz(yaw) * Ry(pitch) * Rx(roll) from one pose row."""
+    roll = row["roll"]
+    pitch = row["pitch"]
+    yaw = row["yaw"]
+    cos_roll = math.cos(roll)
+    sin_roll = math.sin(roll)
+    cos_pitch = math.cos(pitch)
+    sin_pitch = math.sin(pitch)
+    cos_yaw = math.cos(yaw)
+    sin_yaw = math.sin(yaw)
+    return (
+        (
+            cos_yaw * cos_pitch,
+            cos_yaw * sin_pitch * sin_roll - sin_yaw * cos_roll,
+            cos_yaw * sin_pitch * cos_roll + sin_yaw * sin_roll,
+        ),
+        (
+            sin_yaw * cos_pitch,
+            sin_yaw * sin_pitch * sin_roll + cos_yaw * cos_roll,
+            sin_yaw * sin_pitch * cos_roll - cos_yaw * sin_roll,
+        ),
+        (-sin_pitch, cos_pitch * sin_roll, cos_pitch * cos_roll),
+    )
+
+
+def so3_minimum_rotation_angle(desired_row, actual_row):
+    """Return the geodesic angle of R_actual^T * R_desired in [0, pi]."""
+    desired_rotation = rotation_matrix_zyx(desired_row)
+    actual_rotation = rotation_matrix_zyx(actual_row)
+    relative_trace = sum(
+        actual_rotation[row][column] * desired_rotation[row][column]
+        for row in range(3)
+        for column in range(3)
+    )
+    cosine = max(-1.0, min(1.0, 0.5 * (relative_trace - 1.0)))
+    return math.acos(cosine)
 
 
 def rms(values):
@@ -121,7 +217,10 @@ def path_length(rows):
 
 def summarize(desired, actual, error):
     position_norms = [vector_norm(row, POSITION_FIELDS) for row in error]
-    orientation_norms = [vector_norm(row, ORIENTATION_FIELDS) for row in error]
+    orientation_angles = [
+        so3_minimum_rotation_angle(desired_row, actual_row)
+        for desired_row, actual_row in zip(desired, actual)
+    ]
 
     summary = {
         "samples": len(error),
@@ -132,8 +231,8 @@ def summarize(desired, actual, error):
         "actual_path_length_m": path_length(actual),
         "position_error_rms_m": rms(position_norms),
         "position_error_max_m": max(position_norms),
-        "orientation_error_rms_rad": rms(orientation_norms),
-        "orientation_error_max_rad": max(orientation_norms),
+        "orientation_error_rms_rad": rms(orientation_angles),
+        "orientation_error_max_rad": max(orientation_angles),
     }
 
     for field in FIELDS:
@@ -164,7 +263,7 @@ def format_summary(summary, run_dir):
             f"final={summary[f'{field}_error_final'] * 1000.0:.3f} mm"
         )
     lines.append("")
-    lines.append("orientation error:")
+    lines.append("orientation error (SO(3) minimum rotation angle):")
     lines.append(f"  rms: {math.degrees(summary['orientation_error_rms_rad']):.4f} deg")
     lines.append(f"  max: {math.degrees(summary['orientation_error_max_rad']):.4f} deg")
     for field in ORIENTATION_FIELDS:
@@ -280,7 +379,8 @@ def prepare_plot_data(desired, actual, error):
         vector_norm(row, POSITION_FIELDS) * 1000.0 for row in error
     ]
     plot_data["orientation_error_norm_deg"] = [
-        math.degrees(vector_norm(row, ORIENTATION_FIELDS)) for row in error
+        math.degrees(so3_minimum_rotation_angle(desired_row, actual_row))
+        for desired_row, actual_row in zip(desired, actual)
     ]
     return plot_data
 
@@ -316,6 +416,15 @@ COMPONENT_COLORS = {
     "pitch": "#D55E00",
     "yaw": "#009E73",
 }
+JOINT_COLORS = (
+    "#0072B2",
+    "#D55E00",
+    "#009E73",
+    "#CC79A7",
+    "#E69F00",
+    "#56B4E9",
+    "#000000",
+)
 
 
 def style_axis(axis, panel_label, ylabel):
@@ -459,7 +568,7 @@ def create_tracking_overview_figure(plt, data):
         data["orientation_error_norm_deg"],
         color="#202020",
         linewidth=1.4,
-        label="norm",
+        label="SO(3) angle",
     )
     style_axis(orientation_error_axis, "(d)", "Orientation error [deg]")
     orientation_error_axis.set_xlabel("Time [s]")
@@ -493,10 +602,98 @@ def plot_tracking_overview(plt, desired, actual, error, analysis_dir):
     return output_path
 
 
-def write_plots(desired, actual, error, analysis_dir):
+def create_joint_state_torque_figure(plt, joint_rows):
+    from matplotlib.lines import Line2D
+
+    times = [row["t"] - joint_rows[0]["t"] for row in joint_rows]
+    fig, axes = plt.subplots(3, 1, figsize=(FIGURE_SIZE_IN[0], 7.2), sharex=True)
+    color_handles = [
+        Line2D([], [], color=color, label=f"q{index}")
+        for index, color in enumerate(JOINT_COLORS, start=1)
+    ]
+
+    position_axis = axes[0]
+    for field, color in zip(JOINT_POSITION_FIELDS, JOINT_COLORS):
+        position_axis.plot(times, series(joint_rows, field), color=color)
+    style_axis(position_axis, "(a)", "q1...q7 [rad]")
+    position_axis.legend(
+        handles=color_handles,
+        loc="lower center",
+        bbox_to_anchor=(0.5, 1.025),
+        ncol=7,
+        borderaxespad=0.0,
+        handlelength=1.4,
+        columnspacing=0.8,
+    )
+
+    velocity_axis = axes[1]
+    for field, color in zip(JOINT_VELOCITY_FIELDS, JOINT_COLORS):
+        velocity_axis.plot(times, series(joint_rows, field), color=color)
+    style_axis(velocity_axis, "(b)", "dq1...dq7 [rad/s]")
+    velocity_axis.legend(
+        handles=color_handles,
+        loc="lower center",
+        bbox_to_anchor=(0.5, 1.025),
+        ncol=7,
+        borderaxespad=0.0,
+        handlelength=1.4,
+        columnspacing=0.8,
+    )
+
+    torque_axis = axes[2]
+    for commanded_field, measured_field, color in zip(
+        JOINT_COMMANDED_TORQUE_FIELDS,
+        JOINT_MEASURED_TORQUE_FIELDS,
+        JOINT_COLORS,
+    ):
+        torque_axis.plot(times, series(joint_rows, commanded_field), color=color)
+        torque_axis.plot(
+            times,
+            series(joint_rows, measured_field),
+            color=color,
+            linestyle="--",
+            linewidth=0.9,
+        )
+    style_axis(torque_axis, "(c)", "tau_J_d solid, tau_J dashed [N m]")
+    torque_axis.set_xlabel("Time [s]")
+    torque_axis.legend(
+        handles=[
+            Line2D([], [], color="#202020", label="commanded"),
+            Line2D([], [], color="#202020", linestyle="--", label="measured"),
+        ]
+        + color_handles,
+        loc="lower center",
+        bbox_to_anchor=(0.5, 1.025),
+        ncol=9,
+        borderaxespad=0.0,
+        handlelength=1.2,
+        columnspacing=0.55,
+    )
+
+    if times[-1] > times[0]:
+        for axis in axes:
+            axis.set_xlim(times[0], times[-1])
+
+    fig.subplots_adjust(left=0.105, right=0.985, bottom=0.075, top=0.96, hspace=0.62)
+    return fig, axes
+
+
+def plot_joint_state_torque(plt, joint_rows, analysis_dir):
+    with plt.rc_context(PAPER_STYLE):
+        fig, _ = create_joint_state_torque_figure(plt, joint_rows)
+        output_path = analysis_dir / "trajectory_tracking_joints.png"
+        fig.savefig(output_path, dpi=PLOT_DPI)
+        plt.close(fig)
+    return output_path
+
+
+def write_plots(desired, actual, error, joint_rows, analysis_dir):
     plt = load_matplotlib()
     analysis_dir.mkdir(parents=True, exist_ok=True)
-    return plot_tracking_overview(plt, desired, actual, error, analysis_dir)
+    output_paths = [plot_tracking_overview(plt, desired, actual, error, analysis_dir)]
+    if joint_rows is not None:
+        output_paths.append(plot_joint_state_torque(plt, joint_rows, analysis_dir))
+    return output_paths
 
 
 def parse_args(argv):
@@ -535,6 +732,8 @@ def main(argv):
     desired = read_pose_csv(run_dir / "desired_trajectory.csv")
     actual = read_pose_csv(run_dir / "actual_trajectory.csv")
     error = read_pose_csv(run_dir / "tracking_error.csv")
+    joint_csv_path = run_dir / "joint_state_torque.csv"
+    joint_rows = read_joint_state_torque_csv(joint_csv_path) if joint_csv_path.is_file() else None
 
     if not (len(desired) == len(actual) == len(error)):
         print(
@@ -545,11 +744,10 @@ def main(argv):
     summary = summarize(desired, actual, error)
     text = write_summary(summary, run_dir, analysis_dir)
 
-    plots_written = False
+    plot_paths = []
     if not args.no_plots:
         try:
-            write_plots(desired, actual, error, analysis_dir)
-            plots_written = True
+            plot_paths = write_plots(desired, actual, error, joint_rows, analysis_dir)
         except RuntimeError as error_message:
             print(f"warning: {error_message}", file=sys.stderr)
 
@@ -557,8 +755,10 @@ def main(argv):
         print(text, end="")
     print(f"analysis directory: {analysis_dir}")
     print("summary: tracking_summary.txt, tracking_summary.csv")
-    if plots_written:
+    if any(path.name == "trajectory_tracking_overview.png" for path in plot_paths):
         print("plot: trajectory_tracking_overview.png")
+    if any(path.name == "trajectory_tracking_joints.png" for path in plot_paths):
+        print("plot: trajectory_tracking_joints.png")
     return 0
 
 

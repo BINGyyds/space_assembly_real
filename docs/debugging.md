@@ -108,6 +108,35 @@ rostopic echo -n1 /space_assembly/control/status
 - `feedforward_wrench_desired_tcp` 是沿当前期望 TCP 轴表达的轨迹前馈，不是 FT 测量值。
 - `torque_rate_saturated` 或持续限幅说明期望运动、增益或模型需要重新检查。
 
+### 4.1 轨迹振荡 A/B 排查
+
+`control.yaml/filters/jacobian_dot_cutoff_hz` 控制 Jacobian 数值微分的低通截止
+频率。默认 `10.0 Hz`；设为 `0.0` 时只禁用 `Jdot*qdot` 补偿，不会关闭期望
+加速度、Coriolis、任务反馈或零空间控制。修改后必须停止并重新启动 control stack。
+
+先保持默认值运行一条小幅、低速、单轴轨迹，并同时观察：
+
+```bash
+rostopic echo /space_assembly/control/diagnostics
+rostopic echo /space_assembly/control/status
+```
+
+再只把 `jacobian_dot_cutoff_hz` 改为 `0.0`，用相同初始位姿、轨迹、负载和
+阻抗增益重复实验。按以下证据定位：
+
+- 抖动时 `jacobian_dot_q_dot` 与 `task_torque` 同步出现尖峰，关闭后明显消失：
+  数值微分项是主要嫌疑，应继续降低截止频率或改用模型解析项。
+- `pre_limit_torque` 平滑但 `commanded_torque` 与其持续不一致，同时
+  `torque_rate_saturated=true`：主要问题是力矩变化率限幅或期望轨迹过激。
+- `deadline_overrun_count` 增长、`control_period` 异常或
+  `command_success_rate` 下降：先处理实时循环，不调整阻抗增益。
+- `Jdot*qdot` 平滑、没有限幅和实时告警，但误差呈低频周期振荡：优先检查
+  任务方向的有效操作空间惯量与阻尼比；传统阻抗的固定 `K/D` 不保证所有
+  位姿都处于临界阻尼。
+
+一次实验只改变一个参数。关闭 `Jdot*qdot` 是诊断手段；若关闭后只是误差变大
+而振荡不变，不应将其作为最终配置。
+
 ## 5. FT 传感器
 
 检查原始数据：

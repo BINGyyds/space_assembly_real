@@ -34,8 +34,7 @@ bool solvePositiveDefinite(const MatrixType &matrix, const RhsType &rhs,
                            RhsType *solution) noexcept {
   static_assert(MatrixType::RowsAtCompileTime != Eigen::Dynamic,
                 "fixed-size matrix required");
-  static_assert(MatrixType::ColsAtCompileTime ==
-                    MatrixType::RowsAtCompileTime,
+  static_assert(MatrixType::ColsAtCompileTime == MatrixType::RowsAtCompileTime,
                 "square matrix required");
   static_assert(static_cast<int>(RhsType::RowsAtCompileTime) ==
                     static_cast<int>(MatrixType::RowsAtCompileTime),
@@ -73,8 +72,7 @@ bool solvePositiveDefinite(const MatrixType &matrix, const RhsType &rhs,
   const double residual_norm = residual.norm();
   return residual.allFinite() && std::isfinite(rhs_norm) &&
          std::isfinite(residual_norm) &&
-         residual_norm <=
-             kResidualTolerance * std::max(1.0, rhs_norm);
+         residual_norm <= kResidualTolerance * std::max(1.0, rhs_norm);
 }
 
 } // namespace fixed_size_solver_checks
@@ -131,6 +129,7 @@ struct NullspaceParameters {
 struct ClassicalAlgorithmConfig {
   NullspaceParameters nullspace;
   double pseudoinverse_damping = 1.0e-4;
+  /** @brief Jacobian 数值微分低通截止频率；设为 0 时禁用 Jdot*qdot 补偿。 */
   double jacobian_dot_cutoff_hz = 10.0;
 };
 
@@ -142,6 +141,8 @@ struct Se3AlgorithmConfig {
   NullspaceParameters nullspace;
   double pseudoinverse_damping = 1.0e-4;
   double operational_space_damping = 1.0e-4;
+  /** @brief body Jacobian 数值微分低通截止频率；设为 0 时禁用 Jdot*qdot 补偿。
+   */
   double jacobian_dot_cutoff_hz = 10.0;
 };
 

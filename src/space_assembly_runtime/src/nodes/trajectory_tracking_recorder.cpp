@@ -177,7 +177,10 @@ private:
                         std::ios::out | std::ios::trunc);
     error_stream_.open(directory + "/tracking_error.csv",
                        std::ios::out | std::ios::trunc);
-    if (!desired_stream_ || !actual_stream_ || !error_stream_) {
+    joint_stream_.open(directory + "/joint_state_torque.csv",
+                       std::ios::out | std::ios::trunc);
+    if (!desired_stream_ || !actual_stream_ || !error_stream_ ||
+        !joint_stream_) {
       closeFiles();
       return false;
     }
@@ -185,6 +188,7 @@ private:
       recording::writePoseCsvHeader(desired_stream_);
       recording::writePoseCsvHeader(actual_stream_);
       recording::writePoseCsvHeader(error_stream_);
+      recording::writeJointStateTorqueCsvHeader(joint_stream_);
     }
     active_output_dir_ = directory;
     files_open_ = true;
@@ -196,6 +200,7 @@ private:
     desired_stream_.close();
     actual_stream_.close();
     error_stream_.close();
+    joint_stream_.close();
     files_open_ = false;
   }
 
@@ -224,6 +229,9 @@ private:
     recording::writePoseCsvRow(desired_stream_, desired);
     recording::writePoseCsvRow(actual_stream_, actual);
     recording::writePoseCsvRow(error_stream_, error);
+    recording::writeJointStateTorqueCsvRow(
+        joint_stream_,
+        recording::jointStateTorqueRowFromFrankaState(latest_state_, elapsed));
     publishError(stamp, error);
   }
 
@@ -267,6 +275,7 @@ private:
   std::ofstream desired_stream_;
   std::ofstream actual_stream_;
   std::ofstream error_stream_;
+  std::ofstream joint_stream_;
 };
 
 } // namespace
