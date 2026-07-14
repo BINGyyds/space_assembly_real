@@ -2,6 +2,8 @@
 
 #include <limits>
 
+#include <Eigen/Geometry>
+
 #include <space_assembly_control/impedance_controller.h>
 #include <space_assembly_control/franka_model.h>
 
@@ -45,6 +47,61 @@ void expectSe3Rejected(const control::ImpedanceInput &input,
 }
 
 } // namespace
+
+TEST(ImpedanceInputBuilder, ClassicalRotatesDesiredTcpAxesIntoBase) {
+  auto model = validInput().model;
+  model.transform.topLeftCorner<3, 3>().setIdentity();
+
+  control::ImpedanceReference reference;
+  reference.desired_transform.setIdentity();
+  constexpr double kHalfPi = 1.57079632679489661923;
+  reference.desired_transform.topLeftCorner<3, 3>() =
+      Eigen::AngleAxisd(kHalfPi, Eigen::Vector3d::UnitZ()).toRotationMatrix();
+  reference.feedforward_wrench_desired_tcp << 1.0, 2.0, 3.0, 4.0, 5.0,
+      6.0;
+
+  control::math::Matrix6d stiffness = control::math::Matrix6d::Zero();
+  stiffness.diagonal() << 10.0, 20.0, 30.0, 40.0, 50.0, 60.0;
+  control::ImpedanceInput output;
+  ASSERT_TRUE(control::buildImpedanceInput(
+      model, reference, stiffness, stiffness,
+      control::ControllerType::kClassicalImpedance, 0.001, &output));
+
+  EXPECT_NEAR(output.native_stiffness(0, 0), 20.0, 1.0e-12);
+  EXPECT_NEAR(output.native_stiffness(1, 1), 10.0, 1.0e-12);
+  EXPECT_NEAR(output.native_stiffness(2, 2), 30.0, 1.0e-12);
+  EXPECT_TRUE(output.native_feedforward_wrench.isApprox(
+      (control::math::Vector6d() << -2.0, 1.0, 3.0, -5.0, 4.0, 6.0)
+          .finished(),
+      1.0e-12));
+}
+
+TEST(ImpedanceInputBuilder, Se3RotatesDesiredTcpAxesIntoCurrentBody) {
+  auto model = validInput().model;
+  constexpr double kHalfPi = 1.57079632679489661923;
+  model.transform.topLeftCorner<3, 3>() =
+      Eigen::AngleAxisd(kHalfPi, Eigen::Vector3d::UnitZ()).toRotationMatrix();
+
+  control::ImpedanceReference reference;
+  reference.desired_transform.setIdentity();
+  reference.feedforward_wrench_desired_tcp << 1.0, 2.0, 3.0, 4.0, 5.0,
+      6.0;
+
+  control::math::Matrix6d stiffness = control::math::Matrix6d::Zero();
+  stiffness.diagonal() << 10.0, 20.0, 30.0, 40.0, 50.0, 60.0;
+  control::ImpedanceInput output;
+  ASSERT_TRUE(control::buildImpedanceInput(
+      model, reference, stiffness, stiffness,
+      control::ControllerType::kSe3Impedance, 0.001, &output));
+
+  EXPECT_NEAR(output.native_stiffness(0, 0), 20.0, 1.0e-12);
+  EXPECT_NEAR(output.native_stiffness(1, 1), 10.0, 1.0e-12);
+  EXPECT_NEAR(output.native_stiffness(2, 2), 30.0, 1.0e-12);
+  EXPECT_TRUE(output.native_feedforward_wrench.isApprox(
+      (control::math::Vector6d() << 2.0, -1.0, 3.0, 5.0, -4.0, 6.0)
+          .finished(),
+      1.0e-12));
+}
 
 TEST(ClassicalImpedanceAlgorithm,
      PureAngularTargetDoesNotCreatePositionDependentLinearVelocity) {

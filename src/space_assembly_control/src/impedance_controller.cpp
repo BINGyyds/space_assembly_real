@@ -767,4 +767,20 @@ bool buildImpedanceInput(
   return true;
 }
 
+bool buildImpedanceInput(
+    const math::ModelData &model, const ImpedanceReference &reference,
+    const math::Matrix6d &desired_tcp_stiffness,
+    const math::Matrix6d &desired_tcp_damping,
+    const ControllerType controller_type, const double dt,
+    ImpedanceInput *output) noexcept {
+  ImpedanceReference desired_tcp_reference = reference;
+  desired_tcp_reference.feedforward_wrench_compliance_frame =
+      reference.feedforward_wrench_desired_tcp;
+  const ComplianceFrameAdapter desired_tcp_adapter(controller_type,
+                                                    ComplianceFrame::kTool);
+  return buildImpedanceInput(model, desired_tcp_reference,
+                             desired_tcp_stiffness, desired_tcp_damping, dt,
+                             desired_tcp_adapter, output);
+}
+
 } // namespace space_assembly_control

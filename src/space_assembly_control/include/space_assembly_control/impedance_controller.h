@@ -275,6 +275,8 @@ struct ImpedanceReference {
   Eigen::Matrix4d desired_transform = Eigen::Matrix4d::Identity();
   math::Vector6d desired_body_twist = math::Vector6d::Zero();
   math::Vector6d desired_body_acceleration = math::Vector6d::Zero();
+  // 固定表达在期望 attachment/TCP 坐标轴下。
+  math::Vector6d feedforward_wrench_desired_tcp = math::Vector6d::Zero();
   // base/tool 的解释由控制器启动配置固定，运行时不再切换。
   math::Vector6d feedforward_wrench_compliance_frame =
       math::Vector6d::Zero();
@@ -286,6 +288,12 @@ bool buildImpedanceInput(
     const math::Matrix6d &nominal_stiffness,
     const math::Matrix6d &nominal_damping, double dt,
     const ComplianceFrameAdapter &adapter, ImpedanceInput *output) noexcept;
+
+bool buildImpedanceInput(
+    const math::ModelData &model, const ImpedanceReference &reference,
+    const math::Matrix6d &desired_tcp_stiffness,
+    const math::Matrix6d &desired_tcp_damping, ControllerType controller_type,
+    double dt, ImpedanceInput *output) noexcept;
 
 } // namespace space_assembly_control
 
