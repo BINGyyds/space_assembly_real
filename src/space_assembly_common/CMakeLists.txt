@@ -47,6 +47,17 @@ target_link_libraries(${PROJECT_NAME}
 )
 
 if(CATKIN_ENABLE_TESTING)
+  catkin_add_gtest(${PROJECT_NAME}_ros_utils_test
+    test/ros_utils_test.cpp
+  )
+  if(TARGET ${PROJECT_NAME}_ros_utils_test)
+    target_compile_features(${PROJECT_NAME}_ros_utils_test PRIVATE cxx_std_17)
+    target_link_libraries(${PROJECT_NAME}_ros_utils_test
+      ${PROJECT_NAME}
+      ${catkin_LIBRARIES}
+    )
+  endif()
+
   catkin_add_gtest(${PROJECT_NAME}_geometry_test
     test/geometry_test.cpp
   )

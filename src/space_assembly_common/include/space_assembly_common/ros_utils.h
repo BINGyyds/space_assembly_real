@@ -23,6 +23,8 @@ struct InterfaceNames {
   std::string contact_state;
   std::string trajectory_error;
   std::string hardware_safety_status;
+  std::string benchmark_status;
+  std::string benchmark_cancel;
 };
 
 /**
