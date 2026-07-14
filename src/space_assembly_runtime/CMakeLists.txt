@@ -82,6 +82,9 @@ add_executable(trajectory_tracking_recorder src/nodes/trajectory_tracking_record
 add_executable(reset_home src/tools/reset_home.cpp)
 add_executable(set_franka_load src/tools/set_franka_load.cpp)
 add_executable(ft_sensor_joint_pose_calibrator src/tools/ft_joint_calibrator.cpp)
+add_executable(capture_benchmark_target
+  src/tools/capture_benchmark_target.cpp
+)
 
 set(runtime_targets
   space_assembly_runtime_startup_config
@@ -99,6 +102,7 @@ set(runtime_targets
   reset_home
   set_franka_load
   ft_sensor_joint_pose_calibrator
+  capture_benchmark_target
 )
 foreach(target IN LISTS runtime_targets)
   if("${target}" STREQUAL "space_assembly_runtime_policies" OR
@@ -142,6 +146,10 @@ target_link_libraries(ft_sensor_joint_pose_calibrator
   space_assembly_runtime_recording
   ${catkin_LIBRARIES}
   Franka::Franka
+)
+target_link_libraries(capture_benchmark_target
+  space_assembly_runtime_benchmark
+  ${catkin_LIBRARIES}
 )
 if(CATKIN_ENABLE_TESTING)
   catkin_add_gtest(space_assembly_runtime_benchmark_test
