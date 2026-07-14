@@ -6,8 +6,11 @@ import io
 import importlib.util
 import math
 import struct
+import sys
 import tempfile
+import types
 import unittest
+from unittest import mock
 from pathlib import Path
 
 
@@ -67,6 +70,133 @@ def png_dimensions(path):
 
 
 class TrajectoryAnalysisTest(unittest.TestCase):
+    def test_load_matplotlib_uses_agg_only_when_show_is_disabled(self):
+        fake_matplotlib = types.ModuleType("matplotlib")
+        fake_pyplot = types.ModuleType("matplotlib.pyplot")
+        fake_matplotlib.use = mock.Mock()
+
+        with mock.patch.dict(
+            sys.modules,
+            {"matplotlib": fake_matplotlib, "matplotlib.pyplot": fake_pyplot},
+        ):
+            self.assertIs(ANALYZER.load_matplotlib(show=False), fake_pyplot)
+            fake_matplotlib.use.assert_called_once_with("Agg")
+            fake_matplotlib.use.reset_mock()
+
+            self.assertIs(ANALYZER.load_matplotlib(show=True), fake_pyplot)
+            fake_matplotlib.use.assert_not_called()
+
+    def test_write_plots_shows_all_saved_figures_before_closing_them(self):
+        test_case = self
+
+        class FakeFigure:
+            def __init__(self):
+                self.saved_paths = []
+                self.closed = False
+
+            def savefig(self, path, dpi):
+                self.saved_paths.append((path, dpi))
+
+        class FakePyplot:
+            def __init__(self):
+                self.figures = []
+                self.show_calls = 0
+
+            def rc_context(self, _style):
+                return contextlib.nullcontext()
+
+            def close(self, figure):
+                test_case.assertTrue(figure.saved_paths)
+                figure.closed = True
+
+            def show(self):
+                self.show_calls += 1
+                test_case.assertEqual(2, len(self.figures))
+                test_case.assertTrue(all(not figure.closed for figure in self.figures))
+
+        desired = [pose_row(0.0)]
+        actual = [pose_row(0.0)]
+        error = [pose_row(0.0)]
+        joint_rows = [joint_row(0.0)]
+        fake_plt = FakePyplot()
+        overview_figure = FakeFigure()
+        joint_figure = FakeFigure()
+        fake_plt.figures = [overview_figure, joint_figure]
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            with mock.patch.object(ANALYZER, "load_matplotlib", return_value=fake_plt), mock.patch.object(
+                ANALYZER,
+                "create_tracking_overview_figure",
+                return_value=(overview_figure, None),
+            ), mock.patch.object(
+                ANALYZER,
+                "create_joint_state_torque_figure",
+                return_value=(joint_figure, None),
+            ):
+                output_paths = ANALYZER.write_plots(
+                    desired,
+                    actual,
+                    error,
+                    joint_rows,
+                    Path(temporary_directory),
+                    show=True,
+                )
+
+        self.assertEqual(1, fake_plt.show_calls)
+        self.assertTrue(all(figure.closed for figure in fake_plt.figures))
+        self.assertEqual([ANALYZER.PLOT_DPI], [dpi for _, dpi in overview_figure.saved_paths])
+        self.assertEqual([ANALYZER.PLOT_DPI], [dpi for _, dpi in joint_figure.saved_paths])
+        self.assertEqual(
+            ["trajectory_tracking_overview.png", "trajectory_tracking_joints.png"],
+            [path.name for path in output_paths],
+        )
+
+    def test_write_plots_closes_saved_figures_without_showing_when_show_is_disabled(self):
+        test_case = self
+
+        class FakeFigure:
+            def __init__(self):
+                self.saved = False
+                self.closed = False
+
+            def savefig(self, _path, dpi):
+                self.saved = dpi == ANALYZER.PLOT_DPI
+
+        class FakePyplot:
+            def __init__(self, figure):
+                self.figure = figure
+                self.show_calls = 0
+
+            def rc_context(self, _style):
+                return contextlib.nullcontext()
+
+            def close(self, figure):
+                test_case.assertTrue(figure.saved)
+                figure.closed = True
+
+            def show(self):
+                self.show_calls += 1
+
+        figure = FakeFigure()
+        fake_plt = FakePyplot(figure)
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            with mock.patch.object(ANALYZER, "load_matplotlib", return_value=fake_plt), mock.patch.object(
+                ANALYZER,
+                "create_tracking_overview_figure",
+                return_value=(figure, None),
+            ):
+                ANALYZER.write_plots(
+                    [pose_row(0.0)],
+                    [pose_row(0.0)],
+                    [pose_row(0.0)],
+                    None,
+                    Path(temporary_directory),
+                    show=False,
+                )
+
+        self.assertEqual(0, fake_plt.show_calls)
+        self.assertTrue(figure.closed)
+
     def test_paper_figure_uses_double_column_width_and_600_dpi(self):
         self.assertEqual(ANALYZER.PLOT_DPI, 600)
         self.assertEqual(ANALYZER.FIGURE_SIZE_IN, (7.16, 4.9))

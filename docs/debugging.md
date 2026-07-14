@@ -172,6 +172,24 @@ tools/record_experiment.sh run_id:=experiment_001
 
 输出目录由 `experiment.yaml/recording` 管理。若文件未生成，检查目录权限、`run_id`、输入 topic 和 recorder 状态。
 
+`record_trajectory_tracking` 每次记录生成四个 CSV：
+
+- `desired_trajectory.csv`：Cartesian planner 的期望位姿（`t`、`x`、`y`、`z`、`roll`、`pitch`、`yaw`）。
+- `actual_trajectory.csv`：由机器人状态和固定 TCP 标定变换得到的实际 TCP 位姿。
+- `tracking_error.csv`：期望位姿减实际位姿的 Cartesian 误差。
+- `joint_state_torque.csv`：实际关节状态和力矩数据，包括 `q`、`dq`、`tau_J_d`（命令力矩）和 `tau_J`（测量力矩）。
+
+可用分析器生成汇总和图像：
+
+```bash
+conda run -n sim_env python tools/analyze_trajectory_tracking.py <run_dir>
+```
+
+分析后可生成 `trajectory_tracking_overview.png`；当记录目录包含
+`joint_state_torque.csv` 且绘图库可用时，还可生成 `trajectory_tracking_joints.png`。
+overview 图分析 Cartesian 期望、实际和误差。joint 图只展示实际 `q`、`dq` 以及
+`tau_J_d`、`tau_J`，不表示 Cartesian planner 的 `q_ref`，也不声称存在关节跟踪误差。
+
 实验结束回位前，必须先停止 Controller 和 `franka_control`：
 
 ```bash

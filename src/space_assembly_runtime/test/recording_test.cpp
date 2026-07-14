@@ -1,10 +1,11 @@
 #include <gtest/gtest.h>
 
-#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
 #include <sstream>
+#include <string>
+#include <vector>
 
 #include <franka_msgs/FrankaState.h>
 #include <space_assembly_runtime/recording.h>
@@ -112,7 +113,7 @@ TEST(RecordingUtils, WritesJointStateTorqueHeaderInStableOrder) {
       stream.str());
 }
 
-TEST(RecordingUtils, WritesJointStateTorqueValuesWithoutColumnLoss) {
+TEST(RecordingUtils, WritesJointStateTorqueValuesInCompleteStableOrder) {
   recording::JointStateTorqueRow row;
   row.t = 0.25;
   for (Eigen::Index index = 0; index < 7; ++index) {
@@ -126,12 +127,28 @@ TEST(RecordingUtils, WritesJointStateTorqueValuesWithoutColumnLoss) {
   std::ostringstream stream;
   recording::writeJointStateTorqueCsvRow(stream, row);
 
-  const std::string output = stream.str();
-  EXPECT_EQ(28U, static_cast<std::size_t>(
-                     std::count(output.begin(), output.end(), ',')));
-  EXPECT_NE(std::string::npos, output.find(",nan,"));
-  EXPECT_NE(std::string::npos, output.find(",27.000000000,"));
-  EXPECT_NE(std::string::npos, output.find(",37.000000000\n"));
+  std::vector<std::string> columns;
+  std::stringstream row_stream(stream.str());
+  for (std::string column; std::getline(row_stream, column, ',');) {
+    columns.push_back(column);
+  }
+
+  ASSERT_EQ(29U, columns.size());
+  EXPECT_DOUBLE_EQ(0.25, std::stod(columns[0]));
+  for (std::size_t index = 0; index < 7; ++index) {
+    EXPECT_DOUBLE_EQ(1.0 + static_cast<double>(index),
+                     std::stod(columns[1U + index]));
+    if (index == 3U) {
+      EXPECT_TRUE(std::isnan(std::stod(columns[8U + index])));
+    } else {
+      EXPECT_DOUBLE_EQ(11.0 + static_cast<double>(index),
+                       std::stod(columns[8U + index]));
+    }
+    EXPECT_DOUBLE_EQ(21.0 + static_cast<double>(index),
+                     std::stod(columns[15U + index]));
+    EXPECT_DOUBLE_EQ(31.0 + static_cast<double>(index),
+                     std::stod(columns[22U + index]));
+  }
 }
 
 TEST(RecordingUtils, MapsFrankaJointStateAndTorqueWithoutUsingQDesired) {

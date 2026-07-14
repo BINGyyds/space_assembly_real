@@ -6,9 +6,12 @@ The script reads one run directory produced by trajectory_tracking_recorder:
   desired_trajectory.csv
   actual_trajectory.csv
   tracking_error.csv
+  joint_state_torque.csv (optional)
 
-It always writes text/CSV summaries. If matplotlib is installed, it also writes
-one publication-oriented overview PNG into an analysis/ subdirectory.
+It always writes text/CSV summaries. If matplotlib is installed, it writes a
+publication-oriented TCP overview PNG and, when joint data is available, a
+joint-state and torque PNG into an analysis/ subdirectory. With --show, the
+saved figures are also displayed together in the Matplotlib GUI.
 """
 
 import argparse
@@ -289,11 +292,12 @@ def write_summary(summary, run_dir, analysis_dir):
     return text
 
 
-def load_matplotlib():
+def load_matplotlib(show=False):
     try:
         import matplotlib
 
-        matplotlib.use("Agg")
+        if not show:
+            matplotlib.use("Agg")
         import matplotlib.pyplot as plt
 
         return plt
@@ -598,8 +602,7 @@ def plot_tracking_overview(plt, desired, actual, error, analysis_dir):
         fig, _ = create_tracking_overview_figure(plt, data)
         output_path = analysis_dir / "trajectory_tracking_overview.png"
         fig.savefig(output_path, dpi=PLOT_DPI)
-        plt.close(fig)
-    return output_path
+    return output_path, fig
 
 
 def create_joint_state_torque_figure(plt, joint_rows):
@@ -683,17 +686,29 @@ def plot_joint_state_torque(plt, joint_rows, analysis_dir):
         fig, _ = create_joint_state_torque_figure(plt, joint_rows)
         output_path = analysis_dir / "trajectory_tracking_joints.png"
         fig.savefig(output_path, dpi=PLOT_DPI)
-        plt.close(fig)
-    return output_path
+    return output_path, fig
 
 
-def write_plots(desired, actual, error, joint_rows, analysis_dir):
-    plt = load_matplotlib()
+def write_plots(desired, actual, error, joint_rows, analysis_dir, show=False):
+    plt = load_matplotlib(show=show)
     analysis_dir.mkdir(parents=True, exist_ok=True)
-    output_paths = [plot_tracking_overview(plt, desired, actual, error, analysis_dir)]
-    if joint_rows is not None:
-        output_paths.append(plot_joint_state_torque(plt, joint_rows, analysis_dir))
-    return output_paths
+    figures = []
+    try:
+        output_path, figure = plot_tracking_overview(
+            plt, desired, actual, error, analysis_dir
+        )
+        output_paths = [output_path]
+        figures.append(figure)
+        if joint_rows is not None:
+            output_path, figure = plot_joint_state_torque(plt, joint_rows, analysis_dir)
+            output_paths.append(output_path)
+            figures.append(figure)
+        if show:
+            plt.show()
+        return output_paths
+    finally:
+        for figure in figures:
+            plt.close(figure)
 
 
 def parse_args(argv):
@@ -718,7 +733,11 @@ def parse_args(argv):
         help="Directory for summaries and plots. Defaults to <run_dir>/analysis.",
     )
     parser.add_argument("--no-plots", action="store_true", help="Only write summary files, skip PNG plots.")
-    parser.add_argument("--show", action="store_true", help="Print summary to stdout.")
+    parser.add_argument(
+        "--show",
+        action="store_true",
+        help="Display all saved figures in the Matplotlib GUI and print the summary.",
+    )
     return parser.parse_args(argv)
 
 
@@ -747,7 +766,9 @@ def main(argv):
     plot_paths = []
     if not args.no_plots:
         try:
-            plot_paths = write_plots(desired, actual, error, joint_rows, analysis_dir)
+            plot_paths = write_plots(
+                desired, actual, error, joint_rows, analysis_dir, show=args.show
+            )
         except RuntimeError as error_message:
             print(f"warning: {error_message}", file=sys.stderr)
 

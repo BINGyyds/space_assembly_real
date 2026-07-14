@@ -67,5 +67,7 @@ site/
 Thumbs.db
 Desktop.ini
 
-superpowers/
+# Local agent plans, design notes, and execution artifacts
+/.superpowers/
+/docs/superpowers/
 skills-lock.json
