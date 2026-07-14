@@ -53,6 +53,8 @@ true_target:
 
 工具不连接 FCI、不移动机器人，也不自动改写配置文件。默认配置使用 `approved: false`；未确认真实目标时，benchmark 必须拒绝启动。
 
+采集时机器人仍处于完全对接位姿。采集完成后必须停止 `franka_control`，将工具输出写入配置，再使用 `tools/reset_home.sh` 回到统一 home；不得从完全对接位姿直接启动 benchmark trial。
+
 ## 4. 相机偏置模型
 
 在 home 位姿冻结相机观测：
@@ -153,7 +155,7 @@ force_norm <= 15 N
 
 `force_norm > 30 N` 定义为软件紧急中止，不是经过认证的实时硬停止。runner 立即发布 `/space_assembly/control/cancel`，控制器取消当前轨迹并转入保持，同时将 trial 标记为 `force_limit_exceeded`。Franka collision behavior 和 reflex 仍是最终硬件保护。
 
-Franka state 或 wrench 超时、wrench 无效、planner 拒绝、controller fault、Franka reflex 和人工中止均按 fail-closed 处理。
+Franka state 或 wrench 超时、wrench 无效、planner 拒绝、controller fault、Franka reflex 和人工中止均按 fail-closed 处理。实验运动期间的人工中止统一通过 `/space_assembly/benchmark/cancel` 或 runner 捕获的第一次 Ctrl+C 触发；runner 必须先发布 controller cancel 和终态，再退出。
 
 ## 8. Benchmark Runner
 
@@ -194,7 +196,7 @@ true_target_pose, estimated_target_pose
 `benchmark_runner` 只负责实验状态和判定。`experiment_recorder` 负责文件写入，并在收到终态 status 后生成：
 
 ```text
-output/runs/<timestamp>_<trial_id>/
+output/runs/{timestamp}_{trial_id}/
   metadata.yaml
   benchmark_summary.yaml
   robot_timeseries.csv
