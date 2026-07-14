@@ -47,8 +47,8 @@ struct ReferenceDesiredState {
       Eigen::Matrix<double, 6, 1>::Zero();
   Eigen::Matrix<double, 6, 1> body_acceleration =
       Eigen::Matrix<double, 6, 1>::Zero();
-  // 前馈值表达在启动时固定的 compliance frame。
-  Eigen::Matrix<double, 6, 1> feedforward_wrench_compliance_frame =
+  // 前馈 wrench 表达在当前期望 TCP 坐标系中。
+  Eigen::Matrix<double, 6, 1> feedforward_wrench_desired_tcp =
       Eigen::Matrix<double, 6, 1>::Zero();
   Eigen::Matrix<double, 7, 1> q_nominal =
       Eigen::Matrix<double, 7, 1>::Zero();

@@ -17,8 +17,8 @@ struct ReferenceTrajectorySample {
   lie_group::Vector6d body_twist = lie_group::Vector6d::Zero();
   lie_group::Vector6d body_acceleration = lie_group::Vector6d::Zero();
   bool has_feedforward_wrench = false;
-  // 表达坐标由控制器启动时固定的 force_frame 决定。
-  lie_group::Vector6d feedforward_wrench_compliance_frame =
+  // 前馈 wrench 表达在该采样点的期望 TCP 坐标系中。
+  lie_group::Vector6d feedforward_wrench_desired_tcp =
       lie_group::Vector6d::Zero();
 };
 

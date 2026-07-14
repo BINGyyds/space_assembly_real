@@ -421,7 +421,7 @@ bool Controller::computeImpedanceCommand(
   reference.desired_body_twist = desired.body_twist;
   reference.desired_body_acceleration = desired.body_acceleration;
   reference.feedforward_wrench_desired_tcp =
-      desired.feedforward_wrench_compliance_frame;
+      desired.feedforward_wrench_desired_tcp;
   reference.q_nominal = desired.q_nominal;
   ImpedanceInput input;
   if (!buildImpedanceInput(

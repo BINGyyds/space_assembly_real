@@ -67,19 +67,12 @@ static_assert(static_cast<std::uint8_t>(ControllerType::kSe3Impedance) ==
               space_assembly_msgs::ControllerStatus::
                   CONTROLLER_TYPE_SE3_IMPEDANCE);
 static_assert(
-    space_assembly_msgs::ControllerStatus::
-        CONTROLLER_TYPE_CLASSICAL_IMPEDANCE ==
+    static_cast<std::uint8_t>(ControllerType::kClassicalImpedance) ==
     space_assembly_msgs::ControllerDiagnostics::
         CONTROLLER_TYPE_CLASSICAL_IMPEDANCE);
-static_assert(space_assembly_msgs::ControllerStatus::
-                  CONTROLLER_TYPE_SE3_IMPEDANCE ==
+static_assert(static_cast<std::uint8_t>(ControllerType::kSe3Impedance) ==
               space_assembly_msgs::ControllerDiagnostics::
                   CONTROLLER_TYPE_SE3_IMPEDANCE);
-static_assert(space_assembly_msgs::ControllerStatus::ERROR_FRAME_BASE ==
-              space_assembly_msgs::ControllerDiagnostics::ERROR_FRAME_BASE);
-static_assert(
-    space_assembly_msgs::ControllerStatus::ERROR_FRAME_CURRENT_TCP ==
-    space_assembly_msgs::ControllerDiagnostics::ERROR_FRAME_CURRENT_TCP);
 bool validControllerType(const ControllerType type) noexcept {
   switch (type) {
   case ControllerType::kClassicalImpedance:
@@ -160,21 +153,12 @@ bool ControllerRuntime::init(
   status_publisher_->msg_.detail = "see_state_and_fault_code";
   status_publisher_->msg_.controller_type =
       static_cast<std::uint8_t>(identity.controller_type);
-  status_publisher_->msg_.error_frame =
-      identity.controller_type == ControllerType::kClassicalImpedance
-          ? space_assembly_msgs::ControllerStatus::ERROR_FRAME_BASE
-          : space_assembly_msgs::ControllerStatus::ERROR_FRAME_CURRENT_TCP;
   if (diagnostics_enabled_) {
     diagnostics_publisher_ = std::make_unique<realtime_tools::RealtimePublisher<
         space_assembly_msgs::ControllerDiagnostics>>(
         public_node_handle, interface_names_.controller_diagnostics, 1);
     diagnostics_publisher_->msg_.controller_type =
         static_cast<std::uint8_t>(identity.controller_type);
-    diagnostics_publisher_->msg_.error_frame =
-        identity.controller_type == ControllerType::kClassicalImpedance
-            ? space_assembly_msgs::ControllerDiagnostics::ERROR_FRAME_BASE
-            : space_assembly_msgs::ControllerDiagnostics::
-                  ERROR_FRAME_CURRENT_TCP;
   }
   return true;
 }
@@ -331,9 +315,9 @@ ReferenceSelectionResult ControllerRuntime::selectReferenceAtSteadyTime(
   result.desired.transform = sample.transform;
   result.desired.body_twist = sample.body_twist;
   result.desired.body_acceleration = sample.body_acceleration;
-  result.desired.feedforward_wrench_compliance_frame =
+  result.desired.feedforward_wrench_desired_tcp =
       sample.has_feedforward_wrench
-          ? sample.feedforward_wrench_compliance_frame
+          ? sample.feedforward_wrench_desired_tcp
           : math::Vector6d::Zero();
   result.desired.q_nominal = nominalJointPosition();
   result.desired.trajectory_elapsed_time = elapsed;
@@ -420,8 +404,8 @@ void ControllerRuntime::publishStatus(
   for (std::size_t index = 0; index < math::kTaskDof; ++index) {
     message.error[index] = error[static_cast<Eigen::Index>(index)];
     message.error_dot[index] = error_dot[static_cast<Eigen::Index>(index)];
-    message.feedforward_wrench_compliance_frame[index] =
-        selection.desired.feedforward_wrench_compliance_frame[
+    message.feedforward_wrench_desired_tcp[index] =
+        selection.desired.feedforward_wrench_desired_tcp[
             static_cast<Eigen::Index>(index)];
   }
   for (std::size_t index = 0; index < math::kJointDof; ++index) {

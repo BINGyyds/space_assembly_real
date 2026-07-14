@@ -10,13 +10,13 @@ void forceTrackingHoldEndpoint(ReferenceDesiredState *desired) noexcept {
   }
   desired->body_twist.setZero();
   desired->body_acceleration.setZero();
-  desired->feedforward_wrench_compliance_frame.setZero();
+  desired->feedforward_wrench_desired_tcp.setZero();
 }
 
 bool allFinite(const ReferenceDesiredState &desired) noexcept {
   return desired.transform.allFinite() && desired.body_twist.allFinite() &&
          desired.body_acceleration.allFinite() &&
-         desired.feedforward_wrench_compliance_frame.allFinite() &&
+         desired.feedforward_wrench_desired_tcp.allFinite() &&
          desired.q_nominal.allFinite() &&
          std::isfinite(desired.trajectory_elapsed_time);
 }
