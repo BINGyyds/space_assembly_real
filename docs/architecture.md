@@ -17,11 +17,33 @@ space_assembly_common
 
 - `space_assembly_common`：`geometry`、`robot_config`、`ros_utils`、`trajectory`。
 - `space_assembly_control`：8 个实现单元，覆盖控制器入口、运行时、配置、安全、阻抗算法、Franka 模型、轨迹命令和硬件安全握手。
-- `space_assembly_runtime`：4 个公共实现单元，加 7 个节点和 3 个独立工具。
+- `space_assembly_runtime`：轨迹、benchmark、记录与启动策略库，加非实时节点和 libfranka 独立维护工具。
 - `space_assembly_sensor`：FT 采样处理、标定处理和 3 个 executable。
-- `space_assembly_bringup`：5 个 YAML 和 6 个 launch。
+- `space_assembly_bringup`：5 个 YAML 和 7 个 launch。
 
 `space_assembly_control` 不依赖 runtime。非实时 planner、CSV 记录和 libfranka 工具不能进入控制器依赖链。
+
+## Benchmark 链路
+
+```text
+capture_benchmark_target
+  <- /franka_state_controller/franka_states
+
+benchmark_runner
+  <- Franka state / contact wrench / controller status / planner status
+  -> /space_assembly/planner/command
+  <- /space_assembly/control/trajectory
+  -> /space_assembly/benchmark/status
+  -> /space_assembly/control/cancel
+
+experiment_recorder
+  <- /space_assembly/benchmark/status
+  -> benchmark_summary.yaml + 时序 CSV
+```
+
+`capture_benchmark_target` 和 `benchmark_runner` 都是非实时 runtime 进程，只通过 ROS topic 读取状态或发送规划命令，不创建 `franka::Robot`，也不占用 FCI。trial 的唯一 FCI 客户端仍是 `franka_control`；runner 只在终态请求实时控制器取消当前轨迹。
+
+`benchmark.launch` 不组合 hardware、control 或 FT publisher。现场必须先独立启动这些链路，再启动一个 runner。`reset_home` 仍是 libfranka 直连维护工具，只能在停止 `franka_control` 后运行。
 
 ## 控制链路
 
@@ -123,5 +145,6 @@ Controller 初始化时必须观察到相同身份和 `ready=true`，否则拒�
 | `sensor.launch` | 只消费 robot/experiment；calibration 模式独占加载 maintenance |
 | `experiment.launch` | 只消费当前 robot/experiment 快照并记录 |
 | `maintenance.launch` | hardware 停止后独占加载 robot/maintenance，执行回位或关节姿态标定 |
+| `benchmark.launch` | 读取现有配置快照，执行目标采集或单次 benchmark trial 与记录 |
 
 每个活动会话的全局配置根只有一个 owner。owner 在启动时先清空再加载，其他 launch 只读同一参数快照，避免运行中的节点各自读取到不同版本。修改 robot/safety 时必须递增相应身份/版本并重启 hardware 及全部下游；修改 control/experiment 时重启 control 及其下游。维护 launch 与 hardware 会话禁止并行。

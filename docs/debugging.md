@@ -137,7 +137,45 @@ rostopic echo /space_assembly/control/status
 一次实验只改变一个参数。关闭 `Jdot*qdot` 是诊断手段；若关闭后只是误差变大
 而振荡不变，不应将其作为最终配置。
 
-## 5. FT 传感器
+## 5. Benchmark
+
+先确认正式 trial 的依赖都已启动：
+
+```bash
+rostopic hz /franka_state_controller/franka_states
+rostopic hz /space_assembly/ft_sensor/contact_wrench
+rostopic echo -n1 /space_assembly/control/status
+rostopic echo -n1 /space_assembly/planner/status
+```
+
+运行 trial 时单独观察状态：
+
+```bash
+rostopic echo /space_assembly/benchmark/status
+```
+
+常见拒绝或失败原因：
+
+- runner 启动即报 `benchmark.true_target.approved must be true`：尚未完成人工示教目标确认。运行 `tools/capture_benchmark_target.sh`，把输出写入 `experiment.yaml/benchmark/true_target`，核对后再将 `approved` 改为 `true`。
+- `home_mismatch`：当前 7 个关节角与 `robot.yaml/home_joint_position` 的任一轴偏差超过 `home_check/joint_tolerance`。停止 control 和 hardware，使用 `tools/reset_home.sh` 回位，再重启完整链路。
+- `wrench_timeout`：预检阶段没有及时收到补偿 wrench；`wrench_unavailable`：轨迹执行中 wrench 断流或超时。检查 contact publisher、标定批准状态和 topic 频率。
+- `planner_unavailable`：planner status 不新鲜、planner 未处于 `idle/ready`，或 planner command 没有订阅者；`planner_rejected`：当前 `trial_id` 的 planner status 进入 `error`。检查 planner 日志和 `/space_assembly/planner/status`。
+- `controller_unavailable` 或 `controller_fault`：controller status/cancel 接口不存在、状态超时或控制器进入 hard fault/stop requested。先停止 trial，再排查控制器和 Franka 状态。
+- `state_timeout` 或 `state_unavailable`：Franka state 缺失、过期、包含非有限值，或机器人进入 reflex/user stopped/error 状态。
+- `force_limit_exceeded`：补偿后力范数超过 `30 N` 软件中止阈值。runner 已请求 `/space_assembly/control/cancel`；先解除接触并排查目标、偏置和 FT 补偿，不要立即重发 trial。
+- `stability_timeout`：轨迹结束后 5 s 内未连续满足 `1 mm + 15 N + 2 s`。
+
+受控人工中止使用：
+
+```bash
+rostopic pub -1 /space_assembly/benchmark/cancel std_msgs/Empty "{}"
+```
+
+runner 会先请求 controller cancel，再发布 `manual_abort` 终态并退出。第一次 `Ctrl+C` 具有相同语义。不要通过主动撞击验证 30 N；该阈值只是非实时软件保护，Franka collision/reflex 才是硬件保护。
+
+每次 trial 结束后如需回 home，先停止 benchmark、control 和 hardware。`tools/reset_home.sh` 直连 libfranka；若 `franka_control` 仍占用 FCI，它会连接失败。benchmark runner、目标采集和 recorder 本身都不连接 FCI。
+
+## 6. FT 传感器
 
 检查原始数据：
 
@@ -163,7 +201,7 @@ rostopic echo -n1 /space_assembly/ft_sensor/contact_wrench
 - 传感器进程重启后是否产生重复或回退时间戳。
 - `experiment.yaml/ft_contact/filter_cutoff_hz` 是否为有限正数。
 
-## 6. 记录与回位
+## 7. 记录与回位
 
 ```bash
 tools/record_trajectory_tracking.sh run_id:=tracking_001
@@ -201,7 +239,7 @@ tools/reset_home.sh
 `robot.yaml/home_joint_position`。回位轨迹与自动 FT 标定共用同一套五次平滑规划，
 时长已计入 `1.875` 峰值斜率，并逐周期检查控制周期和关节位置命令。
 
-## 7. 构建诊断
+## 8. 构建诊断
 
 ```bash
 catkin clean -y

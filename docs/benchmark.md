@@ -155,7 +155,7 @@ force_norm <= 15 N
 
 `force_norm > 30 N` 定义为软件紧急中止，不是经过认证的实时硬停止。runner 立即发布 `/space_assembly/control/cancel`，控制器取消当前轨迹并转入保持，同时将 trial 标记为 `force_limit_exceeded`。Franka collision behavior 和 reflex 仍是最终硬件保护。
 
-Franka state 或 wrench 超时、wrench 无效、planner 拒绝、controller fault、Franka reflex 和人工中止均按 fail-closed 处理。实验运动期间的人工中止统一通过 `/space_assembly/benchmark/cancel` 或 runner 捕获的第一次 Ctrl+C 触发；runner 必须先发布 controller cancel 和终态，再退出。
+Franka state 或 wrench 不可用、planner 拒绝、controller fault、Franka reflex 导致的无效 state 和人工中止均按 fail-closed 处理。实验运动期间的人工中止统一通过 `/space_assembly/benchmark/cancel` 或 runner 捕获的第一次 Ctrl+C 触发；runner 必须先发布 controller cancel 和终态，再退出。
 
 ## 8. Benchmark Runner
 
@@ -189,7 +189,9 @@ WAITING_READY
 ```text
 trial_id, bias_id, repeat_index
 state, terminal, success, failure_reason
-elapsed_time, axial_error, force_norm, stable_elapsed_time
+elapsed_time, axial_error, force_norm, peak_force_norm, stable_elapsed_time
+home_camera_target_distance
+bias_translation_camera, bias_rpy_camera_deg
 true_target_pose, estimated_target_pose
 ```
 
@@ -237,7 +239,7 @@ tools/reset_home.sh
 - 轨迹末点后 5 s 超时。
 - 30 N 软件中止、topic 断流和无效样本的 fail-closed 行为。
 
-ROS 集成测试使用合成 state、wrench、planner status 和 trajectory，验证命令只发布一次、终态只产生一次、cancel 在所有失败路径发出。
+ROS 集成测试使用合成 state、wrench、planner status 和 trajectory 覆盖成功主链路：runner 只发布一次 command，接收匹配轨迹后成功终止并发布 controller cancel。topic 超时、无效观测、连续稳定窗口、30 N 中止和首次终态保持等失败语义由 benchmark 纯单元测试覆盖。
 
 真机按以下顺序验收：
 

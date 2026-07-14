@@ -11,7 +11,7 @@ Franka Panda 真机实验仓库，基于 ROS1 Noetic，包含笛卡尔阻抗控�
 | `space_assembly_control` | 1 kHz `ros_control` 力矩控制器和安全约束 |
 | `space_assembly_sensor` | HPS74B 驱动、FT 标定和接触力补偿 |
 | `space_assembly_runtime` | 规划、命令、记录和 libfranka 独立工具 |
-| `space_assembly_bringup` | 5 个 YAML 和 6 个 launch 入口 |
+| `space_assembly_bringup` | 5 个 YAML 和 7 个 launch 入口 |
 
 实时控制只位于 `space_assembly_control`。规划、记录、传感器处理和 libfranka 工具均在非实时进程中；正常控制时只有官方 `franka_control` 占用 FCI。
 
@@ -70,6 +70,22 @@ tools/start_control_stack.sh controller:=se3
 
 `hardware.launch` 只有在负载和八组碰撞数组全部成功应用后才发布 live safety 状态。控制器会核对机器人身份和 `safety.yaml` 的安全身份；不匹配时拒绝启动。修改 `robot.yaml` 或 `safety.yaml` 后必须停止并重启整套 hardware + control 会话，同时递增相应身份/版本，不能只重载控制器。
 
+## Benchmark
+
+完全对接示教后，读取并人工确认真实 `attachment` 目标位姿：
+
+```bash
+tools/capture_benchmark_target.sh
+```
+
+完成回位并重新启动 hardware、control 和 FT contact publisher 后，执行一个指定偏置 trial：
+
+```bash
+tools/run_benchmark_trial.sh bias_id:=B03 repeat_index:=2
+```
+
+偏置定义、成功判据、人工中止和完整现场顺序见 [Benchmark 实验设计](docs/benchmark.md)。
+
 ## 传感器、记录与维护
 
 以下传感器和记录入口消费当前 hardware/control 会话的同一配置快照，应在前述两个终端就绪后启动；维护入口则必须先停止它们。
@@ -97,6 +113,7 @@ FT 补偿标定只有在 `valid`、`approved`、身份和质量指标全部通�
 ## 文档
 
 - [架构总览](docs/architecture.md)
+- [Benchmark 实验设计](docs/benchmark.md)
 - [调试与排障](docs/debugging.md)
 - [末端六维力传感器标定](docs/ft_sensor_calibration.md)
 - [Remote SSH 与 Dev Container](docs/remote_ssh_devcontainer.md)
