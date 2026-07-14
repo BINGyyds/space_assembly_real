@@ -1,0 +1,47 @@
+<launch>
+  <arg name="action" default="trial" />
+  <arg name="bias_id" default="B00" />
+  <arg name="repeat_index" default="0" />
+  <arg name="trial_id"
+       default="$(eval 'benchmark_' + arg('bias_id') + '_r' + str(arg('repeat_index')))" />
+  <arg name="franka_state_topic"
+       default="/franka_state_controller/franka_states" />
+
+  <arg name="validated_action"
+       value="$(eval arg('action') if arg('action') in ['capture_target', 'trial'] else 1 / 0)" />
+  <arg name="validated_trial_id"
+       value="$(eval arg('trial_id') if arg('trial_id').replace('_', '').replace('-', '').isalnum() else 1 / 0)" />
+
+  <!-- 目标采集只读取当前 hardware 会话中的 Franka state，不连接 FCI、不移动机器人。 -->
+  <node if="$(eval arg('validated_action') == 'capture_target')"
+        pkg="space_assembly_runtime"
+        type="capture_benchmark_target"
+        name="capture_benchmark_target"
+        clear_params="true"
+        output="screen"
+        required="true">
+    <remap from="franka_states" to="$(arg franka_state_topic)" />
+  </node>
+
+  <!-- Trial 只组合记录器与 runner；hardware、control 和 FT contact publisher 需提前独立启动。 -->
+  <include if="$(eval arg('validated_action') == 'trial')"
+           file="$(find space_assembly_bringup)/launch/experiment.launch">
+    <arg name="recording" value="experiment" />
+    <arg name="run_id" value="$(arg validated_trial_id)" />
+    <arg name="franka_state_topic" value="$(arg franka_state_topic)" />
+  </include>
+
+  <node if="$(eval arg('validated_action') == 'trial')"
+        pkg="space_assembly_runtime"
+        type="benchmark_runner"
+        name="benchmark_runner"
+        clear_params="true"
+        output="screen"
+        required="true">
+    <param name="interface_namespace" value="/space_assembly" />
+    <param name="trial_id" value="$(arg validated_trial_id)" />
+    <param name="bias_id" value="$(arg bias_id)" />
+    <param name="repeat_index" value="$(arg repeat_index)" />
+    <remap from="franka_states" to="$(arg franka_state_topic)" />
+  </node>
+</launch>
