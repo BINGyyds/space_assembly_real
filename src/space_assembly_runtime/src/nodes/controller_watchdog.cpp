@@ -103,7 +103,7 @@ private:
         status->state ==
             space_assembly_msgs::ControllerStatus::STATE_HARD_FAULT;
     policy_.observeStatus(
-        ControllerWatchdogStatus{hard_fault, status->stop_requested});
+        ControllerWatchdogStatus{hard_fault, status->stop_requested != 0});
   }
 
   void pollTimerCallback(const ros::SteadyTimerEvent &) {
