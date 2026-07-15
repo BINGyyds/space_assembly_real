@@ -254,8 +254,7 @@ TorqueSafetyGuard::previewNormal(const math::Vector7d &desired_torque,
   if (!trusted_) {
     return resultWithStatus(TorqueSafetyStatus::kUninitialized);
   }
-  if (!std::isfinite(steady_dt) || steady_dt <= 0.0 ||
-      steady_dt > limits_.max_period) {
+  if (!std::isfinite(steady_dt) || steady_dt <= 0.0) {
     return resultWithStatus(TorqueSafetyStatus::kInvalidPeriod);
   }
 
@@ -300,20 +299,6 @@ TorqueSafetyGuard::previewNormal(const math::Vector7d &desired_torque,
   }
   pending_command_ = result.command;
   pending_preview_ = true;
-  return result;
-}
-
-TorqueSafetyResult TorqueSafetyGuard::holdTrustedCommand() noexcept {
-  discardNormalPreview();
-  if (!configuration_valid_) {
-    return resultWithStatus(TorqueSafetyStatus::kInvalidConfiguration);
-  }
-  if (!trusted_) {
-    return resultWithStatus(TorqueSafetyStatus::kUninitialized);
-  }
-  TorqueSafetyResult result;
-  result.command = trusted_command_;
-  result.status = TorqueSafetyStatus::kOk;
   return result;
 }
 
@@ -399,13 +384,12 @@ ControllerFaultCode faultForSafetyStatus(TorqueSafetyStatus status) {
 } // namespace
 using namespace controller_core_detail;
 ControllerCore::ControllerCore(const TorqueSafetyLimits &limits)
-    : safety_guard_(limits), max_period_(limits.max_period) {}
+    : safety_guard_(limits) {}
 
 bool ControllerCore::valid() const noexcept { return safety_guard_.valid(); }
 
 bool ControllerCore::restart(const math::Vector7d &handoff_torque) {
   state_machine_.reset();
-  consecutive_period_overruns_ = 0U;
   absolute_saturation_duration_ = 0.0;
   rate_saturation_duration_ = 0.0;
   if (!safety_guard_.valid()) {
@@ -431,32 +415,14 @@ ControllerCore::decide(ReferenceEvent event,
     transition =
         state_machine_.latchHardFault(ControllerFaultCode::kInvalidModel);
   } else {
-    const bool period_overrun = steady_dt > max_period_;
-    if (period_overrun) {
-      ++consecutive_period_overruns_;
-      if (consecutive_period_overruns_ >= kConsecutivePeriodOverrunFaultCount) {
-        transition =
-            state_machine_.latchHardFault(ControllerFaultCode::kInvalidPeriod);
-        return makeDecision(transition);
-      }
-    } else {
-      consecutive_period_overruns_ = 0U;
-    }
-
     if (event == ReferenceEvent::kReferenceFault &&
         reference_fault != ControllerFaultCode::kNone &&
         reference_fault != ControllerFaultCode::kInvalidReference) {
       transition = state_machine_.latchFault(reference_fault, true);
     } else {
-      transition = state_machine_.transition(
-          event, true, period_overrun ? max_period_ : steady_dt);
+      transition = state_machine_.transition(event, true, steady_dt);
     }
-    ControllerCoreDecision decision = makeDecision(transition);
-    if (period_overrun && decision.state != ControllerState::kHardFault) {
-      decision.candidate = ControllerCandidate::kPeriodOverrunHold;
-      decision.reset_algorithm = true;
-    }
-    return decision;
+    return makeDecision(transition);
   }
   return makeDecision(transition);
 }
@@ -477,18 +443,6 @@ ControllerCore::apply(const ControllerCoreDecision &decision,
                       const math::Vector7d *candidate, double steady_dt) {
   if (state_machine_.state() == ControllerState::kHardFault) {
     return applyEmergency(decision, steady_dt);
-  }
-  if (decision.candidate == ControllerCandidate::kPeriodOverrunHold) {
-    const TorqueSafetyResult safety = safety_guard_.holdTrustedCommand();
-    if (safety.status != TorqueSafetyStatus::kOk) {
-      const auto hard = makeDecision(
-          state_machine_.latchHardFault(faultForSafetyStatus(safety.status)));
-      return applyEmergency(hard, steady_dt);
-    }
-    ControllerCoreOutput output = makeOutput(decision);
-    output.write_command = true;
-    output.command = safety.command;
-    return output;
   }
   if (candidate == nullptr) {
     const auto hard = makeDecision(state_machine_.latchHardFault(

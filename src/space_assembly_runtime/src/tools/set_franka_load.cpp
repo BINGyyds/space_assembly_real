@@ -21,13 +21,13 @@ constexpr const char *kInterfaceRoot = "/space_assembly";
 constexpr const char *kSetLoadService = "/franka_control/set_load";
 
 bool waitForService(const std::string &service_name, double wait_timeout) {
-  ROS_INFO_STREAM("set_franka_load: 等待服务 `" << service_name << "`");
+  ROS_INFO_STREAM("set_franka_load: waiting for service `" << service_name << "`");
   if (ros::service::waitForService(service_name,
                                    ros::Duration(wait_timeout))) {
     return true;
   }
-  ROS_FATAL_STREAM("set_franka_load: 服务 `" << service_name
-                                               << "` 在超时前不可用");
+  ROS_FATAL_STREAM("set_franka_load: service `" << service_name
+                                               << "` was unavailable before timeout");
   return false;
 }
 
@@ -54,16 +54,16 @@ bool applyFrankaLoad(
   ros::ServiceClient client =
       node_handle.serviceClient<franka_msgs::SetLoad>(kSetLoadService);
   if (!client.call(service)) {
-    ROS_FATAL_STREAM("set_franka_load: 调用 `" << kSetLoadService
-                                                << "` 时通信失败");
+    ROS_FATAL_STREAM("set_franka_load: transport failure calling `" << kSetLoadService
+                                                << "`");
     return false;
   }
   if (!service.response.success) {
-    ROS_FATAL_STREAM("set_franka_load: Franka 拒绝负载参数: "
+    ROS_FATAL_STREAM("set_franka_load: Franka rejected load parameters: "
                      << service.response.error);
     return false;
   }
-  ROS_INFO_STREAM("set_franka_load: 已应用末端负载，mass=" << config.mass
+  ROS_INFO_STREAM("set_franka_load: applied end-effector load, mass=" << config.mass
                                                             << " kg");
   return true;
 }
@@ -97,16 +97,16 @@ bool applyCollisionProfile(
       node_handle.serviceClient<franka_msgs::SetFullCollisionBehavior>(
           profile.service.name);
   if (!client.call(service)) {
-    ROS_FATAL_STREAM("set_franka_load: 调用 `" << profile.service.name
-                                                << "` 时通信失败");
+    ROS_FATAL_STREAM("set_franka_load: transport failure calling `" << profile.service.name
+                                                << "`");
     return false;
   }
   if (!service.response.success) {
-    ROS_FATAL_STREAM("set_franka_load: Franka 拒绝碰撞阈值数组: "
+    ROS_FATAL_STREAM("set_franka_load: Franka rejected collision thresholds: "
                      << service.response.error);
     return false;
   }
-  ROS_INFO_STREAM("set_franka_load: 已整体应用安全配置 `"
+  ROS_INFO_STREAM("set_franka_load: applied safety profile `"
                   << profile.profile_id << "` v" << profile.profile_version);
   return true;
 }
@@ -126,7 +126,7 @@ class HardwareSafetyStatusProvider {
     response.robot_profile_id = robot_profile_id_;
     response.safety_profile_id = safety_profile_id_;
     response.safety_profile_version = safety_profile_version_;
-    response.detail = "Franka 负载与完整碰撞数组均已应用";
+    response.detail = "Franka load and full collision thresholds applied";
     return true;
   }
 
@@ -141,8 +141,8 @@ bool readConfigRoot(const char *config_root, XmlRpc::XmlRpcValue *value) {
   if (config_node.getParam("", *value)) {
     return true;
   }
-  ROS_FATAL_STREAM("set_franka_load: 固定配置根 `" << config_root
-                                                    << "` 不存在");
+  ROS_FATAL_STREAM("set_franka_load: fixed configuration root `" << config_root
+                                                    << "` is missing");
   return false;
 }
 
@@ -156,7 +156,7 @@ int main(int argc, char **argv) {
   space_assembly_common::InterfaceNames interface_names;
   if (!space_assembly_common::makeInterfaceNames(
           kInterfaceRoot, &interface_names, &detail)) {
-    ROS_FATAL_STREAM("set_franka_load: 固定接口根无效: " << detail);
+    ROS_FATAL_STREAM("set_franka_load: invalid fixed interface root: " << detail);
     return 1;
   }
 
@@ -174,12 +174,12 @@ int main(int argc, char **argv) {
           robot_root, &robot_profile, &detail) ||
       !space_assembly_runtime::parseFrankaLoadConfig(
           robot_root, &load_config, &detail)) {
-    ROS_FATAL_STREAM("set_franka_load: robot.yaml 校验失败: " << detail);
+    ROS_FATAL_STREAM("set_franka_load: robot.yaml validation failed: " << detail);
     return 1;
   }
   if (!space_assembly_runtime::parseCollisionProfile(
           safety_root, &collision_profile, &detail)) {
-    ROS_FATAL_STREAM("set_franka_load: safety.yaml 校验失败: " << detail);
+    ROS_FATAL_STREAM("set_franka_load: safety.yaml validation failed: " << detail);
     return 1;
   }
 
@@ -197,11 +197,11 @@ int main(int argc, char **argv) {
       interface_names.hardware_safety_status,
       &HardwareSafetyStatusProvider::handle, &provider);
   if (!status_server) {
-    ROS_FATAL_STREAM("set_franka_load: 无法发布硬件安全状态服务 `"
+    ROS_FATAL_STREAM("set_franka_load: failed to advertise hardware safety service `"
                      << interface_names.hardware_safety_status << "`");
     return 1;
   }
-  ROS_INFO_STREAM("set_franka_load: 硬件安全状态已就绪，robot="
+  ROS_INFO_STREAM("set_franka_load: hardware safety status ready, robot="
                   << robot_profile.profile_name << ", safety="
                   << collision_profile.profile_id << " v"
                   << collision_profile.profile_version);

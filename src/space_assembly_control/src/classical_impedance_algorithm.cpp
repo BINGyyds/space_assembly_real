@@ -13,8 +13,6 @@ namespace solver_checks = fixed_size_solver_checks;
 
 namespace {
 
-constexpr double kMaximumControlPeriod = 0.005;
-
 bool configValid(const ClassicalAlgorithmConfig &config) noexcept {
   return std::isfinite(config.nullspace.stiffness) &&
          config.nullspace.stiffness >= 0.0 &&
@@ -62,7 +60,7 @@ void ClassicalImpedanceAlgorithm::reset() noexcept {
 bool ClassicalImpedanceAlgorithm::update(const ImpedanceInput &input,
                                          ImpedanceOutput *output) noexcept {
   if (output == nullptr || !config_valid_ || !inputAllFinite(input) ||
-      input.dt <= 0.0 || input.dt > kMaximumControlPeriod) {
+      input.dt <= 0.0) {
     return false;
   }
 

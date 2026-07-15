@@ -15,7 +15,8 @@ int main(int argc, char **argv) {
   if (!space_assembly_common::loadRobotKinematicsProfile(
           robot_profile_node_handle, &robot_profile, &detail)) {
     ROS_FATAL_STREAM(
-        "robot_profile_static_tf_publisher: 无法读取固定 robot.yaml: "
+        "robot_profile_static_tf_publisher: failed to read "
+                         "fixed robot.yaml: "
         << detail);
     return 1;
   }
@@ -42,9 +43,9 @@ int main(int argc, char **argv) {
 
   tf2_ros::StaticTransformBroadcaster broadcaster;
   broadcaster.sendTransform(transform);
-  ROS_INFO_STREAM("robot_profile_static_tf_publisher: 已发布 "
+  ROS_INFO_STREAM("robot_profile_static_tf_publisher: published "
                   << transform.header.frame_id << " -> "
-                  << transform.child_frame_id << "，配置根="
+                  << transform.child_frame_id << ", config_root="
                   << kRobotConfigRoot);
   ros::spin();
   return 0;

@@ -107,13 +107,13 @@ bool Controller::init(hardware_interface::RobotHW *robot_hw,
   }
 
   ROS_INFO_STREAM(
-      "控制器初始化完成：controller="
+      "Controller initialized: controller="
       << controllerTypeName(identity.controller_type)
       << ", robot_id=" << robot_profile_.profile_name
       << ", safety_id=" << configuration_.safety.profile_id << "_v"
       << configuration_.safety.profile_version
       << ", TCP=" << robot_profile_.tcp.frame_id);
-  ROS_INFO_STREAM("控制器接口：trajectory=" << runtime_.trajectoryTopic()
+  ROS_INFO_STREAM("Controller interfaces: trajectory=" << runtime_.trajectoryTopic()
                   << ", status=" << runtime_.statusTopic()
                   << ", cancel=" << runtime_.cancelTopic());
   return true;

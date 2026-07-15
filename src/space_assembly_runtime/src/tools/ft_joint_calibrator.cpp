@@ -76,31 +76,31 @@ bool readJointCalibrationConfig(const XmlRpc::XmlRpcValue &maintenance,
                                 std::vector<JointTarget> *targets,
                                 std::string *detail) {
   if (speed_factor == nullptr || targets == nullptr) {
-    return fail(detail, "关节姿态标定参数输出指针为空");
+    return fail(detail, "joint-pose calibration output pointer is null");
   }
   if (maintenance.getType() != XmlRpc::XmlRpcValue::TypeStruct ||
       !maintenance.hasMember("ft_joint_calibration")) {
-    return fail(detail, "maintenance.ft_joint_calibration: 缺少必需配置");
+    return fail(detail, "maintenance.ft_joint_calibration: required config is missing");
   }
   const XmlRpc::XmlRpcValue &joint_config =
       maintenance["ft_joint_calibration"];
   if (joint_config.getType() != XmlRpc::XmlRpcValue::TypeStruct) {
     return fail(detail,
-                "maintenance.ft_joint_calibration: 必须是结构体");
+                "maintenance.ft_joint_calibration: expected struct");
   }
   for (auto iterator = joint_config.begin(); iterator != joint_config.end();
        ++iterator) {
     if (iterator->first != "speed_factor" &&
         iterator->first != "joint_targets") {
       return fail(detail, "maintenance.ft_joint_calibration." +
-                              iterator->first + ": 未知参数");
+                              iterator->first + ": unknown key");
     }
   }
   if (!joint_config.hasMember("speed_factor") ||
       !joint_config.hasMember("joint_targets")) {
     return fail(detail,
-                "maintenance.ft_joint_calibration: 必须同时提供 "
-                "speed_factor 和 joint_targets");
+                "maintenance.ft_joint_calibration: speed_factor and "
+                    "joint_targets are both required");
   }
 
   double candidate_speed_factor = 0.0;
@@ -108,13 +108,14 @@ bool readJointCalibrationConfig(const XmlRpc::XmlRpcValue &maintenance,
                             &candidate_speed_factor) ||
       !std::isfinite(candidate_speed_factor)) {
     return fail(detail,
-                "maintenance.ft_joint_calibration.speed_factor: 必须是有限数值");
+                "maintenance.ft_joint_calibration.speed_factor: "
+                            "expected finite number");
   }
 
   const XmlRpc::XmlRpcValue &values = joint_config["joint_targets"];
   if (values.getType() != XmlRpc::XmlRpcValue::TypeArray) {
     return fail(detail,
-                "maintenance.ft_joint_calibration.joint_targets: 必须是数组");
+                "maintenance.ft_joint_calibration.joint_targets: expected array");
   }
   std::vector<JointTarget> candidate_targets;
   candidate_targets.reserve(static_cast<std::size_t>(values.size()));
@@ -124,7 +125,7 @@ bool readJointCalibrationConfig(const XmlRpc::XmlRpcValue &maintenance,
         row.size() != static_cast<int>(kJointCount)) {
       return fail(detail,
                   "maintenance.ft_joint_calibration.joint_targets[" +
-                      std::to_string(target_index) + "]: 必须包含 7 个数值");
+                      std::to_string(target_index) + "]: expected 7 numbers");
     }
 
     JointTarget target{};
@@ -136,7 +137,7 @@ bool readJointCalibrationConfig(const XmlRpc::XmlRpcValue &maintenance,
         return fail(detail,
                     "maintenance.ft_joint_calibration.joint_targets[" +
                         std::to_string(target_index) + "][" +
-                        std::to_string(joint_index) + "]: 必须是有限数值");
+                        std::to_string(joint_index) + "]: expected finite number");
       }
     }
     candidate_targets.push_back(target);
@@ -144,7 +145,8 @@ bool readJointCalibrationConfig(const XmlRpc::XmlRpcValue &maintenance,
 
   if (candidate_targets.empty()) {
     return fail(detail,
-                "maintenance.ft_joint_calibration.joint_targets: 不得为空");
+                "maintenance.ft_joint_calibration.joint_targets: "
+                            "must not be empty");
   }
   *speed_factor = candidate_speed_factor;
   *targets = std::move(candidate_targets);
@@ -194,8 +196,8 @@ public:
                                             message->header.frame_id)) {
       ROS_WARN_THROTTLE(
           1.0,
-          "ft_sensor_joint_pose_calibrator: 原始六维力 frame 与固定传感器 "
-          "frame 不一致，已拒绝");
+          "ft_sensor_joint_pose_calibrator: raw wrench frame "
+                     "does not match fixed sensor frame; rejected");
       return;
     }
     const auto receipt_steady_time = std::chrono::steady_clock::now();
@@ -205,14 +207,16 @@ public:
             message->header.stamp, receipt_steady_seconds, ros::Time::now(),
             receipt_steady_seconds)) {
       ROS_WARN_THROTTLE(
-          1.0, "ft_sensor_joint_pose_calibrator: 原始六维力过期或时间戳无效，已拒绝");
+          1.0, "ft_sensor_joint_pose_calibrator: stale raw "
+                                   "wrench or invalid timestamp; rejected");
       return;
     }
     const auto raw_wrench =
         transformations::vectorFromWrench(message->wrench);
     if (!raw_wrench.allFinite()) {
       ROS_WARN_THROTTLE(
-          1.0, "ft_sensor_joint_pose_calibrator: 原始六维力含非有限数值，已拒绝");
+          1.0, "ft_sensor_joint_pose_calibrator: raw wrench "
+                              "contains non-finite values; rejected");
       return;
     }
 
@@ -225,14 +229,15 @@ public:
     if (!calibration::sourceSampleAccepted(order_status)) {
       ROS_WARN_THROTTLE(
           1.0,
-          "ft_sensor_joint_pose_calibrator: 原始六维力重复、冲突或乱序，已拒绝");
+          "ft_sensor_joint_pose_calibrator: duplicate, "
+                     "conflicting, or out-of-order raw wrench; rejected");
       return;
     }
     if (source_order_.epoch() != previous_source_epoch) {
       ROS_WARN_THROTTLE(
           1.0,
-          "ft_sensor_joint_pose_calibrator: 原始六维力源 epoch 已变化，"
-          "丢弃当前姿态的部分样本");
+          "ft_sensor_joint_pose_calibrator: raw wrench source "
+                     "epoch changed; discarding partial pose samples");
     }
     latest_wrench_ = *message;
     latest_receipt_steady_seconds_ = receipt_steady_seconds;
@@ -396,7 +401,7 @@ bool moveToTargetAndCollect(franka::Robot &robot, const JointTarget &target,
                         franka::Duration period) -> franka::JointPositions {
         if (!calibration::pandaJointStateIsSafe(robot_state.q_d)) {
           throw std::runtime_error(
-              "ft_sensor_joint_pose_calibrator: Franka q_d 无效");
+              "ft_sensor_joint_pose_calibrator: invalid Franka q_d");
         }
         latest_o_t_ee = robot_state.O_T_EE;
 
@@ -406,17 +411,19 @@ bool moveToTargetAndCollect(franka::Robot &robot, const JointTarget &target,
                                                speed_factor, &motion_plan);
           if (plan_status != calibration::JointMotionStatus::kValid) {
             throw std::runtime_error(
-                std::string("ft_sensor_joint_pose_calibrator: 运动规划失败: ") +
+                std::string("ft_sensor_joint_pose_calibrator: "
+                                        "motion planning "
+                                        "failed: ") +
                 calibration::jointMotionStatusName(plan_status));
           }
           planned_motion_duration_seconds.store(motion_plan.motion_duration_s,
                                                 std::memory_order_release);
           initialized = true;
-          ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: 目标 "
+          ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: target "
                           << target_index + 1
-                          << "，最大关节位移 = "
+                          << ", max joint delta = "
                           << motion_plan.max_delta_rad
-                          << " rad，轨迹时长 = "
+                          << " rad, duration = "
                           << motion_plan.motion_duration_s << " s");
         }
 
@@ -427,7 +434,8 @@ bool moveToTargetAndCollect(franka::Robot &robot, const JointTarget &target,
                 motion_plan, elapsed_time, control_period_s, &motion_step);
         if (step_status != calibration::JointMotionStatus::kValid) {
           throw std::runtime_error(
-              std::string("ft_sensor_joint_pose_calibrator: 运动周期检查失败: ") +
+              std::string("ft_sensor_joint_pose_calibrator: motion period "
+                            "check failed: ") +
               calibration::jointMotionStatusName(step_status));
         }
         elapsed_time = motion_step.elapsed_time_s;
@@ -502,8 +510,8 @@ bool moveToTargetAndCollect(franka::Robot &robot, const JointTarget &target,
   space_assembly_sensor::FtSensorStaticWindowQuality window_quality;
   std::string window_detail;
   if (reached.load(std::memory_order_acquire)) {
-    ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: 已到达目标 "
-                    << target_index + 1 << "，等待静止 "
+    ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: reached target "
+                    << target_index + 1 << ", waiting for stationary state for "
                     << settle_time << " s");
     ros::WallDuration(settle_time).sleep();
 
@@ -511,18 +519,18 @@ bool moveToTargetAndCollect(franka::Robot &robot, const JointTarget &target,
         sample_count, sample_rate, wait_timeout, &collected_sample,
         &window_quality, &window_detail);
     if (!success) {
-      ROS_FATAL_STREAM("ft_sensor_joint_pose_calibrator: 目标 "
+      ROS_FATAL_STREAM("ft_sensor_joint_pose_calibrator: target "
                        << target_index + 1
-                       << " 静止 wrench 窗口被拒绝: " << window_detail);
+                       << " stationary wrench window rejected: " << window_detail);
     }
   } else if (reach_timed_out) {
-    ROS_FATAL_STREAM("ft_sensor_joint_pose_calibrator: 目标 "
+    ROS_FATAL_STREAM("ft_sensor_joint_pose_calibrator: target "
                      << target_index + 1
-                     << " 的运动等待超过 steady clock 截止时间");
+                     << " motion exceeded steady-clock deadline");
   } else {
-    ROS_FATAL_STREAM("ft_sensor_joint_pose_calibrator: 目标 "
+    ROS_FATAL_STREAM("ft_sensor_joint_pose_calibrator: control ended before target "
                      << target_index + 1
-                     << " 尚未到达时控制已结束");
+                     << " was reached");
   }
 
   control_thread_guard.finishAndJoin();
@@ -538,10 +546,10 @@ bool moveToTargetAndCollect(franka::Robot &robot, const JointTarget &target,
        max_hold_joint_velocity_rad_s >
            space_assembly_sensor::kFtStaticMaxJointVelocityRadPerS)) {
     ROS_FATAL_STREAM(
-        "ft_sensor_joint_pose_calibrator: 目标 " << target_index + 1
-        << " 未保持静止: translation_span = "
-        << max_hold_translation_span_m << " m，orientation_span = "
-        << max_hold_orientation_span_rad << " rad，max_dq = "
+        "ft_sensor_joint_pose_calibrator: target " << target_index + 1
+        << " did not remain stationary: translation_span = "
+        << max_hold_translation_span_m << " m, orientation_span = "
+        << max_hold_orientation_span_rad << " rad, max_dq = "
         << max_hold_joint_velocity_rad_s << " rad/s");
     success = false;
   }
@@ -554,14 +562,14 @@ bool moveToTargetAndCollect(franka::Robot &robot, const JointTarget &target,
         tcp_frame::transformBaseTcp(transform_base_ee,
                                     tcp_config.transform_ee_tcp)
             .block<3, 3>(0, 0);
-    ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: 目标 "
+    ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: target "
                     << target_index + 1
-                    << " 样本 force_S = "
+                    << " sample force_S = "
                     << collected_sample.force_sensor.transpose()
-                    << "，torque_S = "
+                    << ", torque_S = "
                     << collected_sample.torque_sensor.transpose()
-                    << "，force_std = " << window_quality.force_stddev_max
-                    << "，torque_std = " << window_quality.torque_stddev_max);
+                    << ", force_std = " << window_quality.force_stddev_max
+                    << ", torque_std = " << window_quality.torque_stddev_max);
   }
   return success;
 }
@@ -578,7 +586,8 @@ int main(int argc, char **argv) {
   std::vector<JointTarget> joint_targets;
 
   if (!private_nh.getParam("robot_ip", robot_ip) || robot_ip.empty()) {
-    ROS_FATAL("ft_sensor_joint_pose_calibrator: 缺少必需启动参数 `robot_ip`");
+    ROS_FATAL("ft_sensor_joint_pose_calibrator: missing required launch "
+                  "parameter `robot_ip`");
     return 1;
   }
   space_assembly_common::InterfaceNames interface_names;
@@ -586,7 +595,7 @@ int main(int argc, char **argv) {
   if (!space_assembly_common::makeInterfaceNames(
           kInterfaceRoot, &interface_names, &detail)) {
     ROS_FATAL_STREAM(
-        "ft_sensor_joint_pose_calibrator: `interface_namespace` 无效: "
+        "ft_sensor_joint_pose_calibrator: invalid `interface_namespace`: "
         << detail);
     return 1;
   }
@@ -596,7 +605,7 @@ int main(int argc, char **argv) {
   if (!space_assembly_sensor::loadFtSensorMountProfile(
           robot_profile_nh, &mount_profile, &detail)) {
     ROS_FATAL_STREAM(
-        "ft_sensor_joint_pose_calibrator: 无法读取固定 robot.yaml: "
+        "ft_sensor_joint_pose_calibrator: failed to read fixed robot.yaml: "
         << detail);
     return 1;
   }
@@ -610,7 +619,8 @@ int main(int argc, char **argv) {
   if (!readMaintenanceConfig(maintenance_nh, &maintenance_config,
                              &speed_factor, &joint_targets, &detail)) {
     ROS_FATAL_STREAM(
-        "ft_sensor_joint_pose_calibrator: maintenance.yaml 参数无效: "
+        "ft_sensor_joint_pose_calibrator: invalid "
+                         "maintenance.yaml parameters: "
         << detail);
     return 1;
   }
@@ -625,7 +635,7 @@ int main(int argc, char **argv) {
       calibration::validateJointPoseCalibrationParameters(parameters);
   if (parameter_status != calibration::JointPoseParameterStatus::kValid) {
     ROS_FATAL_STREAM(
-        "ft_sensor_joint_pose_calibrator: 启动参数无效: "
+        "ft_sensor_joint_pose_calibrator: invalid startup parameters: "
         << calibration::jointPoseParameterStatusName(parameter_status));
     return 1;
   }
@@ -636,8 +646,8 @@ int main(int argc, char **argv) {
   config.position_tcp_sensor = mount_profile.position_tcp_sensor;
   config.gravity_base = mount_profile.gravity_base;
   if (config.sensor_id.empty()) {
-    ROS_FATAL("ft_sensor_joint_pose_calibrator: robot.yaml 缺少真实 sensor_id，"
-              "拒绝移动机械臂或生成无物理身份的标定结果");
+    ROS_FATAL("ft_sensor_joint_pose_calibrator: robot.yaml has no physical "
+            "sensor_id; refusing motion and untraceable calibration output");
     return 1;
   }
   const auto dataset_identity =
@@ -653,8 +663,8 @@ int main(int argc, char **argv) {
 
   // 在连接 FCI 和发出任何运动命令前确认传感器链路真实可用。
   if (!collector.waitForFreshSample(maintenance_config.wait_timeout_s)) {
-    ROS_FATAL("ft_sensor_joint_pose_calibrator: 移动前未收到新鲜且坐标系匹配的 "
-              "raw wrench，拒绝开始关节姿态标定");
+    ROS_FATAL("ft_sensor_joint_pose_calibrator: no fresh frame-matched raw "
+                  "wrench before motion; refusing calibration");
     return 1;
   }
 
@@ -662,13 +672,13 @@ int main(int argc, char **argv) {
   samples.reserve(joint_targets.size());
 
   try {
-    ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: 正在连接 Franka，地址 = "
+    ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: connecting to Franka at "
                     << robot_ip);
-    ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: 原始六维力 topic = "
+    ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: raw wrench topic = "
                     << wrench_subscriber.getTopic());
-    ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: 输出 frame = "
+    ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: output frame = "
                     << output_frame_id);
-    ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: 目标数量 = "
+    ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: target count = "
                     << joint_targets.size());
     franka::Robot robot(robot_ip);
 
@@ -687,12 +697,12 @@ int main(int argc, char **argv) {
       samples.push_back(sample);
     }
   } catch (const franka::Exception &exception) {
-    ROS_FATAL_STREAM("ft_sensor_joint_pose_calibrator: libfranka 异常: "
+    ROS_FATAL_STREAM("ft_sensor_joint_pose_calibrator: libfranka exception: "
                      << exception.what());
     return 1;
   } catch (const std::exception &exception) {
     ROS_FATAL_STREAM(
-        "ft_sensor_joint_pose_calibrator: 运行异常: " << exception.what());
+        "ft_sensor_joint_pose_calibrator: runtime exception: " << exception.what());
     return 1;
   }
 
@@ -700,7 +710,7 @@ int main(int argc, char **argv) {
           maintenance_config.samples_csv, dataset_identity, samples,
           &detail)) {
     ROS_FATAL_STREAM(
-        "ft_sensor_joint_pose_calibrator: 写入样本集失败: "
+        "ft_sensor_joint_pose_calibrator: failed to write sample set: "
         << detail);
     return 1;
   }
@@ -709,21 +719,22 @@ int main(int argc, char **argv) {
   if (!space_assembly_sensor::writeFtSensorCalibrationResultYaml(
           maintenance_config.calibration_path, result, &detail)) {
     ROS_FATAL_STREAM(
-        "ft_sensor_joint_pose_calibrator: 写入标定片段失败: "
+        "ft_sensor_joint_pose_calibrator: failed to write "
+                         "calibration fragment: "
         << detail);
     return 1;
   }
 
-  ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: 样本集已写入 "
+  ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: sample set written to "
                   << maintenance_config.samples_csv);
-  ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: 标定结果已写入 "
+  ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: calibration result written to "
                   << maintenance_config.calibration_path);
-  ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: 质量 = "
-                  << result.mass << " kg，center_of_mass_tcp = "
+  ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: mass = "
+                  << result.mass << " kg, center_of_mass_tcp = "
                   << result.center_of_mass_tcp.transpose());
   ROS_INFO_STREAM("ft_sensor_joint_pose_calibrator: force_rmse = "
                   << result.force_rmse
-                  << "，torque_rmse = " << result.torque_rmse);
+                  << ", torque_rmse = " << result.torque_rmse);
   if (!result.valid) {
     ROS_WARN_STREAM("ft_sensor_joint_pose_calibrator: " << result.detail);
     return 2;

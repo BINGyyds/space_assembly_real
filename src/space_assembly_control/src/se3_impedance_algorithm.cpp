@@ -12,8 +12,6 @@ namespace solver_checks = fixed_size_solver_checks;
 
 namespace {
 
-constexpr double kMaximumControlPeriod = 0.005;
-
 bool configValid(const Se3AlgorithmConfig &config) noexcept {
   if (!config.native_apparent_inertia.allFinite() ||
       !config.native_apparent_inertia.isApprox(
@@ -72,7 +70,7 @@ void Se3ImpedanceAlgorithm::reset() noexcept {
 bool Se3ImpedanceAlgorithm::update(const ImpedanceInput &input,
                                    ImpedanceOutput *output) noexcept {
   if (output == nullptr || !config_valid_ || !inputAllFinite(input) ||
-      input.dt <= 0.0 || input.dt > kMaximumControlPeriod) {
+      input.dt <= 0.0) {
     return false;
   }
 

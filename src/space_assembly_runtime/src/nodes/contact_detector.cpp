@@ -44,10 +44,10 @@ public:
         ros::WallDuration(0.010), &ContactDetector::watchdogCallback, this);
 
     ROS_INFO_STREAM(
-        "contact_detector: 接触力话题 = " << contact_subscriber_.getTopic());
+        "contact_detector: contact wrench topic = " << contact_subscriber_.getTopic());
     ROS_INFO_STREAM(
-        "contact_detector: 接触状态话题 = " << state_publisher_.getTopic());
-    ROS_INFO_STREAM("contact_detector: 接通/释放阈值 = "
+        "contact_detector: contact state topic = " << state_publisher_.getTopic());
+    ROS_INFO_STREAM("contact_detector: on/off thresholds = "
                     << on_threshold_ << " / " << off_threshold_);
   }
 
@@ -71,7 +71,7 @@ private:
     if (!experiment_node.getParam("schema_version", schema_version) ||
         schema_version != 1) {
       throw std::runtime_error(
-          "contact_detector 要求 experiment.yaml schema_version=1");
+          "contact_detector requires experiment.yaml schema_version=1");
     }
     ros::NodeHandle detector_nh(experiment_node, "contact_detector");
 
@@ -165,7 +165,7 @@ private:
     state.off_threshold = off_threshold_;
     state_publisher_.publish(state);
     has_live_state_ = false;
-    ROS_WARN_STREAM("contact_detector: 接触状态已失效: " << reason);
+    ROS_WARN_STREAM("contact_detector: contact state invalidated: " << reason);
   }
 
   ros::NodeHandle node_handle_;

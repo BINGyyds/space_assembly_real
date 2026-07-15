@@ -58,7 +58,7 @@ int main(int argc, char **argv)
     std::string detail;
     if (!space_assembly_common::makeInterfaceNames(
             interface_namespace, &interface_names, &detail)) {
-        ROS_FATAL_STREAM("ft_sensor_raw_publisher: `interface_namespace` 无效: "
+        ROS_FATAL_STREAM("ft_sensor_raw_publisher: invalid `interface_namespace`: "
                          << detail);
         return 1;
     }
@@ -67,7 +67,8 @@ int main(int argc, char **argv)
     ros::NodeHandle robot_profile_nh(kRobotConfigNamespace);
     space_assembly_sensor::FtSensorMountProfile mount_profile;
     if (!space_assembly_sensor::loadFtSensorMountProfile(robot_profile_nh, &mount_profile, &detail)) {
-        ROS_FATAL_STREAM("ft_sensor_raw_publisher: 无法从固定参数根读取传感器安装配置 `"
+        ROS_FATAL_STREAM("ft_sensor_raw_publisher: failed to read sensor mount "
+                         "from fixed root `"
                          << kRobotConfigNamespace << "`: " << detail);
         return 1;
     }
@@ -80,25 +81,26 @@ int main(int argc, char **argv)
     config.baudRate = kBaudRate;
 
     if (kwSetConfig(device_index, &config) != 0) {
-        ROS_FATAL_STREAM("ft_sensor_raw_publisher: SDK 配置失败，串口 = "
+        ROS_FATAL_STREAM("ft_sensor_raw_publisher: SDK configuration failed, serial_port = "
                          << serial_port);
         return 1;
     }
 
     if (kwStartCapture(device_index) != 0) {
-        ROS_FATAL("ft_sensor_raw_publisher: SDK 采集启动失败");
+        ROS_FATAL("ft_sensor_raw_publisher: SDK capture start failed");
         kwResetConfig(device_index);
         return 1;
     }
 
-    ROS_INFO_STREAM("ft_sensor_raw_publisher: SDK 版本 = " << kwGetSdkVersion());
-    ROS_INFO_STREAM("ft_sensor_raw_publisher: 串口 = " << serial_port);
-    ROS_INFO("ft_sensor_raw_publisher: SDK 原始单位按 kgf / kgf*m 解释，发布单位为 N / N*m");
+    ROS_INFO_STREAM("ft_sensor_raw_publisher: SDK version = " << kwGetSdkVersion());
+    ROS_INFO_STREAM("ft_sensor_raw_publisher: serial_port = " << serial_port);
+    ROS_INFO("ft_sensor_raw_publisher: interpreting SDK raw units as kgf / kgf*m "
+        "and publishing N / N*m");
 
     ros::Publisher raw_wrench_publisher =
         public_node_handle.advertise<space_assembly_msgs::FtWrenchStamped>(
             interface_names.raw_wrench, 10);
-    ROS_INFO_STREAM("ft_sensor_raw_publisher: 原始六维力 topic = "
+    ROS_INFO_STREAM("ft_sensor_raw_publisher: raw wrench topic = "
                     << raw_wrench_publisher.getTopic());
 
     std::array<float, 6> raw{};
@@ -121,6 +123,6 @@ int main(int argc, char **argv)
 
     kwStopCapture(device_index);
     kwResetConfig(device_index);
-    ROS_INFO("ft_sensor_raw_publisher: 采集已停止");
+    ROS_INFO("ft_sensor_raw_publisher: capture stopped");
     return 0;
 }

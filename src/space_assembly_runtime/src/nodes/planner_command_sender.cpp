@@ -126,7 +126,8 @@ private:
     if (!experiment_node.getParam("schema_version", schema_version) ||
         schema_version != 1) {
       throw std::invalid_argument(
-          "planner_command_sender 要求 experiment.yaml schema_version=1");
+          "planner_command_sender requires "
+                                        "experiment.yaml schema_version=1");
     }
 
     ros::NodeHandle trajectory_node(experiment_node, "trajectory");

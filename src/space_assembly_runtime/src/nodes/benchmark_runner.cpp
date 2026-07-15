@@ -179,7 +179,7 @@ private:
     std::string detail;
     if (!space_assembly_common::loadRobotKinematicsProfile(node_handle,
                                                            &profile, &detail)) {
-      throw std::runtime_error("benchmark_runner robot.yaml 无效: " + detail);
+      throw std::runtime_error("benchmark_runner invalid robot.yaml: " + detail);
     }
     return profile;
   }
@@ -188,13 +188,13 @@ private:
     ros::NodeHandle node_handle(kBenchmarkConfigRoot);
     XmlRpc::XmlRpcValue value;
     if (!node_handle.getParam("", value)) {
-      throw std::runtime_error("benchmark_runner 缺少固定 benchmark 配置根");
+      throw std::runtime_error("benchmark_runner fixed benchmark config root is missing");
     }
     benchmark::BenchmarkConfiguration configuration;
     std::string detail;
     if (!benchmark::parseBenchmarkConfiguration(value, &configuration,
                                                 &detail)) {
-      throw std::runtime_error("benchmark_runner benchmark 配置无效: " +
+      throw std::runtime_error("benchmark_runner invalid benchmark config: " +
                                detail);
     }
     return configuration;
@@ -216,7 +216,7 @@ private:
     if (!space_assembly_common::makeInterfaceNames(
             interface_namespace_, &interface_names_, &detail)) {
       throw std::invalid_argument(
-          "benchmark_runner interface_namespace 无效: " + detail);
+          "benchmark_runner invalid interface_namespace: " + detail);
     }
     bias_ = benchmark::findBias(configuration_, bias_id_);
   }
@@ -224,15 +224,16 @@ private:
   void validateConfiguration() const {
     if (!validPathToken(trial_id_)) {
       throw std::invalid_argument(
-          "benchmark_runner trial_id 必须是非空安全路径 token");
+          "benchmark_runner trial_id must be a "
+                                        "non-empty safe path token");
     }
     if (bias_ == nullptr) {
-      throw std::invalid_argument("benchmark_runner 未知 bias_id: " + bias_id_);
+      throw std::invalid_argument("benchmark_runner unknown bias_id: " + bias_id_);
     }
     std::string detail;
     if (!benchmark::validateBenchmarkExecutionConfiguration(
             configuration_, robot_profile_, &detail)) {
-      throw std::invalid_argument("benchmark_runner 拒绝执行: " + detail);
+      throw std::invalid_argument("benchmark_runner rejected execution: " + detail);
     }
   }
 

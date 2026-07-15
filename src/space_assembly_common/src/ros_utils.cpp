@@ -90,7 +90,7 @@ bool validateMaintenanceConfigEnvelope(
   using XmlValue = XmlRpc::XmlRpcValue;
   if (maintenance_config.getType() != XmlValue::TypeStruct) {
     return failMaintenanceConfig(detail,
-                                 "maintenance: 根参数必须是结构体");
+                                 "maintenance: root must be a struct");
   }
   constexpr std::array<const char *, 4> kRequiredKeys = {
       "schema_version", "reset_home", "ft_calibration",
@@ -102,26 +102,26 @@ bool validateMaintenanceConfigEnvelope(
                   iterator->first) != kRequiredKeys.end();
     if (!known) {
       return failMaintenanceConfig(
-          detail, "maintenance." + iterator->first + ": 未知参数");
+          detail, "maintenance." + iterator->first + ": unknown key");
     }
   }
   for (const char *key : kRequiredKeys) {
     if (!maintenance_config.hasMember(key)) {
       return failMaintenanceConfig(
-          detail, "maintenance." + std::string(key) + ": 缺少必需参数");
+          detail, "maintenance." + std::string(key) + ": missing required key");
     }
   }
   const XmlValue &schema_version = maintenance_config["schema_version"];
   if (schema_version.getType() != XmlValue::TypeInt ||
       static_cast<int>(schema_version) != 1) {
     return failMaintenanceConfig(
-        detail, "maintenance.schema_version: 必须是整数 1");
+        detail, "maintenance.schema_version: expected integer 1");
   }
   for (const char *key : {"reset_home", "ft_calibration",
                           "ft_joint_calibration"}) {
     if (maintenance_config[key].getType() != XmlValue::TypeStruct) {
       return failMaintenanceConfig(
-          detail, "maintenance." + std::string(key) + ": 必须是结构体");
+          detail, "maintenance." + std::string(key) + ": expected struct");
     }
   }
   if (detail != nullptr) {
@@ -137,17 +137,17 @@ bool loadFixedMaintenanceConfig(const ros::NodeHandle &maintenance_nh,
       "/space_assembly/config/maintenance";
   if (maintenance_config == nullptr) {
     return failMaintenanceConfig(detail,
-                                 "maintenance: 输出指针为空");
+                                 "maintenance: output pointer is null");
   }
   if (maintenance_nh.getNamespace() != kMaintenanceConfigNamespace) {
     return failMaintenanceConfig(
-        detail, "maintenance: 必须从固定参数根 " +
-                    std::string(kMaintenanceConfigNamespace) + " 读取");
+        detail, "maintenance: must be read from fixed parameter root " +
+                    std::string(kMaintenanceConfigNamespace) + "");
   }
   XmlRpc::XmlRpcValue candidate;
   if (!maintenance_nh.getParam("", candidate)) {
     return failMaintenanceConfig(detail,
-                                 "maintenance: 固定参数根不存在");
+                                 "Parameter ");
   }
   if (!validateMaintenanceConfigEnvelope(candidate, detail)) {
     return false;
@@ -179,7 +179,7 @@ bool readVectorParam(const ros::NodeHandle &node_handle, const std::string &name
         return true;
     }
     if (value->size() != default_value.size()) {
-        ROS_ERROR_STREAM("参数 " << node_handle.getNamespace() << "/" << name << " 长度应为 " << default_value.size());
+        ROS_ERROR_STREAM("/" << node_handle.getNamespace() << "/" << name << " values" << default_value.size());
         return false;
     }
     return true;

@@ -69,7 +69,8 @@ private:
     if (!space_assembly_common::loadRobotKinematicsProfile(
             robot_profile_nh, &robot_profile, &detail)) {
       throw std::runtime_error(
-          "trajectory_tracking_recorder 无法读取固定 robot.yaml: " + detail);
+          "trajectory_tracking_recorder failed to "
+                                     "read fixed robot.yaml: " + detail);
     }
     return robot_profile;
   }
@@ -93,7 +94,8 @@ private:
     if (!experiment_node.getParam("schema_version", schema_version) ||
         schema_version != 1) {
       throw std::runtime_error(
-          "trajectory_tracking_recorder 要求 experiment.yaml schema_version=1");
+          "trajectory_tracking_recorder requires "
+                                     "experiment.yaml schema_version=1");
     }
     ros::NodeHandle recorder_nh(experiment_node,
                                 "recording/trajectory_tracking");

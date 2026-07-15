@@ -49,7 +49,7 @@ public:
         &CartesianPlannerNode::statusTimerCallback, this);
 
     publishStatus("idle", 0.0F, "planner_ready");
-    ROS_INFO_STREAM("cartesian_planner: 默认轨迹 = " << default_profile_);
+    ROS_INFO_STREAM("cartesian_planner: default trajectory = " << default_profile_);
   }
 
 private:
@@ -61,7 +61,7 @@ private:
     if (!space_assembly_common::loadRobotKinematicsProfile(
             robot_profile_nh, &robot_profile, &detail)) {
       throw std::runtime_error(
-          "cartesian_planner 无法读取固定 robot.yaml: " + detail);
+          "cartesian_planner failed to read fixed robot.yaml: " + detail);
     }
     return robot_profile;
   }
@@ -81,7 +81,7 @@ private:
     if (!experiment_node.getParam("schema_version", schema_version) ||
         schema_version != 1) {
       throw std::runtime_error(
-          "cartesian_planner 要求 experiment.yaml schema_version=1");
+          "cartesian_planner requires experiment.yaml schema_version=1");
     }
 
     ros::NodeHandle trajectory_node(experiment_node, "trajectory");

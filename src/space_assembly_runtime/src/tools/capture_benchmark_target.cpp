@@ -38,14 +38,14 @@ public:
       return;
     }
     if (message->header.stamp.isZero()) {
-      fail("FrankaState header.stamp 为零");
+      fail("FrankaState header.stamp is zero");
       return;
     }
     if (message->robot_mode == franka_msgs::FrankaState::ROBOT_MODE_REFLEX ||
         message->robot_mode ==
             franka_msgs::FrankaState::ROBOT_MODE_USER_STOPPED ||
         message->current_errors != franka_msgs::Errors{}) {
-      fail("Franka 处于错误、reflex 或 user-stopped 状态");
+      fail("Franka is in error, reflex, or user-stopped state");
       return;
     }
 
@@ -58,7 +58,7 @@ public:
     const Eigen::Matrix4d transform_base_tcp = tcp_frame::transformBaseTcp(
         transform_base_ee, robot_profile_.tcp.transform_ee_tcp);
     if (!dq.allFinite() || !transform_base_tcp.allFinite()) {
-      fail("FrankaState 包含非有限关节速度或末端位姿");
+      fail("FrankaState contains non-finite joint velocity or TCP pose");
       return;
     }
     accumulator_.add(dq, transform_base_tcp);
@@ -108,7 +108,7 @@ int main(int argc, char **argv) {
   space_assembly_common::RobotKinematicsProfile robot_profile;
   if (!space_assembly_common::loadRobotKinematicsProfile(
           robot_profile_nh, &robot_profile, &detail)) {
-    ROS_FATAL_STREAM("capture_benchmark_target: robot.yaml 无效: " << detail);
+    ROS_FATAL_STREAM("capture_benchmark_target: invalid robot.yaml: " << detail);
     return 1;
   }
 
@@ -128,8 +128,8 @@ int main(int argc, char **argv) {
         std::chrono::duration<double>(std::chrono::steady_clock::now() - start)
             .count();
     if (elapsed > kWaitTimeout) {
-      ROS_FATAL("capture_benchmark_target: 等待 100 个静止 FrankaState "
-                "样本超时");
+      ROS_FATAL("capture_benchmark_target: timeout waiting for 100 stationary "
+                "FrankaState samples");
       return 1;
     }
     loop_rate.sleep();
@@ -140,7 +140,8 @@ int main(int argc, char **argv) {
     return 1;
   }
   if (!capture.ready()) {
-    ROS_FATAL("capture_benchmark_target: ROS 已停止，未完成目标采集");
+    ROS_FATAL("capture_benchmark_target: ROS stopped before target capture "
+                  "completed");
     return 1;
   }
 

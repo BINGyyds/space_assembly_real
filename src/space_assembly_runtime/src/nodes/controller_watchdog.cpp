@@ -125,14 +125,16 @@ private:
     const bool stop_succeeded = call_succeeded && request.response.ok;
     policy_.recordStopAttempt(now, stop_succeeded);
     if (stop_succeeded) {
-      ROS_WARN_STREAM("controller_watchdog: HARD_FAULT 后已停止控制器 '"
+      ROS_WARN_STREAM("controller_watchdog: stopped controller after HARD_FAULT '"
                       << controller_name_ << "'");
     } else if (!call_succeeded) {
-      ROS_ERROR_STREAM("controller_watchdog: switch_controller 调用失败，将在 "
-                       << retry_period_ << " s 后重试");
+      ROS_ERROR_STREAM("controller_watchdog: switch_controller transport "
+                             "failure; retrying in "
+                       << retry_period_ << " s");
     } else {
-      ROS_ERROR_STREAM("controller_watchdog: switch_controller 拒绝停止请求，将在 "
-                       << retry_period_ << " s 后重试");
+      ROS_ERROR_STREAM("controller_watchdog: switch_controller rejected stop "
+                "request; retrying in "
+                       << retry_period_ << " s");
     }
   }
 

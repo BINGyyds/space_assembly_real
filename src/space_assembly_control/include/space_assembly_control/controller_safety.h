@@ -154,7 +154,6 @@ public:
   bool initialize(const math::Vector7d &handoff_torque);
   TorqueSafetyResult previewNormal(const math::Vector7d &desired_torque,
                                    double steady_dt) noexcept;
-  TorqueSafetyResult holdTrustedCommand() noexcept;
   bool commitNormalPreview() noexcept;
   void discardNormalPreview() noexcept;
   TorqueSafetyResult applyEmergencyZero(double steady_dt) noexcept;
@@ -177,7 +176,6 @@ namespace space_assembly_control {
 enum class ControllerCandidate : std::uint8_t {
   kHold,
   kTracking,
-  kPeriodOverrunHold,
   kEmergencyZero
 };
 
@@ -213,8 +211,6 @@ class ControllerCore {
 public:
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
-  static constexpr std::uint32_t kConsecutivePeriodOverrunFaultCount = 5U;
-
   explicit ControllerCore(const TorqueSafetyLimits &limits);
 
   bool valid() const noexcept;
@@ -246,8 +242,6 @@ private:
 
   ControllerStateMachine state_machine_;
   TorqueSafetyGuard safety_guard_;
-  double max_period_{0.0};
-  std::uint32_t consecutive_period_overruns_{0U};
   double absolute_saturation_duration_{0.0};
   double rate_saturation_duration_{0.0};
 };

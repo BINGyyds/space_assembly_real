@@ -137,10 +137,10 @@ rostopic echo /space_assembly/control/status
 一次实验只改变一个参数。关闭 `Jdot*qdot` 是诊断手段；若关闭后只是误差变大
 而振荡不变，不应将其作为最终配置。
 
-控制器接管时单次有限周期超过 `5 ms` 会保持上一拍可信力矩、重置阻抗算法并
-继续运行，不会立即 hard fault。连续 5 拍超限仍会触发
-`FAULT_INVALID_PERIOD`。因此启动后应同时检查 `deadline_overrun_count`：偶发一次
-可以归因于接管抖动，持续增长则说明实时调度或系统负载仍有问题。
+控制器只对非有限或非正控制周期触发 `FAULT_INVALID_PERIOD`。有限正周期即使
+超过 `5 ms` 也继续执行控制，行为与重构前一致；超限只累计到
+`deadline_overrun_count`。启动接管阶段偶发增长可以记录观察，运行过程中持续
+增长则说明实时调度或系统负载仍有问题。
 
 ## 5. Benchmark
 
