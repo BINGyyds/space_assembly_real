@@ -15,7 +15,7 @@ trajectory:
     default_segment_durations: [10.0]
   command:
     command_id: trajectory_command
-    trajectory_profile: benchmark
+    trajectory_profile: single_test
     mode: profile
     target_type: relative_to_current_tcp
     relative_delta_body: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
