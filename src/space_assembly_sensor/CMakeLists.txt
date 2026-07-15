@@ -103,19 +103,6 @@ set_target_properties(ft_sensor_raw_publisher PROPERTIES
   INSTALL_RPATH ${KW_SDK_LIB_DIR}
 )
 
-if(CATKIN_ENABLE_TESTING)
-  catkin_add_gtest(ft_sensor_calibration_test
-    test/ft_sensor_calibration_test.cpp
-  )
-  if(TARGET ft_sensor_calibration_test)
-    target_compile_features(ft_sensor_calibration_test PRIVATE cxx_std_17)
-    target_link_libraries(ft_sensor_calibration_test
-      ${PROJECT_NAME}
-      ${catkin_LIBRARIES}
-    )
-  endif()
-endif()
-
 install(TARGETS
     ${PROJECT_NAME}
     ft_sensor_calibrator

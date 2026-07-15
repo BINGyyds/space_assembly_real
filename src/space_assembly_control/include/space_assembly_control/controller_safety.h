@@ -43,15 +43,13 @@ struct ReferenceDesiredState {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
   Eigen::Matrix4d transform = Eigen::Matrix4d::Identity();
-  Eigen::Matrix<double, 6, 1> body_twist =
-      Eigen::Matrix<double, 6, 1>::Zero();
+  Eigen::Matrix<double, 6, 1> body_twist = Eigen::Matrix<double, 6, 1>::Zero();
   Eigen::Matrix<double, 6, 1> body_acceleration =
       Eigen::Matrix<double, 6, 1>::Zero();
   // 前馈 wrench 表达在当前期望 TCP 坐标系中。
   Eigen::Matrix<double, 6, 1> feedforward_wrench_desired_tcp =
       Eigen::Matrix<double, 6, 1>::Zero();
-  Eigen::Matrix<double, 7, 1> q_nominal =
-      Eigen::Matrix<double, 7, 1>::Zero();
+  Eigen::Matrix<double, 7, 1> q_nominal = Eigen::Matrix<double, 7, 1>::Zero();
   double trajectory_elapsed_time = 0.0;
 };
 
@@ -87,7 +85,7 @@ public:
                                           bool model_healthy,
                                           double steady_dt) noexcept;
   ControllerTransitionDecision latchFault(ControllerFaultCode fault,
-                                           bool model_healthy) noexcept;
+                                          bool model_healthy) noexcept;
   ControllerTransitionDecision
   latchHardFault(ControllerFaultCode fault) noexcept;
 
@@ -113,8 +111,7 @@ struct TorqueSafetyLimits {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
   math::Vector7d absolute =
-      (math::Vector7d() << 60.0, 60.0, 60.0, 60.0, 10.0, 10.0, 10.0)
-          .finished();
+      (math::Vector7d() << 60.0, 60.0, 60.0, 60.0, 10.0, 10.0, 10.0).finished();
   math::Vector7d rate = math::Vector7d::Constant(800.0);
   double max_period = 0.005;
   double rate_period_cap = 0.002;
@@ -148,7 +145,7 @@ struct TorqueSafetyResult {
 };
 
 class TorqueSafetyGuard {
- public:
+public:
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
   explicit TorqueSafetyGuard(const TorqueSafetyLimits &limits);
@@ -157,13 +154,13 @@ class TorqueSafetyGuard {
   bool initialize(const math::Vector7d &handoff_torque);
   TorqueSafetyResult previewNormal(const math::Vector7d &desired_torque,
                                    double steady_dt) noexcept;
+  TorqueSafetyResult holdTrustedCommand() noexcept;
   bool commitNormalPreview() noexcept;
   void discardNormalPreview() noexcept;
   TorqueSafetyResult applyEmergencyZero(double steady_dt) noexcept;
 
- private:
-  TorqueSafetyResult
-  resultWithStatus(TorqueSafetyStatus status) const noexcept;
+private:
+  TorqueSafetyResult resultWithStatus(TorqueSafetyStatus status) const noexcept;
 
   TorqueSafetyLimits limits_;
   math::Vector7d trusted_command_ = math::Vector7d::Zero();
@@ -173,13 +170,14 @@ class TorqueSafetyGuard {
   bool pending_preview_ = false;
 };
 
-}  // namespace space_assembly_control
+} // namespace space_assembly_control
 
 namespace space_assembly_control {
 
 enum class ControllerCandidate : std::uint8_t {
   kHold,
   kTracking,
+  kPeriodOverrunHold,
   kEmergencyZero
 };
 
@@ -215,6 +213,8 @@ class ControllerCore {
 public:
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
+  static constexpr std::uint32_t kConsecutivePeriodOverrunFaultCount = 5U;
+
   explicit ControllerCore(const TorqueSafetyLimits &limits);
 
   bool valid() const noexcept;
@@ -223,11 +223,9 @@ public:
                                 ControllerFaultCode reference_fault,
                                 bool model_healthy, double steady_dt) noexcept;
   ControllerCoreDecision latchAlgorithmFailure(bool model_healthy) noexcept;
-  ControllerCoreDecision
-  latchHardFault(ControllerFaultCode fault) noexcept;
+  ControllerCoreDecision latchHardFault(ControllerFaultCode fault) noexcept;
   ControllerCoreOutput apply(const ControllerCoreDecision &decision,
-                             const math::Vector7d *candidate,
-                             double steady_dt);
+                             const math::Vector7d *candidate, double steady_dt);
   ControllerCoreOutput
   applyFaultHoldCandidate(const math::Vector7d &hold_candidate,
                           double steady_dt);
@@ -249,6 +247,7 @@ private:
   ControllerStateMachine state_machine_;
   TorqueSafetyGuard safety_guard_;
   double max_period_{0.0};
+  std::uint32_t consecutive_period_overruns_{0U};
   double absolute_saturation_duration_{0.0};
   double rate_saturation_duration_{0.0};
 };

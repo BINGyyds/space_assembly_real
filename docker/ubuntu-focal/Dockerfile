@@ -5,6 +5,8 @@ FROM ros:noetic-ros-base-focal
 # 避免 apt 安装时弹出交互式提示。
 ENV DEBIAN_FRONTEND=noninteractive
 ENV TZ=Asia/Shanghai
+ENV LANG=C.UTF-8
+ENV LC_ALL=C.UTF-8
 
 # 默认 Franka Control FCI IP，可在 docker-compose/.env 中覆盖。
 ENV ROBOT_IP=172.16.1.2

@@ -60,6 +60,11 @@ planner_command_sender
 
 控制器每个周期依次完成：读取 Franka state/model、采样当前轨迹、构造阻抗输入、执行启动时选定的单一算法、施加绝对力矩与变化率限制、写入力矩命令、按低频门控发布状态。
 
+控制周期的非有限值或非正值会立即触发 hard fault。单次有限周期超过
+`5 ms` 时，控制器不调用阻抗算法，而是保持上一拍已通过限幅的可信力矩并重置
+算法差分状态；连续 5 拍超过 `5 ms` 才锁存 `FAULT_INVALID_PERIOD`。所有超限仍
+累计到 `deadline_overrun_count`，用于定位实时调度问题。
+
 控制实现按职责合并为：
 
 - `controller`：ROS-control 插件入口和硬件 handle。
@@ -135,6 +140,8 @@ Controller 初始化时必须观察到相同身份和 `ready=true`，否则拒�
 /space_assembly/config/control
 /space_assembly/config/experiment
 /space_assembly/config/maintenance
+/space_assembly/recording_config/robot
+/space_assembly/recording_config/experiment
 ```
 
 | Launch | 职责 |
@@ -143,8 +150,8 @@ Controller 初始化时必须观察到相同身份和 `ready=true`，否则拒�
 | `control.launch` | 唯一加载 control/experiment；选择 controller/frame 并启动控制器和 planner |
 | `command.launch` | 只消费当前 experiment 快照并发送命令 |
 | `sensor.launch` | 只消费 robot/experiment；calibration 模式独占加载 maintenance |
-| `experiment.launch` | 只消费当前 robot/experiment 快照并记录 |
+| `experiment.launch` | 加载 recorder 专用 robot/experiment 只读快照并等待数据 |
 | `maintenance.launch` | hardware 停止后独占加载 robot/maintenance，执行回位或关节姿态标定 |
 | `benchmark.launch` | 读取现有配置快照，执行目标采集或单次 benchmark trial 与记录 |
 
-每个活动会话的全局配置根只有一个 owner。owner 在启动时先清空再加载，其他 launch 只读同一参数快照，避免运行中的节点各自读取到不同版本。修改 robot/safety 时必须递增相应身份/版本并重启 hardware 及全部下游；修改 control/experiment 时重启 control 及其下游。维护 launch 与 hardware 会话禁止并行。
+每个活动会话的正式全局配置根只有一个 owner。owner 在启动时先清空再加载，其他控制节点只读同一参数快照，避免运行中的节点各自读取到不同版本。recorder 是例外：它在独立命名空间加载同一份 YAML 快照，因此可以先于 hardware/control 启动并等待 topic，也不会被后续全局配置重载影响。修改 robot/safety 时必须递增相应身份/版本并重启 hardware 及全部下游；修改 control/experiment 时重启 control 及其下游。维护 launch 与 hardware 会话禁止并行。

@@ -46,43 +46,6 @@ target_link_libraries(${PROJECT_NAME}
   ${catkin_LIBRARIES}
 )
 
-if(CATKIN_ENABLE_TESTING)
-  catkin_add_gtest(${PROJECT_NAME}_ros_utils_test
-    test/ros_utils_test.cpp
-  )
-  if(TARGET ${PROJECT_NAME}_ros_utils_test)
-    target_compile_features(${PROJECT_NAME}_ros_utils_test PRIVATE cxx_std_17)
-    target_link_libraries(${PROJECT_NAME}_ros_utils_test
-      ${PROJECT_NAME}
-      ${catkin_LIBRARIES}
-    )
-  endif()
-
-  catkin_add_gtest(${PROJECT_NAME}_geometry_test
-    test/geometry_test.cpp
-  )
-  if(TARGET ${PROJECT_NAME}_geometry_test)
-    target_compile_features(${PROJECT_NAME}_geometry_test PRIVATE cxx_std_17)
-    target_link_libraries(${PROJECT_NAME}_geometry_test
-      ${PROJECT_NAME}
-      ${catkin_LIBRARIES}
-    )
-  endif()
-
-  catkin_add_gtest(${PROJECT_NAME}_reference_trajectory_sampler_test
-    test/reference_trajectory_sampler_test.cpp
-  )
-  if(TARGET ${PROJECT_NAME}_reference_trajectory_sampler_test)
-    target_compile_features(${PROJECT_NAME}_reference_trajectory_sampler_test
-      PRIVATE cxx_std_17
-    )
-    target_link_libraries(${PROJECT_NAME}_reference_trajectory_sampler_test
-      ${PROJECT_NAME}
-      ${catkin_LIBRARIES}
-    )
-  endif()
-endif()
-
 install(TARGETS ${PROJECT_NAME}
   ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}

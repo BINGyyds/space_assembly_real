@@ -35,12 +35,13 @@ constexpr const char *kExperimentConfigRoot =
     "/space_assembly/config/experiment";
 
 class ExperimentRecorder {
- public:
+public:
   ExperimentRecorder(ros::NodeHandle node_handle,
                      ros::NodeHandle private_node_handle)
       : node_handle_(std::move(node_handle)),
         private_node_handle_(std::move(private_node_handle)),
-        robot_profile_(loadRobotProfile()), run_start_time_(ros::Time::now()) {
+        robot_profile_(loadRobotProfile(private_node_handle_)),
+        run_start_time_(ros::Time::now()) {
     loadParameters();
     openRunDirectory();
     writeHeaders();
@@ -68,10 +69,14 @@ class ExperimentRecorder {
         "experiment_recorder: output directory = " << output_directory_);
   }
 
- private:
-  static space_assembly_common::RobotKinematicsProfile loadRobotProfile() {
+private:
+  static space_assembly_common::RobotKinematicsProfile
+  loadRobotProfile(const ros::NodeHandle &private_node_handle) {
+    std::string robot_config_root{kRobotConfigRoot};
+    private_node_handle.param<std::string>(
+        "robot_config_root", robot_config_root, robot_config_root);
     std::string detail;
-    ros::NodeHandle robot_profile_nh(kRobotConfigRoot);
+    ros::NodeHandle robot_profile_nh(robot_config_root);
     space_assembly_common::RobotKinematicsProfile robot_profile;
     if (!space_assembly_common::loadRobotKinematicsProfile(
             robot_profile_nh, &robot_profile, &detail)) {
@@ -91,7 +96,11 @@ class ExperimentRecorder {
           "experiment_recorder interface_namespace is invalid: " + detail);
     }
 
-    ros::NodeHandle experiment_node(kExperimentConfigRoot);
+    std::string experiment_config_root{kExperimentConfigRoot};
+    private_node_handle_.param<std::string>("experiment_config_root",
+                                            experiment_config_root,
+                                            experiment_config_root);
+    ros::NodeHandle experiment_node(experiment_config_root);
     int schema_version = 0;
     if (!experiment_node.getParam("schema_version", schema_version) ||
         schema_version != 1) {

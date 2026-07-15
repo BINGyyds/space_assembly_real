@@ -3,11 +3,22 @@
   <arg name="run_id" default="experiment" />
   <arg name="franka_state_topic"
        default="/franka_state_controller/franka_states" />
+  <arg name="robot_config_file"
+       default="$(find space_assembly_bringup)/config/robot.yaml" />
+  <arg name="experiment_config_file"
+       default="$(find space_assembly_bringup)/config/experiment.yaml" />
 
   <arg name="validated_recording"
        value="$(eval arg('recording') if arg('recording') in ['none', 'experiment', 'trajectory'] else 1 / 0)" />
 
-  <!-- 记录进程只消费当前 hardware/control 会话的不可变配置快照。 -->
+  <!-- 记录进程拥有独立只读快照，可先于 hardware/control 启动并等待数据。 -->
+  <group ns="/space_assembly/recording_config/robot" clear_params="true">
+    <rosparam command="load" file="$(arg robot_config_file)" />
+  </group>
+  <group ns="/space_assembly/recording_config/experiment" clear_params="true">
+    <rosparam command="load" file="$(arg experiment_config_file)" />
+  </group>
+
   <node if="$(eval arg('validated_recording') == 'experiment')"
         pkg="space_assembly_runtime"
         type="contact_detector"
@@ -15,6 +26,8 @@
         clear_params="true"
         output="screen">
     <param name="interface_namespace" value="/space_assembly" />
+    <param name="experiment_config_root"
+           value="/space_assembly/recording_config/experiment" />
   </node>
 
   <node if="$(eval arg('validated_recording') == 'experiment')"
@@ -25,6 +38,10 @@
         output="screen">
     <param name="run_id" value="$(arg run_id)" />
     <param name="interface_namespace" value="/space_assembly" />
+    <param name="robot_config_root"
+           value="/space_assembly/recording_config/robot" />
+    <param name="experiment_config_root"
+           value="/space_assembly/recording_config/experiment" />
     <remap from="franka_states" to="$(arg franka_state_topic)" />
   </node>
 
@@ -36,6 +53,10 @@
         output="screen">
     <param name="run_id" value="$(arg run_id)" />
     <param name="interface_namespace" value="/space_assembly" />
+    <param name="robot_config_root"
+           value="/space_assembly/recording_config/robot" />
+    <param name="experiment_config_root"
+           value="/space_assembly/recording_config/experiment" />
     <remap from="franka_states" to="$(arg franka_state_topic)" />
   </node>
 </launch>

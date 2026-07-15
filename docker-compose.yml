@@ -46,6 +46,8 @@ services:
       FOXGLOVE_ADDRESS: ${FOXGLOVE_ADDRESS:-0.0.0.0}
       FOXGLOVE_PORT: ${FOXGLOVE_PORT:-8765}
       TERM: ${TERM:-xterm-256color}
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
 
     volumes:
       # 只挂载源码包和运行脚本，build/devel/logs 留在容器内部，避免污染宿主机仓库。

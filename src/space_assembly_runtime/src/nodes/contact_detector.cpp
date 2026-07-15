@@ -18,7 +18,7 @@ namespace runtime = space_assembly_runtime;
 namespace {
 constexpr const char *kExperimentConfigRoot =
     "/space_assembly/config/experiment";
-}  // namespace
+} // namespace
 
 class ContactDetector {
 public:
@@ -34,20 +34,19 @@ public:
           "contact_detector parameters are not finite and valid");
     }
     ros::NodeHandle public_node_handle(interface_namespace_);
-    contact_subscriber_ =
-        public_node_handle.subscribe(interface_names_.contact_wrench, 50,
-                                     &ContactDetector::contactWrenchCallback,
-                                     this);
+    contact_subscriber_ = public_node_handle.subscribe(
+        interface_names_.contact_wrench, 50,
+        &ContactDetector::contactWrenchCallback, this);
     state_publisher_ =
         public_node_handle.advertise<space_assembly_msgs::ContactState>(
             interface_names_.contact_state, 20);
     watchdog_timer_ = node_handle_.createWallTimer(
         ros::WallDuration(0.010), &ContactDetector::watchdogCallback, this);
 
-    ROS_INFO_STREAM("contact_detector: 接触力话题 = "
-                    << contact_subscriber_.getTopic());
-    ROS_INFO_STREAM("contact_detector: 接触状态话题 = "
-                    << state_publisher_.getTopic());
+    ROS_INFO_STREAM(
+        "contact_detector: 接触力话题 = " << contact_subscriber_.getTopic());
+    ROS_INFO_STREAM(
+        "contact_detector: 接触状态话题 = " << state_publisher_.getTopic());
     ROS_INFO_STREAM("contact_detector: 接通/释放阈值 = "
                     << on_threshold_ << " / " << off_threshold_);
   }
@@ -63,7 +62,11 @@ private:
           "contact_detector interface_namespace is invalid: " + detail);
     }
 
-    ros::NodeHandle experiment_node(kExperimentConfigRoot);
+    std::string experiment_config_root{kExperimentConfigRoot};
+    private_node_handle_.param<std::string>("experiment_config_root",
+                                            experiment_config_root,
+                                            experiment_config_root);
+    ros::NodeHandle experiment_node(experiment_config_root);
     int schema_version = 0;
     if (!experiment_node.getParam("schema_version", schema_version) ||
         schema_version != 1) {
@@ -78,8 +81,7 @@ private:
     detector_nh.param("contact_off_duration", off_duration_, off_duration_);
   }
 
-  void
-  contactWrenchCallback(
+  void contactWrenchCallback(
       const space_assembly_msgs::FtWrenchStampedConstPtr &message) {
     if (!message) {
       ROS_WARN_STREAM_THROTTLE(
@@ -139,8 +141,7 @@ private:
   }
 
   void watchdogCallback(const ros::WallTimerEvent &) {
-    if (has_live_state_ &&
-        watchdog_.takeExpired(steadyNowNanoseconds())) {
+    if (has_live_state_ && watchdog_.takeExpired(steadyNowNanoseconds())) {
       publishInvalidOnce("input watchdog expired");
     }
   }

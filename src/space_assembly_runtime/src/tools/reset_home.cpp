@@ -27,7 +27,7 @@ int main(int argc, char **argv) {
   calibration::JointPoseTarget home_joint_position{};
 
   if (!private_nh.getParam("robot_ip", robot_ip) || robot_ip.empty()) {
-    ROS_FATAL("reset_home: 缺少必需启动参数 `robot_ip`");
+    ROS_FATAL("reset_home: required parameter `robot_ip` is missing");
     return 1;
   }
   std::string detail;
@@ -35,17 +35,17 @@ int main(int argc, char **argv) {
   space_assembly_common::RobotKinematicsProfile robot_profile;
   if (!space_assembly_common::loadRobotKinematicsProfile(
           robot_profile_nh, &robot_profile, &detail)) {
-    ROS_FATAL_STREAM("reset_home: 无法读取固定 robot.yaml: " << detail);
+    ROS_FATAL_STREAM("reset_home: failed to load robot.yaml: " << detail);
     return 1;
   }
-  for (std::size_t index = 0;
-       index < calibration::kJointPoseJointCount; ++index) {
+  for (std::size_t index = 0; index < calibration::kJointPoseJointCount;
+       ++index) {
     home_joint_position[index] =
         robot_profile.home_joint_position[static_cast<Eigen::Index>(index)];
   }
   if (!calibration::pandaJointTargetIsSafe(home_joint_position)) {
-    ROS_FATAL("reset_home: robot.yaml 的 home_joint_position 超出 Panda "
-              "固定关节限位或侵入 1 mrad 安全余量，拒绝连接 FCI");
+    ROS_FATAL("reset_home: robot.yaml home_joint_position violates the "
+              "Panda joint limits or the 1 mrad safety margin");
     return 1;
   }
 
@@ -53,48 +53,45 @@ int main(int argc, char **argv) {
   XmlRpc::XmlRpcValue maintenance_config;
   if (!space_assembly_common::loadFixedMaintenanceConfig(
           maintenance_nh, &maintenance_config, &detail)) {
-    ROS_FATAL_STREAM("reset_home: maintenance.yaml 根配置无效: " << detail);
+    ROS_FATAL_STREAM("reset_home: invalid maintenance.yaml: " << detail);
     return 1;
   }
-  const XmlRpc::XmlRpcValue &reset_config =
-      maintenance_config["reset_home"];
+  const XmlRpc::XmlRpcValue &reset_config = maintenance_config["reset_home"];
   if (reset_config.getType() != XmlRpc::XmlRpcValue::TypeStruct) {
-    ROS_FATAL("reset_home: maintenance.reset_home 必须是结构体");
+    ROS_FATAL("reset_home: maintenance.reset_home must be a struct");
     return 1;
   }
   for (auto iterator = reset_config.begin(); iterator != reset_config.end();
        ++iterator) {
     if (iterator->first != "speed_factor") {
-      ROS_FATAL_STREAM("reset_home: maintenance.reset_home."
-                       << iterator->first << " 是未知参数");
+      ROS_FATAL_STREAM("reset_home: unknown maintenance.reset_home parameter `"
+                       << iterator->first << "`");
       return 1;
     }
   }
   if (!reset_config.hasMember("speed_factor") ||
-      (reset_config["speed_factor"].getType() !=
-           XmlRpc::XmlRpcValue::TypeInt &&
+      (reset_config["speed_factor"].getType() != XmlRpc::XmlRpcValue::TypeInt &&
        reset_config["speed_factor"].getType() !=
            XmlRpc::XmlRpcValue::TypeDouble)) {
-    ROS_FATAL("reset_home: maintenance.reset_home.speed_factor "
-              "必须是必需数值参数");
+    ROS_FATAL("reset_home: maintenance.reset_home.speed_factor must be a "
+              "numeric parameter");
     return 1;
   }
   speed_factor =
-      reset_config["speed_factor"].getType() ==
-              XmlRpc::XmlRpcValue::TypeInt
+      reset_config["speed_factor"].getType() == XmlRpc::XmlRpcValue::TypeInt
           ? static_cast<int>(reset_config["speed_factor"])
           : static_cast<double>(reset_config["speed_factor"]);
   if (!std::isfinite(speed_factor) ||
       speed_factor < calibration::kMinimumJointPoseSpeedFactor ||
       speed_factor > calibration::kMaximumJointPoseSpeedFactor) {
-    ROS_FATAL_STREAM("reset_home: speed_factor 必须位于固定安全范围 ["
+    ROS_FATAL_STREAM("reset_home: speed_factor must be within ["
                      << calibration::kMinimumJointPoseSpeedFactor << ", "
-                     << calibration::kMaximumJointPoseSpeedFactor << "]，当前为 "
+                     << calibration::kMaximumJointPoseSpeedFactor << "], got "
                      << speed_factor);
     return 1;
   }
   try {
-    ROS_INFO_STREAM("reset_home: 正在连接 Franka，地址 = " << robot_ip);
+    ROS_INFO_STREAM("reset_home: connecting to Franka at " << robot_ip);
     franka::Robot robot(robot_ip);
 
     bool initialized = false;
@@ -106,45 +103,44 @@ int main(int argc, char **argv) {
       if (!initialized) {
         // 位置控制回调使用 q_d 作为起点，避免首周期位置命令跳变。
         const calibration::JointMotionStatus plan_status =
-            calibration::makeJointMotionPlan(
-                robot_state.q_d, home_joint_position, speed_factor,
-                &motion_plan);
+            calibration::makeJointMotionPlan(robot_state.q_d,
+                                             home_joint_position, speed_factor,
+                                             &motion_plan);
         if (plan_status != calibration::JointMotionStatus::kValid) {
           throw std::runtime_error(
-              std::string("reset_home: 无法建立安全复位轨迹: ") +
+              std::string("reset_home: failed to create a safe home motion: ") +
               calibration::jointMotionStatusName(plan_status));
         }
         initialized = true;
 
-        ROS_INFO_STREAM("reset_home: 开始回到 Home，最大关节位移 = "
-                        << motion_plan.max_delta_rad
-                        << " rad，轨迹时长 = "
+        ROS_INFO_STREAM("reset_home: moving to Home, max joint delta = "
+                        << motion_plan.max_delta_rad << " rad, duration = "
                         << motion_plan.motion_duration_s << " s");
       }
 
       calibration::JointMotionStep motion_step;
       const calibration::JointMotionStatus step_status =
-          calibration::advanceJointMotion(
-              motion_plan, elapsed_time, period.toSec(), &motion_step);
+          calibration::advanceJointMotion(motion_plan, elapsed_time,
+                                          period.toSec(), &motion_step);
       if (step_status != calibration::JointMotionStatus::kValid) {
         throw std::runtime_error(
-            std::string("reset_home: 复位轨迹周期检查失败: ") +
+            std::string("reset_home: home motion period check failed: ") +
             calibration::jointMotionStatusName(step_status));
       }
       elapsed_time = motion_step.elapsed_time_s;
 
       if (motion_step.phase >= 1.0) {
-        ROS_INFO("reset_home: 已到达 Home 关节位置");
+        ROS_INFO("reset_home: reached Home joint position");
         return franka::MotionFinished(
             franka::JointPositions(motion_step.command));
       }
       return franka::JointPositions(motion_step.command);
     });
   } catch (const franka::Exception &exception) {
-    ROS_FATAL_STREAM("reset_home: libfranka 异常: " << exception.what());
+    ROS_FATAL_STREAM("reset_home: libfranka exception: " << exception.what());
     return 1;
   } catch (const std::exception &exception) {
-    ROS_FATAL_STREAM("reset_home: 运行异常: " << exception.what());
+    ROS_FATAL_STREAM("reset_home: exception: " << exception.what());
     return 1;
   }
 

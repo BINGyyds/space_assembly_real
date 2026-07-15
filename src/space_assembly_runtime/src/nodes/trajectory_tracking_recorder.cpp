@@ -8,10 +8,10 @@
 #include <franka_msgs/FrankaState.h>
 #include <geometry_msgs/TwistStamped.h>
 #include <ros/ros.h>
+#include <space_assembly_common/geometry.h>
+#include <space_assembly_common/robot_config.h>
 #include <space_assembly_common/ros_utils.h>
 #include <space_assembly_common/trajectory.h>
-#include <space_assembly_common/robot_config.h>
-#include <space_assembly_common/geometry.h>
 #include <space_assembly_msgs/ReferenceTrajectory.h>
 
 #include "space_assembly_runtime/recording.h"
@@ -39,7 +39,7 @@ public:
                              ros::NodeHandle private_node_handle)
       : node_handle_(std::move(node_handle)),
         private_node_handle_(std::move(private_node_handle)),
-        robot_profile_(loadRobotProfile()) {
+        robot_profile_(loadRobotProfile(private_node_handle_)) {
     loadParameters();
     ros::NodeHandle public_node_handle(interface_namespace_);
     trajectory_subscriber_ = public_node_handle.subscribe(
@@ -47,8 +47,9 @@ public:
         &TrajectoryTrackingRecorder::trajectoryCallback, this);
     state_subscriber_ = node_handle_.subscribe(
         "franka_states", 1, &TrajectoryTrackingRecorder::stateCallback, this);
-    error_publisher_ = public_node_handle.advertise<geometry_msgs::TwistStamped>(
-        interface_names_.trajectory_error, 10);
+    error_publisher_ =
+        public_node_handle.advertise<geometry_msgs::TwistStamped>(
+            interface_names_.trajectory_error, 10);
     record_timer_ = node_handle_.createTimer(
         ros::Duration(record_interval_),
         &TrajectoryTrackingRecorder::recordTimerCallback, this);
@@ -58,9 +59,12 @@ public:
 
 private:
   static space_assembly_common::RobotKinematicsProfile
-  loadRobotProfile() {
+  loadRobotProfile(const ros::NodeHandle &private_node_handle) {
+    std::string robot_config_root{kRobotConfigRoot};
+    private_node_handle.param<std::string>(
+        "robot_config_root", robot_config_root, robot_config_root);
     std::string detail;
-    ros::NodeHandle robot_profile_nh(kRobotConfigRoot);
+    ros::NodeHandle robot_profile_nh(robot_config_root);
     space_assembly_common::RobotKinematicsProfile robot_profile;
     if (!space_assembly_common::loadRobotKinematicsProfile(
             robot_profile_nh, &robot_profile, &detail)) {
@@ -80,7 +84,11 @@ private:
           "trajectory_tracking_recorder interface_namespace is invalid: " +
           detail);
     }
-    ros::NodeHandle experiment_node(kExperimentConfigRoot);
+    std::string experiment_config_root{kExperimentConfigRoot};
+    private_node_handle_.param<std::string>("experiment_config_root",
+                                            experiment_config_root,
+                                            experiment_config_root);
+    ros::NodeHandle experiment_node(experiment_config_root);
     int schema_version = 0;
     if (!experiment_node.getParam("schema_version", schema_version) ||
         schema_version != 1) {
@@ -159,10 +167,9 @@ private:
   }
 
   bool openFiles(const std::string &trajectory_id) {
-    const std::string name = run_id_.empty()
-                                 ? (trajectory_id.empty() ? "trajectory"
-                                                          : trajectory_id)
-                                 : run_id_;
+    const std::string name =
+        run_id_.empty() ? (trajectory_id.empty() ? "trajectory" : trajectory_id)
+                        : run_id_;
     const std::string directory = output_root_ + "/" +
                                   recording::localTimestampString() + "_" +
                                   recording::sanitizePathToken(name);
