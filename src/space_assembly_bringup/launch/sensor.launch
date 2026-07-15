@@ -5,18 +5,31 @@
   <arg name="device_index" default="0" />
   <arg name="franka_state_topic"
        default="/franka_state_controller/franka_states" />
+  <arg name="robot_config_file"
+       default="$(find space_assembly_bringup)/config/robot.yaml" />
+  <arg name="experiment_config_file"
+       default="$(find space_assembly_bringup)/config/experiment.yaml" />
+  <arg name="maintenance_config_file"
+       default="$(find space_assembly_bringup)/config/maintenance.yaml" />
 
   <arg name="validated_mode"
        value="$(eval arg('mode') if arg('mode') in ['raw', 'contact', 'calibrate'] else 1 / 0)" />
   <arg name="validated_calibration_action"
        value="$(eval arg('calibration_action') if arg('calibration_action') in ['collect_static_sample', 'solve_static_calibration', 'single_pose_bias'] else 1 / 0)" />
 
-  <!-- robot/experiment 由当前 hardware/control 会话加载，传感器不得重写。 -->
-  <group if="$(eval arg('validated_mode') == 'calibrate')"
-         ns="/space_assembly/config/maintenance"
+  <!-- 传感器入口拥有独立只读快照，不依赖 hardware/control 是否加载过全局参数。 -->
+  <group ns="/space_assembly/sensor_config/robot" clear_params="true">
+    <rosparam command="load" file="$(arg robot_config_file)" />
+  </group>
+  <group if="$(eval arg('validated_mode') == 'contact')"
+         ns="/space_assembly/sensor_config/experiment"
          clear_params="true">
-    <rosparam command="load"
-              file="$(find space_assembly_bringup)/config/maintenance.yaml" />
+    <rosparam command="load" file="$(arg experiment_config_file)" />
+  </group>
+  <group if="$(eval arg('validated_mode') == 'calibrate')"
+         ns="/space_assembly/sensor_config/maintenance"
+         clear_params="true">
+    <rosparam command="load" file="$(arg maintenance_config_file)" />
   </group>
 
   <!-- raw publisher 始终保持独立硬件进程。 -->
@@ -29,6 +42,8 @@
     <param name="serial_port" value="$(arg serial_port)" />
     <param name="device_index" value="$(arg device_index)" />
     <param name="interface_namespace" value="/space_assembly" />
+    <param name="robot_config_root"
+           value="/space_assembly/sensor_config/robot" />
   </node>
 
   <node if="$(eval arg('validated_mode') == 'contact')"
@@ -39,6 +54,10 @@
         output="screen"
         required="true">
     <param name="interface_namespace" value="/space_assembly" />
+    <param name="robot_config_root"
+           value="/space_assembly/sensor_config/robot" />
+    <param name="experiment_config_root"
+           value="/space_assembly/sensor_config/experiment" />
     <remap from="franka_states" to="$(arg franka_state_topic)" />
   </node>
 
@@ -51,6 +70,10 @@
         required="true">
     <param name="operation" value="$(arg validated_calibration_action)" />
     <param name="interface_namespace" value="/space_assembly" />
+    <param name="robot_config_root"
+           value="/space_assembly/sensor_config/robot" />
+    <param name="maintenance_config_root"
+           value="/space_assembly/sensor_config/maintenance" />
     <remap from="franka_states" to="$(arg franka_state_topic)" />
   </node>
 </launch>

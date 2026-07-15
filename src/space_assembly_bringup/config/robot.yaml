@@ -36,7 +36,7 @@ sensor_extrinsics:
 gravity:
   base: [0.0, 0.0, -9.80665]
 
-# Franka load 均表达在 {E} 坐标系中。
+# Franka load 均表达在 {E} 坐标系中。 注：{E}与 {F} 坐标系在 Franka 末端完全重合，所以这个load配置没有问题。
 franka_load:
   mass: 0.609
   center_of_mass_ee: [0.0, 0.0, 0.132]

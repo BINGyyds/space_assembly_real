@@ -29,9 +29,9 @@ namespace transformations = space_assembly_common::transformations;
 
 namespace {
 
-constexpr const char *kRobotConfigRoot = "/space_assembly/config/robot";
-constexpr const char *kBenchmarkConfigRoot =
-    "/space_assembly/config/experiment/benchmark";
+constexpr const char *kDefaultRobotConfigRoot = "/space_assembly/config/robot";
+constexpr const char *kDefaultExperimentConfigRoot =
+    "/space_assembly/config/experiment";
 
 volatile std::sig_atomic_t g_sigint_requested = 0;
 
@@ -117,8 +117,8 @@ public:
                   ros::NodeHandle private_node_handle)
       : node_handle_(std::move(node_handle)),
         private_node_handle_(std::move(private_node_handle)),
-        robot_profile_(loadRobotProfile()),
-        configuration_(loadBenchmarkConfiguration()),
+        robot_profile_(loadRobotProfile(private_node_handle_)),
+        configuration_(loadBenchmarkConfiguration(private_node_handle_)),
         evaluator_(configuration_.criteria) {
     loadParameters();
     validateConfiguration();
@@ -173,22 +173,34 @@ public:
   }
 
 private:
-  static space_assembly_common::RobotKinematicsProfile loadRobotProfile() {
-    ros::NodeHandle node_handle(kRobotConfigRoot);
+  static space_assembly_common::RobotKinematicsProfile
+  loadRobotProfile(const ros::NodeHandle &private_node_handle) {
+    std::string robot_config_root;
+    private_node_handle.param<std::string>(
+        "robot_config_root", robot_config_root, kDefaultRobotConfigRoot);
+    ros::NodeHandle node_handle(robot_config_root);
     space_assembly_common::RobotKinematicsProfile profile;
     std::string detail;
     if (!space_assembly_common::loadRobotKinematicsProfile(node_handle,
                                                            &profile, &detail)) {
-      throw std::runtime_error("benchmark_runner invalid robot.yaml: " + detail);
+      throw std::runtime_error("benchmark_runner invalid robot.yaml: " +
+                               detail);
     }
     return profile;
   }
 
-  static benchmark::BenchmarkConfiguration loadBenchmarkConfiguration() {
-    ros::NodeHandle node_handle(kBenchmarkConfigRoot);
+  static benchmark::BenchmarkConfiguration
+  loadBenchmarkConfiguration(const ros::NodeHandle &private_node_handle) {
+    std::string experiment_config_root;
+    private_node_handle.param<std::string>("experiment_config_root",
+                                           experiment_config_root,
+                                           kDefaultExperimentConfigRoot);
+    ros::NodeHandle experiment_node(experiment_config_root);
+    ros::NodeHandle node_handle(experiment_node, "benchmark");
     XmlRpc::XmlRpcValue value;
     if (!node_handle.getParam("", value)) {
-      throw std::runtime_error("benchmark_runner fixed benchmark config root is missing");
+      throw std::runtime_error(
+          "benchmark_runner fixed benchmark config root is missing");
     }
     benchmark::BenchmarkConfiguration configuration;
     std::string detail;
@@ -223,17 +235,18 @@ private:
 
   void validateConfiguration() const {
     if (!validPathToken(trial_id_)) {
-      throw std::invalid_argument(
-          "benchmark_runner trial_id must be a "
-                                        "non-empty safe path token");
+      throw std::invalid_argument("benchmark_runner trial_id must be a "
+                                  "non-empty safe path token");
     }
     if (bias_ == nullptr) {
-      throw std::invalid_argument("benchmark_runner unknown bias_id: " + bias_id_);
+      throw std::invalid_argument("benchmark_runner unknown bias_id: " +
+                                  bias_id_);
     }
     std::string detail;
     if (!benchmark::validateBenchmarkExecutionConfiguration(
             configuration_, robot_profile_, &detail)) {
-      throw std::invalid_argument("benchmark_runner rejected execution: " + detail);
+      throw std::invalid_argument("benchmark_runner rejected execution: " +
+                                  detail);
     }
   }
 

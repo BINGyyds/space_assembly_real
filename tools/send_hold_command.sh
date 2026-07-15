@@ -14,7 +14,7 @@ if [[ -f /home/developer/catkin_ws/devel/setup.bash ]]; then
   source /home/developer/catkin_ws/devel/setup.bash
 fi
 
-# 发送保持当前 attachment 位姿的类型化命令。
+# 自行加载 experiment 配置快照，并在 controller/planner ready 后发送保持命令。
 exec roslaunch space_assembly_bringup command.launch \
   mode:=hold_current_tcp \
   "$@"

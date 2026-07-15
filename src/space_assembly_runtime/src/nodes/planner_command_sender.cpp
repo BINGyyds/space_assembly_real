@@ -7,9 +7,9 @@
 #include <controller_manager_msgs/ListControllers.h>
 #include <ros/names.h>
 #include <ros/ros.h>
-#include <space_assembly_common/ros_utils.h>
 #include <space_assembly_common/geometry.h>
 #include <space_assembly_common/robot_config.h>
+#include <space_assembly_common/ros_utils.h>
 #include <space_assembly_msgs/PlannerStatus.h>
 #include <space_assembly_msgs/TrajectoryCommand.h>
 #include <xmlrpcpp/XmlRpcValue.h>
@@ -19,7 +19,7 @@ namespace ros_params = space_assembly_common::ros_params;
 
 namespace {
 
-constexpr const char *kExperimentConfigRoot =
+constexpr const char *kDefaultExperimentConfigRoot =
     "/space_assembly/config/experiment";
 
 std::uint8_t parseMode(const std::string &name) {
@@ -114,6 +114,9 @@ private:
   void loadParameters() {
     private_node_handle_.param<std::string>(
         "interface_namespace", interface_namespace_, "/space_assembly");
+    private_node_handle_.param<std::string>("experiment_config_root",
+                                            experiment_config_root_,
+                                            kDefaultExperimentConfigRoot);
     std::string detail;
     if (!space_assembly_common::makeInterfaceNames(
             interface_namespace_, &interface_names_, &detail)) {
@@ -121,13 +124,12 @@ private:
           "planner_command_sender interface_namespace is invalid: " + detail);
     }
 
-    ros::NodeHandle experiment_node(kExperimentConfigRoot);
+    ros::NodeHandle experiment_node(experiment_config_root_);
     int schema_version = 0;
     if (!experiment_node.getParam("schema_version", schema_version) ||
         schema_version != 1) {
-      throw std::invalid_argument(
-          "planner_command_sender requires "
-                                        "experiment.yaml schema_version=1");
+      throw std::invalid_argument("planner_command_sender requires "
+                                  "experiment.yaml schema_version=1");
     }
 
     ros::NodeHandle trajectory_node(experiment_node, "trajectory");
@@ -151,15 +153,13 @@ private:
       throw std::invalid_argument(
           "planner_command_sender controller_name must not be empty");
     }
-    controller_manager_ns_ =
-        canonicalManagerNamespace(controller_manager_ns_);
+    controller_manager_ns_ = canonicalManagerNamespace(controller_manager_ns_);
     if (trajectory_profile_.empty() || command_id_.empty() ||
         !relative_delta_body_.allFinite() ||
         !std::isfinite(controller_wait_timeout_) ||
         controller_wait_timeout_ <= 0.0 ||
-        !std::isfinite(planner_wait_timeout_) ||
-        planner_wait_timeout_ <= 0.0 || !std::isfinite(result_timeout_) ||
-        result_timeout_ <= 0.0) {
+        !std::isfinite(planner_wait_timeout_) || planner_wait_timeout_ <= 0.0 ||
+        !std::isfinite(result_timeout_) || result_timeout_ <= 0.0) {
       throw std::invalid_argument(
           "planner_command_sender resolved configuration is invalid");
     }
@@ -260,6 +260,7 @@ private:
   ros::NodeHandle node_handle_;
   ros::NodeHandle private_node_handle_;
   std::string interface_namespace_;
+  std::string experiment_config_root_ = kDefaultExperimentConfigRoot;
   space_assembly_common::InterfaceNames interface_names_;
   std::string controller_name_ = "space_assembly_controller";
   std::string controller_manager_ns_ = "/controller_manager";

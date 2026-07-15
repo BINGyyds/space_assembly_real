@@ -21,7 +21,7 @@ namespace transformations = space_assembly_common::transformations;
 
 namespace {
 
-constexpr const char *kRobotConfigRoot = "/space_assembly/config/robot";
+constexpr const char *kDefaultRobotConfigRoot = "/space_assembly/config/robot";
 constexpr std::size_t kSampleCount = 100U;
 constexpr double kMaxJointSpeed = 0.01;
 constexpr double kWaitTimeout = 10.0;
@@ -103,12 +103,16 @@ int main(int argc, char **argv) {
   ros::init(argc, argv, "capture_benchmark_target");
   ros::NodeHandle private_nh("~");
 
+  std::string robot_config_root;
+  private_nh.param<std::string>("robot_config_root", robot_config_root,
+                                kDefaultRobotConfigRoot);
   std::string detail;
-  ros::NodeHandle robot_profile_nh(kRobotConfigRoot);
+  ros::NodeHandle robot_profile_nh(robot_config_root);
   space_assembly_common::RobotKinematicsProfile robot_profile;
   if (!space_assembly_common::loadRobotKinematicsProfile(
           robot_profile_nh, &robot_profile, &detail)) {
-    ROS_FATAL_STREAM("capture_benchmark_target: invalid robot.yaml: " << detail);
+    ROS_FATAL_STREAM(
+        "capture_benchmark_target: invalid robot.yaml: " << detail);
     return 1;
   }
 
@@ -141,7 +145,7 @@ int main(int argc, char **argv) {
   }
   if (!capture.ready()) {
     ROS_FATAL("capture_benchmark_target: ROS stopped before target capture "
-                  "completed");
+              "completed");
     return 1;
   }
 

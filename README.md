@@ -27,7 +27,7 @@ Franka Panda 真机实验仓库，基于 ROS1 Noetic，包含笛卡尔阻抗控�
 | `config/experiment.yaml` | 修改轨迹、接触判定、滤波或记录参数 |
 | `config/maintenance.yaml` | 修改回位或 FT 标定流程 |
 
-配置固定加载到 `/space_assembly/config/{robot,safety,control,experiment,maintenance}`。仓库不再维护 profile 目录、legacy 覆盖树或运行时配置解析器。
+hardware/control 会话使用 `/space_assembly/config/...`；sensor、command、benchmark 和 recorder 入口会从同一 YAML 加载各自的只读快照。这样独立工具不依赖其他 launch 遗留在 ROS 参数服务器中的状态。
 
 ## 构建
 
@@ -88,7 +88,7 @@ tools/run_benchmark_trial.sh bias_id:=B03 repeat_index:=2
 
 ## 传感器、记录与维护
 
-以下传感器和记录入口消费当前 hardware/control 会话的同一配置快照，应在前述两个终端就绪后启动；维护入口则必须先停止它们。
+传感器、记录与命令入口会自行加载所需配置，但运行时 topic 依赖仍需满足：raw 可独立启动，contact 只需要 hardware 的 Franka state，两个 recorder 可提前启动等待数据。
 
 ```bash
 # FT 原始数据或补偿后的接触力
@@ -107,6 +107,8 @@ tools/calibrate_ft_joint_poses.sh
 # 停止 franka_control 后，独占 FCI 回位
 tools/reset_home.sh
 ```
+
+`start_ft_contact_publisher.sh` 已包含 raw publisher，不要同时启动两个 FT 入口。`run_benchmark_trial.sh` 已包含接触检测和实验 recorder，也不要同时运行 `record_experiment.sh`。命令入口仍必须等待 controller/planner，维护工具仍必须避开 `franka_control` 的 FCI 占用。
 
 FT 补偿标定只有在 `valid`、`approved`、身份和质量指标全部通过时才启用。仓库当前保留的历史标定未经确认，因此接触力发布会按安全策略拒绝启动，直至完成并审核新标定。
 

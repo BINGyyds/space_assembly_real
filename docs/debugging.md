@@ -44,11 +44,39 @@ rosparam get /space_assembly/config/safety
 rosparam get /space_assembly/config/control
 rosparam get /space_assembly/config/experiment
 rosparam get /space_assembly/config/maintenance
+rosparam get /space_assembly/sensor_config
+rosparam get /space_assembly/command_config
+rosparam get /space_assembly/benchmark_config
+rosparam get /space_assembly/recording_config
 ```
 
-仓库没有 profile、legacy 或 override 配置树。配置 owner 为：hardware 负责 robot/safety，control 负责 control/experiment，传感器标定或独占维护流程负责 maintenance。若参数与 YAML 不一致，应停止 owner 及全部下游后重启；不要在会话运行中手工 `rosparam load`。
+仓库没有 legacy 或 override 配置树。hardware 负责全局 robot/safety，control 负责全局 control/experiment；sensor、command、benchmark 和 recorder 使用各自的只读快照。若参数与 YAML 不一致，应重启对应入口，不要在会话运行中手工 `rosparam load`。ROS 参数会在 launch 退出后继续保留，因此不能用“参数还存在”判断某个进程仍在运行。
 
 `robot.yaml` 或 `safety.yaml` 内容变化时必须同时更新相应身份/版本，并重启完整 hardware + control 会话。只修改磁盘文件或只重启 Controller 都不构成一次有效的新硬件安全会话。
+
+### 启动依赖矩阵
+
+各入口现在会自行加载所需 YAML；下表只列真实的 topic、service、FCI 和设备依赖：
+
+| 入口 | 必须先运行 | 不能同时运行或重复启动 |
+| --- | --- | --- |
+| `start_hardware.sh` | ROS master、机器人网络可用 | `reset_home.sh`、`calibrate_ft_joint_poses.sh` 或其他 FCI 客户端 |
+| `start_control_stack.sh` | hardware 且 safety ready | 第二个 torque controller/control stack |
+| `send_hold_command.sh` / `send_trajectory_command.sh` | hardware + control stack | 无；发送前确认当前没有未结束轨迹 |
+| `start_ft_raw_publisher.sh` | USB 串口可用 | contact publisher 或另一个 raw publisher |
+| `start_ft_contact_publisher.sh` | hardware（提供 Franka state） | 单独 raw publisher；本入口已经包含 raw |
+| `record_trajectory_tracking.sh` / `record_experiment.sh` | 无，可提前等待 topic | benchmark trial 已经包含 experiment recorder，不能重复记录同一 run |
+| `collect_ft_calibration_sample.sh` | hardware、机器人静止 | 单独 raw/contact publisher；采样入口已经包含 raw |
+| `solve_ft_calibration.sh` | 已有样本 CSV | 无，可在 hardware/control 停止后运行 |
+| `capture_benchmark_target.sh` | hardware、机器人稳定在完全对接位姿 | 无，不连接 FCI |
+| `run_benchmark_trial.sh` | hardware + control stack + contact publisher | 单独 `record_experiment.sh`；trial 已包含 detector/recorder |
+| `reset_home.sh` | `franka_control` 已停止、FCI 空闲 | hardware/control/其他 FCI 客户端；独立 FT raw 可继续运行 |
+| `calibrate_ft_joint_poses.sh` | `franka_control` 已停止、FCI 空闲 | hardware/control/单独 raw；本入口已经包含 raw |
+
+如果某个入口仍表现为“先启动另一个无关脚本才可用”，先查看该节点的
+`~robot_config_root`、`~experiment_config_root` 或 `~maintenance_config_root`，确认它指向
+对应的 `sensor_config`、`command_config`、`benchmark_config` 或 `recording_config` 快照，
+再检查真正缺失的 topic/service。不要用手工 `rosparam load` 掩盖问题。
 
 ## 3. 控制器与柔顺轴
 
@@ -195,6 +223,8 @@ runner 会先请求 controller cancel，再发布 `manual_abort` 终态并退出
 每次 trial 结束后如需回 home，先停止 benchmark、control 和 hardware。`tools/reset_home.sh` 直连 libfranka；若 `franka_control` 仍占用 FCI，它会连接失败。benchmark runner、目标采集和 recorder 本身都不连接 FCI。
 
 ## 6. FT 传感器
+
+raw publisher 可在未启动 hardware/control 时独立运行。contact publisher 会同时启动 raw，并需要 hardware 提供 Franka state，但不需要 torque controller 或 planner；不要同时运行两个 FT publisher 脚本。
 
 检查原始数据：
 

@@ -5,8 +5,8 @@
 #include <Eigen/Geometry>
 #include <franka_msgs/FrankaState.h>
 #include <ros/ros.h>
-#include <space_assembly_common/ros_utils.h>
 #include <space_assembly_common/geometry.h>
+#include <space_assembly_common/ros_utils.h>
 #include <space_assembly_msgs/FtWrenchStamped.h>
 
 #include "space_assembly_sensor/ft_calibration.h"
@@ -17,240 +17,263 @@ namespace {
 namespace transformations = space_assembly_common::transformations;
 namespace tcp_frame = space_assembly_common::tcp_frame;
 
-using space_assembly_sensor::FtSensorCalibrationConfig;
-using space_assembly_sensor::FtSensorCalibrationResult;
-using space_assembly_sensor::FtSensorProfile;
-using space_assembly_sensor::FtSensorWrenchTcp;
 using space_assembly_sensor::FtIngressStatus;
 using space_assembly_sensor::FtPairStatus;
 using space_assembly_sensor::FtSamplePair;
 using space_assembly_sensor::FtSamplePairer;
+using space_assembly_sensor::FtSensorCalibrationConfig;
+using space_assembly_sensor::FtSensorCalibrationResult;
+using space_assembly_sensor::FtSensorProfile;
+using space_assembly_sensor::FtSensorWrenchTcp;
 using space_assembly_sensor::FtWrenchFilter;
 
-constexpr const char *kRobotConfigNamespace =
-    "/space_assembly/config/robot";
-constexpr const char *kExperimentConfigNamespace =
+constexpr const char *kDefaultRobotConfigRoot = "/space_assembly/config/robot";
+constexpr const char *kDefaultExperimentConfigRoot =
     "/space_assembly/config/experiment";
 
 bool ingressAccepted(FtIngressStatus status) {
-    return status == FtIngressStatus::kAccepted ||
-           status == FtIngressStatus::kReplacedPendingRaw ||
-           status == FtIngressStatus::kSourceRestart;
+  return status == FtIngressStatus::kAccepted ||
+         status == FtIngressStatus::kReplacedPendingRaw ||
+         status == FtIngressStatus::kSourceRestart;
 }
 
 // 按当前 attachment TCP 姿态扣除零偏与工具重力，输出同坐标系下的接触 wrench。
 class FtSensorCompensator {
 public:
-    FtSensorCompensator(FtSensorCalibrationConfig config, FtSensorCalibrationResult calibration,
-                        tcp_frame::TcpFrameConfig tcp_config, double filter_cutoff_hz, std::string output_frame_id,
-                        std::string sensor_frame_id)
-        : config_(std::move(config)), calibration_(std::move(calibration)), tcp_config_(std::move(tcp_config)),
-          output_frame_id_(std::move(output_frame_id)), sensor_frame_id_(std::move(sensor_frame_id)),
-          filter_(filter_cutoff_hz) {}
+  FtSensorCompensator(FtSensorCalibrationConfig config,
+                      FtSensorCalibrationResult calibration,
+                      tcp_frame::TcpFrameConfig tcp_config,
+                      double filter_cutoff_hz, std::string output_frame_id,
+                      std::string sensor_frame_id)
+      : config_(std::move(config)), calibration_(std::move(calibration)),
+        tcp_config_(std::move(tcp_config)),
+        output_frame_id_(std::move(output_frame_id)),
+        sensor_frame_id_(std::move(sensor_frame_id)),
+        filter_(filter_cutoff_hz) {}
 
-    bool valid() const noexcept { return pairer_.valid() && filter_.valid(); }
+  bool valid() const noexcept { return pairer_.valid() && filter_.valid(); }
 
-    void wrenchCallback(
-        const space_assembly_msgs::FtWrenchStampedConstPtr &message) {
-        const auto steady_now = std::chrono::steady_clock::now();
-        if (message->header.frame_id != sensor_frame_id_) {
-            ROS_ERROR_STREAM_THROTTLE(1.0, "ft_sensor_contact_wrench_publisher: raw wrench frame `"
-                                               << message->header.frame_id << "` does not match fixed sensor frame `"
-                                               << sensor_frame_id_ << "`");
-            tryPublish(steady_now);
-            return;
-        }
-        reportIngress("raw wrench", pairer_.addRaw(*message, steady_now));
-        tryPublish(steady_now);
+  void
+  wrenchCallback(const space_assembly_msgs::FtWrenchStampedConstPtr &message) {
+    const auto steady_now = std::chrono::steady_clock::now();
+    if (message->header.frame_id != sensor_frame_id_) {
+      ROS_ERROR_STREAM_THROTTLE(
+          1.0, "ft_sensor_contact_wrench_publisher: raw wrench frame `"
+                   << message->header.frame_id
+                   << "` does not match fixed sensor frame `"
+                   << sensor_frame_id_ << "`");
+      tryPublish(steady_now);
+      return;
     }
+    reportIngress("raw wrench", pairer_.addRaw(*message, steady_now));
+    tryPublish(steady_now);
+  }
 
-    void stateCallback(const franka_msgs::FrankaStateConstPtr &message) {
-        const auto steady_now = std::chrono::steady_clock::now();
-        reportIngress("Franka state", pairer_.addState(*message, steady_now));
-        tryPublish(steady_now);
-    }
+  void stateCallback(const franka_msgs::FrankaStateConstPtr &message) {
+    const auto steady_now = std::chrono::steady_clock::now();
+    reportIngress("Franka state", pairer_.addState(*message, steady_now));
+    tryPublish(steady_now);
+  }
 
-    void setPublisher(const ros::Publisher &publisher) { publisher_ = publisher; }
+  void setPublisher(const ros::Publisher &publisher) { publisher_ = publisher; }
 
 private:
-    void reportIngress(const char *source, FtIngressStatus status) const {
-        if (!ingressAccepted(status)) {
-            ROS_WARN_STREAM_THROTTLE(
-                1.0, "ft_sensor_contact_wrench_publisher: rejected " << source
-                << " sample, ingress status = " << static_cast<int>(status));
-        }
+  void reportIngress(const char *source, FtIngressStatus status) const {
+    if (!ingressAccepted(status)) {
+      ROS_WARN_STREAM_THROTTLE(
+          1.0, "ft_sensor_contact_wrench_publisher: rejected "
+                   << source
+                   << " sample, ingress status = " << static_cast<int>(status));
+    }
+  }
+
+  void resetFilterHistory() {
+    filter_.reset();
+    has_filter_history_ = false;
+    last_published_raw_stamp_ = ros::Time();
+  }
+
+  void tryPublish(std::chrono::steady_clock::time_point steady_now) {
+    FtSamplePair pair;
+    const FtPairStatus pair_status =
+        pairer_.takeNext(ros::Time::now(), steady_now, &pair);
+    if (pair_status != FtPairStatus::kReady) {
+      if (pair_status != FtPairStatus::kNoPendingRaw &&
+          pair_status != FtPairStatus::kWaitingForState) {
+        ROS_WARN_STREAM_THROTTLE(1.0, "ft_sensor_contact_wrench_publisher: "
+                                      "wrench/state pair rejected, status = "
+                                          << static_cast<int>(pair_status));
+      }
+      return;
     }
 
-    void resetFilterHistory() {
-        filter_.reset();
-        has_filter_history_ = false;
-        last_published_raw_stamp_ = ros::Time();
+    const Eigen::Matrix4d transform_base_ee =
+        transformations::transformFromFrankaArray(pair.state.O_T_EE);
+    const Eigen::Matrix3d rotation_base_tcp =
+        tcp_frame::transformBaseTcp(transform_base_ee,
+                                    tcp_config_.transform_ee_tcp)
+            .block<3, 3>(0, 0);
+
+    // 使用当前 TCP 姿态计算工具重力项，再从原始六维力中扣除。
+    const auto raw_wrench = transformations::vectorFromWrench(pair.raw.wrench);
+    const Eigen::Vector3d raw_force_sensor = raw_wrench.head<3>();
+    const Eigen::Vector3d raw_torque_sensor = raw_wrench.tail<3>();
+    FtSensorWrenchTcp contact;
+    if (!space_assembly_sensor::compensateFtSensorWrenchChecked(
+            config_, calibration_, rotation_base_tcp, raw_force_sensor,
+            raw_torque_sensor, &contact)) {
+      ROS_ERROR_THROTTLE(1.0, "ft_sensor_contact_wrench_publisher: FT "
+                              "compensation rejected current sample");
+      resetFilterHistory();
+      return;
     }
 
-    void tryPublish(std::chrono::steady_clock::time_point steady_now) {
-        FtSamplePair pair;
-        const FtPairStatus pair_status =
-            pairer_.takeNext(ros::Time::now(), steady_now, &pair);
-        if (pair_status != FtPairStatus::kReady) {
-            if (pair_status != FtPairStatus::kNoPendingRaw &&
-                pair_status != FtPairStatus::kWaitingForState) {
-                ROS_WARN_STREAM_THROTTLE(
-                    1.0, "ft_sensor_contact_wrench_publisher: "
-                                         "wrench/state pair rejected, status = "
-                    << static_cast<int>(pair_status));
-            }
-            return;
-        }
-
-        const Eigen::Matrix4d transform_base_ee = transformations::transformFromFrankaArray(pair.state.O_T_EE);
-        const Eigen::Matrix3d rotation_base_tcp =
-            tcp_frame::transformBaseTcp(transform_base_ee, tcp_config_.transform_ee_tcp).block<3, 3>(0, 0);
-
-        // 使用当前 TCP 姿态计算工具重力项，再从原始六维力中扣除。
-        const auto raw_wrench =
-            transformations::vectorFromWrench(pair.raw.wrench);
-        const Eigen::Vector3d raw_force_sensor = raw_wrench.head<3>();
-        const Eigen::Vector3d raw_torque_sensor = raw_wrench.tail<3>();
-        FtSensorWrenchTcp contact;
-        if (!space_assembly_sensor::compensateFtSensorWrenchChecked(
-                config_, calibration_, rotation_base_tcp, raw_force_sensor,
-                raw_torque_sensor, &contact)) {
-            ROS_ERROR_THROTTLE(
-                1.0, "ft_sensor_contact_wrench_publisher: FT "
-                                    "compensation rejected current sample");
-            resetFilterHistory();
-            return;
-        }
-
-        FtSensorWrenchTcp filtered_contact;
-        bool filter_ok = false;
-        if (pair.reset_filter || !has_filter_history_) {
-            filter_.reset();
-            filter_ok = filter_.seed(contact, &filtered_contact);
-        } else {
-            const double source_dt =
-                (pair.raw.header.stamp - last_published_raw_stamp_).toSec();
-            filter_ok = filter_.update(contact, source_dt, &filtered_contact);
-        }
-        if (!filter_ok) {
-            ROS_ERROR_THROTTLE(
-                1.0, "ft_sensor_contact_wrench_publisher: physical "
-                               "low-pass filter rejected current sample");
-            resetFilterHistory();
-            return;
-        }
-
-        space_assembly_msgs::FtWrenchStamped output;
-        output.header = pair.raw.header;
-        output.header.frame_id = output_frame_id_;
-        output.source_frame_number = pair.raw.source_frame_number;
-        output.wrench.force.x = filtered_contact.force.x();
-        output.wrench.force.y = filtered_contact.force.y();
-        output.wrench.force.z = filtered_contact.force.z();
-        output.wrench.torque.x = filtered_contact.torque.x();
-        output.wrench.torque.y = filtered_contact.torque.y();
-        output.wrench.torque.z = filtered_contact.torque.z();
-        publisher_.publish(output);
-        has_filter_history_ = true;
-        last_published_raw_stamp_ = pair.raw.header.stamp;
+    FtSensorWrenchTcp filtered_contact;
+    bool filter_ok = false;
+    if (pair.reset_filter || !has_filter_history_) {
+      filter_.reset();
+      filter_ok = filter_.seed(contact, &filtered_contact);
+    } else {
+      const double source_dt =
+          (pair.raw.header.stamp - last_published_raw_stamp_).toSec();
+      filter_ok = filter_.update(contact, source_dt, &filtered_contact);
+    }
+    if (!filter_ok) {
+      ROS_ERROR_THROTTLE(1.0, "ft_sensor_contact_wrench_publisher: physical "
+                              "low-pass filter rejected current sample");
+      resetFilterHistory();
+      return;
     }
 
-    FtSensorCalibrationConfig config_;
-    FtSensorCalibrationResult calibration_;
-    tcp_frame::TcpFrameConfig tcp_config_;
-    std::string output_frame_id_;
-    std::string sensor_frame_id_;
-    ros::Publisher publisher_;
-    FtSamplePairer pairer_;
-    FtWrenchFilter filter_;
-    bool has_filter_history_ = false;
-    ros::Time last_published_raw_stamp_;
+    space_assembly_msgs::FtWrenchStamped output;
+    output.header = pair.raw.header;
+    output.header.frame_id = output_frame_id_;
+    output.source_frame_number = pair.raw.source_frame_number;
+    output.wrench.force.x = filtered_contact.force.x();
+    output.wrench.force.y = filtered_contact.force.y();
+    output.wrench.force.z = filtered_contact.force.z();
+    output.wrench.torque.x = filtered_contact.torque.x();
+    output.wrench.torque.y = filtered_contact.torque.y();
+    output.wrench.torque.z = filtered_contact.torque.z();
+    publisher_.publish(output);
+    has_filter_history_ = true;
+    last_published_raw_stamp_ = pair.raw.header.stamp;
+  }
+
+  FtSensorCalibrationConfig config_;
+  FtSensorCalibrationResult calibration_;
+  tcp_frame::TcpFrameConfig tcp_config_;
+  std::string output_frame_id_;
+  std::string sensor_frame_id_;
+  ros::Publisher publisher_;
+  FtSamplePairer pairer_;
+  FtWrenchFilter filter_;
+  bool has_filter_history_ = false;
+  ros::Time last_published_raw_stamp_;
 };
 
 } // namespace
 
 int main(int argc, char **argv) {
-    ros::init(argc, argv, "ft_sensor_contact_wrench_publisher");
-    ros::NodeHandle nh;
-    ros::NodeHandle private_nh("~");
+  ros::init(argc, argv, "ft_sensor_contact_wrench_publisher");
+  ros::NodeHandle nh;
+  ros::NodeHandle private_nh("~");
 
-    std::string interface_namespace;
-    std::string output_frame_id;
-    double filter_cutoff_hz = 0.0;
+  std::string interface_namespace;
+  std::string robot_config_root;
+  std::string experiment_config_root;
+  std::string output_frame_id;
+  double filter_cutoff_hz = 0.0;
 
-    private_nh.param<std::string>("interface_namespace", interface_namespace,
-                                  "/space_assembly");
-    space_assembly_common::InterfaceNames interface_names;
-    std::string detail;
-    if (!space_assembly_common::makeInterfaceNames(
-            interface_namespace, &interface_names, &detail)) {
-        ROS_FATAL_STREAM("ft_sensor_contact_wrench_publisher: invalid "
-                         "`interface_namespace`: "
-                         << detail);
-        return 1;
-    }
-    ros::NodeHandle public_node_handle(interface_namespace);
-    // 安装外参、标定结果与实验滤波参数均从固定根读取一次。
-    ros::NodeHandle robot_profile_nh(kRobotConfigNamespace);
-    FtSensorProfile sensor_profile;
-    if (!space_assembly_sensor::loadFtSensorProfile(robot_profile_nh, &sensor_profile, &detail)) {
-        ROS_FATAL_STREAM("ft_sensor_contact_wrench_publisher: failed to read "
-                         "robot.yaml from fixed root `"
-                         << kRobotConfigNamespace << "`: " << detail);
-        return 1;
-    }
-    if (!space_assembly_sensor::validateFtSensorCompensationReadiness(
-            sensor_profile, space_assembly_sensor::defaultFtSensorCompensationLimits(), &detail)) {
-        ROS_FATAL_STREAM("ft_sensor_contact_wrench_publisher: calibration is not ready: " << detail);
-        return 1;
-    }
-    tcp_frame::TcpFrameConfig tcp_config = sensor_profile.robot.tcp;
-    output_frame_id = sensor_profile.robot.tcp.frame_id;
+  private_nh.param<std::string>("interface_namespace", interface_namespace,
+                                "/space_assembly");
+  private_nh.param<std::string>("robot_config_root", robot_config_root,
+                                kDefaultRobotConfigRoot);
+  private_nh.param<std::string>("experiment_config_root",
+                                experiment_config_root,
+                                kDefaultExperimentConfigRoot);
+  space_assembly_common::InterfaceNames interface_names;
+  std::string detail;
+  if (!space_assembly_common::makeInterfaceNames(interface_namespace,
+                                                 &interface_names, &detail)) {
+    ROS_FATAL_STREAM("ft_sensor_contact_wrench_publisher: invalid "
+                     "`interface_namespace`: "
+                     << detail);
+    return 1;
+  }
+  ros::NodeHandle public_node_handle(interface_namespace);
+  // 安装外参、标定结果与实验滤波参数均从本进程快照读取一次。
+  ros::NodeHandle robot_profile_nh(robot_config_root);
+  FtSensorProfile sensor_profile;
+  if (!space_assembly_sensor::loadFtSensorProfile(robot_profile_nh,
+                                                  &sensor_profile, &detail)) {
+    ROS_FATAL_STREAM("ft_sensor_contact_wrench_publisher: failed to read "
+                     "robot.yaml from config root `"
+                     << robot_config_root << "`: " << detail);
+    return 1;
+  }
+  if (!space_assembly_sensor::validateFtSensorCompensationReadiness(
+          sensor_profile,
+          space_assembly_sensor::defaultFtSensorCompensationLimits(),
+          &detail)) {
+    ROS_FATAL_STREAM(
+        "ft_sensor_contact_wrench_publisher: calibration is not ready: "
+        << detail);
+    return 1;
+  }
+  tcp_frame::TcpFrameConfig tcp_config = sensor_profile.robot.tcp;
+  output_frame_id = sensor_profile.robot.tcp.frame_id;
 
-    ros::NodeHandle experiment_nh(kExperimentConfigNamespace);
-    if (!experiment_nh.getParam("ft_contact/filter_cutoff_hz",
-                                filter_cutoff_hz)) {
-        ROS_FATAL_STREAM("ft_sensor_contact_wrench_publisher: missing required parameter `"
-                         << kExperimentConfigNamespace
-                         << "/ft_contact/filter_cutoff_hz`");
-        return 1;
-    }
+  ros::NodeHandle experiment_nh(experiment_config_root);
+  if (!experiment_nh.getParam("ft_contact/filter_cutoff_hz",
+                              filter_cutoff_hz)) {
+    ROS_FATAL_STREAM(
+        "ft_sensor_contact_wrench_publisher: missing required parameter `"
+        << experiment_config_root << "/ft_contact/filter_cutoff_hz`");
+    return 1;
+  }
 
-    FtSensorCalibrationConfig config;
-    config.sensor_id = sensor_profile.sensor_id;
-    config.rotation_tcp_sensor = sensor_profile.rotation_tcp_sensor;
-    config.position_tcp_sensor = sensor_profile.position_tcp_sensor;
-    config.gravity_base = sensor_profile.gravity_base;
-    const FtSensorCalibrationResult calibration = sensor_profile.calibration;
+  FtSensorCalibrationConfig config;
+  config.sensor_id = sensor_profile.sensor_id;
+  config.rotation_tcp_sensor = sensor_profile.rotation_tcp_sensor;
+  config.position_tcp_sensor = sensor_profile.position_tcp_sensor;
+  config.gravity_base = sensor_profile.gravity_base;
+  const FtSensorCalibrationResult calibration = sensor_profile.calibration;
 
-    FtSensorCompensator compensator(config, calibration, tcp_config, filter_cutoff_hz, output_frame_id,
-                                    sensor_profile.sensor_frame_id);
-    if (!compensator.valid()) {
-        ROS_FATAL_STREAM("ft_sensor_contact_wrench_publisher: "
-            "ft_contact/filter_cutoff_hz must be finite and positive, value = "
-                         << filter_cutoff_hz);
-        return 1;
-    }
-    ros::Subscriber wrench_subscriber =
-        public_node_handle.subscribe(interface_names.raw_wrench, 20,
-                                     &FtSensorCompensator::wrenchCallback,
-                                     &compensator);
-    ros::Subscriber state_subscriber =
-        nh.subscribe("franka_states", 20, &FtSensorCompensator::stateCallback,
-                     &compensator);
-    ros::Publisher publisher =
-        public_node_handle.advertise<space_assembly_msgs::FtWrenchStamped>(
-            interface_names.contact_wrench, 10);
-    compensator.setPublisher(publisher);
+  FtSensorCompensator compensator(config, calibration, tcp_config,
+                                  filter_cutoff_hz, output_frame_id,
+                                  sensor_profile.sensor_frame_id);
+  if (!compensator.valid()) {
+    ROS_FATAL_STREAM(
+        "ft_sensor_contact_wrench_publisher: "
+        "ft_contact/filter_cutoff_hz must be finite and positive, value = "
+        << filter_cutoff_hz);
+    return 1;
+  }
+  ros::Subscriber wrench_subscriber = public_node_handle.subscribe(
+      interface_names.raw_wrench, 20, &FtSensorCompensator::wrenchCallback,
+      &compensator);
+  ros::Subscriber state_subscriber = nh.subscribe(
+      "franka_states", 20, &FtSensorCompensator::stateCallback, &compensator);
+  ros::Publisher publisher =
+      public_node_handle.advertise<space_assembly_msgs::FtWrenchStamped>(
+          interface_names.contact_wrench, 10);
+  compensator.setPublisher(publisher);
 
-    ROS_INFO_STREAM("ft_sensor_contact_wrench_publisher: raw wrench topic = "
-                    << wrench_subscriber.getTopic());
-    ROS_INFO_STREAM("ft_sensor_contact_wrench_publisher: Franka state topic = "
-                    << state_subscriber.getTopic());
-    ROS_INFO_STREAM("ft_sensor_contact_wrench_publisher: output topic = "
-                    << publisher.getTopic());
-    ROS_INFO_STREAM("ft_sensor_contact_wrench_publisher: contact wrench filter_cutoff_hz = "
-                    << filter_cutoff_hz);
-    ros::spin();
-    return 0;
+  ROS_INFO_STREAM("ft_sensor_contact_wrench_publisher: raw wrench topic = "
+                  << wrench_subscriber.getTopic());
+  ROS_INFO_STREAM("ft_sensor_contact_wrench_publisher: Franka state topic = "
+                  << state_subscriber.getTopic());
+  ROS_INFO_STREAM("ft_sensor_contact_wrench_publisher: output topic = "
+                  << publisher.getTopic());
+  ROS_INFO_STREAM(
+      "ft_sensor_contact_wrench_publisher: contact wrench filter_cutoff_hz = "
+      << filter_cutoff_hz);
+  ROS_INFO_STREAM("ft_sensor_contact_wrench_publisher: robot config root = "
+                  << robot_config_root);
+  ROS_INFO_STREAM(
+      "ft_sensor_contact_wrench_publisher: experiment config root = "
+      << experiment_config_root);
+  ros::spin();
+  return 0;
 }

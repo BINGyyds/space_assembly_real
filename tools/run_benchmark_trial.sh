@@ -16,6 +16,7 @@ fi
 
 # 执行一个 benchmark trial 并记录结果。hardware、control 和 FT contact
 # publisher 必须在其他终端中已启动，例如 bias_id:=B03 repeat_index:=2。
+# 本入口已经包含 contact detector 和 experiment recorder，不要另开 record_experiment.sh。
 exec roslaunch space_assembly_bringup benchmark.launch \
   action:=trial \
   "$@"

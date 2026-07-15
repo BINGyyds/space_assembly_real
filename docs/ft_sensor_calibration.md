@@ -134,6 +134,8 @@ index, raw 六维力均值, 当前 attachment TCP 旋转矩阵
 tools/solve_ft_calibration.sh
 ```
 
+求解入口只依赖 CSV 以及自身加载的 robot/maintenance 配置快照，不要求 Franka state，也不启动 raw publisher，因此可在 hardware/control 停止后离线运行。
+
 默认输入/输出：
 
 ```text
@@ -229,6 +231,8 @@ tools/start_ft_contact_publisher.sh
 ```
 
 `ft_sensor_contact_wrench_publisher` 仍然需要订阅 `/franka_state_controller/franka_states` 来计算当前 `attachment` 姿态。实际实验时，需要先由 `tools/start_hardware.sh` 提供 Franka state；补偿入口本身不启动 `franka_control`。
+
+补偿入口会自行加载 robot/experiment 配置快照，不要求启动 torque controller 或 planner，也不要同时启动单独的 raw publisher。
 
 补偿公式为：
 

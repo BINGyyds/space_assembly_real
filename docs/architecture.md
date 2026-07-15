@@ -151,6 +151,12 @@ Controller 初始化时必须观察到相同身份和 `ready=true`，否则拒�
 /space_assembly/config/control
 /space_assembly/config/experiment
 /space_assembly/config/maintenance
+/space_assembly/sensor_config/robot
+/space_assembly/sensor_config/experiment
+/space_assembly/sensor_config/maintenance
+/space_assembly/command_config/experiment
+/space_assembly/benchmark_config/robot
+/space_assembly/benchmark_config/experiment
 /space_assembly/recording_config/robot
 /space_assembly/recording_config/experiment
 ```
@@ -159,10 +165,10 @@ Controller 初始化时必须观察到相同身份和 `ready=true`，否则拒�
 | --- | --- |
 | `hardware.launch` | 唯一加载 robot/safety；启动 `franka_control`、load、collision 和安全握手 |
 | `control.launch` | 唯一加载 control/experiment；选择 controller/frame 并启动控制器和 planner |
-| `command.launch` | 只消费当前 experiment 快照并发送命令 |
-| `sensor.launch` | 只消费 robot/experiment；calibration 模式独占加载 maintenance |
+| `command.launch` | 加载 command 专用 experiment 快照，等待 controller/planner 后发送命令 |
+| `sensor.launch` | 加载 sensor 专用快照；raw 独立，contact 只依赖 Franka state，solve 可离线运行 |
 | `experiment.launch` | 加载 recorder 专用 robot/experiment 只读快照并等待数据 |
 | `maintenance.launch` | hardware 停止后独占加载 robot/maintenance，执行回位或关节姿态标定 |
-| `benchmark.launch` | 读取现有配置快照，执行目标采集或单次 benchmark trial 与记录 |
+| `benchmark.launch` | 加载 benchmark 专用 robot/experiment 快照，执行目标采集或单次 trial 与记录 |
 
-每个活动会话的正式全局配置根只有一个 owner。owner 在启动时先清空再加载，其他控制节点只读同一参数快照，避免运行中的节点各自读取到不同版本。recorder 是例外：它在独立命名空间加载同一份 YAML 快照，因此可以先于 hardware/control 启动并等待 topic，也不会被后续全局配置重载影响。修改 robot/safety 时必须递增相应身份/版本并重启 hardware 及全部下游；修改 control/experiment 时重启 control 及其下游。维护 launch 与 hardware 会话禁止并行。
+hardware/control 的正式全局配置根各有唯一 owner，并在启动时先清空再加载。sensor、command、benchmark 和 recorder 则在独立命名空间加载同一 YAML 的只读快照，避免其启动结果依赖其他 launch 的先后顺序或 ROS 参数残留。配置快照只消除参数耦合，不消除真实数据依赖：contact 仍需 Franka state，command 仍需 controller/planner，benchmark trial 仍需 hardware/control/contact。修改配置后应重启使用该配置的对应进程；维护 launch 与 hardware 会话禁止并行。

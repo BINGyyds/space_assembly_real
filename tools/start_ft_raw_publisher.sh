@@ -15,5 +15,5 @@ if [[ -f /home/developer/catkin_ws/devel/setup.bash ]]; then
 fi
 
 # 启动 HPS74B 六维力传感器读取节点，"$@" 会原样透传 launch 参数。
-# 需先启动 hardware 会话以提供固定 robot 配置；默认从 /dev/ttyUSB0 读取。
+# 本入口自行加载 robot 配置快照，不依赖 hardware/control；默认从 /dev/ttyUSB0 读取。
 exec roslaunch space_assembly_bringup sensor.launch mode:=raw "$@"
