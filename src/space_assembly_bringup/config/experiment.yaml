@@ -15,7 +15,7 @@ trajectory:
     default_segment_durations: [10.0]
   command:
     command_id: trajectory_command
-    trajectory_profile: single_test
+    trajectory_profile: circle_test
     mode: profile
     target_type: relative_to_current_tcp
     relative_delta_body: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
@@ -44,9 +44,9 @@ trajectory:
       hold_last_point: true
       circle:
         radius: 0.02
-        approach_duration: 4.0
-        duration: 10.0
-        return_duration: 4.0
+        approach_duration: 5.0
+        duration: 40.0
+        return_duration: 5.0
         revolutions: 1.0
         direction: cw
         trajectory_dt: 0.005

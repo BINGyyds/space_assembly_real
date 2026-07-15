@@ -7,16 +7,16 @@ schema_version: 1
 controllers:
   classical:
     algorithm: classical
-    stiffness: [2000.0, 2000.0, 300.0, 100.0, 100.0, 100.0]
-    damping: [100.0, 100.0, 100.0, 20.0, 20.0, 20.0]
+    stiffness: [200.0, 200.0, 200.0, 100.0, 100.0, 100.0]
+    damping: [50.0, 50.0, 50.0, 20.0, 20.0, 20.0]
     nullspace:
       stiffness: 1.0
       damping: 0.5
   se3:
     algorithm: se3
     # 保留已在真机使用的各向同性 SE(3) 基线。
-    stiffness: [2000.0, 2000.0, 2000.0, 500.0, 500.0, 500.0]
-    damping: [100.0, 100.0, 100.0, 50.0, 50.0, 50.0]
+    stiffness: [200.0, 200.0, 200.0, 100.0, 100.0, 100.0]
+    damping: [50.0, 50.0, 50.0, 20.0, 20.0, 20.0]
     apparent_inertia: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
     nullspace:
       stiffness: 1.0
@@ -24,7 +24,7 @@ controllers:
 
 filters:
   # 设为 0.0 时禁用 Jdot*qdot 补偿，用于真机 A/B 排查数值微分噪声。
-  jacobian_dot_cutoff_hz: 10.0
+  jacobian_dot_cutoff_hz: 0.0
 
 # 非实时控制诊断：
 # - enabled: 发布控制中间量，不改变 1 kHz 控制律。
