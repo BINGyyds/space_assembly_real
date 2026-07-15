@@ -1,5 +1,6 @@
 #include "space_assembly_control/controller_safety.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace space_assembly_control {
@@ -35,9 +36,6 @@ ControllerStateMachine::transition(ReferenceEvent event, bool model_healthy,
   }
   if (!model_healthy) {
     return latchHardFault(ControllerFaultCode::kInvalidModel);
-  }
-  if (!std::isfinite(steady_dt) || steady_dt <= 0.0) {
-    return latchHardFault(ControllerFaultCode::kInvalidPeriod);
   }
   if (state_ == ControllerState::kFaultHold) {
     return decision();
@@ -91,7 +89,9 @@ ControllerStateMachine::transition(ReferenceEvent event, bool model_healthy,
   }
 
   if (state_ == ControllerState::kTrackingHold) {
-    tracking_hold_elapsed_ += steady_dt;
+    const double elapsed_dt =
+        std::isfinite(steady_dt) && steady_dt > 0.0 ? steady_dt : 0.0;
+    tracking_hold_elapsed_ += elapsed_dt;
     if (tracking_hold_elapsed_ >= kTrackingHoldLeaseSeconds) {
       return enterHold();
     }
@@ -254,12 +254,10 @@ TorqueSafetyGuard::previewNormal(const math::Vector7d &desired_torque,
   if (!trusted_) {
     return resultWithStatus(TorqueSafetyStatus::kUninitialized);
   }
-  if (!std::isfinite(steady_dt) || steady_dt <= 0.0) {
-    return resultWithStatus(TorqueSafetyStatus::kInvalidPeriod);
-  }
-
   const auto &hard = approvedTorqueSafetyHardLimits();
-  const double rate_period = std::min(steady_dt, limits_.rate_period_cap);
+  const double elapsed_dt =
+      std::isfinite(steady_dt) && steady_dt > 0.0 ? steady_dt : 0.0;
+  const double rate_period = std::min(elapsed_dt, limits_.rate_period_cap);
   math::Vector7d lower;
   math::Vector7d upper;
   math::Vector7d absolute_lower;
@@ -326,12 +324,10 @@ TorqueSafetyGuard::applyEmergencyZero(double steady_dt) noexcept {
   if (!trusted_) {
     return resultWithStatus(TorqueSafetyStatus::kUninitialized);
   }
-  if (!std::isfinite(steady_dt) || steady_dt <= 0.0) {
-    return resultWithStatus(TorqueSafetyStatus::kInvalidPeriod);
-  }
-
   const auto &hard = approvedTorqueSafetyHardLimits();
-  const double rate_period = std::min(steady_dt, kApprovedRatePeriodCap);
+  const double elapsed_dt =
+      std::isfinite(steady_dt) && steady_dt > 0.0 ? steady_dt : 0.0;
+  const double rate_period = std::min(elapsed_dt, kApprovedRatePeriodCap);
   TorqueSafetyResult result;
   result.status = TorqueSafetyStatus::kOk;
   for (Eigen::Index index = 0; index < trusted_command_.size(); ++index) {
@@ -408,19 +404,18 @@ ControllerCore::decide(ReferenceEvent event,
                        ControllerFaultCode reference_fault, bool model_healthy,
                        double steady_dt) noexcept {
   ControllerTransitionDecision transition;
-  if (!std::isfinite(steady_dt) || steady_dt <= 0.0) {
-    transition =
-        state_machine_.latchHardFault(ControllerFaultCode::kInvalidPeriod);
-  } else if (!model_healthy) {
+  if (!model_healthy) {
     transition =
         state_machine_.latchHardFault(ControllerFaultCode::kInvalidModel);
   } else {
+    const double elapsed_dt =
+        std::isfinite(steady_dt) && steady_dt > 0.0 ? steady_dt : 0.0;
     if (event == ReferenceEvent::kReferenceFault &&
         reference_fault != ControllerFaultCode::kNone &&
         reference_fault != ControllerFaultCode::kInvalidReference) {
       transition = state_machine_.latchFault(reference_fault, true);
     } else {
-      transition = state_machine_.transition(event, true, steady_dt);
+      transition = state_machine_.transition(event, true, elapsed_dt);
     }
     return makeDecision(transition);
   }
@@ -458,11 +453,13 @@ ControllerCore::apply(const ControllerCoreDecision &decision,
     return applyEmergency(hard, steady_dt);
   }
 
+  const double elapsed_dt =
+      std::isfinite(steady_dt) && steady_dt > 0.0 ? steady_dt : 0.0;
   absolute_saturation_duration_ =
-      safety.absolute_saturated ? absolute_saturation_duration_ + steady_dt
+      safety.absolute_saturated ? absolute_saturation_duration_ + elapsed_dt
                                 : 0.0;
   rate_saturation_duration_ =
-      safety.rate_saturated ? rate_saturation_duration_ + steady_dt : 0.0;
+      safety.rate_saturated ? rate_saturation_duration_ + elapsed_dt : 0.0;
 
   ControllerCoreDecision effective_decision = decision;
   if (state_machine_.state() != ControllerState::kFaultHold &&
@@ -621,10 +618,6 @@ RobotHealthFault RobotHealthGate::update(const RobotHealthData &data,
   if (fault_ != RobotHealthFault::kNone) {
     return fault_;
   }
-  if (!std::isfinite(steady_dt) || steady_dt <= 0.0) {
-    fault_ = RobotHealthFault::kInvalidPeriod;
-    return fault_;
-  }
   if (!std::isfinite(data.control_command_success_rate)) {
     fault_ = RobotHealthFault::kInvalidData;
     return fault_;
@@ -634,7 +627,9 @@ RobotHealthFault RobotHealthGate::update(const RobotHealthData &data,
     return fault_;
   }
   if (data.control_command_success_rate < kMinimumCommandSuccessRate) {
-    low_success_duration_ += steady_dt;
+    const double elapsed_dt =
+        std::isfinite(steady_dt) && steady_dt > 0.0 ? steady_dt : 0.0;
+    low_success_duration_ += elapsed_dt;
     if (!std::isfinite(low_success_duration_)) {
       fault_ = RobotHealthFault::kInvalidData;
     } else if (low_success_duration_ >= kLowSuccessFaultSeconds) {

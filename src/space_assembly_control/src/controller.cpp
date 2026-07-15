@@ -127,12 +127,19 @@ void Controller::starting(const ros::Time &time) {
 
   robot_health_gate_.reset();
   runtime_.starting(time, model_data);
-  controller_core_->restart(model_data.tau_commanded);
+  controller_core_->restart(model_data.coriolis);
   resetSelectedAlgorithm();
   if (!math::allFinite(model_data)) {
     controller_core_->latchHardFault(ControllerFaultCode::kInvalidModel);
   }
   deadline_overrun_count_ = 0;
+
+  // Match the pre-refactor handoff: command Coriolis compensation before the
+  // first realtime update, without making startup depend on the first period.
+  for (std::size_t index = 0; index < joint_handles_.size(); ++index) {
+    joint_handles_[index].setCommand(
+        model_data.coriolis[static_cast<Eigen::Index>(index)]);
+  }
 }
 
 void Controller::update(const ros::Time &time, const ros::Duration &period) {
@@ -145,6 +152,7 @@ void Controller::update(const ros::Time &time, const ros::Duration &period) {
       steady_dt > configuration_.torque_safety_limits.max_period) {
     ++deadline_overrun_count_;
   }
+
   RobotHealthData health_data;
   health_data.robot_mode_move = model_data.robot_mode_move;
   health_data.has_robot_error = model_data.has_robot_error;

@@ -1,5 +1,6 @@
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 
@@ -98,6 +99,9 @@ private:
 
   void statusCallback(
       const space_assembly_msgs::ControllerStatusConstPtr &status) {
+    last_fault_code_ = status->fault_code;
+    last_control_period_ = status->control_period;
+    last_deadline_overrun_count_ = status->deadline_overrun_count;
     const bool hard_fault =
         status->hard_fault ||
         status->state ==
@@ -126,7 +130,11 @@ private:
     policy_.recordStopAttempt(now, stop_succeeded);
     if (stop_succeeded) {
       ROS_WARN_STREAM("controller_watchdog: stopped controller after HARD_FAULT '"
-                      << controller_name_ << "'");
+                      << controller_name_ << "', fault_code="
+                      << last_fault_code_
+                      << ", control_period=" << last_control_period_
+                      << ", deadline_overrun_count="
+                      << last_deadline_overrun_count_);
     } else if (!call_succeeded) {
       ROS_ERROR_STREAM("controller_watchdog: switch_controller transport "
                              "failure; retrying in "
@@ -149,6 +157,9 @@ private:
   ros::ServiceClient switch_client_;
   ros::Subscriber status_subscriber_;
   ros::SteadyTimer poll_timer_;
+  std::uint16_t last_fault_code_{0U};
+  double last_control_period_{0.0};
+  std::uint64_t last_deadline_overrun_count_{0U};
 };
 
 } // namespace

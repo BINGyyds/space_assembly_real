@@ -59,8 +59,7 @@ void ClassicalImpedanceAlgorithm::reset() noexcept {
 
 bool ClassicalImpedanceAlgorithm::update(const ImpedanceInput &input,
                                          ImpedanceOutput *output) noexcept {
-  if (output == nullptr || !config_valid_ || !inputAllFinite(input) ||
-      input.dt <= 0.0) {
+  if (output == nullptr || !config_valid_ || !inputAllFinite(input)) {
     return false;
   }
 

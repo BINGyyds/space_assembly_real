@@ -69,8 +69,7 @@ void Se3ImpedanceAlgorithm::reset() noexcept {
 
 bool Se3ImpedanceAlgorithm::update(const ImpedanceInput &input,
                                    ImpedanceOutput *output) noexcept {
-  if (output == nullptr || !config_valid_ || !inputAllFinite(input) ||
-      input.dt <= 0.0) {
+  if (output == nullptr || !config_valid_ || !inputAllFinite(input)) {
     return false;
   }
 

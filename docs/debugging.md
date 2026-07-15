@@ -137,10 +137,10 @@ rostopic echo /space_assembly/control/status
 一次实验只改变一个参数。关闭 `Jdot*qdot` 是诊断手段；若关闭后只是误差变大
 而振荡不变，不应将其作为最终配置。
 
-控制器只对非有限或非正控制周期触发 `FAULT_INVALID_PERIOD`。有限正周期即使
-超过 `5 ms` 也继续执行控制，行为与重构前一致；超限只累计到
-`deadline_overrun_count`。启动接管阶段偶发增长可以记录观察，运行过程中持续
-增长则说明实时调度或系统负载仍有问题。
+控制周期沿用重构前策略，不再触发 `FAULT_INVALID_PERIOD`。`period == 0` 时不做
+Jacobian 差分或时间累计；超过 `5 ms` 等异常只增加 `deadline_overrun_count`。
+启动阶段偶发增长可以记录观察，运行过程中持续增长仍说明实时调度或系统负载有
+问题，但不会由 controller 主动停机。
 
 ## 5. Benchmark
 

@@ -60,10 +60,10 @@ planner_command_sender
 
 控制器每个周期依次完成：读取 Franka state/model、采样当前轨迹、构造阻抗输入、执行启动时选定的单一算法、施加绝对力矩与变化率限制、写入力矩命令、按低频门控发布状态。
 
-控制周期的非有限值或非正值会立即触发 hard fault。对于有限正周期，控制器与
-重构前保持一致：即使周期超过 `5 ms` 也继续执行阻抗算法和力矩限幅，不因接管
-抖动触发 `FAULT_INVALID_PERIOD`。超过 `5 ms` 的周期只累计到
-`deadline_overrun_count`，用于定位实时调度问题。
+控制周期沿用重构前的宽松策略，不参与 controller fault 判定。`period == 0` 时
+Jacobian 差分和依赖时间推进的状态保持不变；大于 `5 ms` 或其他异常周期只累计到
+`deadline_overrun_count`，用于定位实时调度问题。启动瞬间先下发 Coriolis 补偿，
+随后由正常力矩绝对值和变化率限幅接管。
 
 控制实现按职责合并为：
 
