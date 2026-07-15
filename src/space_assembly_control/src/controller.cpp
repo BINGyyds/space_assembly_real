@@ -51,22 +51,6 @@ hardwareSafetyStatusName(HardwareSafetyMatchStatus status) {
   return "unknown";
 }
 
-ControllerFaultCode faultForRobotHealth(RobotHealthFault fault) noexcept {
-  switch (fault) {
-  case RobotHealthFault::kNone:
-    return ControllerFaultCode::kNone;
-  case RobotHealthFault::kInvalidPeriod:
-    return ControllerFaultCode::kInvalidPeriod;
-  case RobotHealthFault::kInvalidData:
-    return ControllerFaultCode::kInvalidModel;
-  case RobotHealthFault::kRobotError:
-    return ControllerFaultCode::kRobotError;
-  case RobotHealthFault::kLowCommandSuccessRate:
-    return ControllerFaultCode::kLowCommandSuccessRate;
-  }
-  return ControllerFaultCode::kInvalidModel;
-}
-
 [[maybe_unused]] const char *
 controllerTypeName(const ControllerType type) noexcept {
   switch (type) {
@@ -125,7 +109,6 @@ void Controller::starting(const ros::Time &time) {
       math::buildModelData(robot_state, *model_handle_),
       robot_profile_.tcp.transform_ee_tcp);
 
-  robot_health_gate_.reset();
   runtime_.starting(time, model_data);
   controller_core_->restart(model_data.coriolis);
   resetSelectedAlgorithm();
@@ -153,27 +136,14 @@ void Controller::update(const ros::Time &time, const ros::Duration &period) {
     ++deadline_overrun_count_;
   }
 
-  RobotHealthData health_data;
-  health_data.robot_mode_move = model_data.robot_mode_move;
-  health_data.has_robot_error = model_data.has_robot_error;
-  health_data.control_command_success_rate =
-      model_data.control_command_success_rate;
-  const RobotHealthFault health_fault =
-      robot_health_gate_.update(health_data, steady_dt);
   const bool model_healthy = math::allFinite(model_data);
 
   ReferenceSelectionResult selection;
-  if (health_fault == RobotHealthFault::kNone && model_healthy) {
+  if (model_healthy) {
     selection = runtime_.selectReference(time, model_data);
   }
-  ControllerCoreDecision decision;
-  if (health_fault != RobotHealthFault::kNone) {
-    decision = controller_core_->latchHardFault(
-        faultForRobotHealth(health_fault));
-  } else {
-    decision = controller_core_->decide(selection.event, selection.fault,
-                                        model_healthy, steady_dt);
-  }
+  ControllerCoreDecision decision = controller_core_->decide(
+      selection.event, selection.fault, model_healthy, steady_dt);
   if (decision.clear_active_reference) {
     runtime_.clearActiveReference();
   }

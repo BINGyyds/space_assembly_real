@@ -107,6 +107,12 @@ rostopic echo -n1 /space_assembly/control/status
 - `controller_type` 表示当前加载的是 classical 还是 SE(3) 算法。
 - `feedforward_wrench_desired_tcp` 是沿当前期望 TCP 轴表达的轨迹前馈，不是 FT 测量值。
 - `torque_rate_saturated` 或持续限幅说明期望运动、增益或模型需要重新检查。
+- `tracking_error_limit_exceeded=true` 表示平移或姿态误差超过 `safety.yaml`
+  中的告警阈值；`position_tracking_error_norm` 和
+  `orientation_tracking_error_norm` 给出对应范数。该告警不会清除轨迹或停止控制器。
+- 持续力矩限幅只累计 `absolute_saturation_duration` 和
+  `rate_saturation_duration`，不会自动切换到 `FaultHold`。实验人员根据曲线和机械臂
+  状态决定是否手动停止。
 
 ### 4.1 轨迹振荡 A/B 排查
 
@@ -141,6 +147,14 @@ rostopic echo /space_assembly/control/status
 Jacobian 差分或时间累计；超过 `5 ms` 等异常只增加 `deadline_overrun_count`。
 启动阶段偶发增长可以记录观察，运行过程中持续增长仍说明实时调度或系统负载有
 问题，但不会由 controller 主动停机。
+
+`command_success_rate`、robot mode 和 Franka error 当前只用于状态诊断，不再由
+controller 自动转换成 `FAULT_ROBOT_ERROR` 或 `FAULT_LOW_COMMAND_SUCCESS_RATE`。
+若 Franka 发生真实 reflex/error，应从 `franka_control` 日志和 Franka state 排查。
+
+`FaultHold` 仍用于阻抗算法计算失败等可降级故障，但不再永久锁死：下一条通过完整
+校验和起点连续性检查的轨迹会重置阻抗算法并恢复 tracking。模型数据或最终力矩命令
+出现 NaN/Inf 等 `HardFault` 仍会请求 watchdog 停止 controller。
 
 ## 5. Benchmark
 

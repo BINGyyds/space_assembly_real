@@ -73,7 +73,6 @@ private:
   ControllerRuntime runtime_;
   std::unique_ptr<ControllerCore> controller_core_;
   std::unique_ptr<ImpedanceAlgorithm> impedance_algorithm_;
-  RobotHealthGate robot_health_gate_;
 
   std::vector<hardware_interface::JointHandle> joint_handles_;
   std::unique_ptr<franka_hw::FrankaModelHandle> model_handle_;

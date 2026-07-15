@@ -8,6 +8,7 @@ software_torque_limits:
   absolute_torque_limit: [60, 60, 60, 60, 10, 10, 10]
   max_torque_rate: [800, 800, 800, 800, 800, 800, 800]
 
+# 轨迹跟踪误差告警阈值：超限时写入 ControllerStatus，但不清除轨迹或停控制器。
 trajectory_error_limits:
   max_position_error: 0.05
   max_orientation_error: 0.35

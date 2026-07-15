@@ -65,6 +65,11 @@ Jacobian 差分和依赖时间推进的状态保持不变；大于 `5 ms` 或其
 `deadline_overrun_count`，用于定位实时调度问题。启动瞬间先下发 Coriolis 补偿，
 随后由正常力矩绝对值和变化率限幅接管。
 
+`robot_mode`、Franka error 和 `control_command_success_rate` 保留在状态消息中用于
+诊断，不在 controller 内部构成自动 hard-fault gate。机器人 reflex/error 由
+`franka_control/libfranka` 负责；仓库控制器只对无效模型、无效算法输出和力矩安全
+失败执行自身 fault 处理。
+
 控制实现按职责合并为：
 
 - `controller`：ROS-control 插件入口和硬件 handle。
@@ -129,6 +134,12 @@ raw publisher 是唯一访问厂商 SDK 的进程。配对器使用源时间戳�
 4. 两项均成功后，发布包含机器人身份和安全配置身份的 live safety 状态。
 
 Controller 初始化时必须观察到相同身份和 `ready=true`，否则拒绝加载。`reset_home` 和 FT 关节姿态标定会直连 libfranka，只能在 `franka_control` 停止后运行。
+
+运行期采用“限幅持续生效、超限只做诊断”的实验策略：跟踪误差越界和持续力矩饱和
+分别写入 `ControllerStatus`，但不会自动清除轨迹。`FaultHold` 可由下一条合法轨迹
+恢复；只有模型或力矩命令出现非有限值、力矩安全内部状态失效等 `HardFault` 才会请求
+外部 watchdog 通过 `controller_manager` 停止插件。Franka 官方 collision/reflex 保护
+不受该策略影响。
 
 ## 配置与启动入口
 

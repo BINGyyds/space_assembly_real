@@ -37,6 +37,9 @@ bool hard_fault
 
 bool active_reference
 string detail
+bool tracking_error_limit_exceeded
+float64 position_tracking_error_norm
+float64 orientation_tracking_error_norm
 float64[6] error
 float64[6] error_dot
 # 当前采样的前馈 wrench，表达在当前期望 attachment/TCP 坐标系中；不是 FT 测量值。

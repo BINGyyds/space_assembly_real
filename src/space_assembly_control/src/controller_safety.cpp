@@ -37,9 +37,6 @@ ControllerStateMachine::transition(ReferenceEvent event, bool model_healthy,
   if (!model_healthy) {
     return latchHardFault(ControllerFaultCode::kInvalidModel);
   }
-  if (state_ == ControllerState::kFaultHold) {
-    return decision();
-  }
   if (event == ReferenceEvent::kReferenceFault) {
     return latchFault(ControllerFaultCode::kInvalidReference, true);
   }
@@ -84,6 +81,13 @@ ControllerStateMachine::transition(ReferenceEvent event, bool model_healthy,
     }
     break;
   case ControllerState::kFaultHold:
+    if (event == ReferenceEvent::kFreshTrajectory) {
+      state_ = ControllerState::kTracking;
+      fault_ = ControllerFaultCode::kNone;
+      tracking_hold_elapsed_ = 0.0;
+      result.reset_algorithm = true;
+    }
+    break;
   case ControllerState::kHardFault:
     break;
   }
@@ -367,9 +371,6 @@ namespace space_assembly_control {
 namespace {
 namespace controller_core_detail {
 
-constexpr double kAbsoluteSaturationFaultSeconds = 0.100;
-constexpr double kRateSaturationFaultSeconds = 0.500;
-
 ControllerFaultCode faultForSafetyStatus(TorqueSafetyStatus status) {
   return status == TorqueSafetyStatus::kInvalidPeriod
              ? ControllerFaultCode::kInvalidPeriod
@@ -461,28 +462,13 @@ ControllerCore::apply(const ControllerCoreDecision &decision,
   rate_saturation_duration_ =
       safety.rate_saturated ? rate_saturation_duration_ + elapsed_dt : 0.0;
 
-  ControllerCoreDecision effective_decision = decision;
-  if (state_machine_.state() != ControllerState::kFaultHold &&
-      (absolute_saturation_duration_ >= kAbsoluteSaturationFaultSeconds ||
-       rate_saturation_duration_ >= kRateSaturationFaultSeconds)) {
-    effective_decision = makeDecision(state_machine_.latchFault(
-        ControllerFaultCode::kPersistentSaturation, true));
-    safety_guard_.discardNormalPreview();
-    ControllerCoreOutput output = makeOutput(effective_decision);
-    output.reapply_hold_candidate = true;
-    output.absolute_saturated = safety.absolute_saturated;
-    output.rate_saturated = safety.rate_saturated;
-    output.absolute_saturation_duration = absolute_saturation_duration_;
-    output.rate_saturation_duration = rate_saturation_duration_;
-    return output;
-  }
   if (!safety_guard_.commitNormalPreview()) {
     const auto hard = makeDecision(state_machine_.latchHardFault(
         ControllerFaultCode::kTorqueSafetyFailure));
     return applyEmergency(hard, steady_dt);
   }
 
-  ControllerCoreOutput output = makeOutput(effective_decision);
+  ControllerCoreOutput output = makeOutput(decision);
   output.write_command = true;
   output.command = safety.command;
   output.absolute_saturated = safety.absolute_saturated;
@@ -601,46 +587,5 @@ ControllerCore::applyEmergency(const ControllerCoreDecision &decision,
   output.rate_saturated = safety.rate_saturated;
   return output;
 }
-
-} // namespace space_assembly_control
-
-#include <cmath>
-
-namespace space_assembly_control {
-
-void RobotHealthGate::reset() noexcept {
-  fault_ = RobotHealthFault::kNone;
-  low_success_duration_ = 0.0;
-}
-
-RobotHealthFault RobotHealthGate::update(const RobotHealthData &data,
-                                         double steady_dt) noexcept {
-  if (fault_ != RobotHealthFault::kNone) {
-    return fault_;
-  }
-  if (!std::isfinite(data.control_command_success_rate)) {
-    fault_ = RobotHealthFault::kInvalidData;
-    return fault_;
-  }
-  if (!data.robot_mode_move || data.has_robot_error) {
-    fault_ = RobotHealthFault::kRobotError;
-    return fault_;
-  }
-  if (data.control_command_success_rate < kMinimumCommandSuccessRate) {
-    const double elapsed_dt =
-        std::isfinite(steady_dt) && steady_dt > 0.0 ? steady_dt : 0.0;
-    low_success_duration_ += elapsed_dt;
-    if (!std::isfinite(low_success_duration_)) {
-      fault_ = RobotHealthFault::kInvalidData;
-    } else if (low_success_duration_ >= kLowSuccessFaultSeconds) {
-      fault_ = RobotHealthFault::kLowCommandSuccessRate;
-    }
-  } else {
-    low_success_duration_ = 0.0;
-  }
-  return fault_;
-}
-
-RobotHealthFault RobotHealthGate::fault() const noexcept { return fault_; }
 
 } // namespace space_assembly_control

@@ -331,17 +331,13 @@ ReferenceSelectionResult ControllerRuntime::selectReferenceAtSteadyTime(
 
   const math::Vector6d error = lie::logTransform(
       model_data.transform.inverse() * result.desired.transform);
-  if ((max_position_error_ > 0.0 &&
-       error.head<3>().norm() > max_position_error_) ||
+  result.position_tracking_error_norm = error.head<3>().norm();
+  result.orientation_tracking_error_norm = error.tail<3>().norm();
+  result.tracking_error_limit_exceeded =
+      (max_position_error_ > 0.0 &&
+       result.position_tracking_error_norm > max_position_error_) ||
       (max_orientation_error_ > 0.0 &&
-       error.tail<3>().norm() > max_orientation_error_)) {
-    trajectory_mailbox_.clearActive();
-    result.desired = ReferenceDesiredState{};
-    result.desired.transform = startup_transform_;
-    result.desired.q_nominal = nominalJointPosition();
-    result.event = ReferenceEvent::kReferenceFault;
-    result.fault = ControllerFaultCode::kInvalidReference;
-  }
+       result.orientation_tracking_error_norm > max_orientation_error_);
   return result;
 }
 
@@ -401,6 +397,12 @@ void ControllerRuntime::publishStatus(
   message.active_reference =
       core_output.state == ControllerState::kTracking ||
       core_output.state == ControllerState::kTrackingHold;
+  message.tracking_error_limit_exceeded =
+      selection.tracking_error_limit_exceeded;
+  message.position_tracking_error_norm =
+      selection.position_tracking_error_norm;
+  message.orientation_tracking_error_norm =
+      selection.orientation_tracking_error_norm;
   for (std::size_t index = 0; index < math::kTaskDof; ++index) {
     message.error[index] = error[static_cast<Eigen::Index>(index)];
     message.error_dot[index] = error_dot[static_cast<Eigen::Index>(index)];
