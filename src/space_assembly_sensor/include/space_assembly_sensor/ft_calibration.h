@@ -57,7 +57,7 @@ inline constexpr double kFtStaticMaxTorquePeakToPeakNm = 0.08;
 inline constexpr double kFtStaticMaxTranslationSpanM = 0.0005;
 inline constexpr double kFtStaticMaxOrientationSpanRad =
     0.5 * 3.141592653589793238462643383279502884 / 180.0;
-inline constexpr double kFtStaticMaxJointVelocityRadPerS = 0.01;
+inline constexpr double kFtStaticMaxJointVelocityRadPerS = 0.02;
 
 /**
  * 检查完整采样窗口的数量、有限性、wrench 噪声及 TCP 静止性，并用全部观测
