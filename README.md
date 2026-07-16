@@ -8,7 +8,7 @@ Franka Panda 真机实验仓库，基于 ROS1 Noetic，包含笛卡尔阻抗控�
 | --- | --- |
 | `space_assembly_msgs` | 控制、轨迹、接触和诊断消息 |
 | `space_assembly_common` | 几何、机器人固定配置、ROS 工具和轨迹采样 |
-| `space_assembly_control` | 1 kHz `ros_control` 力矩控制器和安全约束 |
+| `space_assembly_control` | 1 kHz `ros_control` 阻抗/导纳控制器和安全约束 |
 | `space_assembly_sensor` | HPS74B 驱动、FT 标定和接触力补偿 |
 | `space_assembly_runtime` | 规划、命令、记录和 libfranka 独立工具 |
 | `space_assembly_bringup` | 5 个 YAML 和 7 个 launch 入口 |
@@ -23,7 +23,7 @@ Franka Panda 真机实验仓库，基于 ROS1 Noetic，包含笛卡尔阻抗控�
 | --- | --- |
 | `config/robot.yaml` | 机器人、TCP、负载或传感器安装发生变化 |
 | `config/safety.yaml` | 经审核后调整软件限幅或 Franka 碰撞阈值 |
-| `config/control.yaml` | 调整 classical / SE(3) 增益 |
+| `config/control.yaml` | 调整 classical / SE(3) 阻抗或位置导纳参数 |
 | `config/experiment.yaml` | 修改轨迹、接触判定、滤波或记录参数 |
 | `config/maintenance.yaml` | 修改回位或 FT 标定流程 |
 
@@ -64,9 +64,21 @@ tools/send_trajectory_command.sh trajectory:=benchmark
 ```bash
 tools/start_control_stack.sh controller:=classical
 tools/start_control_stack.sh controller:=se3
+tools/start_control_stack.sh controller:=admittance
 ```
 
-`controller` 只在控制器启动时读取，切换算法需要停止并重新加载控制器。刚度、阻尼和轨迹前馈 wrench 的六维方向固定沿当前期望 `attachment` 轴定义，不提供运行时坐标系选择。
+`controller` 只在控制器启动时读取，切换算法需要停止并重新加载控制器。`classical/se3` 使用关节力矩接口；`admittance` 使用关节位置接口。刚度、阻尼、导纳参数和轨迹前馈 wrench 的六维方向固定沿当前期望 `attachment` 轴定义，不提供运行时坐标系选择。
+
+位置导纳模式依赖补偿后的接触 wrench，推荐按以下顺序分别启动：
+
+```bash
+tools/start_hardware.sh
+tools/start_ft_contact_publisher.sh
+tools/start_control_stack.sh controller:=admittance
+tools/send_hold_command.sh
+```
+
+contact wrench 超过 `fresh_timeout` 后平滑衰减；超过 `freeze_timeout` 后控制器冻结轨迹时间并保持最后合法关节位置命令。单次实时周期超限只冻结该周期并累计 diagnostics，不直接触发 hard fault。
 
 `hardware.launch` 只有在负载和八组碰撞数组全部成功应用后才发布 live safety 状态。控制器会核对机器人身份和 `safety.yaml` 的安全身份；不匹配时拒绝启动。修改 `robot.yaml` 或 `safety.yaml` 后必须停止并重启整套 hardware + control 会话，同时递增相应身份/版本，不能只重载控制器。
 

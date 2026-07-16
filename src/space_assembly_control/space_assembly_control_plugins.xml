@@ -7,4 +7,12 @@
       Generic Franka torque controller for classical and Lie-group impedance control.
     </description>
   </class>
+  <class
+      name="space_assembly_control/AdmittancePositionController"
+      type="space_assembly_control::AdmittancePositionController"
+      base_class_type="controller_interface::ControllerBase">
+    <description>
+      SE(3) admittance controller using Franka joint-position commands.
+    </description>
+  </class>
 </library>

@@ -59,6 +59,8 @@ bool makeInterfaceNames(const std::string &interface_namespace,
       joinInterface(canonical_namespace, "control/cancel");
   candidate.controller_diagnostics =
       joinInterface(canonical_namespace, "control/diagnostics");
+  candidate.admittance_diagnostics =
+      joinInterface(canonical_namespace, "control/admittance_diagnostics");
   candidate.planner_command =
       joinInterface(canonical_namespace, "planner/command");
   candidate.planner_status =

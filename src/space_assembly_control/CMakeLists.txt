@@ -51,14 +51,19 @@ include_directories(
 )
 
 add_library(${PROJECT_NAME}_controllers
+  src/admittance_controller_configuration.cpp
+  src/admittance_position_controller.cpp
   src/classical_impedance_algorithm.cpp
   src/controller.cpp
   src/controller_configuration.cpp
   src/controller_runtime.cpp
   src/controller_safety.cpp
+  src/differential_ik.cpp
   src/franka_model.cpp
   src/hardware_safety.cpp
   src/impedance_controller.cpp
+  src/joint_reference_limiter.cpp
+  src/se3_admittance_dynamics.cpp
   src/se3_impedance_algorithm.cpp
   src/trajectory_command.cpp
 )
@@ -74,6 +79,44 @@ target_link_libraries(${PROJECT_NAME}_controllers
   ${catkin_LIBRARIES}
   Franka::Franka
 )
+
+if(CATKIN_ENABLE_TESTING)
+  catkin_add_gtest(se3_admittance_dynamics_test
+    test/se3_admittance_dynamics_test.cpp
+  )
+  if(TARGET se3_admittance_dynamics_test)
+    target_compile_features(se3_admittance_dynamics_test PRIVATE cxx_std_17)
+    target_link_libraries(se3_admittance_dynamics_test
+      ${PROJECT_NAME}_controllers
+      ${catkin_LIBRARIES}
+      Franka::Franka
+    )
+  endif()
+
+  catkin_add_gtest(admittance_position_kinematics_test
+    test/admittance_position_kinematics_test.cpp
+  )
+  if(TARGET admittance_position_kinematics_test)
+    target_compile_features(admittance_position_kinematics_test PRIVATE cxx_std_17)
+    target_link_libraries(admittance_position_kinematics_test
+      ${PROJECT_NAME}_controllers
+      ${catkin_LIBRARIES}
+      Franka::Franka
+    )
+  endif()
+
+  catkin_add_gtest(admittance_controller_configuration_test
+    test/admittance_controller_configuration_test.cpp
+  )
+  if(TARGET admittance_controller_configuration_test)
+    target_compile_features(admittance_controller_configuration_test PRIVATE cxx_std_17)
+    target_link_libraries(admittance_controller_configuration_test
+      ${PROJECT_NAME}_controllers
+      ${catkin_LIBRARIES}
+      Franka::Franka
+    )
+  endif()
+endif()
 
 install(TARGETS ${PROJECT_NAME}_controllers
   ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}

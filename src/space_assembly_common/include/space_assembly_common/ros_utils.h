@@ -16,6 +16,7 @@ struct InterfaceNames {
   std::string controller_status;
   std::string controller_cancel;
   std::string controller_diagnostics;
+  std::string admittance_diagnostics;
   std::string planner_command;
   std::string planner_status;
   std::string raw_wrench;

@@ -61,7 +61,7 @@ rosparam get /space_assembly/recording_config
 | 入口 | 必须先运行 | 不能同时运行或重复启动 |
 | --- | --- | --- |
 | `start_hardware.sh` | ROS master、机器人网络可用 | `reset_home.sh`、`calibrate_ft_joint_poses.sh` 或其他 FCI 客户端 |
-| `start_control_stack.sh` | hardware 且 safety ready | 第二个 torque controller/control stack |
+| `start_control_stack.sh` | hardware 且 safety ready | 第二个 control stack；admittance 还需 contact wrench |
 | `send_hold_command.sh` / `send_trajectory_command.sh` | hardware + control stack | 无；发送前确认当前没有未结束轨迹 |
 | `start_ft_raw_publisher.sh` | USB 串口可用 | contact publisher 或另一个 raw publisher |
 | `start_ft_contact_publisher.sh` | hardware（提供 Franka state） | 单独 raw publisher；本入口已经包含 raw |
@@ -85,6 +85,7 @@ rosparam get /space_assembly/recording_config
 ```bash
 tools/start_control_stack.sh controller:=classical
 tools/start_control_stack.sh controller:=se3
+tools/start_control_stack.sh controller:=admittance
 ```
 
 检查控制器：

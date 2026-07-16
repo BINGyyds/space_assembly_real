@@ -3,7 +3,9 @@
   <arg name="start_planner" default="true" />
 
   <arg name="validated_controller"
-       value="$(eval arg('controller') if arg('controller') == 'classical' or arg('controller') == 'se3' else 1 / 0)" />
+       value="$(eval arg('controller') if arg('controller') in ['classical', 'se3', 'admittance'] else 1 / 0)" />
+  <arg name="controller_plugin"
+       value="$(eval 'space_assembly_control/AdmittancePositionController' if arg('validated_controller') == 'admittance' else 'space_assembly_control/Controller')" />
 
   <!-- robot/safety 由仍在运行的 hardware.launch 唯一加载；这里仅消费同一快照。 -->
   <group ns="/space_assembly/config/control" clear_params="true">
@@ -17,7 +19,7 @@
 
   <group ns="/space_assembly_controller" clear_params="true" />
   <param name="space_assembly_controller/type"
-         value="space_assembly_control/Controller" />
+         value="$(arg controller_plugin)" />
   <param name="space_assembly_controller/controller"
          value="$(arg validated_controller)" />
 

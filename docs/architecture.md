@@ -79,19 +79,23 @@ Jacobian 差分和依赖时间推进的状态保持不变；大于 `5 ms` 或其
 - `impedance_controller`：两种阻抗算法的公共输入、输出和固定坐标映射。
 - `classical_impedance_algorithm`：base/world 几何误差形式的传统笛卡尔阻抗。
 - `se3_impedance_algorithm`：当前 TCP body-frame 误差形式的 SE(3) 阻抗。
+- `se3_admittance_dynamics`：相对名义 TCP 轨迹积分 simplified/commutative 导纳状态。
+- `differential_ik`：把虚拟 TCP 位姿/速度转换为关节速度。
+- `joint_reference_limiter`：生成连续且受软限制约束的关节位置命令。
+- `admittance_position_controller`：位置导纳 ros_control 插件和 wrench 运行时状态机。
 - `franka_model`：把 Franka 模型量转换到业务 TCP。
 - `trajectory_command`：非实时 mailbox、验证和实时采样。
 - `hardware_safety`：启动期 live safety 身份匹配。
 
 ## 控制器与柔顺轴
 
-`control.launch` 只提供阻抗算法选择：
+`control.launch` 提供三种互斥控制器选择：
 
 ```bash
-controller:=classical|se3
+controller:=classical|se3|admittance
 ```
 
-该选择为启动期不可变配置。控制器初始化后，实时路径只持有已构造的算法对象，不读取 rosparam，也不允许运行时切换。
+该选择为启动期不可变配置。`classical/se3` 申领 EffortJointInterface，`admittance` 申领 PositionJointInterface；controller_manager 同一时刻只运行其中一个。
 
 刚度、阻尼和轨迹期望前馈 wrench 的六维方向固定沿轨迹当前期望 `attachment` 坐标轴定义：
 
@@ -110,7 +114,7 @@ T_O_attachment = T_O_EE * T_EE_attachment
 
 controller、planner、FT 补偿和 recorder 都读取 `robot.yaml/tcp`。Franka `set_load` 的质心和惯量仍表达在 Franka `{E}` 坐标系中。
 
-轨迹点中的 body twist 和 body acceleration 均表达在 TCP 坐标系；前馈 wrench 表达在该点的期望 TCP 坐标系，适配到算法原生坐标后进入 `J^T F`。传感器测得的 contact wrench 与实时力矩控制完全隔离，本仓库当前不是闭环测力控制器。
+轨迹点中的 body twist 和 body acceleration 均表达在 TCP 坐标系；前馈 wrench 表达在该点的期望 TCP 坐标系。classical/SE(3) 力矩阻抗只使用轨迹前馈 wrench，不使用 FT 测量。位置导纳插件订阅补偿后的 contact wrench，将实际 TCP body wrench 转到当前名义期望 TCP 轴后驱动虚拟二阶系统。
 
 ## 传感器链路
 

@@ -517,8 +517,8 @@ bool parseControlRootConfiguration(const XmlRpc::XmlRpcValue &control,
   }
 
   const XmlValue &controllers = control["controllers"];
-  if (!hasOnlyKeys(controllers, {"classical", "se3"}, "control.controllers",
-                   detail) ||
+  if (!hasOnlyKeys(controllers, {"classical", "se3", "admittance"},
+                   "control.controllers", detail) ||
       !requireMember(controllers, "classical", "control.controllers.classical",
                      detail) ||
       !requireMember(controllers, "se3", "control.controllers.se3", detail)) {

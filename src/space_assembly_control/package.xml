@@ -2,7 +2,7 @@
 <package format="2">
   <name>space_assembly_control</name>
   <version>0.1.0</version>
-  <description>C++ ros_control controllers for Space Assembly 1 kHz Franka torque control.</description>
+  <description>C++ ros_control impedance and admittance controllers for Space Assembly Franka experiments.</description>
 
   <maintainer email="developer@todo.todo">developer</maintainer>
   <license>BSD-3-Clause</license>

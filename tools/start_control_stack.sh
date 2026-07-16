@@ -14,7 +14,8 @@ if [[ -f /home/developer/catkin_ws/devel/setup.bash ]]; then
   source /home/developer/catkin_ws/devel/setup.bash
 fi
 
-# 启动控制栈：加载自研 torque controller，并启动常驻 planner。
+# 启动控制栈：按 controller 参数加载力矩阻抗或关节位置导纳插件，并启动常驻 planner。
 # 使用前需要另一个终端已经启动 tools/start_hardware.sh。
+# controller:=admittance 还要求补偿后的 contact wrench 已经正常发布。
 # 本脚本不会自动发送 hold 或 trajectory command，避免启动后机械臂立即运动。
 exec roslaunch space_assembly_bringup control.launch "$@"
