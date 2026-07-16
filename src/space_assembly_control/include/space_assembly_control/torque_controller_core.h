@@ -210,11 +210,11 @@ struct ControllerCoreOutput {
   double rate_saturation_duration = 0.0;
 };
 
-class ControllerCore {
+class TorqueControllerCore {
 public:
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
-  explicit ControllerCore(const TorqueSafetyLimits &limits);
+  explicit TorqueControllerCore(const TorqueSafetyLimits &limits);
 
   bool valid() const noexcept;
   bool restart(const math::Vector7d &handoff_torque);

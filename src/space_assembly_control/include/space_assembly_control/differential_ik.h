@@ -11,10 +11,7 @@ struct DifferentialIkConfig {
   math::Vector6d pose_error_gain = math::Vector6d::Ones();
   math::Vector6d task_velocity_limit = math::Vector6d::Ones();
   double nullspace_gain = 0.0;
-  double damping_min = 1.0e-4;
-  double damping_max = 0.05;
-  double singular_value_threshold = 0.1;
-  double minimum_task_scale = 0.1;
+  double damping = 0.02;
 };
 
 /** @brief 单周期 IK 输入；twist 和 Jacobian 均为实际 TCP body 表达。 */
@@ -43,7 +40,7 @@ struct DifferentialIkOutput {
   bool near_singularity = false;
 };
 
-/** @brief 固定尺寸、自适应阻尼的 attachment body-frame DLS IK。 */
+/** @brief 固定尺寸、固定阻尼的 attachment body-frame DLS IK。 */
 class DifferentialIk {
 public:
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW

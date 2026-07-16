@@ -1126,7 +1126,7 @@ tools/capture_benchmark_target.sh
 # Ctrl+C 停止 hardware，将输出填写到 experiment.yaml 并设置 approved: true
 tools/reset_home.sh
 tools/start_hardware.sh
-tools/start_control_stack.sh controller:=se3
+tools/start_control_stack.sh control_mode:=impedance impedance_algorithm:=se3
 tools/start_ft_contact_publisher.sh
 tools/run_benchmark_trial.sh bias_id:=B00 repeat_index:=0
 ```

@@ -255,7 +255,7 @@ ft_contact:
 
 ## 接触监测与控制隔离
 
-确认补偿后的 contact wrench 在无接触时接近零、手动推力方向正确后，可将 `/space_assembly/ft_sensor/contact_wrench` 接入 Foxglove、`contact_detector` 和实验 recorder。`ControllerRuntime` 没有 measured/contact wrench 订阅路径，不会把该信号与 trajectory/reference 相加，也不会让它改变控制 torque。
+确认补偿后的 contact wrench 在无接触时接近零、手动推力方向正确后，可将 `/space_assembly/ft_sensor/contact_wrench` 接入 Foxglove、`contact_detector`、实验 recorder 或位置导纳控制器。力矩阻抗控制器不订阅该信号，不会把 measured/contact wrench 与 trajectory 前馈 wrench 混合。
 
 `contact_detector` 不会让去抖状态跨越超过 50 ms 的断流、硬件帧号重启或
 时钟回拨；steady-time watchdog 在断流或输入被拒绝后主动发布一次

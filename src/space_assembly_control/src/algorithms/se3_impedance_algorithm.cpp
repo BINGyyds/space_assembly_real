@@ -57,8 +57,8 @@ Se3ImpedanceAlgorithm::Se3ImpedanceAlgorithm(
     const Se3AlgorithmConfig &config) noexcept
     : config_(config), config_valid_(configValid(config_)) {}
 
-ControllerType Se3ImpedanceAlgorithm::type() const noexcept {
-  return ControllerType::kSe3Impedance;
+ImpedanceAlgorithmType Se3ImpedanceAlgorithm::type() const noexcept {
+  return ImpedanceAlgorithmType::kSe3Impedance;
 }
 
 void Se3ImpedanceAlgorithm::reset() noexcept {
@@ -77,8 +77,7 @@ bool Se3ImpedanceAlgorithm::update(const ImpedanceInput &input,
 
   // 1. 读取当前 body Jacobian，并对其时间导数做低通滤波。
   const math::Matrix6x7d &body_jacobian = input.model.body_jacobian;
-  math::Matrix6x7d next_filtered_body_jacobian_dot =
-      math::Matrix6x7d::Zero();
+  math::Matrix6x7d next_filtered_body_jacobian_dot = math::Matrix6x7d::Zero();
   math::Matrix6x7d body_jacobian_dot = math::Matrix6x7d::Zero();
   if (state_.has_previous_body_jacobian && input.dt > 1.0e-9) {
     const math::Matrix6x7d raw_body_jacobian_dot =
@@ -107,8 +106,7 @@ bool Se3ImpedanceAlgorithm::update(const ImpedanceInput &input,
       input.model.transform.inverse();
   const Eigen::Matrix4d error_transform =
       current_transform_inverse * input.desired_transform;
-  if (!current_transform_inverse.allFinite() ||
-      !error_transform.allFinite()) {
+  if (!current_transform_inverse.allFinite() || !error_transform.allFinite()) {
     return false;
   }
   candidate.error = lie::logTransform(error_transform);
@@ -188,8 +186,7 @@ bool Se3ImpedanceAlgorithm::update(const ImpedanceInput &input,
                                             &operational_task_inertia)) {
     return false;
   }
-  if (config_.pseudoinverse_damping ==
-      config_.operational_space_damping) {
+  if (config_.pseudoinverse_damping == config_.operational_space_damping) {
     pseudoinverse_task_inertia = operational_task_inertia;
   } else if (!solver_checks::solvePositiveDefinite(
                  pseudoinverse_task_inertia_inverse, task_identity,
@@ -208,9 +205,8 @@ bool Se3ImpedanceAlgorithm::update(const ImpedanceInput &input,
   const math::Vector7d motion_torque =
       body_jacobian.transpose() * operational_task_inertia *
       (twist_reference_dot - candidate.jacobian_dot_q_dot);
-  candidate.task_torque =
-      motion_torque +
-      body_jacobian.transpose() * input.native_feedforward_wrench;
+  candidate.task_torque = motion_torque + body_jacobian.transpose() *
+                                              input.native_feedforward_wrench;
 
   // 10. 在动力学零空间中保持名义关节姿态。
   const math::Matrix7d null_projector =
@@ -222,8 +218,8 @@ bool Se3ImpedanceAlgorithm::update(const ImpedanceInput &input,
   candidate.nullspace_torque = null_projector * nullspace_torque_base;
 
   // 11. 叠加任务、零空间和科氏力矩，得到最终控制力矩。
-  candidate.torque = candidate.task_torque + candidate.nullspace_torque +
-                     input.model.coriolis;
+  candidate.torque =
+      candidate.task_torque + candidate.nullspace_torque + input.model.coriolis;
   if (!motion_torque.allFinite() || !null_projector.allFinite() ||
       !nullspace_torque_base.allFinite() || !outputAllFinite(candidate)) {
     return false;

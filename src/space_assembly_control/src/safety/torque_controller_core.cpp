@@ -1,4 +1,4 @@
-#include "space_assembly_control/controller_safety.h"
+#include "space_assembly_control/torque_controller_core.h"
 
 #include <algorithm>
 #include <cmath>
@@ -380,12 +380,14 @@ ControllerFaultCode faultForSafetyStatus(TorqueSafetyStatus status) {
 } // namespace controller_core_detail
 } // namespace
 using namespace controller_core_detail;
-ControllerCore::ControllerCore(const TorqueSafetyLimits &limits)
+TorqueControllerCore::TorqueControllerCore(const TorqueSafetyLimits &limits)
     : safety_guard_(limits) {}
 
-bool ControllerCore::valid() const noexcept { return safety_guard_.valid(); }
+bool TorqueControllerCore::valid() const noexcept {
+  return safety_guard_.valid();
+}
 
-bool ControllerCore::restart(const math::Vector7d &handoff_torque) {
+bool TorqueControllerCore::restart(const math::Vector7d &handoff_torque) {
   state_machine_.reset();
   absolute_saturation_duration_ = 0.0;
   rate_saturation_duration_ = 0.0;
@@ -401,9 +403,9 @@ bool ControllerCore::restart(const math::Vector7d &handoff_torque) {
 }
 
 ControllerCoreDecision
-ControllerCore::decide(ReferenceEvent event,
-                       ControllerFaultCode reference_fault, bool model_healthy,
-                       double steady_dt) noexcept {
+TorqueControllerCore::decide(ReferenceEvent event,
+                             ControllerFaultCode reference_fault,
+                             bool model_healthy, double steady_dt) noexcept {
   ControllerTransitionDecision transition;
   if (!model_healthy) {
     transition =
@@ -424,19 +426,19 @@ ControllerCore::decide(ReferenceEvent event,
 }
 
 ControllerCoreDecision
-ControllerCore::latchAlgorithmFailure(bool model_healthy) noexcept {
+TorqueControllerCore::latchAlgorithmFailure(bool model_healthy) noexcept {
   return makeDecision(state_machine_.latchFault(
       ControllerFaultCode::kAlgorithmFailure, model_healthy));
 }
 
 ControllerCoreDecision
-ControllerCore::latchHardFault(ControllerFaultCode fault) noexcept {
+TorqueControllerCore::latchHardFault(ControllerFaultCode fault) noexcept {
   return makeDecision(state_machine_.latchHardFault(fault));
 }
 
 ControllerCoreOutput
-ControllerCore::apply(const ControllerCoreDecision &decision,
-                      const math::Vector7d *candidate, double steady_dt) {
+TorqueControllerCore::apply(const ControllerCoreDecision &decision,
+                            const math::Vector7d *candidate, double steady_dt) {
   if (state_machine_.state() == ControllerState::kHardFault) {
     return applyEmergency(decision, steady_dt);
   }
@@ -478,9 +480,8 @@ ControllerCore::apply(const ControllerCoreDecision &decision,
   return output;
 }
 
-ControllerCoreOutput
-ControllerCore::applyFaultHoldCandidate(const math::Vector7d &hold_candidate,
-                                        double steady_dt) {
+ControllerCoreOutput TorqueControllerCore::applyFaultHoldCandidate(
+    const math::Vector7d &hold_candidate, double steady_dt) {
   if (state_machine_.state() != ControllerState::kFaultHold) {
     const auto hard = makeDecision(state_machine_.latchHardFault(
         ControllerFaultCode::kTorqueSafetyFailure));
@@ -508,8 +509,8 @@ ControllerCore::applyFaultHoldCandidate(const math::Vector7d &hold_candidate,
   return output;
 }
 
-ControllerCoreOutput
-ControllerCore::finalizeCommand(const ControllerCoreOutput &proposed) noexcept {
+ControllerCoreOutput TorqueControllerCore::finalizeCommand(
+    const ControllerCoreOutput &proposed) noexcept {
   if (!proposed.write_command || proposed.command.allFinite()) {
     return proposed;
   }
@@ -520,15 +521,15 @@ ControllerCore::finalizeCommand(const ControllerCoreOutput &proposed) noexcept {
   return output;
 }
 
-ControllerState ControllerCore::state() const noexcept {
+ControllerState TorqueControllerCore::state() const noexcept {
   return state_machine_.state();
 }
 
-ControllerFaultCode ControllerCore::fault() const noexcept {
+ControllerFaultCode TorqueControllerCore::fault() const noexcept {
   return state_machine_.fault();
 }
 
-ControllerCoreDecision ControllerCore::makeDecision(
+ControllerCoreDecision TorqueControllerCore::makeDecision(
     const ControllerTransitionDecision &transition) const noexcept {
   ControllerCoreDecision result;
   result.state = transition.state;
@@ -553,14 +554,14 @@ ControllerCoreDecision ControllerCore::makeDecision(
   return result;
 }
 
-ControllerCoreDecision ControllerCore::currentDecision() const noexcept {
+ControllerCoreDecision TorqueControllerCore::currentDecision() const noexcept {
   ControllerTransitionDecision transition;
   transition.state = state_machine_.state();
   transition.fault = state_machine_.fault();
   return makeDecision(transition);
 }
 
-ControllerCoreOutput ControllerCore::makeOutput(
+ControllerCoreOutput TorqueControllerCore::makeOutput(
     const ControllerCoreDecision &decision) const noexcept {
   ControllerCoreOutput output;
   output.state = state_machine_.state();
@@ -575,8 +576,8 @@ ControllerCoreOutput ControllerCore::makeOutput(
 }
 
 ControllerCoreOutput
-ControllerCore::applyEmergency(const ControllerCoreDecision &decision,
-                               double steady_dt) {
+TorqueControllerCore::applyEmergency(const ControllerCoreDecision &decision,
+                                     double steady_dt) {
   const TorqueSafetyResult safety = safety_guard_.applyEmergencyZero(steady_dt);
   ControllerCoreOutput output = makeOutput(decision);
   output.write_command = safety.status == TorqueSafetyStatus::kOk;

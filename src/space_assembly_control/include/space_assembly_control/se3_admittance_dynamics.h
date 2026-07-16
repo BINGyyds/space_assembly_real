@@ -27,6 +27,7 @@ struct AdmittanceDynamicsConfig {
   math::Vector6d wrench_reference = math::Vector6d::Zero();
   math::Vector6d wrench_deadzone = math::Vector6d::Zero();
   math::Vector6d wrench_limit = math::Vector6d::Ones();
+  double wrench_filter_cutoff_hz = 20.0;
   math::Vector6d position_limit = math::Vector6d::Ones();
   math::Vector6d velocity_limit = math::Vector6d::Ones();
   math::Vector6d acceleration_limit = math::Vector6d::Ones();
@@ -100,6 +101,7 @@ private:
   math::Vector6d lambda_ = math::Vector6d::Zero();
   math::Vector6d lambda_dot_ = math::Vector6d::Zero();
   math::Vector6d lambda_ddot_ = math::Vector6d::Zero();
+  math::Vector6d filtered_wrench_ = math::Vector6d::Zero();
   bool config_valid_ = false;
 };
 

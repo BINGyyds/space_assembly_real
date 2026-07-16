@@ -12,9 +12,7 @@ struct JointReferenceLimiterConfig {
   math::Vector7d position_upper = math::Vector7d::Constant(1.0);
   math::Vector7d velocity_limit = math::Vector7d::Ones();
   math::Vector7d acceleration_limit = math::Vector7d::Ones();
-  math::Vector7d jerk_limit = math::Vector7d::Ones();
   math::Vector7d position_step_limit = math::Vector7d::Ones();
-  math::Vector7d tracking_error_slowdown_start = math::Vector7d::Constant(0.1);
   math::Vector7d tracking_error_limit = math::Vector7d::Constant(0.2);
   double freeze_period = 0.02;
 };
@@ -23,6 +21,7 @@ struct JointReferenceLimiterInput {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
   math::Vector7d measured_position = math::Vector7d::Zero();
+  math::Vector7d commanded_position = math::Vector7d::Zero();
   math::Vector7d desired_velocity = math::Vector7d::Zero();
   double dt = 0.001;
 };
@@ -43,7 +42,7 @@ struct JointReferenceLimiterOutput {
   bool period_frozen = false;
 };
 
-/** @brief 对积分关节参考实施速度、加速度、jerk 和位置连续限制。 */
+/** @brief 从上一周期 q_d 生成受速度、加速度和位置限制的关节参考。 */
 class JointReferenceLimiter {
 public:
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW

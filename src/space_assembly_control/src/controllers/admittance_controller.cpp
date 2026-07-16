@@ -1,4 +1,4 @@
-#include "space_assembly_control/admittance_position_controller.h"
+#include "space_assembly_control/admittance_controller.h"
 
 #include <algorithm>
 #include <chrono>
@@ -16,7 +16,6 @@
 namespace space_assembly_control {
 namespace {
 
-namespace lie = space_assembly_common::lie_group;
 namespace reference_trajectory = space_assembly_common::reference_trajectory;
 namespace transformations = space_assembly_common::transformations;
 
@@ -74,10 +73,10 @@ bool jointReferenceSaturated(const JointReferenceLimiterOutput &output) {
 
 } // namespace
 
-bool AdmittancePositionController::init(hardware_interface::RobotHW *robot_hw,
-                                        ros::NodeHandle &node_handle) {
-  if (!loadParameters() || !verifyHardwareSafetyStatus(node_handle) ||
-      !initHandles(robot_hw)) {
+bool AdmittanceController::init(hardware_interface::RobotHW *robot_hw,
+                                ros::NodeHandle &node_handle) {
+  if (!loadParameters(node_handle) ||
+      !verifyHardwareSafetyStatus(node_handle) || !initHandles(robot_hw)) {
     return false;
   }
 
@@ -88,23 +87,24 @@ bool AdmittancePositionController::init(hardware_interface::RobotHW *robot_hw,
       std::make_unique<JointReferenceLimiter>(configuration_.joint_reference);
   if (!admittance_dynamics_->valid() || !differential_ik_->valid() ||
       !joint_reference_limiter_->valid()) {
-    ROS_ERROR("AdmittancePositionController: invalid algorithm configuration");
+    ROS_ERROR("AdmittanceController: invalid algorithm configuration");
     return false;
   }
 
   ros::NodeHandle public_node_handle(interface_namespace_);
   trajectory_subscriber_ = public_node_handle.subscribe(
-      interface_names_.trajectory, 1,
-      &AdmittancePositionController::trajectoryCallback, this,
-      ros::TransportHints().reliable().tcpNoDelay());
+      interface_names_.trajectory, 1, &AdmittanceController::trajectoryCallback,
+      this, ros::TransportHints().reliable().tcpNoDelay());
   cancel_subscriber_ = public_node_handle.subscribe(
       interface_names_.controller_cancel, 1,
-      &AdmittancePositionController::cancelCallback, this,
+      &AdmittanceController::cancelCallback, this,
       ros::TransportHints().reliable().tcpNoDelay());
-  wrench_subscriber_ = public_node_handle.subscribe(
-      interface_names_.contact_wrench, 1,
-      &AdmittancePositionController::wrenchCallback, this,
-      ros::TransportHints().reliable().tcpNoDelay());
+  if (wrench_required_) {
+    wrench_subscriber_ = public_node_handle.subscribe(
+        interface_names_.contact_wrench, 1,
+        &AdmittanceController::wrenchCallback, this,
+        ros::TransportHints().reliable().tcpNoDelay());
+  }
   status_publisher_ = std::make_unique<
       realtime_tools::RealtimePublisher<space_assembly_msgs::ControllerStatus>>(
       public_node_handle, interface_names_.controller_status, 1);
@@ -122,20 +122,20 @@ bool AdmittancePositionController::init(hardware_interface::RobotHW *robot_hw,
   }
 
   ROS_INFO_STREAM(
-      "AdmittancePositionController initialized: mode="
+      "AdmittanceController initialized: mode="
       << (configuration_.dynamics.mode == AdmittanceMode::kCommutative
               ? "commutative"
               : "simplified")
       << ", TCP=" << robot_profile_.tcp.frame_id
-      << ", trajectory=" << interface_names_.trajectory
-      << ", wrench=" << interface_names_.contact_wrench);
+      << ", trajectory=" << interface_names_.trajectory << ", wrench="
+      << (wrench_required_ ? interface_names_.contact_wrench : "disabled"));
   return true;
 }
 
-void AdmittancePositionController::starting(const ros::Time & /*time*/) {
+void AdmittanceController::starting(const ros::Time & /*time*/) {
   const franka::RobotState robot_state = state_handle_->getRobotState();
-  const math::ModelData model_data = math::transformModelDataToTcp(
-      math::buildModelData(robot_state, *model_handle_),
+  const math::KinematicData model_data = math::transformKinematicDataToTcp(
+      math::buildKinematicData(robot_state, *model_handle_),
       robot_profile_.tcp.transform_ee_tcp);
   const math::Vector7d handoff_position = commandedPosition(robot_state);
 
@@ -174,7 +174,6 @@ void AdmittancePositionController::starting(const ros::Time & /*time*/) {
   trajectory_mailbox_.markStarted(startup_generation);
   cancel_generation_.store(startup_generation, std::memory_order_release);
   cancel_requested_.store(false, std::memory_order_release);
-  trajectory_pause_seconds_ = 0.0;
   status_elapsed_ = 0.0;
   diagnostics_elapsed_ = 0.0;
   period_overrun_count_ = 0;
@@ -189,8 +188,8 @@ void AdmittancePositionController::starting(const ros::Time & /*time*/) {
   }
 }
 
-void AdmittancePositionController::update(const ros::Time &time,
-                                          const ros::Duration &period) {
+void AdmittanceController::update(const ros::Time &time,
+                                  const ros::Duration &period) {
   const double dt = period.toSec();
   const bool valid_period = std::isfinite(dt) && dt > 0.0;
   if (!valid_period || dt > configuration_.dynamics.freeze_period) {
@@ -198,8 +197,8 @@ void AdmittancePositionController::update(const ros::Time &time,
   }
 
   const franka::RobotState robot_state = state_handle_->getRobotState();
-  const math::ModelData model_data = math::transformModelDataToTcp(
-      math::buildModelData(robot_state, *model_handle_),
+  const math::KinematicData model_data = math::transformKinematicDataToTcp(
+      math::buildKinematicData(robot_state, *model_handle_),
       robot_profile_.tcp.transform_ee_tcp);
   if (!initialized_ || !math::allFinite(model_data)) {
     latchHardFault(space_assembly_msgs::ControllerStatus::FAULT_INVALID_MODEL);
@@ -224,40 +223,29 @@ void AdmittancePositionController::update(const ros::Time &time,
                                    .count());
   }
   const bool wrench_fresh =
-      wrench_sample.valid && wrench_age <= configuration_.wrench_fresh_timeout;
-  const bool wrench_frozen =
-      reference.active && (!wrench_sample.valid ||
-                           wrench_age >= configuration_.wrench_freeze_timeout);
-  double wrench_scale = 0.0;
-  if (wrench_sample.valid) {
-    if (wrench_age <= configuration_.wrench_fresh_timeout) {
-      wrench_scale = 1.0;
-    } else if (wrench_age < configuration_.wrench_freeze_timeout) {
-      const double range = configuration_.wrench_freeze_timeout -
-                           configuration_.wrench_fresh_timeout;
-      wrench_scale =
-          (configuration_.wrench_freeze_timeout - wrench_age) / range;
-    }
-  }
-
-  if (wrench_frozen && valid_period) {
-    trajectory_pause_seconds_ += dt;
-  }
+      !wrench_required_ || (wrench_sample.valid &&
+                            wrench_age <= configuration_.wrench_fresh_timeout);
+  const double wrench_scale = wrench_required_ && wrench_fresh ? 1.0 : 0.0;
 
   math::Vector6d measured_wrench_desired_frame = math::Vector6d::Zero();
-  if (wrench_sample.valid && reference_ok) {
-    const Eigen::Matrix4d transform_desired_actual =
-        reference.transform.inverse() * model_data.transform;
-    const math::Matrix6d adjoint = lie::adjoint(transform_desired_actual);
-    measured_wrench_desired_frame =
-        adjoint.inverse().transpose() * wrench_sample.wrench_body;
+  if (wrench_required_ && wrench_sample.valid && reference_ok) {
+    Eigen::Matrix4d transform_desired_actual = Eigen::Matrix4d::Identity();
+    const Eigen::Matrix3d rotation_desired_world =
+        reference.transform.block<3, 3>(0, 0).transpose();
+    transform_desired_actual.block<3, 3>(0, 0) =
+        rotation_desired_world * model_data.transform.block<3, 3>(0, 0);
+    transform_desired_actual.block<3, 1>(0, 3) =
+        rotation_desired_world * (model_data.transform.block<3, 1>(0, 3) -
+                                  reference.transform.block<3, 1>(0, 3));
+    measured_wrench_desired_frame = transformations::wrenchInTargetFrame(
+        transform_desired_actual, wrench_sample.wrench_body);
   }
 
   RuntimeState runtime_state = RuntimeState::kHold;
   DifferentialIkOutput ik_output;
   JointReferenceLimiterOutput joint_output;
   bool cycle_ok = reference_ok && !hard_fault_;
-  if (cycle_ok && !wrench_frozen) {
+  if (cycle_ok) {
     AdmittanceDynamicsInput admittance_input;
     admittance_input.nominal_transform = reference.transform;
     admittance_input.nominal_body_twist = reference.body_twist;
@@ -282,6 +270,7 @@ void AdmittancePositionController::update(const ros::Time &time,
 
     JointReferenceLimiterInput joint_input;
     joint_input.measured_position = model_data.q;
+    joint_input.commanded_position = model_data.q_commanded;
     joint_input.desired_velocity = ik_output.joint_velocity;
     joint_input.dt = valid_period ? dt : 0.0;
     cycle_ok = cycle_ok &&
@@ -295,12 +284,10 @@ void AdmittancePositionController::update(const ros::Time &time,
 
   if (!cycle_ok && !hard_fault_) {
     ++algorithm_failure_count_;
-    runtime_state = RuntimeState::kWrenchFrozen;
+    runtime_state = RuntimeState::kWrenchDegraded;
   } else if (hard_fault_) {
     runtime_state = RuntimeState::kHardFault;
-  } else if (wrench_frozen) {
-    runtime_state = RuntimeState::kWrenchFrozen;
-  } else if (reference.active && !wrench_fresh) {
+  } else if (reference.active && wrench_required_ && !wrench_fresh) {
     runtime_state = RuntimeState::kWrenchDegraded;
   } else if (reference.active) {
     runtime_state = RuntimeState::kTracking;
@@ -325,21 +312,38 @@ void AdmittancePositionController::update(const ros::Time &time,
                      model_data, wrench_age, wrench_fresh, dt);
 }
 
-void AdmittancePositionController::stopping(const ros::Time & /*time*/) {}
+void AdmittanceController::stopping(const ros::Time & /*time*/) {}
 
-bool AdmittancePositionController::loadParameters() {
+bool AdmittanceController::loadParameters(ros::NodeHandle &node_handle) {
   constexpr const char *kInterfaceNamespace = "/space_assembly";
   constexpr const char *kRobotConfigNamespace = "/space_assembly/config/robot";
   constexpr const char *kSafetyConfigNamespace =
       "/space_assembly/config/safety";
   constexpr const char *kAdmittanceConfigNamespace =
-      "/space_assembly/config/control/controllers/admittance";
+      "/space_assembly/config/control/admittance";
+
+  std::string control_mode;
+  std::string algorithm;
+  if (!node_handle.getParam("control_mode", control_mode) ||
+      control_mode != "admittance") {
+    ROS_ERROR("AdmittanceController: control_mode must be admittance");
+    return false;
+  }
+  if (!node_handle.getParam("algorithm", algorithm) ||
+      (algorithm != "simplified" && algorithm != "commutative")) {
+    ROS_ERROR("AdmittanceController: algorithm must be simplified or "
+              "commutative");
+    return false;
+  }
+  const AdmittanceMode mode = algorithm == "commutative"
+                                  ? AdmittanceMode::kCommutative
+                                  : AdmittanceMode::kSimplified;
 
   std::string detail;
   space_assembly_common::InterfaceNames interface_names;
   if (!space_assembly_common::makeInterfaceNames(kInterfaceNamespace,
                                                  &interface_names, &detail)) {
-    ROS_ERROR_STREAM("AdmittancePositionController: " << detail);
+    ROS_ERROR_STREAM("AdmittanceController: " << detail);
     return false;
   }
 
@@ -349,17 +353,15 @@ bool AdmittancePositionController::loadParameters() {
   if (!robot_nh.getParam("", robot_root) ||
       !space_assembly_common::parseRobotKinematicsProfile(
           robot_root, &robot_profile, &detail)) {
-    ROS_ERROR_STREAM(
-        "AdmittancePositionController: invalid robot profile: " << detail);
+    ROS_ERROR_STREAM("AdmittanceController: invalid robot profile: " << detail);
     return false;
   }
 
   ros::NodeHandle controller_nh(kAdmittanceConfigNamespace);
   AdmittanceControllerConfiguration configuration;
-  if (!loadAdmittanceControllerConfiguration(controller_nh, &configuration,
-                                             &detail)) {
-    ROS_ERROR_STREAM(
-        "AdmittancePositionController: invalid configuration: " << detail);
+  if (!loadAdmittanceControllerConfiguration(controller_nh, mode,
+                                             &configuration, &detail)) {
+    ROS_ERROR_STREAM("AdmittanceController: invalid configuration: " << detail);
     return false;
   }
 
@@ -374,7 +376,7 @@ bool AdmittancePositionController::loadParameters() {
                                      safety_profile_id, safety_profile_version,
                                      &hardware_safety_expectation_, &detail)) {
     ROS_ERROR_STREAM(
-        "AdmittancePositionController: invalid safety identity: " << detail);
+        "AdmittanceController: invalid safety identity: " << detail);
     return false;
   }
 
@@ -382,10 +384,11 @@ bool AdmittancePositionController::loadParameters() {
   interface_names_ = std::move(interface_names);
   robot_profile_ = std::move(robot_profile);
   configuration_ = std::move(configuration);
+  wrench_required_ = configuration_.dynamics.select.cwiseAbs().maxCoeff() > 0.0;
   return true;
 }
 
-bool AdmittancePositionController::verifyHardwareSafetyStatus(
+bool AdmittanceController::verifyHardwareSafetyStatus(
     ros::NodeHandle &node_handle) {
   HardwareSafetyObservation observation;
   const std::string &service_name = interface_names_.hardware_safety_status;
@@ -410,7 +413,7 @@ bool AdmittancePositionController::verifyHardwareSafetyStatus(
       matchHardwareSafetyStatus(hardware_safety_expectation_, observation);
   if (!result.ready()) {
     ROS_ERROR_STREAM(
-        "AdmittancePositionController: hardware safety gate rejected startup "
+        "AdmittanceController: hardware safety gate rejected startup "
         "(status="
         << hardwareSafetyStatusName(result.status) << ", service=`"
         << service_name << "`, detail=`" << service.response.detail << "`)");
@@ -419,15 +422,14 @@ bool AdmittancePositionController::verifyHardwareSafetyStatus(
   return true;
 }
 
-bool AdmittancePositionController::initHandles(
-    hardware_interface::RobotHW *robot_hw) {
+bool AdmittanceController::initHandles(hardware_interface::RobotHW *robot_hw) {
   auto *model_interface = robot_hw->get<franka_hw::FrankaModelInterface>();
   auto *state_interface = robot_hw->get<franka_hw::FrankaStateInterface>();
   auto *position_interface =
       robot_hw->get<hardware_interface::PositionJointInterface>();
   if (model_interface == nullptr || state_interface == nullptr ||
       position_interface == nullptr) {
-    ROS_ERROR("AdmittancePositionController: required model/state/position "
+    ROS_ERROR("AdmittanceController: required model/state/position "
               "interfaces are unavailable");
     return false;
   }
@@ -442,7 +444,7 @@ bool AdmittancePositionController::initHandles(
       joint_handles_.push_back(position_interface->getHandle(joint_name));
     }
   } catch (const hardware_interface::HardwareInterfaceException &error) {
-    ROS_ERROR_STREAM("AdmittancePositionController: failed to acquire "
+    ROS_ERROR_STREAM("AdmittanceController: failed to acquire "
                      "hardware handle: "
                      << error.what());
     return false;
@@ -450,11 +452,11 @@ bool AdmittancePositionController::initHandles(
   return true;
 }
 
-void AdmittancePositionController::trajectoryCallback(
+void AdmittanceController::trajectoryCallback(
     const space_assembly_msgs::ReferenceTrajectoryConstPtr &message) {
   std::uint64_t generation = 0;
   if (message == nullptr || !receipt_counter_.beginReceipt(&generation)) {
-    ROS_WARN("AdmittancePositionController: rejected empty trajectory");
+    ROS_WARN("AdmittanceController: rejected empty trajectory");
     return;
   }
   ValidatedTrajectoryCommand command;
@@ -464,19 +466,18 @@ void AdmittancePositionController::trajectoryCallback(
   if (!validateTrajectory(*message, robot_profile_.base_frame_id,
                           trajectory_validation_limits_, ros_now, steady_now,
                           &command, &detail)) {
-    ROS_WARN_STREAM("AdmittancePositionController: rejected trajectory `"
+    ROS_WARN_STREAM("AdmittanceController: rejected trajectory `"
                     << message->trajectory_id << "`: " << detail);
     return;
   }
   command.generation = generation;
   if (!trajectory_mailbox_.submit(std::move(command))) {
-    ROS_WARN_STREAM(
-        "AdmittancePositionController: no free trajectory slot for `"
-        << message->trajectory_id << "`");
+    ROS_WARN_STREAM("AdmittanceController: no free trajectory slot for `"
+                    << message->trajectory_id << "`");
   }
 }
 
-void AdmittancePositionController::cancelCallback(
+void AdmittanceController::cancelCallback(
     const std_msgs::EmptyConstPtr & /*message*/) {
   std::uint64_t observed_generation =
       cancel_generation_.load(std::memory_order_acquire);
@@ -489,12 +490,12 @@ void AdmittancePositionController::cancelCallback(
   cancel_requested_.store(true, std::memory_order_release);
 }
 
-void AdmittancePositionController::wrenchCallback(
+void AdmittanceController::wrenchCallback(
     const space_assembly_msgs::FtWrenchStampedConstPtr &message) {
   if (message == nullptr ||
       message->header.frame_id != robot_profile_.tcp.frame_id) {
     ROS_WARN_STREAM_THROTTLE(
-        1.0, "AdmittancePositionController: rejected contact wrench frame `"
+        1.0, "AdmittanceController: rejected contact wrench frame `"
                  << (message == nullptr ? "<null>" : message->header.frame_id)
                  << "`, expected `" << robot_profile_.tcp.frame_id << "`");
     return;
@@ -508,9 +509,9 @@ void AdmittancePositionController::wrenchCallback(
   }
 }
 
-bool AdmittancePositionController::selectNominalReference(
+bool AdmittanceController::selectNominalReference(
     const TrajectorySteadyClock::time_point &steady_now,
-    const math::ModelData &model_data, NominalReference *reference) {
+    const math::KinematicData &model_data, NominalReference *reference) {
   if (reference == nullptr) {
     return false;
   }
@@ -554,7 +555,6 @@ bool AdmittancePositionController::selectNominalReference(
                                      admittance_output_.admitted_transform,
                                      admittance_output_.admitted_body_twist);
     if (rebased && trajectory_mailbox_.accept(ready)) {
-      trajectory_pause_seconds_ = 0.0;
     } else {
       trajectory_mailbox_.reject(ready);
     }
@@ -566,8 +566,7 @@ bool AdmittancePositionController::selectNominalReference(
     return true;
   }
 
-  const double raw_elapsed = trajectoryElapsedTime(*active, steady_now);
-  const double elapsed = std::max(0.0, raw_elapsed - trajectory_pause_seconds_);
+  const double elapsed = trajectoryElapsedTime(*active, steady_now);
   const double terminal_time =
       active->trajectory.points.back().time_from_start.toSec();
   if (!active->trajectory.hold_last_point && elapsed >= terminal_time) {
@@ -603,16 +602,15 @@ bool AdmittancePositionController::selectNominalReference(
   return true;
 }
 
-void AdmittancePositionController::latchHardFault(
-    std::uint16_t fault_code) noexcept {
+void AdmittanceController::latchHardFault(std::uint16_t fault_code) noexcept {
   if (!hard_fault_) {
     hard_fault_code_ = fault_code;
   }
   hard_fault_ = true;
 }
 
-void AdmittancePositionController::resetToMeasuredHold(
-    const math::ModelData &model_data) noexcept {
+void AdmittanceController::resetToMeasuredHold(
+    const math::KinematicData &model_data) noexcept {
   hold_transform_ = model_data.transform;
   admittance_dynamics_->reset();
   AdmittanceDynamicsInput input;
@@ -622,13 +620,15 @@ void AdmittancePositionController::resetToMeasuredHold(
   input.integrate = false;
   input.dt = 0.0;
   admittance_dynamics_->update(input, &admittance_output_);
-  trajectory_pause_seconds_ = 0.0;
 }
 
-void AdmittancePositionController::publishStatus(
-    const ros::Time &time, RuntimeState state,
-    const NominalReference &reference, const DifferentialIkOutput &ik_output,
-    const math::ModelData &model_data, double control_period, bool hard_fault) {
+void AdmittanceController::publishStatus(const ros::Time &time,
+                                         RuntimeState state,
+                                         const NominalReference &reference,
+                                         const DifferentialIkOutput &ik_output,
+                                         const math::KinematicData &model_data,
+                                         double control_period,
+                                         bool hard_fault) {
   if (!status_publisher_) {
     return;
   }
@@ -644,15 +644,12 @@ void AdmittancePositionController::publishStatus(
   }
   auto &message = status_publisher_->msg_;
   message.header.stamp = time;
-  message.state = hard_fault
-                      ? space_assembly_msgs::ControllerStatus::STATE_HARD_FAULT
-                      : (state == RuntimeState::kHold
-                             ? space_assembly_msgs::ControllerStatus::STATE_HOLD
-                             : (state == RuntimeState::kWrenchFrozen
-                                    ? space_assembly_msgs::ControllerStatus::
-                                          STATE_FAULT_HOLD
-                                    : space_assembly_msgs::ControllerStatus::
-                                          STATE_TRACKING));
+  message.state =
+      hard_fault
+          ? space_assembly_msgs::ControllerStatus::STATE_HARD_FAULT
+          : (state == RuntimeState::kHold
+                 ? space_assembly_msgs::ControllerStatus::STATE_HOLD
+                 : space_assembly_msgs::ControllerStatus::STATE_TRACKING);
   message.fault_code =
       hard_fault ? hard_fault_code_
                  : static_cast<std::uint16_t>(
@@ -689,13 +686,13 @@ void AdmittancePositionController::publishStatus(
   status_elapsed_ = 0.0;
 }
 
-void AdmittancePositionController::publishDiagnostics(
+void AdmittanceController::publishDiagnostics(
     const ros::Time &time, RuntimeState state,
     const NominalReference &reference,
     const math::Vector6d &measured_wrench_desired_frame,
     const DifferentialIkOutput &ik_output,
     const JointReferenceLimiterOutput &joint_output,
-    const math::ModelData &model_data, double wrench_age, bool wrench_fresh,
+    const math::KinematicData &model_data, double wrench_age, bool wrench_fresh,
     double control_period) {
   if (!diagnostics_publisher_) {
     return;
@@ -758,5 +755,5 @@ void AdmittancePositionController::publishDiagnostics(
 
 } // namespace space_assembly_control
 
-PLUGINLIB_EXPORT_CLASS(space_assembly_control::AdmittancePositionController,
+PLUGINLIB_EXPORT_CLASS(space_assembly_control::AdmittanceController,
                        controller_interface::ControllerBase)

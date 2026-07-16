@@ -213,7 +213,7 @@ output/runs/{timestamp}_{trial_id}/
 
 ```bash
 tools/start_hardware.sh
-tools/start_control_stack.sh controller:=se3
+tools/start_control_stack.sh control_mode:=impedance impedance_algorithm:=se3
 tools/start_ft_contact_publisher.sh
 tools/run_benchmark_trial.sh bias_id:=B03 repeat_index:=2
 ```

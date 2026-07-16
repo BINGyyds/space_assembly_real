@@ -80,12 +80,13 @@ rosparam get /space_assembly/recording_config
 
 ## 3. 控制器与柔顺轴
 
-分别验证两种算法启动：
+按“控制模式 -> 具体算法”分别验证：
 
 ```bash
-tools/start_control_stack.sh controller:=classical
-tools/start_control_stack.sh controller:=se3
-tools/start_control_stack.sh controller:=admittance
+tools/start_control_stack.sh control_mode:=impedance impedance_algorithm:=classical
+tools/start_control_stack.sh control_mode:=impedance impedance_algorithm:=se3
+tools/start_control_stack.sh control_mode:=admittance admittance_algorithm:=simplified
+tools/start_control_stack.sh control_mode:=admittance admittance_algorithm:=commutative
 ```
 
 检查控制器：
@@ -95,13 +96,13 @@ rosservice call /controller_manager/list_controllers
 rostopic echo -n1 /space_assembly/control/status
 ```
 
-`controller` 写错时 launch 会立即拒绝。该参数只在启动时解析，切换时必须停止并重新加载 Controller，不存在运行时切换 service。刚度、阻尼和轨迹前馈 wrench 固定沿当前期望 `attachment` 轴定义。
+参数写错时 launch 会立即拒绝。`control_mode` 决定 Effort/Position 接口插件，算法参数只在启动时解析；切换时必须停止并重新加载 controller，不存在运行时切换 service。
 
 控制器加载失败时依次检查：
 
 1. 插件是否可见：`rospack plugins --attrib=plugin controller_interface | grep space_assembly_control`。
 2. `robot.yaml` 的 joint、TCP 和 robot identity 是否完整。
-3. `control.yaml` 的 schema、两个算法分支、filters、增益、阻尼和 SE(3) apparent inertia 是否全部通过严格校验。
+3. `control.yaml` 的 schema、当前模式和当前算法分支是否通过严格校验。
 4. `safety.yaml` 软件限幅是否等于或严于编译期上限。
 5. live safety 返回的机器人身份与安全身份是否与本次配置一致。
 

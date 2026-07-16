@@ -6,7 +6,7 @@
 namespace space_assembly_control {
 
 /**
- * @brief Controller::init 对在线硬件安全服务的不可变身份期望。
+ * @brief ImpedanceController::init 对在线硬件安全服务的不可变身份期望。
  *
  * 必须由已选定的启动配置构造；匹配器不读取 rosparam，且不得在实时更新路径调用。
  */

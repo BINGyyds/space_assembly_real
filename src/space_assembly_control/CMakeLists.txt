@@ -51,21 +51,21 @@ include_directories(
 )
 
 add_library(${PROJECT_NAME}_controllers
-  src/admittance_controller_configuration.cpp
-  src/admittance_position_controller.cpp
-  src/classical_impedance_algorithm.cpp
-  src/controller.cpp
-  src/controller_configuration.cpp
-  src/controller_runtime.cpp
-  src/controller_safety.cpp
-  src/differential_ik.cpp
-  src/franka_model.cpp
-  src/hardware_safety.cpp
-  src/impedance_controller.cpp
-  src/joint_reference_limiter.cpp
-  src/se3_admittance_dynamics.cpp
-  src/se3_impedance_algorithm.cpp
-  src/trajectory_command.cpp
+  src/algorithms/classical_impedance_algorithm.cpp
+  src/algorithms/differential_ik.cpp
+  src/algorithms/impedance_algorithm_factory.cpp
+  src/algorithms/joint_reference_limiter.cpp
+  src/algorithms/se3_admittance_dynamics.cpp
+  src/algorithms/se3_impedance_algorithm.cpp
+  src/configuration/admittance_controller_configuration.cpp
+  src/configuration/impedance_controller_configuration.cpp
+  src/controllers/admittance_controller.cpp
+  src/controllers/impedance_controller.cpp
+  src/controllers/impedance_controller_runtime.cpp
+  src/franka/franka_model.cpp
+  src/safety/hardware_safety.cpp
+  src/safety/torque_controller_core.cpp
+  src/trajectory/trajectory_command.cpp
 )
 
 target_compile_features(${PROJECT_NAME}_controllers PRIVATE cxx_std_17)

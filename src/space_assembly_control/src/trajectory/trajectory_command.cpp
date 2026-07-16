@@ -16,13 +16,11 @@ void setDetail(std::string *detail, const char *value) {
 
 bool finite(double value) { return std::isfinite(value); }
 
-template <typename Vector3Like>
-bool finiteVector(const Vector3Like &value) {
+template <typename Vector3Like> bool finiteVector(const Vector3Like &value) {
   return finite(value.x) && finite(value.y) && finite(value.z);
 }
 
-template <typename Vector3Like>
-double vectorNorm(const Vector3Like &value) {
+template <typename Vector3Like> double vectorNorm(const Vector3Like &value) {
   return std::hypot(std::hypot(value.x, value.y), value.z);
 }
 
@@ -32,13 +30,10 @@ bool finiteQuaternion(const geometry_msgs::Quaternion &value) {
 }
 
 double quaternionNorm(const geometry_msgs::Quaternion &value) {
-  return std::hypot(std::hypot(value.x, value.y),
-                    std::hypot(value.z, value.w));
+  return std::hypot(std::hypot(value.x, value.y), std::hypot(value.z, value.w));
 }
 
-bool nonnegativeFinite(double value) {
-  return finite(value) && value >= 0.0;
-}
+bool nonnegativeFinite(double value) { return finite(value) && value >= 0.0; }
 
 bool validLimits(const TrajectoryValidationLimits &limits) {
   return limits.max_points > 0 && nonnegativeFinite(limits.max_duration) &&
@@ -67,10 +62,10 @@ double differenceNorm(const LeftVector3Like &left,
                     left.z - right.z);
 }
 
-bool validatePoint(
-    const space_assembly_msgs::ReferenceTrajectoryPoint &point,
-    const TrajectoryValidationLimits &limits, double previous_time,
-    bool first_point, double *point_time, std::string *detail) {
+bool validatePoint(const space_assembly_msgs::ReferenceTrajectoryPoint &point,
+                   const TrajectoryValidationLimits &limits,
+                   double previous_time, bool first_point, double *point_time,
+                   std::string *detail) {
   const double time = point.time_from_start.toSec();
   if (!finite(time) || time < 0.0 || (!first_point && time <= previous_time)) {
     setDetail(detail, "point_times_must_be_finite_nonnegative_and_strict");
@@ -83,8 +78,7 @@ bool validatePoint(
   }
   const double orientation_norm = quaternionNorm(point.pose.orientation);
   if (!finite(orientation_norm) ||
-      std::abs(orientation_norm - 1.0) >
-          limits.quaternion_norm_tolerance) {
+      std::abs(orientation_norm - 1.0) > limits.quaternion_norm_tolerance) {
     setDetail(detail, "quaternion_must_be_unit_length");
     return false;
   }
@@ -92,8 +86,7 @@ bool validatePoint(
       !finiteVector(point.body_twist.angular) ||
       !finiteVector(point.body_acceleration.linear) ||
       !finiteVector(point.body_acceleration.angular) ||
-      !finiteVector(point.wrench.force) ||
-      !finiteVector(point.wrench.torque)) {
+      !finiteVector(point.wrench.force) || !finiteVector(point.wrench.torque)) {
     setDetail(detail, "kinematics_and_wrench_must_be_finite");
     return false;
   }
@@ -121,12 +114,13 @@ bool validatePoint(
 } // namespace trajectory_command_validator_detail
 } // namespace
 using namespace trajectory_command_validator_detail;
-bool validateTrajectory(
-    const space_assembly_msgs::ReferenceTrajectory &message,
-    const std::string &expected_frame,
-    const TrajectoryValidationLimits &limits, const ros::Time &ros_now,
-    const TrajectorySteadyClock::time_point &steady_now,
-    ValidatedTrajectoryCommand *output, std::string *detail) {
+bool validateTrajectory(const space_assembly_msgs::ReferenceTrajectory &message,
+                        const std::string &expected_frame,
+                        const TrajectoryValidationLimits &limits,
+                        const ros::Time &ros_now,
+                        const TrajectorySteadyClock::time_point &steady_now,
+                        ValidatedTrajectoryCommand *output,
+                        std::string *detail) {
   if (!validLimits(limits)) {
     setDetail(detail, "invalid_validation_limits");
     return false;
@@ -147,8 +141,8 @@ bool validateTrajectory(
   double previous_time = 0.0;
   for (std::size_t index = 0; index < message.points.size(); ++index) {
     double point_time = 0.0;
-    if (!validatePoint(message.points[index], limits, previous_time,
-                       index == 0, &point_time, detail)) {
+    if (!validatePoint(message.points[index], limits, previous_time, index == 0,
+                       &point_time, detail)) {
       return false;
     }
     previous_time = point_time;
@@ -182,8 +176,9 @@ bool validateTrajectory(
     candidate.trajectory.header.stamp = ros::Time(1, 0);
     candidate.receipt_steady = steady_now;
     candidate.scheduled_start_steady =
-        steady_now + std::chrono::duration_cast<TrajectorySteadyClock::duration>(
-                         std::chrono::duration<double>(start_offset));
+        steady_now +
+        std::chrono::duration_cast<TrajectorySteadyClock::duration>(
+            std::chrono::duration<double>(start_offset));
     candidate.valid = true;
     *output = std::move(candidate);
   }
@@ -191,11 +186,11 @@ bool validateTrajectory(
   return true;
 }
 
-bool isTrajectoryStartContinuous(
-    const ValidatedTrajectoryCommand &candidate,
-    const geometry_msgs::Pose &current_pose,
-    const geometry_msgs::Twist &current_body_twist,
-    const TrajectoryContinuityLimits &limits, std::string *detail) {
+bool isTrajectoryStartContinuous(const ValidatedTrajectoryCommand &candidate,
+                                 const geometry_msgs::Pose &current_pose,
+                                 const geometry_msgs::Twist &current_body_twist,
+                                 const TrajectoryContinuityLimits &limits,
+                                 std::string *detail) {
   if (!validLimits(limits)) {
     setDetail(detail, "invalid_continuity_limits");
     return false;
@@ -286,9 +281,9 @@ bool TrajectoryReceiptCounter::beginReceipt(
   std::uint64_t current = receipt_generation_.load(std::memory_order_acquire);
   while (current != std::numeric_limits<std::uint64_t>::max()) {
     const std::uint64_t next = current + 1U;
-    if (receipt_generation_.compare_exchange_weak(
-            current, next, std::memory_order_acq_rel,
-            std::memory_order_acquire)) {
+    if (receipt_generation_.compare_exchange_weak(current, next,
+                                                  std::memory_order_acq_rel,
+                                                  std::memory_order_acquire)) {
       *generation = next;
       return true;
     }
@@ -314,9 +309,9 @@ bool TrajectoryCommandMailbox::submit(
 
   for (auto &slot : slots_) {
     SlotState expected = SlotState::FREE;
-    if (!slot.state.compare_exchange_strong(
-            expected, SlotState::WRITING, std::memory_order_acq_rel,
-            std::memory_order_acquire)) {
+    if (!slot.state.compare_exchange_strong(expected, SlotState::WRITING,
+                                            std::memory_order_acq_rel,
+                                            std::memory_order_acquire)) {
       continue;
     }
     try {
@@ -346,8 +341,7 @@ std::uint64_t TrajectoryCommandMailbox::startGeneration() const noexcept {
   return start_generation_.load(std::memory_order_acquire);
 }
 
-TrajectoryCommandMailbox::ReadyCommand
-TrajectoryCommandMailbox::latestReady(
+TrajectoryCommandMailbox::ReadyCommand TrajectoryCommandMailbox::latestReady(
     const TrajectorySteadyClock::time_point &steady_now) noexcept {
   std::uint64_t minimum_generation = startGeneration();
   if (const auto *active_command = active(); active_command != nullptr) {

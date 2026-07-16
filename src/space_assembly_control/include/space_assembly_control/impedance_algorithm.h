@@ -12,7 +12,7 @@
 namespace space_assembly_control {
 
 /** @brief 控制器启动时选择的阻抗算法类型。 */
-enum class ControllerType : std::uint8_t {
+enum class ImpedanceAlgorithmType : std::uint8_t {
   kClassicalImpedance = 0,
   kSe3Impedance = 1,
 };
@@ -113,7 +113,7 @@ struct ImpedanceOutput {
 class ImpedanceAlgorithm {
 public:
   virtual ~ImpedanceAlgorithm() = default;
-  virtual ControllerType type() const noexcept = 0;
+  virtual ImpedanceAlgorithmType type() const noexcept = 0;
   virtual void reset() noexcept = 0;
   virtual bool update(const ImpedanceInput &input,
                       ImpedanceOutput *output) noexcept = 0;

@@ -16,7 +16,7 @@ public:
 
   explicit Se3ImpedanceAlgorithm(const Se3AlgorithmConfig &config) noexcept;
 
-  ControllerType type() const noexcept override;
+  ImpedanceAlgorithmType type() const noexcept override;
   void reset() noexcept override;
   bool update(const ImpedanceInput &input,
               ImpedanceOutput *output) noexcept override;

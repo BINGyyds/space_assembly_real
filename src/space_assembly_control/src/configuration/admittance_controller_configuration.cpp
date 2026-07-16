@@ -135,27 +135,16 @@ bool parseDynamics(const XmlValue &value, AdmittanceDynamicsConfig *output,
                    std::string *detail) {
   const std::string path = "admittance.dynamics";
   if (!hasOnlyKeys(value,
-                   {"mode", "virtual_inertia", "damping", "stiffness", "select",
+                   {"virtual_inertia", "damping", "stiffness", "select",
                     "position_limit", "velocity_limit", "acceleration_limit",
                     "integration_max_step", "freeze_period"},
                    path, detail) ||
       !requireKeys(value,
-                   {"mode", "virtual_inertia", "damping", "stiffness", "select",
+                   {"virtual_inertia", "damping", "stiffness", "select",
                     "position_limit", "velocity_limit", "acceleration_limit",
                     "integration_max_step", "freeze_period"},
                    path, detail)) {
     return false;
-  }
-  if (value["mode"].getType() != XmlValue::TypeString) {
-    return fail(detail, path + ".mode: expected string");
-  }
-  const std::string mode = static_cast<std::string>(value["mode"]);
-  if (mode == "simplified") {
-    output->mode = AdmittanceMode::kSimplified;
-  } else if (mode == "commutative") {
-    output->mode = AdmittanceMode::kCommutative;
-  } else {
-    return fail(detail, path + ".mode: expected simplified or commutative");
   }
   return parseDiagonal(value["virtual_inertia"], path + ".virtual_inertia",
                        true, &output->virtual_inertia, detail) &&
@@ -184,12 +173,12 @@ bool parseWrench(const XmlValue &value,
                  std::string *detail) {
   const std::string path = "admittance.wrench";
   if (!hasOnlyKeys(value,
-                   {"sign", "reference", "deadzone", "limit", "fresh_timeout",
-                    "freeze_timeout"},
+                   {"sign", "reference", "deadzone", "limit",
+                    "filter_cutoff_hz", "fresh_timeout"},
                    path, detail) ||
       !requireKeys(value,
-                   {"sign", "reference", "deadzone", "limit", "fresh_timeout",
-                    "freeze_timeout"},
+                   {"sign", "reference", "deadzone", "limit",
+                    "filter_cutoff_hz", "fresh_timeout"},
                    path, detail)) {
     return false;
   }
@@ -201,15 +190,11 @@ bool parseWrench(const XmlValue &value,
                       &output->dynamics.wrench_deadzone, detail) ||
       !parseVector<6>(value["limit"], path + ".limit",
                       &output->dynamics.wrench_limit, detail) ||
+      !parsePositive(value["filter_cutoff_hz"], path + ".filter_cutoff_hz",
+                     &output->dynamics.wrench_filter_cutoff_hz, detail) ||
       !parsePositive(value["fresh_timeout"], path + ".fresh_timeout",
-                     &output->wrench_fresh_timeout, detail) ||
-      !parsePositive(value["freeze_timeout"], path + ".freeze_timeout",
-                     &output->wrench_freeze_timeout, detail)) {
+                     &output->wrench_fresh_timeout, detail)) {
     return false;
-  }
-  if (output->wrench_freeze_timeout <= output->wrench_fresh_timeout) {
-    return fail(detail, path + ".freeze_timeout: must be greater than "
-                               "fresh_timeout");
   }
   return true;
 }
@@ -219,13 +204,11 @@ bool parseIk(const XmlValue &value, DifferentialIkConfig *output,
   const std::string path = "admittance.differential_ik";
   if (!hasOnlyKeys(value,
                    {"pose_error_gain", "task_velocity_limit", "nullspace_gain",
-                    "damping_min", "damping_max", "singular_value_threshold",
-                    "minimum_task_scale"},
+                    "damping"},
                    path, detail) ||
       !requireKeys(value,
                    {"pose_error_gain", "task_velocity_limit", "nullspace_gain",
-                    "damping_min", "damping_max", "singular_value_threshold",
-                    "minimum_task_scale"},
+                    "damping"},
                    path, detail)) {
     return false;
   }
@@ -236,16 +219,8 @@ bool parseIk(const XmlValue &value, DifferentialIkConfig *output,
                         &output->task_velocity_limit, detail) &&
          parseNonnegative(value["nullspace_gain"], path + ".nullspace_gain",
                           &output->nullspace_gain, detail) &&
-         parsePositive(value["damping_min"], path + ".damping_min",
-                       &output->damping_min, detail) &&
-         parsePositive(value["damping_max"], path + ".damping_max",
-                       &output->damping_max, detail) &&
-         parsePositive(value["singular_value_threshold"],
-                       path + ".singular_value_threshold",
-                       &output->singular_value_threshold, detail) &&
-         parsePositive(value["minimum_task_scale"],
-                       path + ".minimum_task_scale",
-                       &output->minimum_task_scale, detail);
+         parsePositive(value["damping"], path + ".damping", &output->damping,
+                       detail);
 }
 
 bool parseJointReference(const XmlValue &value,
@@ -254,15 +229,13 @@ bool parseJointReference(const XmlValue &value,
   const std::string path = "admittance.joint_reference";
   if (!hasOnlyKeys(value,
                    {"position_lower", "position_upper", "velocity_limit",
-                    "acceleration_limit", "jerk_limit", "position_step_limit",
-                    "tracking_error_slowdown_start", "tracking_error_limit",
-                    "freeze_period"},
+                    "acceleration_limit", "position_step_limit",
+                    "tracking_error_limit", "freeze_period"},
                    path, detail) ||
       !requireKeys(value,
                    {"position_lower", "position_upper", "velocity_limit",
-                    "acceleration_limit", "jerk_limit", "position_step_limit",
-                    "tracking_error_slowdown_start", "tracking_error_limit",
-                    "freeze_period"},
+                    "acceleration_limit", "position_step_limit",
+                    "tracking_error_limit", "freeze_period"},
                    path, detail)) {
     return false;
   }
@@ -275,14 +248,9 @@ bool parseJointReference(const XmlValue &value,
          parseVector<7>(value["acceleration_limit"],
                         path + ".acceleration_limit",
                         &output->acceleration_limit, detail) &&
-         parseVector<7>(value["jerk_limit"], path + ".jerk_limit",
-                        &output->jerk_limit, detail) &&
          parseVector<7>(value["position_step_limit"],
                         path + ".position_step_limit",
                         &output->position_step_limit, detail) &&
-         parseVector<7>(value["tracking_error_slowdown_start"],
-                        path + ".tracking_error_slowdown_start",
-                        &output->tracking_error_slowdown_start, detail) &&
          parseVector<7>(value["tracking_error_limit"],
                         path + ".tracking_error_limit",
                         &output->tracking_error_limit, detail) &&
@@ -320,27 +288,24 @@ bool parseRuntime(const XmlValue &value,
 } // namespace
 
 bool parseAdmittanceControllerConfiguration(
-    const XmlRpc::XmlRpcValue &root, AdmittanceControllerConfiguration *output,
-    std::string *detail) {
+    const XmlRpc::XmlRpcValue &root, AdmittanceMode mode,
+    AdmittanceControllerConfiguration *output, std::string *detail) {
   if (output == nullptr) {
     return fail(detail, "admittance: output is null");
   }
   if (!hasOnlyKeys(root,
-                   {"algorithm", "dynamics", "wrench", "differential_ik",
-                    "joint_reference", "runtime"},
+                   {"dynamics", "wrench", "differential_ik", "joint_reference",
+                    "runtime"},
                    "admittance", detail) ||
       !requireKeys(root,
-                   {"algorithm", "dynamics", "wrench", "differential_ik",
-                    "joint_reference", "runtime"},
+                   {"dynamics", "wrench", "differential_ik", "joint_reference",
+                    "runtime"},
                    "admittance", detail)) {
     return false;
   }
-  if (root["algorithm"].getType() != XmlValue::TypeString ||
-      static_cast<std::string>(root["algorithm"]) != "admittance_position") {
-    return fail(detail, "admittance.algorithm: expected admittance_position");
-  }
 
   AdmittanceControllerConfiguration candidate;
+  candidate.dynamics.mode = mode;
   if (!parseDynamics(root["dynamics"], &candidate.dynamics, detail) ||
       !parseWrench(root["wrench"], &candidate, detail) ||
       !parseIk(root["differential_ik"], &candidate.ik, detail) ||
@@ -371,13 +336,13 @@ bool parseAdmittanceControllerConfiguration(
 }
 
 bool loadAdmittanceControllerConfiguration(
-    const ros::NodeHandle &controller_nh,
+    const ros::NodeHandle &controller_nh, AdmittanceMode mode,
     AdmittanceControllerConfiguration *output, std::string *detail) {
   XmlRpc::XmlRpcValue root;
   if (!controller_nh.getParam("", root)) {
     return fail(detail, "admittance controller parameter root is missing");
   }
-  return parseAdmittanceControllerConfiguration(root, output, detail);
+  return parseAdmittanceControllerConfiguration(root, mode, output, detail);
 }
 
 } // namespace space_assembly_control

@@ -52,13 +52,13 @@ planner_command_sender
   -> /space_assembly/planner/command
   -> cartesian_planner
   -> /space_assembly/control/trajectory
-  -> space_assembly_control/Controller
+  -> space_assembly_control/ImpedanceController
   -> franka_hw effort joint handles
   -> franka_control realtime loop
   -> Franka FCI
 ```
 
-控制器每个周期依次完成：读取 Franka state/model、采样当前轨迹、构造阻抗输入、执行启动时选定的单一算法、施加绝对力矩与变化率限制、写入力矩命令、按低频门控发布状态。
+阻抗控制器每个周期依次完成：读取 Franka state/model、采样当前轨迹、构造阻抗输入、执行启动时选定的 classical 或 SE(3) 算法、施加绝对力矩与变化率限制、写入力矩命令、按低频门控发布状态。
 
 控制周期沿用重构前的宽松策略，不参与 controller fault 判定。`period == 0` 时
 Jacobian 差分和依赖时间推进的状态保持不变；大于 `5 ms` 或其他异常周期只累计到
@@ -70,32 +70,25 @@ Jacobian 差分和依赖时间推进的状态保持不变；大于 `5 ms` 或其
 `franka_control/libfranka` 负责；仓库控制器只对无效模型、无效算法输出和力矩安全
 失败执行自身 fault 处理。
 
-控制实现按职责合并为：
+控制实现按目录分层：
 
-- `controller`：ROS-control 插件入口和硬件 handle。
-- `controller_runtime`：轨迹回调、实时采样和低频状态发布。
-- `controller_configuration`：启动期严格解析固定配置根。
-- `controller_safety`：控制状态机、轨迹/机器人健康门和力矩软件安全约束。
-- `impedance_controller`：两种阻抗算法的公共输入、输出和固定坐标映射。
-- `classical_impedance_algorithm`：base/world 几何误差形式的传统笛卡尔阻抗。
-- `se3_impedance_algorithm`：当前 TCP body-frame 误差形式的 SE(3) 阻抗。
-- `se3_admittance_dynamics`：相对名义 TCP 轨迹积分 simplified/commutative 导纳状态。
-- `differential_ik`：把虚拟 TCP 位姿/速度转换为关节速度。
-- `joint_reference_limiter`：生成连续且受软限制约束的关节位置命令。
-- `admittance_position_controller`：位置导纳 ros_control 插件和 wrench 运行时状态机。
-- `franka_model`：把 Franka 模型量转换到业务 TCP。
-- `trajectory_command`：非实时 mailbox、验证和实时采样。
-- `hardware_safety`：启动期 live safety 身份匹配。
+- `controllers/`：阻抗和导纳两个 ros_control 入口，负责硬件 handle、输入组装和命令下发。
+- `algorithms/`：classical/SE(3) 阻抗、simplified/commutative 导纳、固定阻尼 DLS 和关节参考限制。
+- `configuration/`：启动期严格解析当前模式需要的配置。
+- `safety/`：力矩限幅、控制状态决策和 live safety 身份匹配。
+- `franka/`：把 Franka state/model 转成业务 TCP 数据；导纳路径只构造轻量运动学数据。
+- `trajectory/`：非实时 mailbox、轨迹验证和实时采样。
 
 ## 控制器与柔顺轴
 
-`control.launch` 提供三种互斥控制器选择：
+`control.launch` 先选择互斥控制模式，再选择模式内算法：
 
 ```bash
-controller:=classical|se3|admittance
+control_mode:=impedance impedance_algorithm:=classical|se3
+control_mode:=admittance admittance_algorithm:=simplified|commutative
 ```
 
-该选择为启动期不可变配置。`classical/se3` 申领 EffortJointInterface，`admittance` 申领 PositionJointInterface；controller_manager 同一时刻只运行其中一个。
+这些选项是启动期不可变配置。impedance 插件申领 `EffortJointInterface`，admittance 插件申领 `PositionJointInterface`；controller_manager 同一时刻只运行其中一个。
 
 刚度、阻尼和轨迹期望前馈 wrench 的六维方向固定沿轨迹当前期望 `attachment` 坐标轴定义：
 
@@ -114,7 +107,9 @@ T_O_attachment = T_O_EE * T_EE_attachment
 
 controller、planner、FT 补偿和 recorder 都读取 `robot.yaml/tcp`。Franka `set_load` 的质心和惯量仍表达在 Franka `{E}` 坐标系中。
 
-轨迹点中的 body twist 和 body acceleration 均表达在 TCP 坐标系；前馈 wrench 表达在该点的期望 TCP 坐标系。classical/SE(3) 力矩阻抗只使用轨迹前馈 wrench，不使用 FT 测量。位置导纳插件订阅补偿后的 contact wrench，将实际 TCP body wrench 转到当前名义期望 TCP 轴后驱动虚拟二阶系统。
+轨迹点中的 body twist 和 body acceleration 均表达在 TCP 坐标系；前馈 wrench 表达在该点的期望 TCP 坐标系。classical/SE(3) 力矩阻抗只使用轨迹前馈 wrench，不使用 FT 测量。位置导纳插件只在 `select` 至少启用一个轴时订阅补偿后的 contact wrench，将实际 TCP body wrench 转到当前名义期望 TCP 轴后驱动虚拟二阶系统。
+
+导纳实时链路使用轻量 kinematic data 和固定阻尼 DLS，不读取质量矩阵/Coriolis，也不每周期计算 SVD。wrench 超时后滤波值衰减到零，名义轨迹继续；周期超限或单周期求解失败仅保持上一条合法位置命令并累计诊断。非有限模型/命令仍进入 hard fault，Franka 官方 collision/reflex 始终有效。
 
 ## 传感器链路
 

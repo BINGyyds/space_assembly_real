@@ -47,8 +47,8 @@ ClassicalImpedanceAlgorithm::ClassicalImpedanceAlgorithm(
     const ClassicalAlgorithmConfig &config) noexcept
     : config_(config), config_valid_(configValid(config_)) {}
 
-ControllerType ClassicalImpedanceAlgorithm::type() const noexcept {
-  return ControllerType::kClassicalImpedance;
+ImpedanceAlgorithmType ClassicalImpedanceAlgorithm::type() const noexcept {
+  return ImpedanceAlgorithmType::kClassicalImpedance;
 }
 
 void ClassicalImpedanceAlgorithm::reset() noexcept {
@@ -98,9 +98,8 @@ bool ClassicalImpedanceAlgorithm::update(const ImpedanceInput &input,
       const double alpha = std::clamp(
           1.0 - std::exp(-kTwoPi * config_.jacobian_dot_cutoff_hz * input.dt),
           0.0, 1.0);
-      next_filtered_jacobian_dot =
-          alpha * raw_jacobian_dot +
-          (1.0 - alpha) * state_.filtered_jacobian_dot;
+      next_filtered_jacobian_dot = alpha * raw_jacobian_dot +
+                                   (1.0 - alpha) * state_.filtered_jacobian_dot;
       jacobian_dot = next_filtered_jacobian_dot;
     }
   }
@@ -138,8 +137,8 @@ bool ClassicalImpedanceAlgorithm::update(const ImpedanceInput &input,
   const math::Matrix6d task_identity = math::Matrix6d::Identity();
   math::Matrix6d task_inertia;
   if (!task_inertia_inverse.allFinite() ||
-      !solver_checks::solvePositiveDefinite(task_inertia_inverse,
-                                            task_identity, &task_inertia)) {
+      !solver_checks::solvePositiveDefinite(task_inertia_inverse, task_identity,
+                                            &task_inertia)) {
     return false;
   }
   const math::Matrix7x6d pseudo_inverse =
@@ -159,9 +158,9 @@ bool ClassicalImpedanceAlgorithm::update(const ImpedanceInput &input,
   const math::Vector6d impedance_wrench =
       input.native_stiffness * candidate.error +
       input.native_damping * candidate.error_dot;
-  const math::Vector6d task_wrench =
-      dynamics_feedforward_wrench + impedance_wrench +
-      input.native_feedforward_wrench;
+  const math::Vector6d task_wrench = dynamics_feedforward_wrench +
+                                     impedance_wrench +
+                                     input.native_feedforward_wrench;
 
   // 9. 通过 Jacobian 转置映射得到任务关节力矩。
   candidate.task_torque = input.model.jacobian.transpose() * task_wrench;
@@ -175,8 +174,8 @@ bool ClassicalImpedanceAlgorithm::update(const ImpedanceInput &input,
   candidate.nullspace_torque = null_projector * nullspace_torque_base;
 
   // 11. 叠加任务、零空间和科氏力矩，得到最终控制力矩。
-  candidate.torque = candidate.task_torque + candidate.nullspace_torque +
-                     input.model.coriolis;
+  candidate.torque =
+      candidate.task_torque + candidate.nullspace_torque + input.model.coriolis;
   if (!dynamics_feedforward_wrench.allFinite() ||
       !impedance_wrench.allFinite() || !task_wrench.allFinite() ||
       !posture_error.allFinite() || !velocity_error.allFinite() ||

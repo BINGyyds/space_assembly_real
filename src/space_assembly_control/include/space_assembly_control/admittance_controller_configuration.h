@@ -22,26 +22,25 @@ struct AdmittanceControllerConfiguration {
   DifferentialIkConfig ik;
   JointReferenceLimiterConfig joint_reference;
   double wrench_fresh_timeout = 0.2;
-  double wrench_freeze_timeout = 1.0;
   double command_timeout = 0.25;
   double status_publish_rate = 50.0;
-  bool diagnostics_enabled = true;
-  double diagnostics_publish_rate = 100.0;
+  bool diagnostics_enabled = false;
+  double diagnostics_publish_rate = 50.0;
 };
 
 /**
- * @brief 严格解析 control/controllers/admittance 配置。
+ * @brief 严格解析 control/admittance 配置。
  *
  * 未知字段、数组长度错误、非法数值和相互矛盾的超时参数均拒绝启动，
  * 不在运行时静默裁剪配置。
  */
 bool parseAdmittanceControllerConfiguration(
-    const XmlRpc::XmlRpcValue &root, AdmittanceControllerConfiguration *output,
-    std::string *detail);
+    const XmlRpc::XmlRpcValue &root, AdmittanceMode mode,
+    AdmittanceControllerConfiguration *output, std::string *detail);
 
 /** @brief 从固定参数命名空间一次性读取并解析导纳控制配置。 */
 bool loadAdmittanceControllerConfiguration(
-    const ros::NodeHandle &controller_nh,
+    const ros::NodeHandle &controller_nh, AdmittanceMode mode,
     AdmittanceControllerConfiguration *output, std::string *detail);
 
 } // namespace space_assembly_control

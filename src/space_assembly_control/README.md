@@ -1,39 +1,59 @@
 # space_assembly_control
 
-本包提供两个 C++ `ros_control` 插件：
+本包提供两个互斥的 `ros_control` 插件：
 
 ```text
-space_assembly_control/Controller                    # classical / SE(3) 力矩阻抗
-space_assembly_control/AdmittancePositionController  # SE(3) 导纳 + 关节位置
+space_assembly_control/ImpedanceController  # EffortJointInterface
+space_assembly_control/AdmittanceController # PositionJointInterface
 ```
 
-插件均运行在 `franka_control` 的 1 kHz 控制循环中，不建立第二个 FCI 连接。启动期负责严格加载配置、取得硬件 handle、构造算法并完成 live safety 身份握手；实时周期不读取 rosparam、不调用 service、不写文件。
-
-## 启动选择
+二者都由 `controller_manager` 加载到 `franka_control` 的 1 kHz 循环，不建立第二个 FCI 连接。控制模式和算法均为启动期固定选项：
 
 ```bash
-tools/start_control_stack.sh controller:=se3
+# 力矩阻抗：传统笛卡尔算法或 SE(3) 算法
+tools/start_control_stack.sh control_mode:=impedance impedance_algorithm:=classical
+tools/start_control_stack.sh control_mode:=impedance impedance_algorithm:=se3
+
+# 位置导纳：简化二阶系统或 commutative SE(3) 动力学
+tools/start_control_stack.sh control_mode:=admittance admittance_algorithm:=simplified
+tools/start_control_stack.sh control_mode:=admittance admittance_algorithm:=commutative
 ```
 
-- `controller`：`classical` 或 `se3`，默认 `se3`。
-- `controller:=admittance`：选择位置导纳插件，消费补偿后的 `attachment` body wrench。
-- 该选项仅在 `Controller::init()` 读取；没有 service、dynamic reconfigure 或运行时切换接口。
-- 刚度、阻尼和轨迹前馈 wrench 始终沿当前期望 `attachment` 轴定义。classical 内部转换到 base/world，SE(3) 内部转换到当前 TCP body frame。
-- 当前 SE(3) 默认 K/D 是沿用真机基线的各向同性参数。要实验方向柔顺性，应先审核一组各向异性增益。
-- trajectory wrench 是期望前馈命令；FT measured/contact wrench 只用于监测、接触检测和记录，不进入力矩方程。
+## 代码层次
 
-## 配置与安全
+```text
+src/controllers/     ros_control 入口、硬件 handle、输入组装和命令下发
+src/algorithms/      classical/SE(3) 阻抗、导纳动力学、DLS IK、关节参考限制
+src/configuration/   启动期参数解析与严格 schema 校验
+src/safety/          力矩限幅、状态决策和硬件安全握手
+src/franka/          Franka state/model 到业务 TCP 数据的转换
+src/trajectory/      trajectory mailbox、校验与实时采样
+```
 
-控制器只读取固定配置根：
+控制入口不包含算法公式。阻抗插件执行“模型读取 -> 轨迹采样 -> 阻抗算法 -> 力矩限幅 -> effort command”；导纳插件执行“轻量运动学读取 -> 轨迹采样 -> wrench 处理 -> 导纳动力学 -> 固定阻尼 DLS -> 关节参考连续限幅 -> position command”。
+
+## 导纳实时路径
+
+- 只读取 `q/dq/q_d/tau_ext`、TCP pose 和一次 body Jacobian，不计算质量矩阵、Coriolis 或第二套 Jacobian。
+- 微分 IK 使用固定阻尼的 `6x6` LDLT，不在每周期执行 SVD；diagnostics 中 `minimum_singular_value=-1` 表示未在线计算。
+- wrench 只做符号统一、参考值扣除、轴选择、死区、幅值限幅和一阶低通。
+- 每周期从 libfranka 上一次接受的 `q_d` 继续生成位置命令，施加关节位置、速度、加速度和单步限制。
+- wrench 超时会平滑衰减为零，不暂停名义轨迹；周期超限或单周期求解失败保持上一条合法命令并记录告警。
+- 非有限机器人状态、非有限输出或位置命令交接失败仍是 hard fault。Franka collision/reflex 保护不受影响。
+
+`admittance.dynamics.select` 全零时不会订阅 FT contact wrench，可用于单独验证名义轨迹和位置接口。启用任一轴后，必须先启动补偿后的 `attachment` body wrench，并用小范围 hold 实验确认该轴 `wrench.sign` 的方向。
+
+## 配置边界
+
+控制器读取：
 
 ```text
 /space_assembly/config/robot
 /space_assembly/config/safety
-/space_assembly/config/control/controllers/<controller>
+/space_assembly/config/control/impedance/algorithms/<classical|se3>
+/space_assembly/config/control/admittance
 ```
 
-`control.yaml` 保存两种阻抗算法和位置导纳的完整参数。阻抗插件严格校验力矩参数；导纳插件严格校验虚拟动力学、wrench 新鲜度、微分 IK 和关节参考限制。未知键、缺失键或非法数值都会使初始化失败，不会被忽略或静默裁剪。
+未知键、缺失键或非法数值会使初始化失败。初始化还会等待 `/space_assembly/hardware/safety_status` 并校验机器人和安全配置身份；这些检查均不进入实时周期。
 
-初始化还会等待 `/space_assembly/hardware/safety_status`，并核对机器人身份和安全配置身份。service 缺失、传输失败、`ready=false` 或身份不一致都会拒绝加载；该检查不进入实时周期。
-
-`ControllerStatus` 是三种控制器共用的运行状态。力矩阻抗额外发布 `ControllerDiagnostics`；位置导纳发布 `AdmittanceDiagnostics`，包含名义/虚拟/实际 TCP、导纳状态、wrench、IK 奇异值和关节位置限制状态。
+所有柔顺参数顺序为 `[x, y, z, rx, ry, rz]`，表达在当前 TCP body frame。trajectory wrench 是规划前馈量；FT contact wrench 只进入导纳插件，不进入力矩阻抗公式。

@@ -5,8 +5,8 @@
 
 #include <xmlrpcpp/XmlRpcValue.h>
 
-#include "space_assembly_control/controller_safety.h"
-#include "space_assembly_control/impedance_controller.h"
+#include "space_assembly_control/impedance_algorithm_factory.h"
+#include "space_assembly_control/torque_controller_core.h"
 
 namespace ros {
 class NodeHandle;
@@ -23,7 +23,8 @@ inline constexpr double kDefaultJacobianDotCutoffHz = 10.0;
 struct AlgorithmProfile {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
-  ControllerType controller_type = ControllerType::kClassicalImpedance;
+  ImpedanceAlgorithmType algorithm_type =
+      ImpedanceAlgorithmType::kClassicalImpedance;
   math::Matrix6d nominal_stiffness = math::Matrix6d::Identity();
   math::Matrix6d nominal_damping = math::Matrix6d::Identity();
   NullspaceParameters nullspace;
@@ -32,7 +33,7 @@ struct AlgorithmProfile {
   Se3AlgorithmConfig se3_config;
 };
 
-struct ControllerRuntimeConfiguration {
+struct ImpedanceRuntimeConfiguration {
   double command_timeout = 0.25;
   double status_publish_rate = 50.0;
   double no_reference_joint_stiffness = 20.0;
@@ -50,39 +51,35 @@ struct SafetyProfileIdentity {
   bool approved = false;
 };
 
-struct ResolvedControllerConfiguration {
+struct ImpedanceControllerConfiguration {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
   AlgorithmProfile algorithm_profile;
-  ControllerRuntimeConfiguration runtime;
+  ImpedanceRuntimeConfiguration runtime;
   TorqueSafetyLimits torque_safety_limits;
   SafetyProfileIdentity safety;
 };
 
 // 解析启动时取得的 controller leaf、safety root 与可选 control/filters
 // 快照。只有全部字段通过严格校验后才提交 output。
-bool parseControllerConfiguration(
-    const XmlRpc::XmlRpcValue &controller,
-    const XmlRpc::XmlRpcValue &safety,
-    const std::string &controller_leaf,
-    const XmlRpc::XmlRpcValue *filters,
-    ResolvedControllerConfiguration *output, std::string *detail);
+bool parseImpedanceControllerConfiguration(
+    const XmlRpc::XmlRpcValue &controller, const XmlRpc::XmlRpcValue &safety,
+    const std::string &controller_leaf, const XmlRpc::XmlRpcValue *filters,
+    ImpedanceControllerConfiguration *output, std::string *detail);
 
 // 严格解析完整 control.yaml 快照；两个控制器分支都必须有效，避免未选分支
 // 中的拼写错误长期潜伏到下一次实验。
-bool parseControlRootConfiguration(
-    const XmlRpc::XmlRpcValue &control,
-    const XmlRpc::XmlRpcValue &safety,
+bool parseImpedanceControlRootConfiguration(
+    const XmlRpc::XmlRpcValue &control, const XmlRpc::XmlRpcValue &safety,
     const std::string &controller_leaf,
-    ResolvedControllerConfiguration *output, std::string *detail);
+    ImpedanceControllerConfiguration *output, std::string *detail);
 
 // 单一正式加载入口：一次读取完整 control root，再从同一快照选择启动控制器。
-bool loadControllerConfiguration(
-    const ros::NodeHandle &controller_nh,
-    const ros::NodeHandle &safety_nh,
-    ResolvedControllerConfiguration *output, std::string *detail);
+bool loadImpedanceControllerConfiguration(
+    const ros::NodeHandle &controller_nh, const ros::NodeHandle &safety_nh,
+    ImpedanceControllerConfiguration *output, std::string *detail);
 
 bool validateAbsoluteControllerNamespace(const std::string &value,
                                          std::string *detail);
 
-}  // namespace space_assembly_control
+} // namespace space_assembly_control

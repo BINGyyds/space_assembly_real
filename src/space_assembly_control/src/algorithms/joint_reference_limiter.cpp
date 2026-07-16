@@ -17,13 +17,8 @@ bool configValid(const JointReferenceLimiterConfig &config) noexcept {
              .all() &&
          positiveFinite(config.velocity_limit) &&
          positiveFinite(config.acceleration_limit) &&
-         positiveFinite(config.jerk_limit) &&
          positiveFinite(config.position_step_limit) &&
-         positiveFinite(config.tracking_error_slowdown_start) &&
          positiveFinite(config.tracking_error_limit) &&
-         (config.tracking_error_slowdown_start.array() <
-          config.tracking_error_limit.array())
-             .all() &&
          std::isfinite(config.freeze_period) && config.freeze_period > 0.0;
 }
 
@@ -62,16 +57,18 @@ bool JointReferenceLimiter::update(
     JointReferenceLimiterOutput *output) noexcept {
   if (output == nullptr || !initialized_ ||
       !input.measured_position.allFinite() ||
+      !input.commanded_position.allFinite() ||
       !input.desired_velocity.allFinite() || !std::isfinite(input.dt)) {
     return false;
   }
 
   JointReferenceLimiterOutput candidate;
-  candidate.position = position_;
+  candidate.position = input.commanded_position;
   candidate.velocity = velocity_;
   candidate.acceleration = acceleration_;
   if (input.dt <= 0.0 || input.dt > config_.freeze_period) {
     candidate.period_frozen = true;
+    candidate.position = input.commanded_position;
     candidate.velocity.setZero();
     candidate.acceleration.setZero();
     candidate.jerk.setZero();
@@ -81,21 +78,16 @@ bool JointReferenceLimiter::update(
     return true;
   }
 
-  double tracking_scale = 1.0;
-  for (Eigen::Index index = 0; index < position_.size(); ++index) {
-    const double error =
-        std::abs(position_[index] - input.measured_position[index]);
-    if (error > config_.tracking_error_slowdown_start[index]) {
+  for (Eigen::Index index = 0; index < input.commanded_position.size();
+       ++index) {
+    const double error = std::abs(input.commanded_position[index] -
+                                  input.measured_position[index]);
+    if (error > config_.tracking_error_limit[index]) {
       candidate.tracking_error_limited = true;
-      const double range = config_.tracking_error_limit[index] -
-                           config_.tracking_error_slowdown_start[index];
-      const double axis_scale = std::clamp(
-          (config_.tracking_error_limit[index] - error) / range, 0.0, 1.0);
-      tracking_scale = std::min(tracking_scale, axis_scale);
     }
   }
 
-  math::Vector7d target_velocity = tracking_scale * input.desired_velocity;
+  math::Vector7d target_velocity = input.desired_velocity;
   for (Eigen::Index index = 0; index < target_velocity.size(); ++index) {
     target_velocity[index] =
         clampScalar(target_velocity[index], config_.velocity_limit[index],
@@ -109,17 +101,7 @@ bool JointReferenceLimiter::update(
                                              &candidate.acceleration_saturated);
   }
 
-  math::Vector7d jerk = (target_acceleration - acceleration_) / input.dt;
-  for (Eigen::Index index = 0; index < jerk.size(); ++index) {
-    jerk[index] = clampScalar(jerk[index], config_.jerk_limit[index],
-                              &candidate.jerk_saturated);
-  }
-  math::Vector7d next_acceleration = acceleration_ + input.dt * jerk;
-  for (Eigen::Index index = 0; index < next_acceleration.size(); ++index) {
-    next_acceleration[index] =
-        clampScalar(next_acceleration[index], config_.acceleration_limit[index],
-                    &candidate.acceleration_saturated);
-  }
+  math::Vector7d next_acceleration = target_acceleration;
   math::Vector7d next_velocity = velocity_ + input.dt * next_acceleration;
   for (Eigen::Index index = 0; index < next_velocity.size(); ++index) {
     next_velocity[index] =
@@ -132,7 +114,7 @@ bool JointReferenceLimiter::update(
     step[index] = clampScalar(step[index], config_.position_step_limit[index],
                               &candidate.step_saturated);
   }
-  math::Vector7d next_position = position_ + step;
+  math::Vector7d next_position = input.commanded_position + step;
   for (Eigen::Index index = 0; index < next_position.size(); ++index) {
     const double clamped =
         std::clamp(next_position[index], config_.position_lower[index],
@@ -150,7 +132,7 @@ bool JointReferenceLimiter::update(
     }
   }
   if (!next_position.allFinite() || !next_velocity.allFinite() ||
-      !next_acceleration.allFinite() || !jerk.allFinite()) {
+      !next_acceleration.allFinite()) {
     return false;
   }
 
@@ -160,7 +142,7 @@ bool JointReferenceLimiter::update(
   candidate.position = position_;
   candidate.velocity = velocity_;
   candidate.acceleration = acceleration_;
-  candidate.jerk = jerk;
+  candidate.jerk.setZero();
   *output = candidate;
   return true;
 }

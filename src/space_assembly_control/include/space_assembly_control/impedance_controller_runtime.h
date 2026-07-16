@@ -29,20 +29,21 @@ private:
 #include <space_assembly_msgs/ReferenceTrajectory.h>
 #include <std_msgs/Empty.h>
 
-#include "space_assembly_common/ros_utils.h"
 #include "space_assembly_common/robot_config.h"
-#include "space_assembly_control/controller_safety.h"
-#include "space_assembly_control/controller_configuration.h"
+#include "space_assembly_common/ros_utils.h"
 #include "space_assembly_control/franka_model.h"
+#include "space_assembly_control/impedance_controller_configuration.h"
+#include "space_assembly_control/torque_controller_core.h"
 #include "space_assembly_control/trajectory_command.h"
 
 namespace space_assembly_control {
 
-struct ControllerIdentity {
-  ControllerType controller_type = ControllerType::kClassicalImpedance;
+struct ImpedanceControllerIdentity {
+  ImpedanceAlgorithmType algorithm_type =
+      ImpedanceAlgorithmType::kClassicalImpedance;
 };
 
-class ControllerRuntime {
+class ImpedanceControllerRuntime {
 public:
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
@@ -66,19 +67,19 @@ public:
             ros::NodeHandle &public_node_handle,
             const space_assembly_common::RobotKinematicsProfile &robot_profile,
             const space_assembly_common::InterfaceNames &interface_names,
-            const ControllerIdentity &identity,
-            const ControllerRuntimeConfiguration &configuration);
+            const ImpedanceControllerIdentity &identity,
+            const ImpedanceRuntimeConfiguration &configuration);
   void starting(const ros::Time &time, const math::ModelData &model_data);
 
-  ReferenceSelectionResult selectReference(
-      const ros::Time &time, const math::ModelData &model_data);
+  ReferenceSelectionResult selectReference(const ros::Time &time,
+                                           const math::ModelData &model_data);
   ReferenceSelectionResult selectReferenceAtSteadyTime(
       const TrajectorySteadyClock::time_point &steady_now,
       const math::ModelData &model_data);
 
   void captureHoldTarget(const math::ModelData &model_data) noexcept;
-  math::Vector7d computeHoldTorque(
-      const math::ModelData &model_data) const noexcept;
+  math::Vector7d
+  computeHoldTorque(const math::ModelData &model_data) const noexcept;
   bool clearActiveReference() noexcept;
 
   void publishStatus(const ros::Time &time,
@@ -86,8 +87,7 @@ public:
                      const ControllerCoreOutput &core_output,
                      const math::Vector6d &error,
                      const math::Vector6d &error_dot,
-                     const math::ModelData &model_data,
-                     double control_period,
+                     const math::ModelData &model_data, double control_period,
                      std::uint64_t deadline_overrun_count);
   void publishDiagnostics(const ros::Time &time,
                           const Diagnostics &diagnostics);

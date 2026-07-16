@@ -1,4 +1,4 @@
-#include "space_assembly_control/controller_configuration.h"
+#include "space_assembly_control/impedance_controller_configuration.h"
 
 #include <cmath>
 #include <cstddef>
@@ -180,45 +180,36 @@ bool parseControllerLeaf(const XmlValue &controller,
   if (output == nullptr) {
     return fail(detail, "controller: internal output is null");
   }
-  ControllerType selected_type = ControllerType::kClassicalImpedance;
+  ImpedanceAlgorithmType selected_type =
+      ImpedanceAlgorithmType::kClassicalImpedance;
   if (controller_leaf == "classical") {
-    selected_type = ControllerType::kClassicalImpedance;
+    selected_type = ImpedanceAlgorithmType::kClassicalImpedance;
   } else if (controller_leaf == "se3") {
-    selected_type = ControllerType::kSe3Impedance;
+    selected_type = ImpedanceAlgorithmType::kSe3Impedance;
   } else {
     return fail(detail, "controller leaf must be exactly classical or se3");
   }
 
-  for (const char *key : {"algorithm", "stiffness", "damping", "nullspace"}) {
+  for (const char *key : {"stiffness", "damping", "nullspace"}) {
     if (!requireMember(controller, key, std::string("controller.") + key,
                        detail)) {
       return false;
     }
   }
-  if (controller["algorithm"].getType() != XmlValue::TypeString) {
-    return fail(detail, "controller.algorithm: expected string");
-  }
-  const std::string algorithm =
-      static_cast<std::string>(controller["algorithm"]);
-  if (algorithm != controller_leaf) {
-    return fail(detail, "controller.algorithm must exactly match the "
-                        "selected controller leaf");
-  }
   if (controller_leaf == "classical") {
-    if (!hasOnlyKeys(controller,
-                     {"algorithm", "stiffness", "damping", "nullspace"},
+    if (!hasOnlyKeys(controller, {"stiffness", "damping", "nullspace"},
                      "controller", detail)) {
       return false;
     }
-  } else if (!hasOnlyKeys(controller,
-                          {"algorithm", "stiffness", "damping", "nullspace",
-                           "apparent_inertia"},
-                          "controller", detail)) {
+  } else if (!hasOnlyKeys(
+                 controller,
+                 {"stiffness", "damping", "nullspace", "apparent_inertia"},
+                 "controller", detail)) {
     return false;
   }
 
   AlgorithmProfile candidate;
-  candidate.controller_type = selected_type;
+  candidate.algorithm_type = selected_type;
   if (!parseDiagonal6(controller["stiffness"], "controller.stiffness", false,
                       &candidate.nominal_stiffness, detail) ||
       !parseDiagonal6(controller["damping"], "controller.damping", false,
@@ -242,7 +233,7 @@ bool parseControllerLeaf(const XmlValue &controller,
   }
 
   candidate.native_apparent_inertia = math::Matrix6d::Identity();
-  if (selected_type == ControllerType::kSe3Impedance) {
+  if (selected_type == ImpedanceAlgorithmType::kSe3Impedance) {
     if (!requireMember(controller, "apparent_inertia",
                        "controller.apparent_inertia", detail) ||
         !parseDiagonal6(controller["apparent_inertia"],
@@ -288,7 +279,7 @@ bool parseFilters(const XmlValue *filters, double *cutoff,
 }
 
 bool parseDiagnostics(const XmlValue &diagnostics,
-                      ControllerRuntimeConfiguration *runtime,
+                      ImpedanceRuntimeConfiguration *runtime,
                       std::string *detail) {
   if (runtime == nullptr) {
     return fail(detail, "diagnostics: internal runtime output is null");
@@ -316,7 +307,7 @@ bool parseDiagnostics(const XmlValue &diagnostics,
 }
 
 bool parseSafetyRoot(const XmlValue &safety,
-                     ResolvedControllerConfiguration *output,
+                     ImpedanceControllerConfiguration *output,
                      std::string *detail) {
   if (output == nullptr) {
     return fail(detail, "safety: internal output is null");
@@ -439,15 +430,15 @@ bool controllerSelectionFromNamespace(const std::string &controller_namespace,
                                            &namespace_detail)) {
     return fail(detail, "controller namespace: " + namespace_detail);
   }
-  const std::string marker = "/controllers/";
+  const std::string marker = "/impedance/algorithms/";
   const std::size_t marker_position = controller_namespace.rfind(marker);
   if (marker_position == std::string::npos ||
       marker_position + marker.size() >= controller_namespace.size() ||
       controller_namespace.find('/', marker_position + marker.size()) !=
           std::string::npos) {
-    return fail(detail,
-                "controller namespace must end in /controllers/classical "
-                "or /controllers/se3");
+    return fail(detail, "controller namespace must end in "
+                        "/impedance/algorithms/classical or "
+                        "/impedance/algorithms/se3");
   }
   const std::string leaf =
       controller_namespace.substr(marker_position + marker.size());
@@ -465,17 +456,15 @@ bool controllerSelectionFromNamespace(const std::string &controller_namespace,
 
 } // namespace
 
-bool parseControllerConfiguration(const XmlRpc::XmlRpcValue &controller,
-                                  const XmlRpc::XmlRpcValue &safety,
-                                  const std::string &controller_leaf,
-                                  const XmlRpc::XmlRpcValue *filters,
-                                  ResolvedControllerConfiguration *output,
-                                  std::string *detail) {
+bool parseImpedanceControllerConfiguration(
+    const XmlRpc::XmlRpcValue &controller, const XmlRpc::XmlRpcValue &safety,
+    const std::string &controller_leaf, const XmlRpc::XmlRpcValue *filters,
+    ImpedanceControllerConfiguration *output, std::string *detail) {
   if (output == nullptr) {
     return fail(detail, "controller configuration output is null");
   }
 
-  ResolvedControllerConfiguration candidate;
+  ImpedanceControllerConfiguration candidate;
 
   double jacobian_dot_cutoff_hz = kDefaultJacobianDotCutoffHz;
   if (!parseFilters(filters, &jacobian_dot_cutoff_hz, detail) ||
@@ -492,21 +481,21 @@ bool parseControllerConfiguration(const XmlRpc::XmlRpcValue &controller,
   return true;
 }
 
-bool parseControlRootConfiguration(const XmlRpc::XmlRpcValue &control,
-                                   const XmlRpc::XmlRpcValue &safety,
-                                   const std::string &controller_leaf,
-                                   ResolvedControllerConfiguration *output,
-                                   std::string *detail) {
+bool parseImpedanceControlRootConfiguration(
+    const XmlRpc::XmlRpcValue &control, const XmlRpc::XmlRpcValue &safety,
+    const std::string &controller_leaf,
+    ImpedanceControllerConfiguration *output, std::string *detail) {
   if (output == nullptr) {
     return fail(detail, "control configuration output is null");
   }
   if (!hasOnlyKeys(control,
-                   {"schema_version", "controllers", "filters", "diagnostics"},
+                   {"schema_version", "impedance", "admittance", "filters",
+                    "diagnostics"},
                    "control", detail)) {
     return false;
   }
-  for (const char *key :
-       {"schema_version", "controllers", "filters", "diagnostics"}) {
+  for (const char *key : {"schema_version", "impedance", "admittance",
+                          "filters", "diagnostics"}) {
     if (!requireMember(control, key, std::string("control.") + key, detail)) {
       return false;
     }
@@ -516,12 +505,19 @@ bool parseControlRootConfiguration(const XmlRpc::XmlRpcValue &control,
     return fail(detail, "control.schema_version: expected integer 1");
   }
 
-  const XmlValue &controllers = control["controllers"];
-  if (!hasOnlyKeys(controllers, {"classical", "se3", "admittance"},
-                   "control.controllers", detail) ||
-      !requireMember(controllers, "classical", "control.controllers.classical",
-                     detail) ||
-      !requireMember(controllers, "se3", "control.controllers.se3", detail)) {
+  const XmlValue &impedance = control["impedance"];
+  if (!hasOnlyKeys(impedance, {"algorithms"}, "control.impedance", detail) ||
+      !requireMember(impedance, "algorithms", "control.impedance.algorithms",
+                     detail)) {
+    return false;
+  }
+  const XmlValue &algorithms = impedance["algorithms"];
+  if (!hasOnlyKeys(algorithms, {"classical", "se3"},
+                   "control.impedance.algorithms", detail) ||
+      !requireMember(algorithms, "classical",
+                     "control.impedance.algorithms.classical", detail) ||
+      !requireMember(algorithms, "se3", "control.impedance.algorithms.se3",
+                     detail)) {
     return false;
   }
   if (controller_leaf != "classical" && controller_leaf != "se3") {
@@ -539,17 +535,17 @@ bool parseControlRootConfiguration(const XmlRpc::XmlRpcValue &control,
   AlgorithmProfile classical_profile;
   AlgorithmProfile se3_profile;
   if (!parseFilters(&filters, &cutoff_hz, detail) ||
-      !parseControllerLeaf(controllers["classical"], "classical", cutoff_hz,
+      !parseControllerLeaf(algorithms["classical"], "classical", cutoff_hz,
                            &classical_profile, detail) ||
-      !parseControllerLeaf(controllers["se3"], "se3", cutoff_hz, &se3_profile,
+      !parseControllerLeaf(algorithms["se3"], "se3", cutoff_hz, &se3_profile,
                            detail)) {
     return false;
   }
 
-  ResolvedControllerConfiguration candidate;
-  if (!parseControllerConfiguration(controllers[controller_leaf], safety,
-                                    controller_leaf, &filters, &candidate,
-                                    detail) ||
+  ImpedanceControllerConfiguration candidate;
+  if (!parseImpedanceControllerConfiguration(algorithms[controller_leaf],
+                                             safety, controller_leaf, &filters,
+                                             &candidate, detail) ||
       !parseDiagnostics(control["diagnostics"], &candidate.runtime, detail)) {
     return false;
   }
@@ -557,10 +553,9 @@ bool parseControlRootConfiguration(const XmlRpc::XmlRpcValue &control,
   return true;
 }
 
-bool loadControllerConfiguration(const ros::NodeHandle &controller_nh,
-                                 const ros::NodeHandle &safety_nh,
-                                 ResolvedControllerConfiguration *output,
-                                 std::string *detail) {
+bool loadImpedanceControllerConfiguration(
+    const ros::NodeHandle &controller_nh, const ros::NodeHandle &safety_nh,
+    ImpedanceControllerConfiguration *output, std::string *detail) {
   if (output == nullptr) {
     return fail(detail, "controller configuration output is null");
   }
@@ -590,9 +585,9 @@ bool loadControllerConfiguration(const ros::NodeHandle &controller_nh,
   }
 
   std::string parse_detail;
-  ResolvedControllerConfiguration candidate;
-  if (!parseControlRootConfiguration(control, safety, controller_leaf,
-                                     &candidate, &parse_detail)) {
+  ImpedanceControllerConfiguration candidate;
+  if (!parseImpedanceControlRootConfiguration(control, safety, controller_leaf,
+                                              &candidate, &parse_detail)) {
     return fail(detail, "control '" + control_root + "', safety '" +
                             safety_nh.getNamespace() + "': " + parse_detail);
   }

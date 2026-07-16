@@ -1,4 +1,4 @@
-#include "space_assembly_control/controller.h"
+#include "space_assembly_control/impedance_controller.h"
 
 #include <cmath>
 #include <cstdint>
@@ -9,9 +9,9 @@
 #include <ros/service.h>
 #include <space_assembly_msgs/HardwareSafetyStatus.h>
 
-#include "space_assembly_control/controller_configuration.h"
 #include "space_assembly_control/hardware_safety.h"
 #include "space_assembly_control/impedance_controller.h"
+#include "space_assembly_control/impedance_controller_configuration.h"
 
 namespace space_assembly_control {
 
@@ -52,11 +52,11 @@ hardwareSafetyStatusName(HardwareSafetyMatchStatus status) {
 }
 
 [[maybe_unused]] const char *
-controllerTypeName(const ControllerType type) noexcept {
+impedanceAlgorithmName(const ImpedanceAlgorithmType type) noexcept {
   switch (type) {
-  case ControllerType::kClassicalImpedance:
+  case ImpedanceAlgorithmType::kClassicalImpedance:
     return "classical";
-  case ControllerType::kSe3Impedance:
+  case ImpedanceAlgorithmType::kSe3Impedance:
     return "se3";
   }
   return "invalid";
@@ -64,8 +64,8 @@ controllerTypeName(const ControllerType type) noexcept {
 
 } // namespace
 
-bool Controller::init(hardware_interface::RobotHW *robot_hw,
-                      ros::NodeHandle &node_handle) {
+bool ImpedanceController::init(hardware_interface::RobotHW *robot_hw,
+                               ros::NodeHandle &node_handle) {
   if (!loadParameters(node_handle)) {
     return false;
   }
@@ -73,14 +73,14 @@ bool Controller::init(hardware_interface::RobotHW *robot_hw,
     return false;
   }
   ros::NodeHandle public_node_handle(interface_namespace_);
-  controller_core_ =
-      std::make_unique<ControllerCore>(configuration_.torque_safety_limits);
+  controller_core_ = std::make_unique<TorqueControllerCore>(
+      configuration_.torque_safety_limits);
   if (!controller_core_->valid()) {
     ROS_ERROR_STREAM("Controller: invalid torque safety configuration");
     return false;
   }
-  ControllerIdentity identity;
-  identity.controller_type = configuration_.algorithm_profile.controller_type;
+  ImpedanceControllerIdentity identity;
+  identity.algorithm_type = configuration_.algorithm_profile.algorithm_type;
   if (!runtime_.init(node_handle, public_node_handle, robot_profile_,
                      interface_names_, identity, configuration_.runtime)) {
     return false;
@@ -90,20 +90,20 @@ bool Controller::init(hardware_interface::RobotHW *robot_hw,
     return false;
   }
 
-  ROS_INFO_STREAM(
-      "Controller initialized: controller="
-      << controllerTypeName(identity.controller_type)
-      << ", robot_id=" << robot_profile_.profile_name
-      << ", safety_id=" << configuration_.safety.profile_id << "_v"
-      << configuration_.safety.profile_version
-      << ", TCP=" << robot_profile_.tcp.frame_id);
-  ROS_INFO_STREAM("Controller interfaces: trajectory=" << runtime_.trajectoryTopic()
+  ROS_INFO_STREAM("Controller initialized: controller="
+                  << impedanceAlgorithmName(identity.algorithm_type)
+                  << ", robot_id=" << robot_profile_.profile_name
+                  << ", safety_id=" << configuration_.safety.profile_id << "_v"
+                  << configuration_.safety.profile_version
+                  << ", TCP=" << robot_profile_.tcp.frame_id);
+  ROS_INFO_STREAM("Controller interfaces: trajectory="
+                  << runtime_.trajectoryTopic()
                   << ", status=" << runtime_.statusTopic()
                   << ", cancel=" << runtime_.cancelTopic());
   return true;
 }
 
-void Controller::starting(const ros::Time &time) {
+void ImpedanceController::starting(const ros::Time &time) {
   const franka::RobotState robot_state = state_handle_->getRobotState();
   const math::ModelData model_data = math::transformModelDataToTcp(
       math::buildModelData(robot_state, *model_handle_),
@@ -125,7 +125,8 @@ void Controller::starting(const ros::Time &time) {
   }
 }
 
-void Controller::update(const ros::Time &time, const ros::Duration &period) {
+void ImpedanceController::update(const ros::Time &time,
+                                 const ros::Duration &period) {
   const franka::RobotState robot_state = state_handle_->getRobotState();
   const math::ModelData model_data = math::transformModelDataToTcp(
       math::buildModelData(robot_state, *model_handle_),
@@ -207,7 +208,7 @@ void Controller::update(const ros::Time &time, const ros::Duration &period) {
     }
   }
 
-  ControllerRuntime::Diagnostics diagnostics;
+  ImpedanceControllerRuntime::Diagnostics diagnostics;
   const bool tracking =
       core_output.state == space_assembly_control::ControllerState::kTracking ||
       core_output.state ==
@@ -230,25 +231,30 @@ void Controller::update(const ros::Time &time, const ros::Duration &period) {
                          deadline_overrun_count_);
 }
 
-void Controller::stopping(const ros::Time & /*time*/) {}
+void ImpedanceController::stopping(const ros::Time & /*time*/) {}
 
-bool Controller::loadParameters(ros::NodeHandle &node_handle) {
+bool ImpedanceController::loadParameters(ros::NodeHandle &node_handle) {
   constexpr const char *kInterfaceNamespace = "/space_assembly";
-  constexpr const char *kRobotConfigNamespace =
-      "/space_assembly/config/robot";
+  constexpr const char *kRobotConfigNamespace = "/space_assembly/config/robot";
   constexpr const char *kSafetyConfigNamespace =
       "/space_assembly/config/safety";
   constexpr const char *kControllerNamespace =
-      "/space_assembly/config/control/controllers";
+      "/space_assembly/config/control/impedance/algorithms";
 
   const std::string candidate_interface_namespace = kInterfaceNamespace;
+  std::string control_mode;
+  if (!node_handle.getParam("control_mode", control_mode) ||
+      control_mode != "impedance") {
+    ROS_ERROR("ImpedanceController: control_mode must be impedance");
+    return false;
+  }
   std::string candidate_controller;
-  if (!node_handle.getParam("controller", candidate_controller)) {
-    ROS_ERROR_STREAM("Controller: controller is a required string");
+  if (!node_handle.getParam("algorithm", candidate_controller)) {
+    ROS_ERROR_STREAM("ImpedanceController: algorithm is a required string");
     return false;
   }
   if (candidate_controller != "classical" && candidate_controller != "se3") {
-    ROS_ERROR_STREAM("Controller: controller must be classical or se3");
+    ROS_ERROR_STREAM("ImpedanceController: algorithm must be classical or se3");
     return false;
   }
   const std::string candidate_controller_config_ns =
@@ -280,11 +286,12 @@ bool Controller::loadParameters(ros::NodeHandle &node_handle) {
 
   ros::NodeHandle controller_config_nh(candidate_controller_config_ns);
   ros::NodeHandle safety_config_nh(kSafetyConfigNamespace);
-  ResolvedControllerConfiguration candidate_configuration;
-  if (!loadControllerConfiguration(controller_config_nh, safety_config_nh,
-                                   &candidate_configuration, &detail)) {
-    ROS_ERROR_STREAM("Controller: failed to load startup configuration: "
-                     << detail);
+  ImpedanceControllerConfiguration candidate_configuration;
+  if (!loadImpedanceControllerConfiguration(
+          controller_config_nh, safety_config_nh, &candidate_configuration,
+          &detail)) {
+    ROS_ERROR_STREAM(
+        "Controller: failed to load startup configuration: " << detail);
     return false;
   }
 
@@ -301,8 +308,8 @@ bool Controller::loadParameters(ros::NodeHandle &node_handle) {
   auto selected_algorithm = makeImpedanceAlgorithm(
       candidate_configuration.algorithm_profile, &detail);
   if (selected_algorithm == nullptr) {
-    ROS_ERROR_STREAM("Controller: failed to construct selected strategy: "
-                     << detail);
+    ROS_ERROR_STREAM(
+        "Controller: failed to construct selected strategy: " << detail);
     return false;
   }
   robot_profile_ = std::move(candidate_robot_profile);
@@ -315,10 +322,10 @@ bool Controller::loadParameters(ros::NodeHandle &node_handle) {
   return true;
 }
 
-bool Controller::verifyHardwareSafetyStatus(ros::NodeHandle &node_handle) {
+bool ImpedanceController::verifyHardwareSafetyStatus(
+    ros::NodeHandle &node_handle) {
   HardwareSafetyObservation observation;
-  const std::string &service_name =
-      interface_names_.hardware_safety_status;
+  const std::string &service_name = interface_names_.hardware_safety_status;
   observation.service_available = ros::service::waitForService(
       service_name, ros::Duration(kHardwareSafetyStatusWaitTimeoutSeconds));
 
@@ -337,8 +344,8 @@ bool Controller::verifyHardwareSafetyStatus(ros::NodeHandle &node_handle) {
     }
   }
 
-  const HardwareSafetyMatchResult result = matchHardwareSafetyStatus(
-      hardware_safety_expectation_, observation);
+  const HardwareSafetyMatchResult result =
+      matchHardwareSafetyStatus(hardware_safety_expectation_, observation);
   if (!result.ready()) {
     ROS_ERROR_STREAM(
         "Controller: live hardware safety gate rejected startup (status="
@@ -353,8 +360,9 @@ bool Controller::verifyHardwareSafetyStatus(ros::NodeHandle &node_handle) {
   return true;
 }
 
-bool Controller::initHandles(hardware_interface::RobotHW *robot_hw,
-                             const std::array<std::string, 7> &joint_names) {
+bool ImpedanceController::initHandles(
+    hardware_interface::RobotHW *robot_hw,
+    const std::array<std::string, 7> &joint_names) {
   auto *model_interface = robot_hw->get<franka_hw::FrankaModelInterface>();
   auto *state_interface = robot_hw->get<franka_hw::FrankaStateInterface>();
   auto *effort_interface =
@@ -385,10 +393,10 @@ bool Controller::initHandles(hardware_interface::RobotHW *robot_hw,
   return true;
 }
 
-bool Controller::computeImpedanceCommand(
+bool ImpedanceController::computeImpedanceCommand(
     const math::ModelData &model_data,
-    const ControllerRuntime::DesiredState &desired, const ros::Duration &period,
-    CommandResult *result) {
+    const ImpedanceControllerRuntime::DesiredState &desired,
+    const ros::Duration &period, CommandResult *result) {
   if (result == nullptr || !math::allFinite(model_data) ||
       !allFinite(desired) || impedance_algorithm_ == nullptr) {
     return false;
@@ -402,11 +410,11 @@ bool Controller::computeImpedanceCommand(
       desired.feedforward_wrench_desired_tcp;
   reference.q_nominal = desired.q_nominal;
   ImpedanceInput input;
-  if (!buildImpedanceInput(
-      model_data, reference,
-      configuration_.algorithm_profile.nominal_stiffness,
-      configuration_.algorithm_profile.nominal_damping,
-      impedance_algorithm_->type(), period.toSec(), &input)) {
+  if (!buildImpedanceInput(model_data, reference,
+                           configuration_.algorithm_profile.nominal_stiffness,
+                           configuration_.algorithm_profile.nominal_damping,
+                           impedance_algorithm_->type(), period.toSec(),
+                           &input)) {
     return false;
   }
   ImpedanceOutput output;
@@ -424,7 +432,7 @@ bool Controller::computeImpedanceCommand(
   return true;
 }
 
-void Controller::resetSelectedAlgorithm() {
+void ImpedanceController::resetSelectedAlgorithm() {
   if (impedance_algorithm_ != nullptr) {
     impedance_algorithm_->reset();
   }
@@ -432,5 +440,5 @@ void Controller::resetSelectedAlgorithm() {
 
 } // namespace space_assembly_control
 
-PLUGINLIB_EXPORT_CLASS(space_assembly_control::Controller,
+PLUGINLIB_EXPORT_CLASS(space_assembly_control::ImpedanceController,
                        controller_interface::ControllerBase)

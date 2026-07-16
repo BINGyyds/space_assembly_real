@@ -35,11 +35,10 @@ bool validIdentifier(const std::string &value) noexcept {
     return false;
   }
   for (std::size_t index = 0; index < value.size(); ++index) {
-    const unsigned char character =
-        static_cast<unsigned char>(value[index]);
+    const unsigned char character = static_cast<unsigned char>(value[index]);
     if ((index == 0U && !asciiLetter(character)) ||
-        (index > 0U && !asciiLetter(character) &&
-         !asciiDigit(character) && character != '_')) {
+        (index > 0U && !asciiLetter(character) && !asciiDigit(character) &&
+         character != '_')) {
       return false;
     }
   }
@@ -49,11 +48,11 @@ bool validIdentifier(const std::string &value) noexcept {
 } // namespace hardware_safety_status_matcher_detail
 } // namespace
 using namespace hardware_safety_status_matcher_detail;
-bool makeHardwareSafetyExpectation(
-    const std::string &robot_profile_id,
-    const std::string &safety_profile_id,
-    std::int32_t safety_profile_version,
-    HardwareSafetyExpectation *expectation, std::string *detail) {
+bool makeHardwareSafetyExpectation(const std::string &robot_profile_id,
+                                   const std::string &safety_profile_id,
+                                   std::int32_t safety_profile_version,
+                                   HardwareSafetyExpectation *expectation,
+                                   std::string *detail) {
   if (expectation == nullptr) {
     return fail(detail, "hardware safety expectation output is null");
   }
@@ -84,12 +83,10 @@ HardwareSafetyMatchResult matchHardwareSafetyStatus(
     const HardwareSafetyExpectation &expectation,
     const HardwareSafetyObservation &observation) noexcept {
   if (!validIdentifier(expectation.robot_profile_id)) {
-    return result(
-        HardwareSafetyMatchStatus::kInvalidExpectedRobotProfileId);
+    return result(HardwareSafetyMatchStatus::kInvalidExpectedRobotProfileId);
   }
   if (!validIdentifier(expectation.safety_profile_id)) {
-    return result(
-        HardwareSafetyMatchStatus::kInvalidExpectedSafetyProfileId);
+    return result(HardwareSafetyMatchStatus::kInvalidExpectedSafetyProfileId);
   }
   if (expectation.safety_profile_version <= 0) {
     return result(
@@ -111,18 +108,16 @@ HardwareSafetyMatchResult matchHardwareSafetyStatus(
     return result(HardwareSafetyMatchStatus::kRobotProfileIdMismatch);
   }
   if (observation.safety_profile_id.empty()) {
-    return result(
-        HardwareSafetyMatchStatus::kEmptyObservedSafetyProfileId);
+    return result(HardwareSafetyMatchStatus::kEmptyObservedSafetyProfileId);
   }
   if (observation.safety_profile_id != expectation.safety_profile_id) {
     return result(HardwareSafetyMatchStatus::kSafetyProfileIdMismatch);
   }
   if (observation.safety_profile_version !=
       expectation.safety_profile_version) {
-    return result(
-        HardwareSafetyMatchStatus::kSafetyProfileVersionMismatch);
+    return result(HardwareSafetyMatchStatus::kSafetyProfileVersionMismatch);
   }
   return result(HardwareSafetyMatchStatus::kReady);
 }
 
-}  // namespace space_assembly_control
+} // namespace space_assembly_control

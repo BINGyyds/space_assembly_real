@@ -1,15 +1,15 @@
 <library path="lib/libspace_assembly_control_controllers">
   <class
-      name="space_assembly_control/Controller"
-      type="space_assembly_control::Controller"
+      name="space_assembly_control/ImpedanceController"
+      type="space_assembly_control::ImpedanceController"
       base_class_type="controller_interface::ControllerBase">
     <description>
       Generic Franka torque controller for classical and Lie-group impedance control.
     </description>
   </class>
   <class
-      name="space_assembly_control/AdmittancePositionController"
-      type="space_assembly_control::AdmittancePositionController"
+      name="space_assembly_control/AdmittanceController"
+      type="space_assembly_control::AdmittanceController"
       base_class_type="controller_interface::ControllerBase">
     <description>
       SE(3) admittance controller using Franka joint-position commands.

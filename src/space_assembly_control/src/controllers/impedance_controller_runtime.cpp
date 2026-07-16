@@ -1,4 +1,4 @@
-#include "space_assembly_control/controller_runtime.h"
+#include "space_assembly_control/impedance_controller_runtime.h"
 
 #include <cmath>
 
@@ -60,23 +60,22 @@ namespace {
 namespace controller_runtime_detail {
 
 static_assert(
-    static_cast<std::uint8_t>(ControllerType::kClassicalImpedance) ==
-    space_assembly_msgs::ControllerStatus::
-        CONTROLLER_TYPE_CLASSICAL_IMPEDANCE);
-static_assert(static_cast<std::uint8_t>(ControllerType::kSe3Impedance) ==
-              space_assembly_msgs::ControllerStatus::
-                  CONTROLLER_TYPE_SE3_IMPEDANCE);
+    static_cast<std::uint8_t>(ImpedanceAlgorithmType::kClassicalImpedance) ==
+    space_assembly_msgs::ControllerStatus::CONTROLLER_TYPE_CLASSICAL_IMPEDANCE);
 static_assert(
-    static_cast<std::uint8_t>(ControllerType::kClassicalImpedance) ==
+    static_cast<std::uint8_t>(ImpedanceAlgorithmType::kSe3Impedance) ==
+    space_assembly_msgs::ControllerStatus::CONTROLLER_TYPE_SE3_IMPEDANCE);
+static_assert(
+    static_cast<std::uint8_t>(ImpedanceAlgorithmType::kClassicalImpedance) ==
     space_assembly_msgs::ControllerDiagnostics::
         CONTROLLER_TYPE_CLASSICAL_IMPEDANCE);
-static_assert(static_cast<std::uint8_t>(ControllerType::kSe3Impedance) ==
-              space_assembly_msgs::ControllerDiagnostics::
-                  CONTROLLER_TYPE_SE3_IMPEDANCE);
-bool validControllerType(const ControllerType type) noexcept {
+static_assert(
+    static_cast<std::uint8_t>(ImpedanceAlgorithmType::kSe3Impedance) ==
+    space_assembly_msgs::ControllerDiagnostics::CONTROLLER_TYPE_SE3_IMPEDANCE);
+bool validImpedanceAlgorithm(const ImpedanceAlgorithmType type) noexcept {
   switch (type) {
-  case ControllerType::kClassicalImpedance:
-  case ControllerType::kSe3Impedance:
+  case ImpedanceAlgorithmType::kClassicalImpedance:
+  case ImpedanceAlgorithmType::kSe3Impedance:
     return true;
   }
   return false;
@@ -85,21 +84,22 @@ bool validControllerType(const ControllerType type) noexcept {
 } // namespace controller_runtime_detail
 } // namespace
 using namespace controller_runtime_detail;
-bool ControllerRuntime::init(
+bool ImpedanceControllerRuntime::init(
     ros::NodeHandle &private_node_handle, ros::NodeHandle &public_node_handle,
     const space_assembly_common::RobotKinematicsProfile &robot_profile,
     const space_assembly_common::InterfaceNames &interface_names,
-    const ControllerIdentity &identity,
-    const ControllerRuntimeConfiguration &configuration) {
+    const ImpedanceControllerIdentity &identity,
+    const ImpedanceRuntimeConfiguration &configuration) {
   (void)private_node_handle;
-  if (!validControllerType(identity.controller_type)) {
-    ROS_ERROR_STREAM("ControllerRuntime: invalid fixed controller identity");
+  if (!validImpedanceAlgorithm(identity.algorithm_type)) {
+    ROS_ERROR_STREAM(
+        "ImpedanceControllerRuntime: invalid fixed controller identity");
     return false;
   }
   if (robot_profile.schema_version != 1 ||
       robot_profile.base_frame_id.empty() ||
       !robot_profile.home_joint_position.allFinite()) {
-    ROS_ERROR_STREAM("ControllerRuntime: invalid fixed robot profile");
+    ROS_ERROR_STREAM("ImpedanceControllerRuntime: invalid fixed robot profile");
     return false;
   }
   base_frame_id_ = robot_profile.base_frame_id;
@@ -108,8 +108,7 @@ bool ControllerRuntime::init(
 
   command_timeout_ = configuration.command_timeout;
   status_publish_rate_ = configuration.status_publish_rate;
-  no_reference_joint_stiffness_ =
-      configuration.no_reference_joint_stiffness;
+  no_reference_joint_stiffness_ = configuration.no_reference_joint_stiffness;
   no_reference_joint_damping_ = configuration.no_reference_joint_damping;
   diagnostics_enabled_ = configuration.diagnostics_enabled;
   diagnostics_publish_rate_ = configuration.diagnostics_publish_rate;
@@ -126,45 +125,44 @@ bool ControllerRuntime::init(
       no_reference_joint_damping_ < 0.0 ||
       !std::isfinite(max_position_error_) || max_position_error_ <= 0.0 ||
       max_position_error_ > kMaxPositionErrorHardCap ||
-      !std::isfinite(max_orientation_error_) ||
-      max_orientation_error_ <= 0.0 ||
+      !std::isfinite(max_orientation_error_) || max_orientation_error_ <= 0.0 ||
       max_orientation_error_ > kMaxOrientationErrorHardCap) {
-    ROS_ERROR_STREAM(
-        "ControllerRuntime: resolved runtime configuration is invalid or "
-        "exceeds immutable trajectory-error hard caps (position="
-        << kMaxPositionErrorHardCap << " m, orientation="
-        << kMaxOrientationErrorHardCap << " rad)");
+    ROS_ERROR_STREAM("ImpedanceControllerRuntime: resolved runtime "
+                     "configuration is invalid or "
+                     "exceeds immutable trajectory-error hard caps (position="
+                     << kMaxPositionErrorHardCap << " m, orientation="
+                     << kMaxOrientationErrorHardCap << " rad)");
     return false;
   }
   status_publish_rate_ = std::max(1.0, status_publish_rate_);
   diagnostics_publish_rate_ = std::max(1.0, diagnostics_publish_rate_);
 
   trajectory_subscriber_ = public_node_handle.subscribe(
-      interface_names_.trajectory, 1, &ControllerRuntime::trajectoryCallback,
-      this,
+      interface_names_.trajectory, 1,
+      &ImpedanceControllerRuntime::trajectoryCallback, this,
       ros::TransportHints().reliable().tcpNoDelay());
   cancel_subscriber_ = public_node_handle.subscribe(
-      interface_names_.controller_cancel, 1, &ControllerRuntime::cancelCallback,
-      this,
+      interface_names_.controller_cancel, 1,
+      &ImpedanceControllerRuntime::cancelCallback, this,
       ros::TransportHints().reliable().tcpNoDelay());
   status_publisher_ = std::make_unique<
       realtime_tools::RealtimePublisher<space_assembly_msgs::ControllerStatus>>(
       public_node_handle, interface_names_.controller_status, 1);
   status_publisher_->msg_.detail = "see_state_and_fault_code";
   status_publisher_->msg_.controller_type =
-      static_cast<std::uint8_t>(identity.controller_type);
+      static_cast<std::uint8_t>(identity.algorithm_type);
   if (diagnostics_enabled_) {
     diagnostics_publisher_ = std::make_unique<realtime_tools::RealtimePublisher<
         space_assembly_msgs::ControllerDiagnostics>>(
         public_node_handle, interface_names_.controller_diagnostics, 1);
     diagnostics_publisher_->msg_.controller_type =
-        static_cast<std::uint8_t>(identity.controller_type);
+        static_cast<std::uint8_t>(identity.algorithm_type);
   }
   return true;
 }
 
-void ControllerRuntime::starting(const ros::Time &time,
-                                 const math::ModelData &model_data) {
+void ImpedanceControllerRuntime::starting(const ros::Time &time,
+                                          const math::ModelData &model_data) {
   hold_joint_position_ = model_data.q;
   startup_transform_ = model_data.transform;
   const std::uint64_t startup_generation = receipt_counter_.snapshot();
@@ -175,16 +173,17 @@ void ControllerRuntime::starting(const ros::Time &time,
   last_diagnostics_publish_time_ = time;
 }
 
-void ControllerRuntime::trajectoryCallback(
+void ImpedanceControllerRuntime::trajectoryCallback(
     const space_assembly_msgs::ReferenceTrajectoryConstPtr &message) {
   std::uint64_t generation = 0;
   if (!receipt_counter_.beginReceipt(&generation)) {
-    ROS_ERROR_STREAM("ControllerRuntime: rejected trajectory because receipt "
-                     "generation overflowed");
+    ROS_ERROR_STREAM(
+        "ImpedanceControllerRuntime: rejected trajectory because receipt "
+        "generation overflowed");
     return;
   }
   if (message == nullptr) {
-    ROS_WARN("ControllerRuntime: rejected null trajectory");
+    ROS_WARN("ImpedanceControllerRuntime: rejected null trajectory");
     return;
   }
 
@@ -195,25 +194,25 @@ void ControllerRuntime::trajectoryCallback(
   if (!validateTrajectory(*message, base_frame_id_,
                           trajectory_validation_limits_, ros_now, steady_now,
                           &command, &detail)) {
-    ROS_WARN_STREAM("ControllerRuntime: rejected trajectory `"
+    ROS_WARN_STREAM("ImpedanceControllerRuntime: rejected trajectory `"
                     << message->trajectory_id << "`: " << detail);
     return;
   }
 
   command.generation = generation;
   if (!trajectory_mailbox_.submit(std::move(command))) {
-    ROS_WARN_STREAM("ControllerRuntime: rejected trajectory `"
+    ROS_WARN_STREAM("ImpedanceControllerRuntime: rejected trajectory `"
                     << message->trajectory_id
                     << "` because all command slots are occupied");
     return;
   }
-  ROS_INFO_STREAM("ControllerRuntime: received trajectory `"
+  ROS_INFO_STREAM("ImpedanceControllerRuntime: received trajectory `"
                   << message->trajectory_id << "` with "
                   << message->points.size() << " points, generation "
                   << generation);
 }
 
-void ControllerRuntime::cancelCallback(
+void ImpedanceControllerRuntime::cancelCallback(
     const std_msgs::EmptyConstPtr &message) {
   (void)message;
   std::uint64_t observed_generation =
@@ -222,20 +221,21 @@ void ControllerRuntime::cancelCallback(
   // 多个取消回调可能合并，切割线只能向前推进，不能被较旧回调回退。
   while (observed_generation < cancel_generation &&
          !cancel_generation_.compare_exchange_weak(
-             observed_generation, cancel_generation,
-             std::memory_order_acq_rel, std::memory_order_acquire)) {
+             observed_generation, cancel_generation, std::memory_order_acq_rel,
+             std::memory_order_acquire)) {
   }
   cancel_requested_.store(true, std::memory_order_release);
 }
 
 ReferenceSelectionResult
-ControllerRuntime::selectReference(const ros::Time &time,
-                                   const math::ModelData &model_data) {
+ImpedanceControllerRuntime::selectReference(const ros::Time &time,
+                                            const math::ModelData &model_data) {
   (void)time;
   return selectReferenceAtSteadyTime(TrajectorySteadyClock::now(), model_data);
 }
 
-ReferenceSelectionResult ControllerRuntime::selectReferenceAtSteadyTime(
+ReferenceSelectionResult
+ImpedanceControllerRuntime::selectReferenceAtSteadyTime(
     const TrajectorySteadyClock::time_point &steady_now,
     const math::ModelData &model_data) {
   ReferenceSelectionResult result;
@@ -249,10 +249,10 @@ ReferenceSelectionResult ControllerRuntime::selectReferenceAtSteadyTime(
     result.generation = cancel_generation;
     if (active_before_cancel != nullptr) {
       result.generation = active_before_cancel->generation;
-      result.command_age = std::max(
-          0.0, std::chrono::duration<double>(steady_now -
-                                             active_before_cancel->receipt_steady)
-                   .count());
+      result.command_age =
+          std::max(0.0, std::chrono::duration<double>(
+                            steady_now - active_before_cancel->receipt_steady)
+                            .count());
     }
     // 清除取消请求到达前的 active/READY；之后收到的更高代际命令保留。
     trajectory_mailbox_.markStarted(cancel_generation);
@@ -289,10 +289,9 @@ ReferenceSelectionResult ControllerRuntime::selectReferenceAtSteadyTime(
     return result;
   }
   result.generation = command->generation;
-  result.command_age =
-      std::max(0.0, std::chrono::duration<double>(steady_now -
-                                                  command->receipt_steady)
-                        .count());
+  result.command_age = std::max(
+      0.0, std::chrono::duration<double>(steady_now - command->receipt_steady)
+               .count());
   const double elapsed = trajectoryElapsedTime(*command, steady_now);
   const double terminal_time =
       command->trajectory.points.back().time_from_start.toSec();
@@ -316,9 +315,8 @@ ReferenceSelectionResult ControllerRuntime::selectReferenceAtSteadyTime(
   result.desired.body_twist = sample.body_twist;
   result.desired.body_acceleration = sample.body_acceleration;
   result.desired.feedforward_wrench_desired_tcp =
-      sample.has_feedforward_wrench
-          ? sample.feedforward_wrench_desired_tcp
-          : math::Vector6d::Zero();
+      sample.has_feedforward_wrench ? sample.feedforward_wrench_desired_tcp
+                                    : math::Vector6d::Zero();
   result.desired.q_nominal = nominalJointPosition();
   result.desired.trajectory_elapsed_time = elapsed;
 
@@ -341,12 +339,12 @@ ReferenceSelectionResult ControllerRuntime::selectReferenceAtSteadyTime(
   return result;
 }
 
-void ControllerRuntime::captureHoldTarget(
+void ImpedanceControllerRuntime::captureHoldTarget(
     const math::ModelData &model_data) noexcept {
   hold_joint_position_ = model_data.q;
 }
 
-math::Vector7d ControllerRuntime::computeHoldTorque(
+math::Vector7d ImpedanceControllerRuntime::computeHoldTorque(
     const math::ModelData &model_data) const noexcept {
   const math::Vector7d posture_error = hold_joint_position_ - model_data.q;
   const math::Vector7d velocity_error = -model_data.dq;
@@ -354,11 +352,11 @@ math::Vector7d ControllerRuntime::computeHoldTorque(
          no_reference_joint_damping_ * velocity_error;
 }
 
-bool ControllerRuntime::clearActiveReference() noexcept {
+bool ImpedanceControllerRuntime::clearActiveReference() noexcept {
   return trajectory_mailbox_.clearActive();
 }
 
-void ControllerRuntime::publishStatus(
+void ImpedanceControllerRuntime::publishStatus(
     const ros::Time &time, const ReferenceSelectionResult &selection,
     const ControllerCoreOutput &core_output, const math::Vector6d &error,
     const math::Vector6d &error_dot, const math::ModelData &model_data,
@@ -399,16 +397,15 @@ void ControllerRuntime::publishStatus(
       core_output.state == ControllerState::kTrackingHold;
   message.tracking_error_limit_exceeded =
       selection.tracking_error_limit_exceeded;
-  message.position_tracking_error_norm =
-      selection.position_tracking_error_norm;
+  message.position_tracking_error_norm = selection.position_tracking_error_norm;
   message.orientation_tracking_error_norm =
       selection.orientation_tracking_error_norm;
   for (std::size_t index = 0; index < math::kTaskDof; ++index) {
     message.error[index] = error[static_cast<Eigen::Index>(index)];
     message.error_dot[index] = error_dot[static_cast<Eigen::Index>(index)];
     message.feedforward_wrench_desired_tcp[index] =
-        selection.desired.feedforward_wrench_desired_tcp[
-            static_cast<Eigen::Index>(index)];
+        selection.desired
+            .feedforward_wrench_desired_tcp[static_cast<Eigen::Index>(index)];
   }
   for (std::size_t index = 0; index < math::kJointDof; ++index) {
     message.commanded_torque[index] =
@@ -420,8 +417,8 @@ void ControllerRuntime::publishStatus(
   status_publish_gate_.recordPublished(hard_fault_stop_requested);
 }
 
-void ControllerRuntime::publishDiagnostics(const ros::Time &time,
-                                           const Diagnostics &diagnostics) {
+void ImpedanceControllerRuntime::publishDiagnostics(
+    const ros::Time &time, const Diagnostics &diagnostics) {
   if (!diagnostics_publisher_) {
     return;
   }
@@ -461,19 +458,21 @@ void ControllerRuntime::publishDiagnostics(const ros::Time &time,
   last_diagnostics_publish_time_ = time;
 }
 
-const std::string &ControllerRuntime::trajectoryTopic() const noexcept {
+const std::string &
+ImpedanceControllerRuntime::trajectoryTopic() const noexcept {
   return interface_names_.trajectory;
 }
 
-const std::string &ControllerRuntime::statusTopic() const noexcept {
+const std::string &ImpedanceControllerRuntime::statusTopic() const noexcept {
   return interface_names_.controller_status;
 }
 
-const std::string &ControllerRuntime::cancelTopic() const noexcept {
+const std::string &ImpedanceControllerRuntime::cancelTopic() const noexcept {
   return interface_names_.controller_cancel;
 }
 
-const math::Vector7d &ControllerRuntime::nominalJointPosition() const noexcept {
+const math::Vector7d &
+ImpedanceControllerRuntime::nominalJointPosition() const noexcept {
   return home_joint_position_;
 }
 

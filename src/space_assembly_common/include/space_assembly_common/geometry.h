@@ -19,77 +19,77 @@ using Matrix6d = Eigen::Matrix<double, 6, 6>;
  * @param vector 输入三维向量。
  * @return 反对称矩阵，满足 skew(a) * b = a x b。
  */
-Eigen::Matrix3d skew(const Eigen::Vector3d& vector);
+Eigen::Matrix3d skew(const Eigen::Vector3d &vector);
 
 /**
  * @brief 旋转指数映射。
  * @param tangent 旋转向量。
  * @return 对应的旋转矩阵。
  */
-Eigen::Matrix3d expRotation(const Eigen::Vector3d& tangent);
+Eigen::Matrix3d expRotation(const Eigen::Vector3d &tangent);
 
 /**
  * @brief 旋转对数映射。
  * @param rotation 旋转矩阵。
  * @return 对应的旋转向量。
  */
-Eigen::Vector3d logRotation(const Eigen::Matrix3d& rotation);
+Eigen::Vector3d logRotation(const Eigen::Matrix3d &rotation);
 
 /**
  * @brief 旋转指数映射的右微分。
  * @param tangent 旋转向量。
  * @return 旋转右微分矩阵，用于误差速度和切空间量转换。
  */
-Eigen::Matrix3d dexpRotation(const Eigen::Vector3d& tangent);
+Eigen::Matrix3d dexpRotation(const Eigen::Vector3d &tangent);
 
 /**
  * @brief 旋转指数映射右微分的逆。
  * @param tangent 旋转向量。
  * @return 旋转右微分逆矩阵。
  */
-Eigen::Matrix3d dexpInvRotation(const Eigen::Vector3d& tangent);
+Eigen::Matrix3d dexpInvRotation(const Eigen::Vector3d &tangent);
 
 /**
  * @brief 刚体位姿对数映射。
  * @param transform 齐次变换矩阵。
  * @return 6 维切向量，顺序为 [translation_error, rotation_error]。
  */
-Vector6d logTransform(const Eigen::Matrix4d& transform);
+Vector6d logTransform(const Eigen::Matrix4d &transform);
 
 /**
  * @brief 刚体位姿指数映射。
  * @param tangent 6 维切向量，顺序为 [translation, rotation]。
  * @return 对应的齐次变换矩阵。
  */
-Eigen::Matrix4d expTransform(const Vector6d& tangent);
+Eigen::Matrix4d expTransform(const Vector6d &tangent);
 
 /**
  * @brief 计算刚体位姿伴随矩阵。
  * @param transform 齐次变换矩阵。
  * @return 用于在不同刚体坐标系之间变换 twist 的伴随矩阵。
  */
-Matrix6d adjoint(const Eigen::Matrix4d& transform);
+Matrix6d adjoint(const Eigen::Matrix4d &transform);
 
 /**
  * @brief 计算李代数小伴随矩阵。
  * @param twist 6 维 twist，顺序为 [linear, angular]。
  * @return twist 的 Lie bracket 线性表示矩阵。
  */
-Matrix6d littleAdjoint(const Vector6d& twist);
+Matrix6d littleAdjoint(const Vector6d &twist);
 
 /**
  * @brief 刚体位姿指数映射的右微分。
  * @param tangent 6 维 刚体位姿切向量。
  * @return 刚体位姿右微分矩阵。
  */
-Matrix6d dexpTransform(const Vector6d& tangent);
+Matrix6d dexpTransform(const Vector6d &tangent);
 
 /**
  * @brief 刚体位姿指数映射右微分的逆。
  * @param tangent 6 维 刚体位姿切向量。
  * @return 刚体位姿右微分逆矩阵。
  */
-Matrix6d dexpInvTransform(const Vector6d& tangent);
+Matrix6d dexpInvTransform(const Vector6d &tangent);
 
 /**
  * @brief 刚体位姿右微分对时间的导数。
@@ -97,15 +97,14 @@ Matrix6d dexpInvTransform(const Vector6d& tangent);
  * @param tangent_dot tangent 的时间导数。
  * @return 刚体位姿右微分导数矩阵，用于阻抗控制中的误差加速度项。
  */
-Matrix6d dexpDotTransform(const Vector6d& tangent, const Vector6d& tangent_dot);
+Matrix6d dexpDotTransform(const Vector6d &tangent, const Vector6d &tangent_dot);
 
-}  // 命名空间 lie_group
-}  // 命名空间 space_assembly_common
+} // namespace lie_group
+} // namespace space_assembly_common
 
 #include <vector>
 
 #include <Eigen/Core>
-
 
 namespace space_assembly_common {
 namespace math_utils {
@@ -181,10 +180,9 @@ namespace tcp_frame {
  * 本仓库约定 Franka 硬件接口直接给出的末端坐标系为 {E}=O_T_EE，
  * 实际任务 TCP 为 {T}=attachment。transform_ee_tcp 表示 T_E_T。
  */
-struct TcpFrameConfig
-{
-    std::string frame_id = "attachment";
-    Eigen::Matrix4d transform_ee_tcp = Eigen::Matrix4d::Identity();
+struct TcpFrameConfig {
+  std::string frame_id = "attachment";
+  Eigen::Matrix4d transform_ee_tcp = Eigen::Matrix4d::Identity();
 };
 
 /**
@@ -192,16 +190,16 @@ struct TcpFrameConfig
  * 必须同时提供 tcp_frame_id、rotation_ee_tcp 和 position_ee_tcp；数值必须有限，
  * 旋转矩阵必须满足仓库的 SO(3) 容差。失败时不修改输出。
  */
-bool parseRequiredTcpFrameParameters(const XmlRpc::XmlRpcValue& value,
-                                     TcpFrameConfig* config,
-                                     std::string* detail);
+bool parseRequiredTcpFrameParameters(const XmlRpc::XmlRpcValue &value,
+                                     TcpFrameConfig *config,
+                                     std::string *detail);
 
 /**
  * 一次性读取并严格解析 TCP 配置根；参数缺失或非法时不修改输出。
  */
-bool readRequiredTcpFrameParameters(const ros::NodeHandle& node_handle,
-                                    TcpFrameConfig* config,
-                                    std::string* detail);
+bool readRequiredTcpFrameParameters(const ros::NodeHandle &node_handle,
+                                    TcpFrameConfig *config,
+                                    std::string *detail);
 
 /**
  * @brief 将 O_T_EE 转换为 O_T_TCP。
@@ -209,11 +207,11 @@ bool readRequiredTcpFrameParameters(const ros::NodeHandle& node_handle,
  * @param transform_ee_tcp O_T_EE 到 TCP 的固定齐次变换。
  * @return Franka base/world 到 TCP 的齐次变换。
  */
-Eigen::Matrix4d transformBaseTcp(const Eigen::Matrix4d& transform_base_ee,
-                                 const Eigen::Matrix4d& transform_ee_tcp);
+Eigen::Matrix4d transformBaseTcp(const Eigen::Matrix4d &transform_base_ee,
+                                 const Eigen::Matrix4d &transform_ee_tcp);
 
-}  // 命名空间 tcp_frame
-}  // 命名空间 space_assembly_common
+} // namespace tcp_frame
+} // namespace space_assembly_common
 
 #include <Eigen/Core>
 #include <Eigen/Geometry>
@@ -223,7 +221,6 @@ Eigen::Matrix4d transformBaseTcp(const Eigen::Matrix4d& transform_base_ee,
 #include <geometry_msgs/Twist.h>
 #include <geometry_msgs/Wrench.h>
 #include <geometry_msgs/WrenchStamped.h>
-
 
 namespace space_assembly_common {
 namespace transformations {
@@ -270,6 +267,17 @@ lie_group::Vector6d vectorFromAccel(const geometry_msgs::Accel &acceleration);
  * @return 顺序为 [force, torque] 的 6 维向量。
  */
 lie_group::Vector6d vectorFromWrench(const geometry_msgs::Wrench &wrench);
+
+/**
+ * @brief 将 source frame 下的 wrench 转换到 target frame。
+ * @param transform_target_source source frame 到 target frame 的齐次变换。
+ * @param wrench_source 作用在 source 原点、表达在 source frame 的 [force,
+ * torque]。
+ * @return 作用在 target 原点、表达在 target frame 的 [force, torque]。
+ */
+lie_group::Vector6d
+wrenchInTargetFrame(const Eigen::Matrix4d &transform_target_source,
+                    const lie_group::Vector6d &wrench_source);
 
 /**
  * @brief 从 WrenchStamped 中取出三维力。

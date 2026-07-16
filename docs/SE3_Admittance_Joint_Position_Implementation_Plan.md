@@ -195,8 +195,7 @@ q_r(0)=q_d(0)
 wrench 时效策略：
 
 - `age <= wrench_fresh_timeout`：正常使用；
-- `wrench_fresh_timeout < age <= wrench_freeze_timeout`：将 wrench error 线性衰减到零，轨迹继续；
-- `age > wrench_freeze_timeout`：冻结名义轨迹进度和导纳积分，保持最后合法命令；
+- wrench 超过 `fresh_timeout` 后，滤波后的 wrench error 平滑衰减到零，名义轨迹继续；
 - wrench 恢复后重基准并自动继续。
 
 高 wrench、导纳偏移达到限值、奇异值降低、关节跟踪误差增大和控制周期超时均采用“限幅/减速 + 告警 + 计数”，不直接锁死实验。Franka collision/reflex 仍作为最终硬件保护。
@@ -218,7 +217,7 @@ admittance_position_controller.h/.cpp
 插件注册名：
 
 ```text
-space_assembly_control/AdmittancePositionController
+space_assembly_control/AdmittanceController
 ```
 
 插件声明：
@@ -249,10 +248,10 @@ PositionJointInterface
 `control.launch` 支持：
 
 ```bash
-tools/start_control_stack.sh controller:=admittance
+tools/start_control_stack.sh control_mode:=admittance admittance_algorithm:=simplified
 ```
 
-`controller:=classical|se3` 继续加载原力矩插件；`controller:=admittance` 加载位置接口插件。planner 和命令入口不变。
+`control_mode:=impedance` 加载力矩接口插件并由 `impedance_algorithm` 选择 classical/SE(3)；`control_mode:=admittance` 加载位置接口插件并由 `admittance_algorithm` 选择 simplified/commutative。planner 和命令入口不变。
 
 ## 9. 配置
 

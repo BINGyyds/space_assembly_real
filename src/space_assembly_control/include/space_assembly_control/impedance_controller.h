@@ -1,38 +1,83 @@
 #pragma once
 
+#include <array>
+#include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
-#include <Eigen/Core>
+#include <controller_interface/multi_interface_controller.h>
+#include <franka_hw/franka_model_interface.h>
+#include <franka_hw/franka_state_interface.h>
+#include <hardware_interface/joint_command_interface.h>
+#include <ros/node_handle.h>
 
-#include "space_assembly_control/impedance_algorithm.h"
+#include "space_assembly_common/robot_config.h"
+#include "space_assembly_common/ros_utils.h"
+#include "space_assembly_control/franka_model.h"
+#include "space_assembly_control/hardware_safety.h"
+#include "space_assembly_control/impedance_algorithm_factory.h"
+#include "space_assembly_control/impedance_controller_configuration.h"
+#include "space_assembly_control/impedance_controller_runtime.h"
+#include "space_assembly_control/torque_controller_core.h"
 
 namespace space_assembly_control {
 
-/** @brief controller 选择轨迹采样后传给阻抗输入构造层的目标状态。 */
-struct ImpedanceReference {
+/**
+ * @brief Space Assembly 通用 ROS-control 控制层。
+ *
+ * 控制器负责 ROS/hardware 集成、reference 选择和限幅，并把力矩计算委托给
+ * 启动时选定的阻抗算法。
+ */
+class ImpedanceController
+    : public controller_interface::MultiInterfaceController<
+          franka_hw::FrankaModelInterface, franka_hw::FrankaStateInterface,
+          hardware_interface::EffortJointInterface> {
+public:
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
-  Eigen::Matrix4d desired_transform = Eigen::Matrix4d::Identity();
-  math::Vector6d desired_body_twist = math::Vector6d::Zero();
-  math::Vector6d desired_body_acceleration = math::Vector6d::Zero();
-  // 固定表达在期望 attachment/TCP 坐标轴下。
-  math::Vector6d feedforward_wrench_desired_tcp = math::Vector6d::Zero();
-  math::Vector7d q_nominal = math::Vector7d::Zero();
+  bool init(hardware_interface::RobotHW *robot_hw,
+            ros::NodeHandle &node_handle) override;
+  void starting(const ros::Time &time) override;
+  void update(const ros::Time &time, const ros::Duration &period) override;
+  void stopping(const ros::Time &time) override;
+
+private:
+  struct CommandResult {
+    EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+
+    math::Vector7d torque = math::Vector7d::Zero();
+    math::Vector6d error = math::Vector6d::Zero();
+    math::Vector6d error_dot = math::Vector6d::Zero();
+    math::Vector7d task_torque = math::Vector7d::Zero();
+    math::Vector7d nullspace_torque = math::Vector7d::Zero();
+    math::Vector6d jacobian_dot_q_dot = math::Vector6d::Zero();
+  };
+
+  bool loadParameters(ros::NodeHandle &node_handle);
+  bool verifyHardwareSafetyStatus(ros::NodeHandle &node_handle);
+  bool initHandles(hardware_interface::RobotHW *robot_hw,
+                   const std::array<std::string, 7> &joint_names);
+  bool computeImpedanceCommand(
+      const math::ModelData &model_data,
+      const ImpedanceControllerRuntime::DesiredState &desired,
+      const ros::Duration &period, CommandResult *result);
+  void resetSelectedAlgorithm();
+
+  std::string interface_namespace_;
+  space_assembly_common::InterfaceNames interface_names_;
+  space_assembly_common::RobotKinematicsProfile robot_profile_;
+  ImpedanceControllerConfiguration configuration_;
+  HardwareSafetyExpectation hardware_safety_expectation_;
+
+  ImpedanceControllerRuntime runtime_;
+  std::unique_ptr<TorqueControllerCore> controller_core_;
+  std::unique_ptr<ImpedanceAlgorithm> impedance_algorithm_;
+
+  std::vector<hardware_interface::JointHandle> joint_handles_;
+  std::unique_ptr<franka_hw::FrankaModelHandle> model_handle_;
+  std::unique_ptr<franka_hw::FrankaStateHandle> state_handle_;
+  std::uint64_t deadline_overrun_count_{0};
 };
-
-/**
- * @brief 将期望 attachment 轴参数转换到所选算法原生坐标并构造输入。
- */
-bool buildImpedanceInput(
-    const math::ModelData &model, const ImpedanceReference &reference,
-    const math::Matrix6d &desired_tcp_stiffness,
-    const math::Matrix6d &desired_tcp_damping, ControllerType controller_type,
-    double dt, ImpedanceInput *output) noexcept;
-
-struct AlgorithmProfile;
-
-std::unique_ptr<ImpedanceAlgorithm>
-makeImpedanceAlgorithm(const AlgorithmProfile &profile, std::string *detail);
 
 } // namespace space_assembly_control

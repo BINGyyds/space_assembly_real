@@ -1,4 +1,4 @@
-#include "space_assembly_control/impedance_controller.h"
+#include "space_assembly_control/impedance_algorithm_factory.h"
 
 #include <cmath>
 #include <memory>
@@ -7,7 +7,7 @@
 #include <Eigen/Eigenvalues>
 
 #include "space_assembly_control/classical_impedance_algorithm.h"
-#include "space_assembly_control/controller_configuration.h"
+#include "space_assembly_control/impedance_controller_configuration.h"
 #include "space_assembly_control/se3_impedance_algorithm.h"
 
 namespace space_assembly_control {
@@ -29,20 +29,18 @@ bool finiteNonNegative(const double value) {
 }
 
 bool positiveSemidefinite(const math::Matrix6d &matrix) {
-  if (!matrix.allFinite() ||
-      !matrix.isApprox(matrix.transpose(), 1.0e-12)) {
+  if (!matrix.allFinite() || !matrix.isApprox(matrix.transpose(), 1.0e-12)) {
     return false;
   }
-  Eigen::SelfAdjointEigenSolver<math::Matrix6d> solver(
-      matrix, Eigen::EigenvaluesOnly);
+  Eigen::SelfAdjointEigenSolver<math::Matrix6d> solver(matrix,
+                                                       Eigen::EigenvaluesOnly);
   if (solver.info() != Eigen::Success || !solver.eigenvalues().allFinite()) {
     return false;
   }
   return solver.eigenvalues().minCoeff() >= 0.0;
 }
 
-bool validNullspace(const NullspaceParameters &nullspace,
-                    std::string *detail) {
+bool validNullspace(const NullspaceParameters &nullspace, std::string *detail) {
   if (!finiteNonNegative(nullspace.stiffness)) {
     if (detail != nullptr) {
       *detail = "nullspace.stiffness: expected finite non-negative value";
@@ -62,15 +60,13 @@ bool validClassicalConfig(const ClassicalAlgorithmConfig &config,
                           std::string *detail) {
   if (!finiteNonNegative(config.pseudoinverse_damping)) {
     if (detail != nullptr) {
-      *detail =
-          "pseudoinverse_damping: expected finite non-negative value";
+      *detail = "pseudoinverse_damping: expected finite non-negative value";
     }
     return false;
   }
   if (!finiteNonNegative(config.jacobian_dot_cutoff_hz)) {
     if (detail != nullptr) {
-      *detail =
-          "jacobian_dot_cutoff_hz: expected finite non-negative value";
+      *detail = "jacobian_dot_cutoff_hz: expected finite non-negative value";
     }
     return false;
   }
@@ -80,22 +76,19 @@ bool validClassicalConfig(const ClassicalAlgorithmConfig &config,
 bool validSe3Config(const Se3AlgorithmConfig &config, std::string *detail) {
   if (!finiteNonNegative(config.pseudoinverse_damping)) {
     if (detail != nullptr) {
-      *detail =
-          "pseudoinverse_damping: expected finite non-negative value";
+      *detail = "pseudoinverse_damping: expected finite non-negative value";
     }
     return false;
   }
   if (!finiteNonNegative(config.operational_space_damping)) {
     if (detail != nullptr) {
-      *detail =
-          "operational_space_damping: expected finite non-negative value";
+      *detail = "operational_space_damping: expected finite non-negative value";
     }
     return false;
   }
   if (!finiteNonNegative(config.jacobian_dot_cutoff_hz)) {
     if (detail != nullptr) {
-      *detail =
-          "jacobian_dot_cutoff_hz: expected finite non-negative value";
+      *detail = "jacobian_dot_cutoff_hz: expected finite non-negative value";
     }
     return false;
   }
@@ -103,8 +96,7 @@ bool validSe3Config(const Se3AlgorithmConfig &config, std::string *detail) {
       !config.native_apparent_inertia.isApprox(
           config.native_apparent_inertia.transpose(), 1.0e-12)) {
     if (detail != nullptr) {
-      *detail =
-          "native_apparent_inertia: expected finite symmetric SPD matrix";
+      *detail = "native_apparent_inertia: expected finite symmetric SPD matrix";
     }
     return false;
   }
@@ -118,8 +110,7 @@ bool validSe3Config(const Se3AlgorithmConfig &config, std::string *detail) {
               eigen_solver.eigenvalues().maxCoeff() <
           kMinimumInertiaEigenvalueRatio) {
     if (detail != nullptr) {
-      *detail =
-          "native_apparent_inertia: eigen min/max must be at least 1e-10";
+      *detail = "native_apparent_inertia: eigen min/max must be at least 1e-10";
     }
     return false;
   }
@@ -171,8 +162,8 @@ makeImpedanceAlgorithm(const AlgorithmProfile &profile, std::string *detail) {
     return nullptr;
   }
 
-  switch (profile.controller_type) {
-  case ControllerType::kClassicalImpedance: {
+  switch (profile.algorithm_type) {
+  case ImpedanceAlgorithmType::kClassicalImpedance: {
     ClassicalAlgorithmConfig config = profile.classical_config;
     config.nullspace = profile.nullspace;
     if (!validClassicalConfig(config, detail)) {
@@ -183,7 +174,7 @@ makeImpedanceAlgorithm(const AlgorithmProfile &profile, std::string *detail) {
     }
     return std::make_unique<ClassicalImpedanceAlgorithm>(config);
   }
-  case ControllerType::kSe3Impedance: {
+  case ImpedanceAlgorithmType::kSe3Impedance: {
     Se3AlgorithmConfig config = profile.se3_config;
     config.nullspace = profile.nullspace;
     config.native_apparent_inertia = profile.native_apparent_inertia;
@@ -196,23 +187,22 @@ makeImpedanceAlgorithm(const AlgorithmProfile &profile, std::string *detail) {
     return std::make_unique<Se3ImpedanceAlgorithm>(config);
   }
   default:
-    return fail(detail, "controller_type: unsupported algorithm enum");
+    return fail(detail, "algorithm_type: unsupported algorithm enum");
   }
 }
 
-bool buildImpedanceInput(
-    const math::ModelData &model, const ImpedanceReference &reference,
-    const math::Matrix6d &desired_tcp_stiffness,
-    const math::Matrix6d &desired_tcp_damping,
-    const ControllerType controller_type, const double dt,
-    ImpedanceInput *output) noexcept {
+bool buildImpedanceInput(const math::ModelData &model,
+                         const ImpedanceReference &reference,
+                         const math::Matrix6d &desired_tcp_stiffness,
+                         const math::Matrix6d &desired_tcp_damping,
+                         const ImpedanceAlgorithmType algorithm_type,
+                         const double dt, ImpedanceInput *output) noexcept {
   if (output == nullptr || !math::allFinite(model) ||
       !reference.desired_transform.allFinite() ||
       !reference.desired_body_twist.allFinite() ||
       !reference.desired_body_acceleration.allFinite() ||
       !reference.feedforward_wrench_desired_tcp.allFinite() ||
-      !reference.q_nominal.allFinite() ||
-      !desired_tcp_stiffness.allFinite() ||
+      !reference.q_nominal.allFinite() || !desired_tcp_stiffness.allFinite() ||
       !desired_tcp_damping.allFinite() || !std::isfinite(dt) || dt <= 0.0) {
     return false;
   }
@@ -227,11 +217,11 @@ bool buildImpedanceInput(
   }
 
   Eigen::Matrix3d native_rotation;
-  switch (controller_type) {
-  case ControllerType::kClassicalImpedance:
+  switch (algorithm_type) {
+  case ImpedanceAlgorithmType::kClassicalImpedance:
     native_rotation = desired_rotation;
     break;
-  case ControllerType::kSe3Impedance:
+  case ImpedanceAlgorithmType::kSe3Impedance:
     native_rotation = current_rotation.transpose() * desired_rotation;
     break;
   default:

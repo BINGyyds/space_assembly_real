@@ -38,7 +38,7 @@ namespace space_assembly_control {
  * 插件运行在 franka_control 的实时循环内，不建立第二个 FCI 连接。外层只使用
  * PositionJointInterface；导纳、IK 和关节参考限制均采用固定尺寸状态。
  */
-class AdmittancePositionController
+class AdmittanceController
     : public controller_interface::MultiInterfaceController<
           franka_hw::FrankaModelInterface, franka_hw::FrankaStateInterface,
           hardware_interface::PositionJointInterface> {
@@ -56,7 +56,6 @@ private:
     kHold = 0,
     kTracking = 1,
     kWrenchDegraded = 2,
-    kWrenchFrozen = 3,
     kHardFault = 4,
   };
 
@@ -81,7 +80,7 @@ private:
     bool active = false;
   };
 
-  bool loadParameters();
+  bool loadParameters(ros::NodeHandle &node_handle);
   bool verifyHardwareSafetyStatus(ros::NodeHandle &node_handle);
   bool initHandles(hardware_interface::RobotHW *robot_hw);
   void trajectoryCallback(
@@ -91,22 +90,23 @@ private:
   wrenchCallback(const space_assembly_msgs::FtWrenchStampedConstPtr &message);
   bool
   selectNominalReference(const TrajectorySteadyClock::time_point &steady_now,
-                         const math::ModelData &model_data,
+                         const math::KinematicData &model_data,
                          NominalReference *reference);
   void latchHardFault(std::uint16_t fault_code) noexcept;
-  void resetToMeasuredHold(const math::ModelData &model_data) noexcept;
+  void resetToMeasuredHold(const math::KinematicData &model_data) noexcept;
   void publishStatus(const ros::Time &time, RuntimeState state,
                      const NominalReference &reference,
                      const DifferentialIkOutput &ik_output,
-                     const math::ModelData &model_data, double control_period,
-                     bool hard_fault);
+                     const math::KinematicData &model_data,
+                     double control_period, bool hard_fault);
   void publishDiagnostics(const ros::Time &time, RuntimeState state,
                           const NominalReference &reference,
                           const math::Vector6d &measured_wrench_desired_frame,
                           const DifferentialIkOutput &ik_output,
                           const JointReferenceLimiterOutput &joint_output,
-                          const math::ModelData &model_data, double wrench_age,
-                          bool wrench_fresh, double control_period);
+                          const math::KinematicData &model_data,
+                          double wrench_age, bool wrench_fresh,
+                          double control_period);
 
   std::string interface_namespace_;
   space_assembly_common::InterfaceNames interface_names_;
@@ -143,7 +143,6 @@ private:
   Eigen::Matrix4d hold_transform_ = Eigen::Matrix4d::Identity();
   AdmittanceDynamicsOutput admittance_output_;
   math::Vector7d last_joint_command_ = math::Vector7d::Zero();
-  double trajectory_pause_seconds_ = 0.0;
   double status_elapsed_ = 0.0;
   double diagnostics_elapsed_ = 0.0;
   std::uint64_t period_overrun_count_ = 0;
@@ -152,6 +151,7 @@ private:
       space_assembly_msgs::ControllerStatus::FAULT_NONE;
   bool initialized_ = false;
   bool hard_fault_ = false;
+  bool wrench_required_ = false;
 };
 
 } // namespace space_assembly_control

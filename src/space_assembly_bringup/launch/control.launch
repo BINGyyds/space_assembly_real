@@ -1,11 +1,19 @@
 <launch>
-  <arg name="controller" default="se3" />
+  <arg name="control_mode" default="impedance" />
+  <arg name="impedance_algorithm" default="se3" />
+  <arg name="admittance_algorithm" default="simplified" />
   <arg name="start_planner" default="true" />
 
-  <arg name="validated_controller"
-       value="$(eval arg('controller') if arg('controller') in ['classical', 'se3', 'admittance'] else 1 / 0)" />
+  <arg name="validated_control_mode"
+       value="$(eval arg('control_mode') if arg('control_mode') in ['impedance', 'admittance'] else 1 / 0)" />
+  <arg name="validated_impedance_algorithm"
+       value="$(eval arg('impedance_algorithm') if arg('impedance_algorithm') in ['classical', 'se3'] else 1 / 0)" />
+  <arg name="validated_admittance_algorithm"
+       value="$(eval arg('admittance_algorithm') if arg('admittance_algorithm') in ['simplified', 'commutative'] else 1 / 0)" />
   <arg name="controller_plugin"
-       value="$(eval 'space_assembly_control/AdmittancePositionController' if arg('validated_controller') == 'admittance' else 'space_assembly_control/Controller')" />
+       value="$(eval 'space_assembly_control/AdmittanceController' if arg('validated_control_mode') == 'admittance' else 'space_assembly_control/ImpedanceController')" />
+  <arg name="selected_algorithm"
+       value="$(eval arg('validated_admittance_algorithm') if arg('validated_control_mode') == 'admittance' else arg('validated_impedance_algorithm'))" />
 
   <!-- robot/safety 由仍在运行的 hardware.launch 唯一加载；这里仅消费同一快照。 -->
   <group ns="/space_assembly/config/control" clear_params="true">
@@ -20,8 +28,10 @@
   <group ns="/space_assembly_controller" clear_params="true" />
   <param name="space_assembly_controller/type"
          value="$(arg controller_plugin)" />
-  <param name="space_assembly_controller/controller"
-         value="$(arg validated_controller)" />
+  <param name="space_assembly_controller/control_mode"
+         value="$(arg validated_control_mode)" />
+  <param name="space_assembly_controller/algorithm"
+         value="$(arg selected_algorithm)" />
 
   <node pkg="space_assembly_runtime"
         type="robot_profile_static_tf_publisher"
