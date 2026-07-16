@@ -39,13 +39,13 @@ JointReferenceLimiter::JointReferenceLimiter(
 bool JointReferenceLimiter::valid() const noexcept { return config_valid_; }
 
 bool JointReferenceLimiter::reset(
-    const math::Vector7d &commanded_position) noexcept {
-  if (!config_valid_ || !commanded_position.allFinite() ||
-      (commanded_position.array() < config_.position_lower.array()).any() ||
-      (commanded_position.array() > config_.position_upper.array()).any()) {
+    const math::Vector7d &initial_position) noexcept {
+  if (!config_valid_ || !initial_position.allFinite() ||
+      (initial_position.array() < config_.position_lower.array()).any() ||
+      (initial_position.array() > config_.position_upper.array()).any()) {
     return false;
   }
-  position_ = commanded_position;
+  position_ = initial_position;
   velocity_.setZero();
   acceleration_.setZero();
   initialized_ = true;
@@ -57,18 +57,16 @@ bool JointReferenceLimiter::update(
     JointReferenceLimiterOutput *output) noexcept {
   if (output == nullptr || !initialized_ ||
       !input.measured_position.allFinite() ||
-      !input.commanded_position.allFinite() ||
       !input.desired_velocity.allFinite() || !std::isfinite(input.dt)) {
     return false;
   }
 
   JointReferenceLimiterOutput candidate;
-  candidate.position = input.commanded_position;
+  candidate.position = position_;
   candidate.velocity = velocity_;
   candidate.acceleration = acceleration_;
   if (input.dt <= 0.0 || input.dt > config_.freeze_period) {
     candidate.period_frozen = true;
-    candidate.position = input.commanded_position;
     candidate.velocity.setZero();
     candidate.acceleration.setZero();
     candidate.jerk.setZero();
@@ -78,10 +76,9 @@ bool JointReferenceLimiter::update(
     return true;
   }
 
-  for (Eigen::Index index = 0; index < input.commanded_position.size();
-       ++index) {
-    const double error = std::abs(input.commanded_position[index] -
-                                  input.measured_position[index]);
+  for (Eigen::Index index = 0; index < position_.size(); ++index) {
+    const double error =
+        std::abs(position_[index] - input.measured_position[index]);
     if (error > config_.tracking_error_limit[index]) {
       candidate.tracking_error_limited = true;
     }
@@ -114,7 +111,7 @@ bool JointReferenceLimiter::update(
     step[index] = clampScalar(step[index], config_.position_step_limit[index],
                               &candidate.step_saturated);
   }
-  math::Vector7d next_position = input.commanded_position + step;
+  math::Vector7d next_position = position_ + step;
   for (Eigen::Index index = 0; index < next_position.size(); ++index) {
     const double clamped =
         std::clamp(next_position[index], config_.position_lower[index],

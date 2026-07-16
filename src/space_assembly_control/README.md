@@ -34,10 +34,10 @@ src/trajectory/      trajectory mailbox、校验与实时采样
 
 ## 导纳实时路径
 
-- 只读取 `q/dq/q_d/tau_ext`、TCP pose 和一次 body Jacobian，不计算质量矩阵、Coriolis 或第二套 Jacobian。
+- 只读取 `q/dq/tau_ext`、TCP pose 和一次 body Jacobian，不计算质量矩阵、Coriolis 或第二套 Jacobian。
 - 微分 IK 使用固定阻尼的 `6x6` LDLT，不在每周期执行 SVD；diagnostics 中 `minimum_singular_value=-1` 表示未在线计算。
 - wrench 只做符号统一、参考值扣除、轴选择、死区、幅值限幅和一阶低通。
-- 每周期从 libfranka 上一次接受的 `q_d` 继续生成位置命令，施加关节位置、速度、加速度和单步限制。
+- 启动时从 `q_d` 连续接管，运行中累计内部关节参考，并施加关节位置、速度、加速度和单步限制。
 - wrench 超时会平滑衰减为零，不暂停名义轨迹；周期超限或单周期求解失败保持上一条合法命令并记录告警。
 - 非有限机器人状态、非有限输出或位置命令交接失败仍是 hard fault。Franka collision/reflex 保护不受影响。
 

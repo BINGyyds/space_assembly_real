@@ -21,7 +21,6 @@ struct JointReferenceLimiterInput {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
   math::Vector7d measured_position = math::Vector7d::Zero();
-  math::Vector7d commanded_position = math::Vector7d::Zero();
   math::Vector7d desired_velocity = math::Vector7d::Zero();
   double dt = 0.001;
 };
@@ -42,7 +41,7 @@ struct JointReferenceLimiterOutput {
   bool period_frozen = false;
 };
 
-/** @brief 从上一周期 q_d 生成受速度、加速度和位置限制的关节参考。 */
+/** @brief 从内部保存的上一周期参考生成连续且受限的关节位置命令。 */
 class JointReferenceLimiter {
 public:
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
@@ -51,7 +50,7 @@ public:
       const JointReferenceLimiterConfig &config) noexcept;
 
   bool valid() const noexcept;
-  bool reset(const math::Vector7d &commanded_position) noexcept;
+  bool reset(const math::Vector7d &initial_position) noexcept;
   bool update(const JointReferenceLimiterInput &input,
               JointReferenceLimiterOutput *output) noexcept;
 

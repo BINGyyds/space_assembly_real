@@ -62,7 +62,7 @@ admittance:
 
   # 关节位置参考限制：
   # - 位置上下限是 Panda 关节软限制，不替代 Franka 自身安全限制。
-  # - 每周期从 libfranka 上一周期 q_d 继续积分，避免自维护参考长期漂移。
+  # - 启动时从 q_d 接管，运行中从上一周期内部参考连续积分，避免滤波后的 q_d 吞掉速度增量。
   # - tracking_error_limit 只记录告警，不锁死控制器。
   joint_reference:
     position_lower: [-2.85, -1.70, -2.85, -3.00, -2.85, -0.01, -2.85]

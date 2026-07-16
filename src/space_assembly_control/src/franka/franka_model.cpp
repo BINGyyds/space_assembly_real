@@ -64,7 +64,6 @@ KinematicData buildKinematicData(const franka::RobotState &robot_state,
   KinematicData data;
   data.q = arrayToVector7(robot_state.q);
   data.dq = arrayToVector7(robot_state.dq);
-  data.q_commanded = arrayToVector7(robot_state.q_d);
   data.tau_ext = arrayToVector7(robot_state.tau_ext_hat_filtered);
   data.body_jacobian = arrayToMatrix6x7(
       model_handle.getBodyJacobian(franka::Frame::kEndEffector));
@@ -160,9 +159,8 @@ bool allFinite(const ModelData &data) noexcept {
 
 bool allFinite(const KinematicData &data) noexcept {
   return data.q.allFinite() && data.dq.allFinite() &&
-         data.q_commanded.allFinite() && data.tau_ext.allFinite() &&
-         data.body_jacobian.allFinite() && data.transform.allFinite() &&
-         data.body_twist.allFinite() &&
+         data.tau_ext.allFinite() && data.body_jacobian.allFinite() &&
+         data.transform.allFinite() && data.body_twist.allFinite() &&
          std::isfinite(data.control_command_success_rate);
 }
 

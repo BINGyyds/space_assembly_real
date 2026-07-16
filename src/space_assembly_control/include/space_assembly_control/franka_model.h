@@ -55,7 +55,6 @@ struct KinematicData {
 
   Vector7d q = Vector7d::Zero();
   Vector7d dq = Vector7d::Zero();
-  Vector7d q_commanded = Vector7d::Zero();
   Vector7d tau_ext = Vector7d::Zero();
   Matrix6x7d body_jacobian = Matrix6x7d::Zero();
   Eigen::Matrix4d transform = Eigen::Matrix4d::Identity();

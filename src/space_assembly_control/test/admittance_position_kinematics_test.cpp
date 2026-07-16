@@ -114,7 +114,6 @@ TEST(JointReferenceLimiterTest, ResetPreservesPositionCommandHandoff) {
 
   JointReferenceLimiterInput input;
   input.measured_position = commanded;
-  input.commanded_position = commanded;
   input.desired_velocity.setZero();
   input.dt = 0.001;
   JointReferenceLimiterOutput output;
@@ -129,7 +128,6 @@ TEST(JointReferenceLimiterTest, EnforcesVelocityAndAcceleration) {
   ASSERT_TRUE(limiter.reset(math::Vector7d::Zero()));
   JointReferenceLimiterInput input;
   input.measured_position.setZero();
-  input.commanded_position.setZero();
   input.desired_velocity = math::Vector7d::Constant(10.0);
   input.dt = 0.01;
 
@@ -151,7 +149,6 @@ TEST(JointReferenceLimiterTest, ClampsReferenceAtSoftPositionLimit) {
 
   JointReferenceLimiterInput input;
   input.measured_position.setZero();
-  input.commanded_position.setZero();
   input.desired_velocity = math::Vector7d::Ones();
   input.dt = 0.01;
   JointReferenceLimiterOutput output;
@@ -167,7 +164,6 @@ TEST(JointReferenceLimiterTest, TrackingErrorIsDiagnosticOnly) {
 
   JointReferenceLimiterInput input;
   input.measured_position = math::Vector7d::Constant(-0.21);
-  input.commanded_position.setZero();
   input.desired_velocity = math::Vector7d::Ones();
   input.dt = 0.001;
   JointReferenceLimiterOutput output;
@@ -175,6 +171,27 @@ TEST(JointReferenceLimiterTest, TrackingErrorIsDiagnosticOnly) {
 
   EXPECT_GT(output.velocity.norm(), 0.0);
   EXPECT_TRUE(output.tracking_error_limited);
+}
+
+TEST(JointReferenceLimiterTest, IntegratesFromPreviousReference) {
+  JointReferenceLimiterConfig config = limiterConfig();
+  config.acceleration_limit = math::Vector7d::Constant(1000.0);
+  JointReferenceLimiter limiter(config);
+  ASSERT_TRUE(limiter.reset(math::Vector7d::Zero()));
+
+  JointReferenceLimiterInput input;
+  input.measured_position.setZero();
+  input.desired_velocity = math::Vector7d::Ones();
+  input.dt = 0.01;
+  JointReferenceLimiterOutput first_output;
+  JointReferenceLimiterOutput second_output;
+  ASSERT_TRUE(limiter.update(input, &first_output));
+  ASSERT_TRUE(limiter.update(input, &second_output));
+
+  EXPECT_TRUE(first_output.position.isApprox(
+      math::Vector7d::Constant(0.01), 1.0e-12));
+  EXPECT_TRUE(second_output.position.isApprox(
+      math::Vector7d::Constant(0.02), 1.0e-12));
 }
 
 } // namespace

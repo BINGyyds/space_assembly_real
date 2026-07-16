@@ -270,7 +270,6 @@ void AdmittanceController::update(const ros::Time &time,
 
     JointReferenceLimiterInput joint_input;
     joint_input.measured_position = model_data.q;
-    joint_input.commanded_position = model_data.q_commanded;
     joint_input.desired_velocity = ik_output.joint_velocity;
     joint_input.dt = valid_period ? dt : 0.0;
     cycle_ok = cycle_ok &&
