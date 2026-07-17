@@ -6,6 +6,7 @@
 #include <limits>
 #include <utility>
 
+#include <Eigen/Cholesky>
 #include <pluginlib/class_list_macros.h>
 #include <ros/console.h>
 #include <ros/service.h>
@@ -17,6 +18,7 @@ namespace space_assembly_control {
 namespace {
 
 namespace reference_trajectory = space_assembly_common::reference_trajectory;
+namespace lie = space_assembly_common::lie_group;
 namespace transformations = space_assembly_common::transformations;
 
 constexpr double kHardwareSafetyStatusWaitTimeoutSeconds = 15.0;
@@ -80,12 +82,11 @@ bool AdmittanceController::init(hardware_interface::RobotHW *robot_hw,
     return false;
   }
 
-  admittance_dynamics_ =
-      std::make_unique<Se3AdmittanceDynamics>(configuration_.dynamics);
-  differential_ik_ = std::make_unique<DifferentialIk>(configuration_.ik);
+  admittance_algorithm_ =
+      std::make_unique<Se3AdmittanceAlgorithm>(configuration_.dynamics);
   joint_reference_limiter_ =
       std::make_unique<JointReferenceLimiter>(configuration_.joint_reference);
-  if (!admittance_dynamics_->valid() || !differential_ik_->valid() ||
+  if (!admittance_algorithm_->valid() ||
       !joint_reference_limiter_->valid()) {
     ROS_ERROR("AdmittanceController: invalid algorithm configuration");
     return false;
@@ -157,15 +158,15 @@ void AdmittanceController::starting(const ros::Time & /*time*/) {
   hold_transform_ = model_data.transform.allFinite()
                         ? model_data.transform
                         : Eigen::Matrix4d::Identity();
-  admittance_dynamics_->reset();
-  AdmittanceDynamicsInput initial_input;
+  admittance_algorithm_->reset();
+  Se3AdmittanceInput initial_input;
   initial_input.nominal_transform = hold_transform_;
   initial_input.nominal_body_twist.setZero();
   initial_input.measured_wrench_desired_frame.setZero();
   initial_input.trajectory_wrench_reference_desired_frame.setZero();
   initial_input.dt = 0.0;
   initial_input.integrate = false;
-  if (!admittance_dynamics_->update(initial_input, &admittance_output_)) {
+  if (!admittance_algorithm_->update(initial_input, &admittance_output_)) {
     latchHardFault(
         space_assembly_msgs::ControllerStatus::FAULT_ALGORITHM_FAILURE);
   }
@@ -242,11 +243,11 @@ void AdmittanceController::update(const ros::Time &time,
   }
 
   RuntimeState runtime_state = RuntimeState::kHold;
-  DifferentialIkOutput ik_output;
+  DifferentialIkResult ik_output;
   JointReferenceLimiterOutput joint_output;
   bool cycle_ok = reference_ok && !hard_fault_;
   if (cycle_ok) {
-    AdmittanceDynamicsInput admittance_input;
+    Se3AdmittanceInput admittance_input;
     admittance_input.nominal_transform = reference.transform;
     admittance_input.nominal_body_twist = reference.body_twist;
     admittance_input.measured_wrench_desired_frame =
@@ -257,16 +258,12 @@ void AdmittanceController::update(const ros::Time &time,
     admittance_input.dt = valid_period ? dt : 0.0;
     admittance_input.integrate = valid_period;
     cycle_ok =
-        admittance_dynamics_->update(admittance_input, &admittance_output_);
-
-    DifferentialIkInput ik_input;
-    ik_input.current_transform = model_data.transform;
-    ik_input.desired_transform = admittance_output_.admitted_transform;
-    ik_input.desired_body_twist = admittance_output_.admitted_body_twist;
-    ik_input.body_jacobian = model_data.body_jacobian;
-    ik_input.q = model_data.q;
-    ik_input.q_nominal = robot_profile_.home_joint_position;
-    cycle_ok = cycle_ok && differential_ik_->solve(ik_input, &ik_output);
+        admittance_algorithm_->update(admittance_input, &admittance_output_);
+    cycle_ok = cycle_ok &&
+               solveDifferentialIk(model_data,
+                                   admittance_output_.admitted_transform,
+                                   admittance_output_.admitted_body_twist,
+                                   &ik_output);
 
     JointReferenceLimiterInput joint_input;
     joint_input.measured_position = model_data.q;
@@ -550,9 +547,9 @@ bool AdmittanceController::selectNominalReference(
                                     trajectory_continuity_limits_, nullptr);
     const bool rebased =
         sample_ok && continuous &&
-        admittance_dynamics_->rebase(sample.transform, sample.body_twist,
-                                     admittance_output_.admitted_transform,
-                                     admittance_output_.admitted_body_twist);
+        admittance_algorithm_->rebase(sample.transform, sample.body_twist,
+                                      admittance_output_.admitted_transform,
+                                      admittance_output_.admitted_body_twist);
     if (rebased && trajectory_mailbox_.accept(ready)) {
     } else {
       trajectory_mailbox_.reject(ready);
@@ -601,6 +598,74 @@ bool AdmittanceController::selectNominalReference(
   return true;
 }
 
+bool AdmittanceController::solveDifferentialIk(
+    const math::KinematicData &model_data,
+    const Eigen::Matrix4d &desired_transform,
+    const math::Vector6d &desired_body_twist,
+    DifferentialIkResult *result) const noexcept {
+  if (result == nullptr || !math::allFinite(model_data) ||
+      !desired_transform.allFinite() || !desired_body_twist.allFinite()) {
+    return false;
+  }
+
+  DifferentialIkResult candidate;
+
+  // 将虚拟 TCP 位姿误差转换为受限的 body twist 命令。
+  const Eigen::Matrix4d error_transform =
+      model_data.transform.inverse() * desired_transform;
+  candidate.pose_error = lie::logTransform(error_transform);
+  candidate.command_body_twist =
+      lie::adjoint(error_transform) * desired_body_twist +
+      configuration_.ik.pose_error_gain.cwiseProduct(candidate.pose_error);
+  for (Eigen::Index index = 0;
+       index < candidate.command_body_twist.size(); ++index) {
+    const double clamped =
+        std::clamp(candidate.command_body_twist[index],
+                   -configuration_.ik.task_velocity_limit[index],
+                   configuration_.ik.task_velocity_limit[index]);
+    candidate.task_velocity_saturated |=
+        clamped != candidate.command_body_twist[index];
+    candidate.command_body_twist[index] = clamped;
+  }
+
+  // 固定阻尼 DLS 将 TCP body twist 映射为关节速度。
+  const math::Matrix6d regularized =
+      model_data.body_jacobian * model_data.body_jacobian.transpose() +
+      configuration_.ik.damping * configuration_.ik.damping *
+          math::Matrix6d::Identity();
+  Eigen::LDLT<math::Matrix6d> decomposition(regularized);
+  if (decomposition.info() != Eigen::Success ||
+      (decomposition.vectorD().array() <= 0.0).any()) {
+    return false;
+  }
+  const math::Matrix6d regularized_inverse =
+      decomposition.solve(math::Matrix6d::Identity());
+  if (decomposition.info() != Eigen::Success ||
+      !regularized_inverse.allFinite()) {
+    return false;
+  }
+  const math::Matrix7x6d pseudoinverse =
+      model_data.body_jacobian.transpose() * regularized_inverse;
+  const math::Matrix7d nullspace =
+      math::Matrix7d::Identity() -
+      pseudoinverse * model_data.body_jacobian;
+  const math::Vector7d nullspace_velocity =
+      configuration_.ik.nullspace_gain *
+      (robot_profile_.home_joint_position - model_data.q);
+  candidate.joint_velocity =
+      pseudoinverse * candidate.command_body_twist +
+      nullspace * nullspace_velocity;
+  candidate.damping = configuration_.ik.damping;
+
+  if (!error_transform.allFinite() || !candidate.pose_error.allFinite() ||
+      !candidate.command_body_twist.allFinite() ||
+      !pseudoinverse.allFinite() || !candidate.joint_velocity.allFinite()) {
+    return false;
+  }
+  *result = candidate;
+  return true;
+}
+
 void AdmittanceController::latchHardFault(std::uint16_t fault_code) noexcept {
   if (!hard_fault_) {
     hard_fault_code_ = fault_code;
@@ -611,20 +676,20 @@ void AdmittanceController::latchHardFault(std::uint16_t fault_code) noexcept {
 void AdmittanceController::resetToMeasuredHold(
     const math::KinematicData &model_data) noexcept {
   hold_transform_ = model_data.transform;
-  admittance_dynamics_->reset();
-  AdmittanceDynamicsInput input;
+  admittance_algorithm_->reset();
+  Se3AdmittanceInput input;
   input.nominal_transform = hold_transform_;
   input.measured_wrench_desired_frame.setZero();
   input.trajectory_wrench_reference_desired_frame.setZero();
   input.integrate = false;
   input.dt = 0.0;
-  admittance_dynamics_->update(input, &admittance_output_);
+  admittance_algorithm_->update(input, &admittance_output_);
 }
 
 void AdmittanceController::publishStatus(const ros::Time &time,
                                          RuntimeState state,
                                          const NominalReference &reference,
-                                         const DifferentialIkOutput &ik_output,
+                                         const DifferentialIkResult &ik_output,
                                          const math::KinematicData &model_data,
                                          double control_period,
                                          bool hard_fault) {
@@ -689,7 +754,7 @@ void AdmittanceController::publishDiagnostics(
     const ros::Time &time, RuntimeState state,
     const NominalReference &reference,
     const math::Vector6d &measured_wrench_desired_frame,
-    const DifferentialIkOutput &ik_output,
+    const DifferentialIkResult &ik_output,
     const JointReferenceLimiterOutput &joint_output,
     const math::KinematicData &model_data, double wrench_age, bool wrench_fresh,
     double control_period) {

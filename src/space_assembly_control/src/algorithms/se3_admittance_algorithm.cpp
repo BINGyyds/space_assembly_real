@@ -1,4 +1,4 @@
-#include "space_assembly_control/se3_admittance_dynamics.h"
+#include "space_assembly_control/se3_admittance_algorithm.h"
 
 #include <algorithm>
 #include <cmath>
@@ -32,7 +32,7 @@ bool vectorNonnegative(const math::Vector6d &value,
                            : (value.array() >= 0.0).all();
 }
 
-bool configValid(const AdmittanceDynamicsConfig &config) noexcept {
+bool configValid(const Se3AdmittanceConfig &config) noexcept {
   return diagonalNonnegative(config.virtual_inertia, true) &&
          diagonalNonnegative(config.damping, false) &&
          diagonalNonnegative(config.stiffness, false) &&
@@ -95,10 +95,10 @@ math::Vector6d clampVector(const math::Vector6d &value,
   return output;
 }
 
-bool outputFromState(const AdmittanceDynamicsInput &input,
+bool outputFromState(const Se3AdmittanceInput &input,
                      const math::Vector6d &lambda,
                      const math::Vector6d &lambda_dot,
-                     AdmittanceDynamicsOutput *output) noexcept {
+                     Se3AdmittanceOutput *output) noexcept {
   // 将名义 TCP 右侧的 body 偏移 Exp(lambda) 还原为 admitted TCP 位姿和速度。
   const Eigen::Matrix4d offset = lie::expTransform(lambda);
   output->admitted_transform = input.nominal_transform * offset;
@@ -111,20 +111,20 @@ bool outputFromState(const AdmittanceDynamicsInput &input,
 
 } // namespace
 
-Se3AdmittanceDynamics::Se3AdmittanceDynamics(
-    const AdmittanceDynamicsConfig &config) noexcept
+Se3AdmittanceAlgorithm::Se3AdmittanceAlgorithm(
+    const Se3AdmittanceConfig &config) noexcept
     : config_(config), config_valid_(configValid(config_)) {}
 
-bool Se3AdmittanceDynamics::valid() const noexcept { return config_valid_; }
+bool Se3AdmittanceAlgorithm::valid() const noexcept { return config_valid_; }
 
-void Se3AdmittanceDynamics::reset() noexcept {
+void Se3AdmittanceAlgorithm::reset() noexcept {
   lambda_.setZero();
   lambda_dot_.setZero();
   lambda_ddot_.setZero();
   filtered_wrench_.setZero();
 }
 
-bool Se3AdmittanceDynamics::rebase(
+bool Se3AdmittanceAlgorithm::rebase(
     const Eigen::Matrix4d &new_nominal_transform,
     const math::Vector6d &new_nominal_body_twist,
     const Eigen::Matrix4d &old_admitted_transform,
@@ -158,8 +158,8 @@ bool Se3AdmittanceDynamics::rebase(
   return true;
 }
 
-bool Se3AdmittanceDynamics::update(const AdmittanceDynamicsInput &input,
-                                   AdmittanceDynamicsOutput *output) noexcept {
+bool Se3AdmittanceAlgorithm::update(const Se3AdmittanceInput &input,
+                                   Se3AdmittanceOutput *output) noexcept {
   // 1. 校验本周期名义轨迹、测量 wrench、时间步长和固定配置。
   if (output == nullptr || !config_valid_ ||
       !input.nominal_transform.allFinite() ||
@@ -171,7 +171,7 @@ bool Se3AdmittanceDynamics::update(const AdmittanceDynamicsInput &input,
     return false;
   }
 
-  AdmittanceDynamicsOutput candidate;
+  Se3AdmittanceOutput candidate;
 
   // 2. 构造导纳驱动 wrench。
   // 统一测量方向，扣除零点/期望力，再做轴选择、死区和限幅。
@@ -238,8 +238,7 @@ bool Se3AdmittanceDynamics::update(const AdmittanceDynamicsInput &input,
       generalized_wrench = dexp.transpose() * wrench;
     }
 
-    // 7. 求解误差空间二阶系统：M_lambda*lambda_ddot +
-    // D_lambda*lambda_dot + K*lambda = wrench_lambda。
+    // 7. 求解误差空间二阶系统：M_lambda*lambda_ddot + D_lambda*lambda_dot + K*lambda = wrench_lambda。
     const math::Vector6d rhs = generalized_wrench - damping * next_lambda_dot -
                                config_.stiffness * next_lambda;
     if (config_.mode == AdmittanceMode::kSimplified) {

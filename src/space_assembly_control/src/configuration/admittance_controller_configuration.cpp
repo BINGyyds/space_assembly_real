@@ -131,7 +131,7 @@ bool parseDiagonal(const XmlValue &value, const std::string &path,
   return true;
 }
 
-bool parseDynamics(const XmlValue &value, AdmittanceDynamicsConfig *output,
+bool parseDynamics(const XmlValue &value, Se3AdmittanceConfig *output,
                    std::string *detail) {
   const std::string path = "admittance.dynamics";
   if (!hasOnlyKeys(value,
@@ -221,6 +221,15 @@ bool parseIk(const XmlValue &value, DifferentialIkConfig *output,
                           &output->nullspace_gain, detail) &&
          parsePositive(value["damping"], path + ".damping", &output->damping,
                        detail);
+}
+
+bool ikConfigurationValid(const DifferentialIkConfig &config) noexcept {
+  return config.pose_error_gain.allFinite() &&
+         (config.pose_error_gain.array() >= 0.0).all() &&
+         config.task_velocity_limit.allFinite() &&
+         (config.task_velocity_limit.array() > 0.0).all() &&
+         std::isfinite(config.nullspace_gain) && config.nullspace_gain >= 0.0 &&
+         std::isfinite(config.damping) && config.damping > 0.0;
 }
 
 bool parseJointReference(const XmlValue &value,
@@ -315,13 +324,12 @@ bool parseAdmittanceControllerConfiguration(
     return false;
   }
 
-  const Se3AdmittanceDynamics dynamics(candidate.dynamics);
-  const DifferentialIk ik(candidate.ik);
+  const Se3AdmittanceAlgorithm dynamics(candidate.dynamics);
   const JointReferenceLimiter limiter(candidate.joint_reference);
   if (!dynamics.valid()) {
     return fail(detail, "admittance.dynamics: internally inconsistent");
   }
-  if (!ik.valid()) {
+  if (!ikConfigurationValid(candidate.ik)) {
     return fail(detail, "admittance.differential_ik: internally inconsistent");
   }
   if (!limiter.valid()) {

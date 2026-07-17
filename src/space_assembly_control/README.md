@@ -23,14 +23,14 @@ tools/start_control_stack.sh control_mode:=admittance admittance_algorithm:=comm
 
 ```text
 src/controllers/     ros_control 入口、硬件 handle、输入组装和命令下发
-src/algorithms/      classical/SE(3) 阻抗、导纳动力学、DLS IK、关节参考限制
+src/algorithms/      classical 阻抗、SE(3) 阻抗和 SE(3) 导纳三个柔顺算法
 src/configuration/   启动期参数解析与严格 schema 校验
-src/safety/          力矩限幅、状态决策和硬件安全握手
+src/safety/          力矩/关节参考限制、状态决策和硬件安全握手
 src/franka/          Franka state/model 到业务 TCP 数据的转换
 src/trajectory/      trajectory mailbox、校验与实时采样
 ```
 
-控制入口不包含算法公式。阻抗插件执行“模型读取 -> 轨迹采样 -> 阻抗算法 -> 力矩限幅 -> effort command”；导纳插件执行“轻量运动学读取 -> 轨迹采样 -> wrench 处理 -> 导纳动力学 -> 固定阻尼 DLS -> 关节参考连续限幅 -> position command”。
+柔顺控制公式只位于 `src/algorithms/`。阻抗插件执行“模型读取 -> 轨迹采样 -> 阻抗算法 -> 力矩限幅 -> effort command”；导纳插件执行“轻量运动学读取 -> 轨迹采样 -> SE(3) 导纳算法 -> controller 内固定阻尼 DLS -> 关节参考连续限幅 -> position command”。
 
 ## 导纳实时路径
 

@@ -5,7 +5,7 @@
 
 #include <xmlrpcpp/XmlRpcValue.h>
 
-#include "space_assembly_control/impedance_algorithm_factory.h"
+#include "space_assembly_control/impedance_algorithm.h"
 #include "space_assembly_control/torque_controller_core.h"
 
 namespace ros {

@@ -16,7 +16,7 @@
 #include "space_assembly_common/ros_utils.h"
 #include "space_assembly_control/franka_model.h"
 #include "space_assembly_control/hardware_safety.h"
-#include "space_assembly_control/impedance_algorithm_factory.h"
+#include "space_assembly_control/impedance_algorithm.h"
 #include "space_assembly_control/impedance_controller_configuration.h"
 #include "space_assembly_control/impedance_controller_runtime.h"
 #include "space_assembly_control/torque_controller_core.h"

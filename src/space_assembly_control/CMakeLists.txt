@@ -52,10 +52,7 @@ include_directories(
 
 add_library(${PROJECT_NAME}_controllers
   src/algorithms/classical_impedance_algorithm.cpp
-  src/algorithms/differential_ik.cpp
-  src/algorithms/impedance_algorithm_factory.cpp
-  src/algorithms/joint_reference_limiter.cpp
-  src/algorithms/se3_admittance_dynamics.cpp
+  src/algorithms/se3_admittance_algorithm.cpp
   src/algorithms/se3_impedance_algorithm.cpp
   src/configuration/admittance_controller_configuration.cpp
   src/configuration/impedance_controller_configuration.cpp
@@ -64,6 +61,7 @@ add_library(${PROJECT_NAME}_controllers
   src/controllers/impedance_controller_runtime.cpp
   src/franka/franka_model.cpp
   src/safety/hardware_safety.cpp
+  src/safety/joint_reference_limiter.cpp
   src/safety/torque_controller_core.cpp
   src/trajectory/trajectory_command.cpp
 )
@@ -81,24 +79,24 @@ target_link_libraries(${PROJECT_NAME}_controllers
 )
 
 if(CATKIN_ENABLE_TESTING)
-  catkin_add_gtest(se3_admittance_dynamics_test
-    test/se3_admittance_dynamics_test.cpp
+  catkin_add_gtest(se3_admittance_algorithm_test
+    test/se3_admittance_algorithm_test.cpp
   )
-  if(TARGET se3_admittance_dynamics_test)
-    target_compile_features(se3_admittance_dynamics_test PRIVATE cxx_std_17)
-    target_link_libraries(se3_admittance_dynamics_test
+  if(TARGET se3_admittance_algorithm_test)
+    target_compile_features(se3_admittance_algorithm_test PRIVATE cxx_std_17)
+    target_link_libraries(se3_admittance_algorithm_test
       ${PROJECT_NAME}_controllers
       ${catkin_LIBRARIES}
       Franka::Franka
     )
   endif()
 
-  catkin_add_gtest(admittance_position_kinematics_test
-    test/admittance_position_kinematics_test.cpp
+  catkin_add_gtest(joint_reference_limiter_test
+    test/joint_reference_limiter_test.cpp
   )
-  if(TARGET admittance_position_kinematics_test)
-    target_compile_features(admittance_position_kinematics_test PRIVATE cxx_std_17)
-    target_link_libraries(admittance_position_kinematics_test
+  if(TARGET joint_reference_limiter_test)
+    target_compile_features(joint_reference_limiter_test PRIVATE cxx_std_17)
+    target_link_libraries(joint_reference_limiter_test
       ${PROJECT_NAME}_controllers
       ${catkin_LIBRARIES}
       Franka::Franka

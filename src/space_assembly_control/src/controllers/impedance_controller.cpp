@@ -9,9 +9,11 @@
 #include <ros/service.h>
 #include <space_assembly_msgs/HardwareSafetyStatus.h>
 
+#include "space_assembly_control/classical_impedance_algorithm.h"
 #include "space_assembly_control/hardware_safety.h"
 #include "space_assembly_control/impedance_controller.h"
 #include "space_assembly_control/impedance_controller_configuration.h"
+#include "space_assembly_control/se3_impedance_algorithm.h"
 
 namespace space_assembly_control {
 
@@ -19,6 +21,26 @@ namespace {
 
 // 覆盖硬件侧 load 与 collision 两段服务等待，并保留启动调度余量。
 constexpr double kHardwareSafetyStatusWaitTimeoutSeconds = 15.0;
+constexpr double kRotationTolerance = 1.0e-6;
+
+bool validRotation(const Eigen::Matrix3d &rotation) noexcept {
+  if (!rotation.allFinite()) {
+    return false;
+  }
+  const Eigen::Matrix3d orthogonality_error =
+      rotation.transpose() * rotation - Eigen::Matrix3d::Identity();
+  const double determinant = rotation.determinant();
+  return orthogonality_error.allFinite() && std::isfinite(determinant) &&
+         orthogonality_error.cwiseAbs().maxCoeff() <= kRotationTolerance &&
+         std::abs(determinant - 1.0) <= kRotationTolerance;
+}
+
+math::Matrix6d taskRotation(const Eigen::Matrix3d &rotation) noexcept {
+  math::Matrix6d result = math::Matrix6d::Zero();
+  result.topLeftCorner<3, 3>() = rotation;
+  result.bottomRightCorner<3, 3>() = rotation;
+  return result;
+}
 
 [[maybe_unused]] const char *
 hardwareSafetyStatusName(HardwareSafetyMatchStatus status) {
@@ -305,11 +327,19 @@ bool ImpedanceController::loadParameters(ros::NodeHandle &node_handle) {
     return false;
   }
 
-  auto selected_algorithm = makeImpedanceAlgorithm(
-      candidate_configuration.algorithm_profile, &detail);
-  if (selected_algorithm == nullptr) {
-    ROS_ERROR_STREAM(
-        "Controller: failed to construct selected strategy: " << detail);
+  std::unique_ptr<ImpedanceAlgorithm> selected_algorithm;
+  const AlgorithmProfile &profile =
+      candidate_configuration.algorithm_profile;
+  if (profile.algorithm_type ==
+      ImpedanceAlgorithmType::kClassicalImpedance) {
+    selected_algorithm =
+        std::make_unique<ClassicalImpedanceAlgorithm>(profile.classical_config);
+  } else if (profile.algorithm_type ==
+             ImpedanceAlgorithmType::kSe3Impedance) {
+    selected_algorithm =
+        std::make_unique<Se3ImpedanceAlgorithm>(profile.se3_config);
+  } else {
+    ROS_ERROR("Controller: unsupported impedance algorithm");
     return false;
   }
   robot_profile_ = std::move(candidate_robot_profile);
@@ -402,19 +432,46 @@ bool ImpedanceController::computeImpedanceCommand(
     return false;
   }
 
-  ImpedanceReference reference;
-  reference.desired_transform = desired.transform;
-  reference.desired_body_twist = desired.body_twist;
-  reference.desired_body_acceleration = desired.body_acceleration;
-  reference.feedforward_wrench_desired_tcp =
-      desired.feedforward_wrench_desired_tcp;
-  reference.q_nominal = desired.q_nominal;
+  const double dt = period.toSec();
+  const Eigen::Matrix3d current_rotation =
+      model_data.transform.topLeftCorner<3, 3>();
+  const Eigen::Matrix3d desired_rotation =
+      desired.transform.topLeftCorner<3, 3>();
+  if (!std::isfinite(dt) || dt <= 0.0 ||
+      !validRotation(current_rotation) || !validRotation(desired_rotation)) {
+    return false;
+  }
+
+  Eigen::Matrix3d native_rotation;
+  if (impedance_algorithm_->type() ==
+      ImpedanceAlgorithmType::kClassicalImpedance) {
+    native_rotation = desired_rotation;
+  } else if (impedance_algorithm_->type() ==
+             ImpedanceAlgorithmType::kSe3Impedance) {
+    native_rotation = current_rotation.transpose() * desired_rotation;
+  } else {
+    return false;
+  }
+  const math::Matrix6d task_rotation = taskRotation(native_rotation);
+
   ImpedanceInput input;
-  if (!buildImpedanceInput(model_data, reference,
-                           configuration_.algorithm_profile.nominal_stiffness,
-                           configuration_.algorithm_profile.nominal_damping,
-                           impedance_algorithm_->type(), period.toSec(),
-                           &input)) {
+  input.model = model_data;
+  input.desired_transform = desired.transform;
+  input.desired_body_twist = desired.body_twist;
+  input.desired_body_acceleration = desired.body_acceleration;
+  input.native_stiffness =
+      task_rotation * configuration_.algorithm_profile.nominal_stiffness *
+      task_rotation.transpose();
+  input.native_damping =
+      task_rotation * configuration_.algorithm_profile.nominal_damping *
+      task_rotation.transpose();
+  input.native_feedforward_wrench =
+      task_rotation * desired.feedforward_wrench_desired_tcp;
+  input.q_nominal = desired.q_nominal;
+  input.dt = dt;
+  if (!input.native_stiffness.allFinite() ||
+      !input.native_damping.allFinite() ||
+      !input.native_feedforward_wrench.allFinite()) {
     return false;
   }
   ImpedanceOutput output;

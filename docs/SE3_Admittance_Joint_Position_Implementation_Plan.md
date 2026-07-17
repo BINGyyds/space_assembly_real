@@ -205,8 +205,8 @@ wrench 时效策略：
 `space_assembly_control` 新增：
 
 ```text
-se3_admittance_dynamics.h/.cpp
-differential_ik.h/.cpp
+se3_admittance_algorithm.h/.cpp
+admittance_controller.cpp 内部固定阻尼微分 IK
 joint_reference_limiter.h/.cpp
 admittance_controller_configuration.h/.cpp
 admittance_position_controller.h/.cpp

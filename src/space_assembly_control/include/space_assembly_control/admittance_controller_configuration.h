@@ -4,9 +4,9 @@
 
 #include <xmlrpcpp/XmlRpcValue.h>
 
-#include "space_assembly_control/differential_ik.h"
+#include "space_assembly_control/franka_model.h"
 #include "space_assembly_control/joint_reference_limiter.h"
-#include "space_assembly_control/se3_admittance_dynamics.h"
+#include "space_assembly_control/se3_admittance_algorithm.h"
 
 namespace ros {
 class NodeHandle;
@@ -14,11 +14,21 @@ class NodeHandle;
 
 namespace space_assembly_control {
 
+/** @brief 导纳虚拟 TCP 到关节速度的固定阻尼微分 IK 参数。 */
+struct DifferentialIkConfig {
+  EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+
+  math::Vector6d pose_error_gain = math::Vector6d::Ones();
+  math::Vector6d task_velocity_limit = math::Vector6d::Ones();
+  double nullspace_gain = 0.0;
+  double damping = 0.02;
+};
+
 /** @brief 关节位置导纳插件在启动时解析得到的完整参数快照。 */
 struct AdmittanceControllerConfiguration {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
-  AdmittanceDynamicsConfig dynamics;
+  Se3AdmittanceConfig dynamics;
   DifferentialIkConfig ik;
   JointReferenceLimiterConfig joint_reference;
   double wrench_fresh_timeout = 0.2;

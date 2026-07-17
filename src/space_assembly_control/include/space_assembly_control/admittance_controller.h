@@ -23,11 +23,10 @@
 #include "space_assembly_common/robot_config.h"
 #include "space_assembly_common/ros_utils.h"
 #include "space_assembly_control/admittance_controller_configuration.h"
-#include "space_assembly_control/differential_ik.h"
 #include "space_assembly_control/franka_model.h"
 #include "space_assembly_control/hardware_safety.h"
 #include "space_assembly_control/joint_reference_limiter.h"
-#include "space_assembly_control/se3_admittance_dynamics.h"
+#include "space_assembly_control/se3_admittance_algorithm.h"
 #include "space_assembly_control/trajectory_command.h"
 
 namespace space_assembly_control {
@@ -80,6 +79,19 @@ private:
     bool active = false;
   };
 
+  struct DifferentialIkResult {
+    EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+
+    math::Vector7d joint_velocity = math::Vector7d::Zero();
+    math::Vector6d pose_error = math::Vector6d::Zero();
+    math::Vector6d command_body_twist = math::Vector6d::Zero();
+    double minimum_singular_value = -1.0;
+    double damping = 0.0;
+    double task_scale = 1.0;
+    bool task_velocity_saturated = false;
+    bool near_singularity = false;
+  };
+
   bool loadParameters(ros::NodeHandle &node_handle);
   bool verifyHardwareSafetyStatus(ros::NodeHandle &node_handle);
   bool initHandles(hardware_interface::RobotHW *robot_hw);
@@ -92,17 +104,21 @@ private:
   selectNominalReference(const TrajectorySteadyClock::time_point &steady_now,
                          const math::KinematicData &model_data,
                          NominalReference *reference);
+  bool solveDifferentialIk(const math::KinematicData &model_data,
+                           const Eigen::Matrix4d &desired_transform,
+                           const math::Vector6d &desired_body_twist,
+                           DifferentialIkResult *result) const noexcept;
   void latchHardFault(std::uint16_t fault_code) noexcept;
   void resetToMeasuredHold(const math::KinematicData &model_data) noexcept;
   void publishStatus(const ros::Time &time, RuntimeState state,
                      const NominalReference &reference,
-                     const DifferentialIkOutput &ik_output,
+                     const DifferentialIkResult &ik_output,
                      const math::KinematicData &model_data,
                      double control_period, bool hard_fault);
   void publishDiagnostics(const ros::Time &time, RuntimeState state,
                           const NominalReference &reference,
                           const math::Vector6d &measured_wrench_desired_frame,
-                          const DifferentialIkOutput &ik_output,
+                          const DifferentialIkResult &ik_output,
                           const JointReferenceLimiterOutput &joint_output,
                           const math::KinematicData &model_data,
                           double wrench_age, bool wrench_fresh,
@@ -114,8 +130,7 @@ private:
   AdmittanceControllerConfiguration configuration_;
   HardwareSafetyExpectation hardware_safety_expectation_;
 
-  std::unique_ptr<Se3AdmittanceDynamics> admittance_dynamics_;
-  std::unique_ptr<DifferentialIk> differential_ik_;
+  std::unique_ptr<Se3AdmittanceAlgorithm> admittance_algorithm_;
   std::unique_ptr<JointReferenceLimiter> joint_reference_limiter_;
 
   std::vector<hardware_interface::JointHandle> joint_handles_;
@@ -141,7 +156,7 @@ private:
       diagnostics_publisher_;
 
   Eigen::Matrix4d hold_transform_ = Eigen::Matrix4d::Identity();
-  AdmittanceDynamicsOutput admittance_output_;
+  Se3AdmittanceOutput admittance_output_;
   math::Vector7d last_joint_command_ = math::Vector7d::Zero();
   double status_elapsed_ = 0.0;
   double diagnostics_elapsed_ = 0.0;

@@ -15,7 +15,7 @@ enum class AdmittanceMode : std::uint8_t {
 };
 
 /** @brief 导纳虚拟动力学、wrench 处理和积分限制参数。 */
-struct AdmittanceDynamicsConfig {
+struct Se3AdmittanceConfig {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
   AdmittanceMode mode = AdmittanceMode::kSimplified;
@@ -36,7 +36,7 @@ struct AdmittanceDynamicsConfig {
 };
 
 /** @brief 单周期导纳输入；所有六维量均沿当前名义期望 TCP 轴表达。 */
-struct AdmittanceDynamicsInput {
+struct Se3AdmittanceInput {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
   Eigen::Matrix4d nominal_transform = Eigen::Matrix4d::Identity();
@@ -53,7 +53,7 @@ struct AdmittanceDynamicsInput {
 };
 
 /** @brief 导纳状态、虚拟 TCP 状态和本周期限幅诊断。 */
-struct AdmittanceDynamicsOutput {
+struct Se3AdmittanceOutput {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
   Eigen::Matrix4d admitted_transform = Eigen::Matrix4d::Identity();
@@ -75,12 +75,12 @@ struct AdmittanceDynamicsOutput {
  * 类不依赖 ROS 或 Franka handle，可在非实时单元测试中使用。update 采用事务式
  * 状态提交：数值求解失败时保留上一个合法状态。
  */
-class Se3AdmittanceDynamics {
+class Se3AdmittanceAlgorithm {
 public:
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
-  explicit Se3AdmittanceDynamics(
-      const AdmittanceDynamicsConfig &config) noexcept;
+  explicit Se3AdmittanceAlgorithm(
+      const Se3AdmittanceConfig &config) noexcept;
 
   bool valid() const noexcept;
   void reset() noexcept;
@@ -93,11 +93,11 @@ public:
               const Eigen::Matrix4d &old_admitted_transform,
               const math::Vector6d &old_admitted_body_twist) noexcept;
 
-  bool update(const AdmittanceDynamicsInput &input,
-              AdmittanceDynamicsOutput *output) noexcept;
+  bool update(const Se3AdmittanceInput &input,
+              Se3AdmittanceOutput *output) noexcept;
 
 private:
-  AdmittanceDynamicsConfig config_;
+  Se3AdmittanceConfig config_;
   math::Vector6d lambda_ = math::Vector6d::Zero();
   math::Vector6d lambda_dot_ = math::Vector6d::Zero();
   math::Vector6d lambda_ddot_ = math::Vector6d::Zero();
