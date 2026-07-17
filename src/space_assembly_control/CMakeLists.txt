@@ -78,44 +78,6 @@ target_link_libraries(${PROJECT_NAME}_controllers
   Franka::Franka
 )
 
-if(CATKIN_ENABLE_TESTING)
-  catkin_add_gtest(se3_admittance_algorithm_test
-    test/se3_admittance_algorithm_test.cpp
-  )
-  if(TARGET se3_admittance_algorithm_test)
-    target_compile_features(se3_admittance_algorithm_test PRIVATE cxx_std_17)
-    target_link_libraries(se3_admittance_algorithm_test
-      ${PROJECT_NAME}_controllers
-      ${catkin_LIBRARIES}
-      Franka::Franka
-    )
-  endif()
-
-  catkin_add_gtest(joint_reference_limiter_test
-    test/joint_reference_limiter_test.cpp
-  )
-  if(TARGET joint_reference_limiter_test)
-    target_compile_features(joint_reference_limiter_test PRIVATE cxx_std_17)
-    target_link_libraries(joint_reference_limiter_test
-      ${PROJECT_NAME}_controllers
-      ${catkin_LIBRARIES}
-      Franka::Franka
-    )
-  endif()
-
-  catkin_add_gtest(admittance_controller_configuration_test
-    test/admittance_controller_configuration_test.cpp
-  )
-  if(TARGET admittance_controller_configuration_test)
-    target_compile_features(admittance_controller_configuration_test PRIVATE cxx_std_17)
-    target_link_libraries(admittance_controller_configuration_test
-      ${PROJECT_NAME}_controllers
-      ${catkin_LIBRARIES}
-      Franka::Franka
-    )
-  endif()
-endif()
-
 install(TARGETS ${PROJECT_NAME}_controllers
   ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}

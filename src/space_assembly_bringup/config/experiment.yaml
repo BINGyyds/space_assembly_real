@@ -6,7 +6,9 @@ trajectory:
     backend: decoupled
     trajectory_dt: 0.005
     trajectory_start_delay: 0.1
-    hold_command_duration: 0.25
+    # send_hold_command 也会被 trajectory recorder 按轨迹时长截断；
+    # 这里给足静态调试记录窗口，单位 s。
+    hold_command_duration: 30.0
     hold_last_point: true
     prepend_current_pose_to_target_commands: true
     max_translation_delta: 0.0
@@ -89,7 +91,8 @@ recording:
   trajectory_tracking:
     output_root: /home/developer/catkin_ws/output/trajectory_tracking
     record_interval: 0.01
-    post_record_duration: 0.0
+    # 轨迹结束后继续记录一段收敛过程，单位 s。
+    post_record_duration: 5.0
     write_header: true
 
 # Benchmark 真实目标配置：

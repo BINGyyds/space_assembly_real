@@ -560,13 +560,15 @@ JointMotionStatus advanceJointMotion(const JointMotionPlan &plan,
       candidate.phase > 1.0) {
     return JointMotionStatus::kNonFinitePhase;
   }
-  candidate.ratio =
+  const double raw_ratio =
       candidate.phase * candidate.phase * candidate.phase *
       (10.0 + candidate.phase * (-15.0 + 6.0 * candidate.phase));
-  if (!std::isfinite(candidate.ratio) || candidate.ratio < 0.0 ||
-      candidate.ratio > 1.0) {
+  constexpr double kQuinticRatioTolerance = 1.0e-12;
+  if (!std::isfinite(raw_ratio) || raw_ratio < -kQuinticRatioTolerance ||
+      raw_ratio > 1.0 + kQuinticRatioTolerance) {
     return JointMotionStatus::kNonFiniteRatio;
   }
+  candidate.ratio = std::max(0.0, std::min(raw_ratio, 1.0));
   for (std::size_t joint = 0U; joint < kJointPoseJointCount; ++joint) {
     candidate.command[joint] =
         plan.start[joint] +

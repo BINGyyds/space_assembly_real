@@ -264,6 +264,9 @@ recorder 专用的 robot/experiment 只读配置快照，节点随后等待 traj
 state 和 wrench topic；后续启动 hardware/control 不会清空该快照。
 
 输出目录由 `experiment.yaml/recording` 管理。若文件未生成，检查目录权限、`run_id`、输入 topic 和 recorder 状态。
+`record_trajectory_tracking` 会在轨迹时长加
+`recording/trajectory_tracking/post_record_duration` 后自动落盘；hold 命令的轨迹时长由
+`trajectory/planner/hold_command_duration` 决定。
 
 `record_trajectory_tracking` 每次记录生成四个 CSV：
 

@@ -43,24 +43,45 @@ catkin build
 source devel/setup.bash
 ```
 
-## Real-Robot Startup
+## FT Sensor Calibration
 
-正常控制链路分三个终端启动：
+传感器一键标定
 
 ```bash
+sudo chmod 666 /dev/ttyUSB0
+tools/calibrate_ft_joint_poses.sh
+```
+
+
+
+
+
+## Real-Robot Startup
+
+正常控制链路分多个终端启动：
+
+```bash
+
+# 终端 0：发布力传感器接触力
+tools/start_ft_contact_publisher.sh
+
 # 终端 1：启动 franka_control，并强制应用 load 和完整 collision 数组
 tools/start_hardware.sh
 
 # 终端 2：确认终端 1 已显示 safety ready，再选择控制模式和算法
-tools/start_control_stack.sh control_mode:=impedance impedance_algorithm:=se3
+tools/start_control_stack.sh control_mode:=admittance admittance_algorithm:=simplified
 
-# 终端 3：保持当前位置，或发送 experiment.yaml 中的命名轨迹
+# 终端 3：数据记录，可提前等待 trajectory 和 Franka state
+tools/record_trajectory_tracking.sh
+
+# 终端 4：保持当前位置，或发送 experiment.yaml 中的命名轨迹
 tools/send_hold_command.sh
 tools/send_trajectory_command.sh trajectory:=benchmark
-
-# 终端4：数据记录
-tools/record_trajectory_tracking.sh
 ```
+
+`tools/send_hold_command.sh` 发布的是当前位置保持轨迹，记录器会按该轨迹时长写 CSV。
+默认 hold 记录窗口在 `experiment.yaml/trajectory/planner/hold_command_duration`
+中配置；需要更长静态调试时直接调大该值即可。
 
 控制器分两级选择：
 
