@@ -25,14 +25,13 @@ rosservice call /controller_manager/list_controllers
 rosservice call /space_assembly/hardware/safety_status "{}"
 ```
 
-若 safety service 不存在或 `ready=false`，检查：
+若 hardware-ready service 不存在或 `ready=false`，检查：
 
 - `/space_assembly/config/robot/franka_load` 是否为合法刚体参数。
-- `/space_assembly/config/safety` 是否 `approved: true`。
-- 八组 collision 数组长度、上下界和 hard cap 是否满足约束。
-- Franka load 与 collision service 是否都返回成功。
+- Franka load service 是否返回成功。
+- 返回的 `robot_profile_id` 是否与 `robot.yaml/profile_name` 一致。
 
-不要绕过该握手直接加载力矩控制器。
+该节点不再调用 `set_full_collision_behavior`，Franka 原生 collision/reflex 设置保持不变。不要绕过 load-ready 握手直接加载控制器。
 
 ## 2. 固定配置根
 
@@ -52,7 +51,7 @@ rosparam get /space_assembly/recording_config
 
 仓库没有 legacy 或 override 配置树。hardware 负责全局 robot/safety，control 负责全局 control/experiment；sensor、command、benchmark 和 recorder 使用各自的只读快照。若参数与 YAML 不一致，应重启对应入口，不要在会话运行中手工 `rosparam load`。ROS 参数会在 launch 退出后继续保留，因此不能用“参数还存在”判断某个进程仍在运行。
 
-`robot.yaml` 或 `safety.yaml` 内容变化时必须同时更新相应身份/版本，并重启完整 hardware + control 会话。只修改磁盘文件或只重启 Controller 都不构成一次有效的新硬件安全会话。
+`robot.yaml` 的负载或机器人身份变化时必须重启完整 hardware + control 会话。`safety.yaml` 只被保留的阻抗软件限幅和诊断读取，不再被 hardware 入口下发到 Franka。
 
 ### 启动依赖矩阵
 
@@ -61,7 +60,7 @@ rosparam get /space_assembly/recording_config
 | 入口 | 必须先运行 | 不能同时运行或重复启动 |
 | --- | --- | --- |
 | `start_hardware.sh` | ROS master、机器人网络可用 | `reset_home.sh`、`calibrate_ft_joint_poses.sh` 或其他 FCI 客户端 |
-| `start_control_stack.sh` | hardware 且 safety ready | 第二个 control stack；admittance 还需 contact wrench |
+| `start_control_stack.sh` | hardware 且 load ready | 第二个 control stack；admittance 还需 contact wrench |
 | `send_hold_command.sh` / `send_trajectory_command.sh` | hardware + impedance control stack | 仅服务阻抗轨迹链路；最小导纳不接收命令 |
 | `start_ft_raw_publisher.sh` | USB 串口可用 | contact publisher 或另一个 raw publisher |
 | `start_ft_contact_publisher.sh` | hardware（提供 Franka state） | 单独 raw publisher；本入口已经包含 raw |
@@ -102,7 +101,7 @@ rosservice call /controller_manager/list_controllers
 2. `robot.yaml` 的 joint、TCP 和 robot identity 是否完整。
 3. `control.yaml` 的 schema、当前模式和当前算法分支是否通过严格校验。
 4. `safety.yaml` 软件限幅是否等于或严于编译期上限。
-5. live safety 返回的机器人身份与安全身份是否与本次配置一致。
+5. hardware-ready 返回的机器人身份是否与本次 `robot.yaml` 一致。
 
 ## 4. 轨迹链路
 
@@ -177,8 +176,7 @@ Jacobian 差分或时间累计；超过 `5 ms` 等异常只增加 `deadline_over
 问题，但不会由 controller 主动停机。
 
 阻抗控制器中的 `command_success_rate`、robot mode 和 Franka error 当前只用于状态诊断，不再由
-它自动转换成 `FAULT_ROBOT_ERROR` 或 `FAULT_LOW_COMMAND_SUCCESS_RATE`。最小导纳控制器在
-robot mode 非 move 或存在 Franka error 时冻结关节参考。
+它自动转换成 `FAULT_ROBOT_ERROR` 或 `FAULT_LOW_COMMAND_SUCCESS_RATE`。最小导纳控制器同样不再根据 robot mode 或跟踪误差额外冻结参考；Franka 硬件仍会对真实错误执行 reflex。
 若 Franka 发生真实 reflex/error，应从 `franka_control` 日志和 Franka state 排查。
 
 位置导纳出现 `communication_constraints_violation` 时，先保持 hardware 会话运行，停止

@@ -27,14 +27,12 @@ admittance:
   # - 导纳位移、速度和 wrench 均表达在该固定 attachment frame。
   # - decoupled 使用六个独立二阶方程；se3 使用 SE(3) dexp 映射。
   # - select 顺序为 [x, y, z, rx, ry, rz]，1 表示该轴启用导纳，0 表示锁定在平衡点。
+  # - 启用轴的虚拟惯量、阻尼和刚度必须严格为正，运行时不再裁剪虚拟状态。
   dynamics:
     virtual_inertia: [1.0, 1.0, 1.0, 0.25, 0.25, 0.25]
     damping: [20.0, 20.0, 20.0, 5.0, 5.0, 5.0]
     stiffness: [100.0, 100.0, 100.0, 20.0, 20.0, 20.0]
-    select: [1.0, 1.0, 1.0,1.0, 1.0, 1.0]
-    position_limit: [0.05, 0.05, 0.05, 0.5, 0.5, 0.5]
-    velocity_limit: [0.02, 0.02, 0.015, 0.15, 0.15, 0.15]
-    acceleration_limit: [0.20, 0.20, 0.20, 0.80, 0.80, 0.80]
+    select: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
     integration_max_step: 0.001
     # controller、导纳积分和关节参考共用这一控制周期上限。
     freeze_period: 0.02
@@ -47,7 +45,6 @@ admittance:
     sign: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
     reference: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     deadzone: [1.0, 1.0, 1.0, 0.10, 0.10, 0.10]
-    limit: [20.0, 20.0, 20.0, 4.0, 4.0, 4.0]
     filter_cutoff_hz: 20.0
     fresh_timeout: 0.20
 
@@ -56,20 +53,14 @@ admittance:
   # - damping 是固定阻尼最小二乘系数；求解只使用固定尺寸 6x6 LDLT。
   differential_ik:
     pose_error_gain: [3.0, 3.0, 3.0, 3.0, 3.0, 3.0]
-    task_velocity_limit: [0.20, 0.20, 0.10, 0.50, 0.50, 0.50]
     damping: 0.02
 
-  # 关节位置参考限制：
-  # - 位置上下限是 Panda 关节软限制，不替代 Franka 自身安全限制。
-  # - 启动时从 q_d 接管，运行中从上一周期内部参考连续积分，避免滤波后的 q_d 吞掉速度增量。
-  # - tracking_error_limit 超限时冻结内部参考，等待实测关节追上后再继续积分。
+  # 关节位置参考：
+  # - 启动时从 q_d 接管，运行中只积分关节速度并保留合法位置范围。
+  # - 关节速度、加速度、jerk 和单步连续性由 Franka 原生 limit_rate 处理。
   joint_reference:
     position_lower: [-2.85, -1.70, -2.85, -3.00, -2.85, -0.01, -2.85]
     position_upper: [2.85, 1.70, 2.85, -0.10, 2.85, 3.70, 2.85]
-    velocity_limit: [0.50, 0.50, 0.50, 0.50, 0.60, 0.60, 0.60]
-    acceleration_limit: [1.0, 1.0, 1.0, 1.0, 1.5, 1.5, 1.5]
-    position_step_limit: [0.001, 0.001, 0.001, 0.001, 0.001, 0.001, 0.001]
-    tracking_error_limit: [0.10, 0.10, 0.10, 0.10, 0.10, 0.10, 0.10]
 
 filters:
   # 设为 0.0 时禁用 Jdot*qdot 补偿，用于真机 A/B 排查数值微分噪声。

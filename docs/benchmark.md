@@ -225,7 +225,7 @@ trial 结束后：
 tools/reset_home.sh
 ```
 
-下一次 trial 重新启动 hardware/control 链路，确保 load、collision profile、home 检查和相机观察位姿一致。`reset_home` 是 libfranka 直连工具，不能与 `franka_control` 同时运行。
+下一次 trial 重新启动 hardware/control 链路，确保 load、Franka 原生 collision 设置、home 检查和相机观察位姿一致。`reset_home` 是 libfranka 直连工具，不能与 `franka_control` 同时运行。
 
 ## 11. 测试与验收
 

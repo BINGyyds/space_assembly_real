@@ -26,10 +26,6 @@ const char *hardwareSafetyStatusName(HardwareSafetyMatchStatus status) {
     return "ready";
   case HardwareSafetyMatchStatus::kInvalidExpectedRobotProfileId:
     return "invalid_expected_robot_profile_id";
-  case HardwareSafetyMatchStatus::kInvalidExpectedSafetyProfileId:
-    return "invalid_expected_safety_profile_id";
-  case HardwareSafetyMatchStatus::kInvalidExpectedSafetyProfileVersion:
-    return "invalid_expected_safety_profile_version";
   case HardwareSafetyMatchStatus::kServiceUnavailable:
     return "service_unavailable";
   case HardwareSafetyMatchStatus::kTransportFailure:
@@ -40,12 +36,6 @@ const char *hardwareSafetyStatusName(HardwareSafetyMatchStatus status) {
     return "empty_observed_robot_profile_id";
   case HardwareSafetyMatchStatus::kRobotProfileIdMismatch:
     return "robot_profile_id_mismatch";
-  case HardwareSafetyMatchStatus::kEmptyObservedSafetyProfileId:
-    return "empty_observed_safety_profile_id";
-  case HardwareSafetyMatchStatus::kSafetyProfileIdMismatch:
-    return "safety_profile_id_mismatch";
-  case HardwareSafetyMatchStatus::kSafetyProfileVersionMismatch:
-    return "safety_profile_version_mismatch";
   }
   return "unknown";
 }
@@ -175,18 +165,7 @@ void AdmittanceController::update(const ros::Time & /*time*/,
   const math::KinematicData model_data = math::transformKinematicDataToTcp(
       math::buildKinematicData(robot_state, *model_handle_),
       robot_profile_.tcp.transform_ee_tcp);
-  if (!math::allFinite(model_data) || model_data.has_robot_error ||
-      !model_data.robot_mode_move) {
-    freezeJointReference();
-    return;
-  }
-
-  // 关节实测位置尚未追上内部参考时暂停推进，避免位置命令持续累积。
-  const math::Vector7d tracking_error =
-      (last_joint_command_ - model_data.q).cwiseAbs();
-  if ((tracking_error.array() >
-       configuration_.joint_reference.tracking_error_limit.array())
-          .any()) {
+  if (!math::allFinite(model_data)) {
     freezeJointReference();
     return;
   }
@@ -254,8 +233,6 @@ void AdmittanceController::stopping(const ros::Time & /*time*/) {}
 bool AdmittanceController::loadParameters(ros::NodeHandle &node_handle) {
   constexpr const char *kInterfaceNamespace = "/space_assembly";
   constexpr const char *kRobotConfigNamespace = "/space_assembly/config/robot";
-  constexpr const char *kSafetyConfigNamespace =
-      "/space_assembly/config/safety";
   constexpr const char *kAdmittanceConfigNamespace =
       "/space_assembly/config/control/admittance";
 
@@ -302,18 +279,10 @@ bool AdmittanceController::loadParameters(ros::NodeHandle &node_handle) {
     return false;
   }
 
-  ros::NodeHandle safety_nh(kSafetyConfigNamespace);
-  std::string safety_profile_id;
-  int safety_profile_version = 0;
-  bool safety_approved = false;
-  if (!safety_nh.getParam("profile_id", safety_profile_id) ||
-      !safety_nh.getParam("profile_version", safety_profile_version) ||
-      !safety_nh.getParam("approved", safety_approved) || !safety_approved ||
-      !makeHardwareSafetyExpectation(robot_profile.profile_name,
-                                     safety_profile_id, safety_profile_version,
+  if (!makeHardwareSafetyExpectation(robot_profile.profile_name,
                                      &hardware_safety_expectation_, &detail)) {
-    ROS_ERROR_STREAM(
-        "AdmittanceController: invalid safety identity: " << detail);
+    ROS_ERROR_STREAM("AdmittanceController: invalid robot identity: "
+                     << detail);
     return false;
   }
 
@@ -342,9 +311,6 @@ bool AdmittanceController::verifyHardwareSafetyStatus(
     if (observation.transport_ok) {
       observation.ready = service.response.ready;
       observation.robot_profile_id = service.response.robot_profile_id;
-      observation.safety_profile_id = service.response.safety_profile_id;
-      observation.safety_profile_version =
-          service.response.safety_profile_version;
     }
   }
   const HardwareSafetyMatchResult result =
@@ -425,12 +391,6 @@ bool AdmittanceController::solveDifferentialIk(
   math::Vector6d command_body_twist =
       lie::adjoint(error_transform) * desired_body_twist +
       configuration_.ik.pose_error_gain.cwiseProduct(pose_error);
-  for (Eigen::Index index = 0; index < command_body_twist.size(); ++index) {
-    command_body_twist[index] =
-        std::clamp(command_body_twist[index],
-                   -configuration_.ik.task_velocity_limit[index],
-                   configuration_.ik.task_velocity_limit[index]);
-  }
 
   const math::Matrix6d regularized =
       model_data.body_jacobian * model_data.body_jacobian.transpose() +

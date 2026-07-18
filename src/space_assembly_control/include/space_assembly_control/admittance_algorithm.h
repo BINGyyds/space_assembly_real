@@ -14,7 +14,7 @@ enum class AdmittanceAlgorithmType : std::uint8_t {
   kSe3 = 1,
 };
 
-/** @brief 导纳动力学、wrench 处理和积分限制参数。 */
+/** @brief 导纳动力学、wrench 处理和数值积分参数。 */
 struct AdmittanceAlgorithmConfig {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
@@ -26,11 +26,7 @@ struct AdmittanceAlgorithmConfig {
   math::Vector6d wrench_sign = math::Vector6d::Ones();
   math::Vector6d wrench_reference = math::Vector6d::Zero();
   math::Vector6d wrench_deadzone = math::Vector6d::Zero();
-  math::Vector6d wrench_limit = math::Vector6d::Ones();
   double wrench_filter_cutoff_hz = 20.0;
-  math::Vector6d position_limit = math::Vector6d::Ones();
-  math::Vector6d velocity_limit = math::Vector6d::Ones();
-  math::Vector6d acceleration_limit = math::Vector6d::Ones();
   double integration_max_step = 0.001;
   double freeze_period = 0.02;
 };

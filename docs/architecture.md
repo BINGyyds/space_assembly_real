@@ -111,7 +111,7 @@ controller、planner、FT 补偿和 recorder 都读取 `robot.yaml/tcp`。Franka
 
 轨迹点中的 body twist 和 body acceleration 均表达在 TCP 坐标系；前馈 wrench 表达在该点的期望 TCP 坐标系。classical/SE(3) 力矩阻抗只使用轨迹前馈 wrench，不使用 FT 测量。最小位置导纳插件不接轨迹，启动时锁存当前 TCP 为平衡点；只在 `select` 至少启用一个轴时订阅补偿后的 contact wrench，并将实际 TCP body wrench 转到固定平衡点坐标系后驱动虚拟二阶系统。
 
-导纳实时链路使用轻量 kinematic data 和固定阻尼 DLS，不读取质量矩阵/Coriolis，也不每周期计算 SVD。wrench 超时后滤波值衰减到零，TCP 回到启动平衡点；周期异常或单周期求解失败仅保持上一条合法位置命令。最小导纳不发布 ROS 状态，Franka 官方 collision/reflex 始终有效。
+导纳实时链路使用轻量 kinematic data 和固定阻尼 DLS，不读取质量矩阵/Coriolis，也不每周期计算 SVD。wrench 超时后滤波值衰减到零，TCP 回到启动平衡点；周期异常或单周期求解失败仅保持上一条合法位置命令。虚拟状态和任务速度不再软件裁剪，关节参考仅保留合法位置范围，导数连续性交给 Franka `limit_rate`。
 
 ## 传感器链路
 
@@ -127,14 +127,13 @@ raw publisher 是唯一访问厂商 SDK 的进程。配对器使用源时间戳�
 
 ## 硬件安全
 
-正常控制时 `franka_control` 是唯一 FCI 客户端。`set_franka_load` 在启动阶段依次：
+正常控制时 `franka_control` 是唯一 FCI 客户端。`set_franka_load` 在启动阶段：
 
-1. 严格读取 `robot.yaml/franka_load` 和 `safety.yaml/collision`。
-2. 校验有限值、数组长度、上下界和编译期 hard cap。
-3. 调用 Franka load 与完整 collision 服务。
-4. 两项均成功后，发布包含机器人身份和安全配置身份的 live safety 状态。
+1. 严格读取并校验 `robot.yaml/franka_load`。
+2. 只调用 Franka load 服务，不调用 `set_full_collision_behavior`。
+3. load 成功后发布包含机器人身份的 ready 状态。
 
-Controller 初始化时必须观察到相同身份和 `ready=true`，否则拒绝加载。`reset_home` 和 FT 关节姿态标定会直连 libfranka，只能在 `franka_control` 停止后运行。
+Controller 初始化时必须观察到相同机器人身份和 `ready=true`，否则拒绝加载。Franka 当前原生 collision/reflex 设置保持不变。`reset_home` 和 FT 关节姿态标定会直连 libfranka，只能在 `franka_control` 停止后运行。
 
 运行期采用“限幅持续生效、超限只做诊断”的实验策略：跟踪误差越界和持续力矩饱和
 分别写入 `ControllerStatus`，但不会自动清除轨迹。`FaultHold` 可由下一条合法轨迹
@@ -164,7 +163,7 @@ Controller 初始化时必须观察到相同身份和 `ready=true`，否则拒�
 
 | Launch | 职责 |
 | --- | --- |
-| `hardware.launch` | 唯一加载 robot/safety；启动 `franka_control`、load、collision 和安全握手 |
+| `hardware.launch` | 唯一加载 robot/safety；启动 `franka_control`、设置 load 并发布硬件就绪状态 |
 | `control.launch` | 唯一加载 control/experiment；选择 controller/frame 并启动控制器和 planner |
 | `command.launch` | 加载 command 专用 experiment 快照，等待 controller/planner 后发送命令 |
 | `sensor.launch` | 加载 sensor 专用快照；raw 独立，contact 只依赖 Franka state，solve 可离线运行 |

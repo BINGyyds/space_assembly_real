@@ -4,16 +4,12 @@
 
 namespace space_assembly_control {
 
-/** @brief 连续关节位置参考的运动学软限制。 */
+/** @brief 关节位置参考的最小合法范围。 */
 struct JointReferenceLimiterConfig {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
   math::Vector7d position_lower = math::Vector7d::Constant(-1.0);
   math::Vector7d position_upper = math::Vector7d::Constant(1.0);
-  math::Vector7d velocity_limit = math::Vector7d::Ones();
-  math::Vector7d acceleration_limit = math::Vector7d::Ones();
-  math::Vector7d position_step_limit = math::Vector7d::Ones();
-  math::Vector7d tracking_error_limit = math::Vector7d::Constant(0.2);
 };
 
 struct JointReferenceLimiterInput {
@@ -29,7 +25,7 @@ struct JointReferenceLimiterOutput {
   math::Vector7d position = math::Vector7d::Zero();
 };
 
-/** @brief 从内部保存的上一周期参考生成连续且受限的关节位置命令。 */
+/** @brief 积分关节速度并将位置保持在合法范围内。 */
 class JointReferenceLimiter {
 public:
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
@@ -45,7 +41,6 @@ public:
 private:
   JointReferenceLimiterConfig config_;
   math::Vector7d position_ = math::Vector7d::Zero();
-  math::Vector7d velocity_ = math::Vector7d::Zero();
   bool config_valid_ = false;
   bool initialized_ = false;
 };

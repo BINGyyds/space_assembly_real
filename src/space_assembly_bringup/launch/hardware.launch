@@ -5,7 +5,7 @@
   <arg name="load_gripper" default="false" />
   <arg name="xacro_args" default="" />
 
-  <!-- 硬件和安全配置只有一个正式来源。 -->
+  <!-- 机器人、负载和软件控制配置只有一个正式来源。 -->
   <group ns="/space_assembly/config/robot" clear_params="true">
     <rosparam command="load"
               file="$(find space_assembly_bringup)/config/robot.yaml" />
@@ -23,7 +23,7 @@
     <arg name="xacro_args" value="$(arg xacro_args)" />
   </include>
 
-  <!-- load 与完整 collision 数组都成功后，此节点才发布 live safety 状态。 -->
+  <!-- 仅写入末端负载；不覆盖 Franka 当前的原生碰撞行为。 -->
   <node pkg="space_assembly_runtime"
         type="set_franka_load"
         name="set_franka_load"

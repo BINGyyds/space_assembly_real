@@ -119,12 +119,10 @@ bool parseDynamics(const XmlValue &value, AdmittanceAlgorithmConfig *output,
   const std::string path = "admittance.dynamics";
   if (!hasOnlyKeys(value,
                    {"virtual_inertia", "damping", "stiffness", "select",
-                    "position_limit", "velocity_limit", "acceleration_limit",
                     "integration_max_step", "freeze_period"},
                    path, detail) ||
       !requireKeys(value,
                    {"virtual_inertia", "damping", "stiffness", "select",
-                    "position_limit", "velocity_limit", "acceleration_limit",
                     "integration_max_step", "freeze_period"},
                    path, detail)) {
     return false;
@@ -137,13 +135,6 @@ bool parseDynamics(const XmlValue &value, AdmittanceAlgorithmConfig *output,
                        &output->stiffness, detail) &&
          parseVector<6>(value["select"], path + ".select", &output->select,
                         detail) &&
-         parseVector<6>(value["position_limit"], path + ".position_limit",
-                        &output->position_limit, detail) &&
-         parseVector<6>(value["velocity_limit"], path + ".velocity_limit",
-                        &output->velocity_limit, detail) &&
-         parseVector<6>(value["acceleration_limit"],
-                        path + ".acceleration_limit",
-                        &output->acceleration_limit, detail) &&
          parsePositive(value["integration_max_step"],
                        path + ".integration_max_step",
                        &output->integration_max_step, detail) &&
@@ -156,12 +147,12 @@ bool parseWrench(const XmlValue &value,
                  std::string *detail) {
   const std::string path = "admittance.wrench";
   if (!hasOnlyKeys(value,
-                   {"sign", "reference", "deadzone", "limit",
-                    "filter_cutoff_hz", "fresh_timeout"},
+                   {"sign", "reference", "deadzone", "filter_cutoff_hz",
+                    "fresh_timeout"},
                    path, detail) ||
       !requireKeys(value,
-                   {"sign", "reference", "deadzone", "limit",
-                    "filter_cutoff_hz", "fresh_timeout"},
+                   {"sign", "reference", "deadzone", "filter_cutoff_hz",
+                    "fresh_timeout"},
                    path, detail)) {
     return false;
   }
@@ -171,8 +162,6 @@ bool parseWrench(const XmlValue &value,
                       &output->algorithm.wrench_reference, detail) ||
       !parseVector<6>(value["deadzone"], path + ".deadzone",
                       &output->algorithm.wrench_deadzone, detail) ||
-      !parseVector<6>(value["limit"], path + ".limit",
-                      &output->algorithm.wrench_limit, detail) ||
       !parsePositive(value["filter_cutoff_hz"], path + ".filter_cutoff_hz",
                      &output->algorithm.wrench_filter_cutoff_hz, detail) ||
       !parsePositive(value["fresh_timeout"], path + ".fresh_timeout",
@@ -185,19 +174,12 @@ bool parseWrench(const XmlValue &value,
 bool parseIk(const XmlValue &value, DifferentialIkConfig *output,
              std::string *detail) {
   const std::string path = "admittance.differential_ik";
-  if (!hasOnlyKeys(value,
-                   {"pose_error_gain", "task_velocity_limit", "damping"},
-                   path, detail) ||
-      !requireKeys(value,
-                   {"pose_error_gain", "task_velocity_limit", "damping"},
-                   path, detail)) {
+  if (!hasOnlyKeys(value, {"pose_error_gain", "damping"}, path, detail) ||
+      !requireKeys(value, {"pose_error_gain", "damping"}, path, detail)) {
     return false;
   }
   return parseVector<6>(value["pose_error_gain"], path + ".pose_error_gain",
                         &output->pose_error_gain, detail) &&
-         parseVector<6>(value["task_velocity_limit"],
-                        path + ".task_velocity_limit",
-                        &output->task_velocity_limit, detail) &&
          parsePositive(value["damping"], path + ".damping", &output->damping,
                        detail);
 }
@@ -205,8 +187,6 @@ bool parseIk(const XmlValue &value, DifferentialIkConfig *output,
 bool ikConfigurationValid(const DifferentialIkConfig &config) noexcept {
   return config.pose_error_gain.allFinite() &&
          (config.pose_error_gain.array() >= 0.0).all() &&
-         config.task_velocity_limit.allFinite() &&
-         (config.task_velocity_limit.array() > 0.0).all() &&
          std::isfinite(config.damping) && config.damping > 0.0;
 }
 
@@ -214,33 +194,16 @@ bool parseJointReference(const XmlValue &value,
                          JointReferenceLimiterConfig *output,
                          std::string *detail) {
   const std::string path = "admittance.joint_reference";
-  if (!hasOnlyKeys(value,
-                   {"position_lower", "position_upper", "velocity_limit",
-                    "acceleration_limit", "position_step_limit",
-                    "tracking_error_limit"},
-                   path, detail) ||
-      !requireKeys(value,
-                   {"position_lower", "position_upper", "velocity_limit",
-                    "acceleration_limit", "position_step_limit",
-                    "tracking_error_limit"},
-                   path, detail)) {
+  if (!hasOnlyKeys(value, {"position_lower", "position_upper"}, path,
+                   detail) ||
+      !requireKeys(value, {"position_lower", "position_upper"}, path,
+                   detail)) {
     return false;
   }
   return parseVector<7>(value["position_lower"], path + ".position_lower",
                         &output->position_lower, detail) &&
          parseVector<7>(value["position_upper"], path + ".position_upper",
-                        &output->position_upper, detail) &&
-         parseVector<7>(value["velocity_limit"], path + ".velocity_limit",
-                        &output->velocity_limit, detail) &&
-         parseVector<7>(value["acceleration_limit"],
-                        path + ".acceleration_limit",
-                        &output->acceleration_limit, detail) &&
-         parseVector<7>(value["position_step_limit"],
-                        path + ".position_step_limit",
-                        &output->position_step_limit, detail) &&
-         parseVector<7>(value["tracking_error_limit"],
-                        path + ".tracking_error_limit",
-                        &output->tracking_error_limit, detail);
+                        &output->position_upper, detail);
 }
 
 } // namespace

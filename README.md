@@ -8,7 +8,7 @@ Franka Panda 真机实验仓库，基于 ROS1 Noetic，包含关节位置导纳�
 | --- | --- |
 | `space_assembly_msgs` | 控制、轨迹、接触和诊断消息 |
 | `space_assembly_common` | 几何、机器人固定配置、ROS 工具和轨迹采样 |
-| `space_assembly_control` | 1 kHz `ros_control` 位置导纳控制器和安全约束 |
+| `space_assembly_control` | 1 kHz `ros_control` 位置导纳控制器和数值合法性检查 |
 | `space_assembly_sensor` | HPS74B 驱动、FT 标定和接触力补偿 |
 | `space_assembly_runtime` | 规划、命令、记录和 libfranka 独立工具 |
 | `space_assembly_bringup` | 5 个 YAML 和 7 个 launch 入口 |
@@ -22,7 +22,7 @@ Franka Panda 真机实验仓库，基于 ROS1 Noetic，包含关节位置导纳�
 | 文件 | 需要修改的场景 |
 | --- | --- |
 | `config/robot.yaml` | 机器人、TCP、负载或传感器安装发生变化 |
-| `config/safety.yaml` | 经审核后调整软件限幅或 Franka 碰撞阈值 |
+| `config/safety.yaml` | 调整保留的阻抗力矩限幅和轨迹误差诊断阈值 |
 | `config/control.yaml` | 调整传统解耦式或 SE(3) 位置导纳参数 |
 | `config/experiment.yaml` | 修改轨迹、接触判定、滤波或记录参数 |
 | `config/maintenance.yaml` | 修改回位或 FT 标定流程 |
@@ -50,7 +50,7 @@ source devel/setup.bash
 # 打开串口读写权限
 sudo chmod 666 /dev/ttyUSB0
 
-# 终端 1：启动 franka_control，并强制应用 load 和完整 collision 数组
+# 终端 1：启动 franka_control 并应用 load，不覆盖 Franka 原生碰撞行为
 tools/start_hardware.sh
 
 # 终端 2：发布标定补偿后的 attachment wrench
@@ -68,7 +68,7 @@ tools/calibrate_ft_joint_poses.sh
 最小导纳链路分三个终端启动：
 
 ```bash
-# 终端 1：启动 franka_control，并强制应用 load 和完整 collision 数组
+# 终端 1：启动 franka_control 并应用 load，不覆盖 Franka 原生碰撞行为
 tools/start_hardware.sh
 
 # 终端 2：发布标定补偿后的 attachment wrench
@@ -92,7 +92,7 @@ tools/start_control_stack.sh control_mode:=admittance admittance_algorithm:=se3
 `decoupled` 为传统六轴解耦式导纳，`se3` 为 SE(3) 导纳。算法只在启动时读取，切换需要停止并重新加载控制器。
 
 
-contact wrench 超过 `fresh_timeout` 后平滑衰减为零，TCP 回到启动平衡点；周期异常或单周期求解失败时保持上一条合法关节位置命令。
+contact wrench 超过 `fresh_timeout` 后平滑衰减为零，TCP 回到启动平衡点；周期异常或单周期求解失败时保持上一条合法关节位置命令。导纳链路不再叠加 wrench、虚拟状态、任务速度和关节导数裁剪，关节速度/加速度/jerk 交给 Franka `limit_rate`。
 
 ## Benchmark
 

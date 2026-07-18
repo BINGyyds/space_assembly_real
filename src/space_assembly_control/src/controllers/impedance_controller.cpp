@@ -19,7 +19,7 @@ namespace space_assembly_control {
 
 namespace {
 
-// 覆盖硬件侧 load 与 collision 两段服务等待，并保留启动调度余量。
+// 覆盖硬件侧 load 服务等待，并保留启动调度余量。
 constexpr double kHardwareSafetyStatusWaitTimeoutSeconds = 15.0;
 constexpr double kRotationTolerance = 1.0e-6;
 
@@ -49,10 +49,6 @@ hardwareSafetyStatusName(HardwareSafetyMatchStatus status) {
     return "ready";
   case HardwareSafetyMatchStatus::kInvalidExpectedRobotProfileId:
     return "invalid_expected_robot_profile_id";
-  case HardwareSafetyMatchStatus::kInvalidExpectedSafetyProfileId:
-    return "invalid_expected_safety_profile_id";
-  case HardwareSafetyMatchStatus::kInvalidExpectedSafetyProfileVersion:
-    return "invalid_expected_safety_profile_version";
   case HardwareSafetyMatchStatus::kServiceUnavailable:
     return "service_unavailable";
   case HardwareSafetyMatchStatus::kTransportFailure:
@@ -63,12 +59,6 @@ hardwareSafetyStatusName(HardwareSafetyMatchStatus status) {
     return "empty_observed_robot_profile_id";
   case HardwareSafetyMatchStatus::kRobotProfileIdMismatch:
     return "robot_profile_id_mismatch";
-  case HardwareSafetyMatchStatus::kEmptyObservedSafetyProfileId:
-    return "empty_observed_safety_profile_id";
-  case HardwareSafetyMatchStatus::kSafetyProfileIdMismatch:
-    return "safety_profile_id_mismatch";
-  case HardwareSafetyMatchStatus::kSafetyProfileVersionMismatch:
-    return "safety_profile_version_mismatch";
   }
   return "unknown";
 }
@@ -115,7 +105,8 @@ bool ImpedanceController::init(hardware_interface::RobotHW *robot_hw,
   ROS_INFO_STREAM("Controller initialized: controller="
                   << impedanceAlgorithmName(identity.algorithm_type)
                   << ", robot_id=" << robot_profile_.profile_name
-                  << ", safety_id=" << configuration_.safety.profile_id << "_v"
+                  << ", software_safety_id="
+                  << configuration_.safety.profile_id << "_v"
                   << configuration_.safety.profile_version
                   << ", TCP=" << robot_profile_.tcp.frame_id);
   ROS_INFO_STREAM("Controller interfaces: trajectory="
@@ -320,10 +311,8 @@ bool ImpedanceController::loadParameters(ros::NodeHandle &node_handle) {
   HardwareSafetyExpectation candidate_hardware_safety_expectation;
   if (!makeHardwareSafetyExpectation(
           candidate_robot_profile.profile_name,
-          candidate_configuration.safety.profile_id,
-          candidate_configuration.safety.profile_version,
           &candidate_hardware_safety_expectation, &detail)) {
-    ROS_ERROR_STREAM("Controller: invalid robot/safety identity: " << detail);
+    ROS_ERROR_STREAM("Controller: invalid robot identity: " << detail);
     return false;
   }
 
@@ -368,9 +357,6 @@ bool ImpedanceController::verifyHardwareSafetyStatus(
     if (observation.transport_ok) {
       observation.ready = service.response.ready;
       observation.robot_profile_id = service.response.robot_profile_id;
-      observation.safety_profile_id = service.response.safety_profile_id;
-      observation.safety_profile_version =
-          service.response.safety_profile_version;
     }
   }
 
@@ -383,10 +369,8 @@ bool ImpedanceController::verifyHardwareSafetyStatus(
         << service_name << "`, detail=`" << service.response.detail << "`)");
     return false;
   }
-  ROS_INFO_STREAM("Controller: live hardware safety gate matched robot `"
-                  << observation.robot_profile_id << "` and safety `"
-                  << observation.safety_profile_id << "` v"
-                  << observation.safety_profile_version);
+  ROS_INFO_STREAM("Controller: load-ready gate matched robot `"
+                  << observation.robot_profile_id << "`");
   return true;
 }
 

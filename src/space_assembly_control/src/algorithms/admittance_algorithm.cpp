@@ -32,6 +32,19 @@ bool positiveVector(const math::Vector6d &value,
                            : (value.array() >= 0.0).all();
 }
 
+bool selectedDynamicsPositive(
+    const AdmittanceAlgorithmConfig &config) noexcept {
+  for (Eigen::Index index = 0; index < config.select.size(); ++index) {
+    if (config.select[index] > 0.0 &&
+        (!(config.virtual_inertia(index, index) > 0.0) ||
+         !(config.damping(index, index) > 0.0) ||
+         !(config.stiffness(index, index) > 0.0))) {
+      return false;
+    }
+  }
+  return true;
+}
+
 bool configValid(const AdmittanceAlgorithmConfig &config) noexcept {
   const bool known_type =
       config.type == AdmittanceAlgorithmType::kDecoupled ||
@@ -44,16 +57,13 @@ bool configValid(const AdmittanceAlgorithmConfig &config) noexcept {
          config.wrench_sign.allFinite() &&
          config.wrench_reference.allFinite() &&
          positiveVector(config.wrench_deadzone, false) &&
-         positiveVector(config.wrench_limit, true) &&
          std::isfinite(config.wrench_filter_cutoff_hz) &&
          config.wrench_filter_cutoff_hz > 0.0 &&
-         positiveVector(config.position_limit, true) &&
-         positiveVector(config.velocity_limit, true) &&
-         positiveVector(config.acceleration_limit, true) &&
          std::isfinite(config.integration_max_step) &&
          config.integration_max_step > 0.0 &&
          std::isfinite(config.freeze_period) &&
-         config.freeze_period >= config.integration_max_step;
+         config.freeze_period >= config.integration_max_step &&
+         selectedDynamicsPositive(config);
 }
 
 bool solvePositiveDefinite(const math::Matrix6d &matrix,
@@ -81,15 +91,6 @@ double deadzone(double value, double width) noexcept {
     return 0.0;
   }
   return value - std::copysign(width, value);
-}
-
-math::Vector6d clampVector(const math::Vector6d &value,
-                           const math::Vector6d &limit) noexcept {
-  math::Vector6d output = value;
-  for (Eigen::Index index = 0; index < output.size(); ++index) {
-    output[index] = std::clamp(output[index], -limit[index], limit[index]);
-  }
-  return output;
 }
 
 bool outputFromState(const AdmittanceAlgorithmConfig &config,
@@ -162,8 +163,6 @@ bool AdmittanceAlgorithm::update(const AdmittanceInput &input,
         config_.select[index] *
         deadzone(wrench_target[index], config_.wrench_deadzone[index]);
   }
-  wrench_target = clampVector(wrench_target, config_.wrench_limit);
-
   math::Vector6d wrench = wrench_target;
   if (input.dt > 0.0 && input.dt <= config_.freeze_period) {
     const double alpha =
@@ -210,25 +209,8 @@ bool AdmittanceAlgorithm::update(const AdmittanceInput &input,
       return false;
     }
 
-    next_acceleration =
-        clampVector(next_acceleration, config_.acceleration_limit);
     next_velocity += substep * next_acceleration;
-    next_velocity = clampVector(next_velocity, config_.velocity_limit);
     next_displacement += substep * next_velocity;
-    for (Eigen::Index index = 0; index < next_displacement.size(); ++index) {
-      const double clamped =
-          std::clamp(next_displacement[index], -config_.position_limit[index],
-                     config_.position_limit[index]);
-      if (clamped != next_displacement[index]) {
-        next_displacement[index] = clamped;
-        if ((clamped >= config_.position_limit[index] &&
-             next_velocity[index] > 0.0) ||
-            (clamped <= -config_.position_limit[index] &&
-             next_velocity[index] < 0.0)) {
-          next_velocity[index] = 0.0;
-        }
-      }
-    }
     if (!next_displacement.allFinite() || !next_velocity.allFinite() ||
         !next_acceleration.allFinite()) {
       return false;
