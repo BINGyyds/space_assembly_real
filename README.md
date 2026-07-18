@@ -45,14 +45,25 @@ source devel/setup.bash
 
 ## FT Sensor Calibration
 
-传感器一键标定
+实验前先查看传感器的读数，看看误差偏离的大不大
+```bash
+# 打开串口读写权限
+sudo chmod 666 /dev/ttyUSB0
+
+# 终端 1：启动 franka_control，并强制应用 load 和完整 collision 数组
+tools/start_hardware.sh
+
+# 终端 2：发布标定补偿后的 attachment wrench
+tools/start_ft_contact_publisher.sh
+```
+
+假设误差偏离较大，可进行传感器一键标定（标定前关闭其他进程）
 
 ```bash
-sudo chmod 666 /dev/ttyUSB0
 tools/calibrate_ft_joint_poses.sh
 ```
 
-## Real-Robot Startup
+## Startup
 
 最小导纳链路分三个终端启动：
 
@@ -80,30 +91,8 @@ tools/start_control_stack.sh control_mode:=admittance admittance_algorithm:=se3
 
 `decoupled` 为传统六轴解耦式导纳，`se3` 为 SE(3) 导纳。算法只在启动时读取，切换需要停止并重新加载控制器。
 
-若位置导纳出现 `communication_constraints_violation` 或位置指令不连续，先不要发送
-hold/trajectory，也不要调整导纳参数。保持 hardware 会话运行，在单独终端启动最小位置
-接口诊断：
 
-```bash
-tools/start_minimal_joint_position_hold.sh
-```
-
-该模式只锁存启动瞬间的 `q_d` 并在每个周期重复下发，禁用 planner、watchdog、轨迹、
-wrench、SE(3)、IK 和状态发布。它仍不稳定时，问题位于 FCI 网络、宿主机实时调度、
-容器权限或 PositionJointInterface 链路；它稳定后才继续测试完整导纳控制器。
-
-位置导纳模式依赖补偿后的接触 wrench，推荐按以下顺序分别启动：
-
-```bash
-tools/start_hardware.sh
-tools/start_ft_contact_publisher.sh
-tools/start_control_stack.sh control_mode:=admittance admittance_algorithm:=decoupled
-```
-
-默认只开放 attachment Z 轴。contact wrench 超过 `fresh_timeout` 后平滑衰减为零，
-TCP 回到启动平衡点；周期异常或单周期求解失败时保持上一条合法关节位置命令。
-
-`hardware.launch` 只有在负载和八组碰撞数组全部成功应用后才发布 live safety 状态。控制器会核对机器人身份和 `safety.yaml` 的安全身份；不匹配时拒绝启动。修改 `robot.yaml` 或 `safety.yaml` 后必须停止并重启整套 hardware + control 会话，同时递增相应身份/版本，不能只重载控制器。
+contact wrench 超过 `fresh_timeout` 后平滑衰减为零，TCP 回到启动平衡点；周期异常或单周期求解失败时保持上一条合法关节位置命令。
 
 ## Benchmark
 
@@ -136,10 +125,6 @@ tools/start_ft_contact_publisher.sh
 tools/record_trajectory_tracking.sh run_id:=tracking_001
 tools/record_experiment.sh run_id:=benchmark_001
 
-# 标定
-tools/collect_ft_calibration_sample.sh
-tools/solve_ft_calibration.sh
-tools/calibrate_ft_joint_poses.sh
 ```
 
 ## Reset Home
@@ -148,10 +133,6 @@ tools/calibrate_ft_joint_poses.sh
 # 停止 franka_control 后，独占 FCI 回位
 tools/reset_home.sh
 ```
-
-`start_ft_contact_publisher.sh` 已包含 raw publisher，不要同时启动两个 FT 入口。`run_benchmark_trial.sh` 已包含接触检测和实验 recorder，也不要同时运行 `record_experiment.sh`。维护工具必须避开 `franka_control` 的 FCI 占用。
-
-FT 补偿标定只有在 `valid`、`approved`、身份和质量指标全部通过时才启用。仓库当前保留的历史标定未经确认，因此接触力发布会按安全策略拒绝启动，直至完成并审核新标定。
 
 ## Documentation
 
