@@ -1,25 +1,25 @@
-# 基于 SE(3)-se(3) 映射的导纳外环与关节位置内环设计
+# 最小关节位置导纳控制实现
 
 ## 1. 目标与边界
 
-新增一个独立的 `ros_control` 关节位置控制器插件，将补偿后的末端接触 wrench 转换为相对名义 TCP 轨迹的柔顺位姿偏移，再通过微分逆运动学生成连续关节位置参考。控制链路为：
+新增独立的 `ros_control` 关节位置控制器插件，将补偿后的末端接触 wrench 转换为相对启动 TCP 平衡点的柔顺位姿偏移，再通过微分逆运动学生成连续关节位置参考：
 
 ```text
-ReferenceTrajectory + contact wrench
-  -> SE(3) 导纳虚拟动力学
-  -> admitted attachment pose/twist
-  -> body-frame differential IK
+启动 TCP 平衡点 + contact wrench
+  -> 传统解耦式或 SE(3) 导纳
+  -> 虚拟 attachment pose/twist
+  -> body-frame 固定阻尼 DLS
   -> joint reference limiter
   -> PositionJointInterface
-  -> franka_control realtime loop
+  -> franka_control 1 kHz realtime loop
   -> Franka FCI
 ```
 
-本方案同时支持固定名义位姿和移动名义轨迹。`franka_control` 仍是正常实验中唯一的 FCI 客户端；新控制器只是由 `controller_manager` 加载到该实时循环中的插件，不创建 `franka::Robot`。
+第一阶段只支持固定启动位姿，不订阅轨迹或 cancel，也不发布 controller status/diagnostics。`franka_control` 仍是正常实验中唯一的 FCI 客户端；控制器插件不创建 `franka::Robot`。
 
-现有 classical/SE(3) 力矩阻抗插件保留，启动时只能在力矩阻抗和位置导纳之间选择一种控制器，不能同时声明同一组关节资源。
+现有 classical/SE(3) 力矩阻抗插件保留。启动时只能选择阻抗或导纳中的一种，不能同时声明同一组关节资源。
 
-## 2. 坐标系和状态定义
+## 2. 坐标系和输入
 
 所有业务位姿使用 `attachment` TCP：
 
@@ -29,53 +29,43 @@ T_O_attachment = T_O_EE * T_EE_attachment
 
 定义：
 
-- \(\{D\}\)：planner 当前给出的名义期望 attachment frame；
+- \(\{D\}\)：controller 启动时锁存的固定 attachment 平衡 frame；
 - \(\{A\}\)：导纳外环生成的虚拟 attachment frame；
 - \(\{B\}\)：机器人实际 attachment frame；
 - \(T_D,T_A,T_B\)：三者在机器人 base frame 下的位姿。
 
-导纳偏移定义为名义期望到虚拟期望的右乘偏移：
+六维顺序统一为 `[x, y, z, rx, ry, rz]`。虚拟惯量、阻尼、刚度、方向选择和 wrench 限值均沿固定平衡 frame \(\{D\}\) 的轴定义。
 
-\[
-E=T_D^{-1}T_A,\qquad
-\lambda=\operatorname{Log}(E)^\vee,\qquad
-T_A=T_D\operatorname{Exp}(\widehat\lambda)
-\]
-
-六维顺序统一为 `[x, y, z, rx, ry, rz]`。虚拟惯量、阻尼、刚度、方向选择和 wrench 限值均沿当前名义期望 frame \(\{D\}\) 的轴定义。这样作业轴由 planner 目标决定，不会随实际 TCP 的接触抖动旋转。
-
-FT contact publisher 输出的 wrench 表达在当前实际 attachment frame \(\{B\}\)。控制器每周期计算：
+FT contact publisher 输出的 wrench 表达在当前实际 attachment frame \(\{B\}\)。控制器每周期执行：
 
 \[
 T_{DB}=T_D^{-1}T_B,\qquad
 F_D=\operatorname{Ad}_{T_{DB}}^{-T}F_B
 \]
 
-先统一测量符号并减去静态零点/期望力和轨迹点期望力，再形成导纳输入：
+随后按顺序应用测量符号、配置参考值、轴选择、死区、绝对值限幅和一阶低通：
 
 \[
 F_{in}=S\,\operatorname{DZ}\!\left(
-\rho(t)\left(W_{sign}F_D-F_{ref,config}-F_{ref,traj}\right)
+\rho(t)\left(W_{sign}F_D-F_{ref}\right)
 \right)
 \]
 
-其中 \(S\) 为方向选择对角阵，\(W_{sign}\) 为可配置的逐轴符号，\(\rho(t)\) 为 wrench 新鲜度缩放。符号只作用于测量值，不作用于期望力。死区和绝对值限幅在坐标变换后、进入导纳方程前执行。
+其中 \(\rho(t)\) 是由 wrench 新鲜度决定的 0/1 门控，连续回零由后续一阶低通完成。消息 frame 必须严格等于 `robot.yaml` 中的 attachment frame，否则样本被拒绝。
 
-## 3. 导纳动力学
+## 3. 两种导纳算法
 
-控制器提供两种启动期不可变模式，共用相同输入、状态、积分和限幅接口。
-
-### 3.1 simplified 模式
+### 3.1 传统解耦式导纳
 
 \[
 A\ddot\lambda+D\dot\lambda+K\lambda=F_{in}
 \]
 
-其中 \(A,D,K\) 为正对角矩阵。该模式用于首轮真机验证坐标、符号、死区、积分和 IK 链路，默认启用。
+\(A,D,K\) 为正对角矩阵，六个方向分别积分。平移直接使用 \(\lambda_{xyz}\)，旋转使用 SO(3) 指数重建。该模式用于首轮真机验证坐标、符号、积分和 IK，默认启用。
 
-### 3.2 commutative 模式
+### 3.2 SE(3) 导纳
 
-完整模式沿用 SE(3)-se(3) commutative mapping：
+SE(3) 模式在相同状态和限幅接口上加入 SE(3)-se(3) dexp mapping：
 
 \[
 A_\lambda=\mathrm{dexp}_\lambda^T A\mathrm{dexp}_\lambda
@@ -94,11 +84,11 @@ D_\lambda=\mathrm{dexp}_\lambda^T
 A_\lambda\ddot\lambda+D_\lambda\dot\lambda+K\lambda=\gamma
 \]
 
-固定尺寸 `LDLT` 用于求解加速度。矩阵非有限、非正定或残差检查失败时，本周期不更新导纳状态并发布告警；不会因为单次求解失败立即停止插件。
+固定尺寸 `LDLT` 用于求解加速度。矩阵非有限、非正定或残差检查失败时，控制器保持上一条合法关节位置命令。
 
-### 3.3 数值积分和状态限制
+### 3.3 积分和限幅
 
-采用半隐式欧拉：
+两种算法都采用半隐式欧拉：
 
 \[
 \dot\lambda_{k+1}=\dot\lambda_k+\Delta t\ddot\lambda_k
@@ -108,176 +98,103 @@ A_\lambda\ddot\lambda+D_\lambda\dot\lambda+K\lambda=\gamma
 \lambda_{k+1}=\lambda_k+\Delta t\dot\lambda_{k+1}
 \]
 
-多毫秒控制周期按 `integration_max_step` 分成多个不超过 1 ms 的子步。过长或无效周期只冻结一个周期并计数，不触发类似 `FAULT_INVALID_PERIOD` 的硬停止。
+多毫秒控制周期按 `integration_max_step` 分成不超过 1 ms 的子步。每个子步依次限制加速度、速度和位移；到达位移边界且速度继续朝外时，将对应速度和加速度置零。过长或无效周期只冻结该周期。
 
-每个子步依次限制：
+## 4. 固定平衡点
 
-1. `lambda_acceleration_limit`；
-2. `lambda_velocity_limit`；
-3. `lambda_position_limit`；
-4. 到达位置边界且速度继续朝边界外侧时，将该方向速度置零；
-5. 有限值检查。
+控制器 `starting()` 时锁存当前 attachment 位姿为 \(T_D\)，并将导纳位移、速度、加速度和 wrench 滤波状态清零。运行期间不接受 hold 或 trajectory 命令；虚拟目标始终由固定 \(T_D\) 和导纳偏移重建。
 
-## 4. 移动名义轨迹与重基准
+wrench 超过 `fresh_timeout` 后，输入目标切换为零并通过同一个一阶低通衰减。虚拟目标随后回到 \(T_D\)。
 
-控制器复用 `space_assembly_common::reference_trajectory::sample()`，从 `/space_assembly/control/trajectory` 得到 \(T_D,V_D^D,\dot V_D^D\)。无轨迹时捕获当前实际 attachment 位姿作为固定名义目标，允许在 HOLD 状态做手动导纳。
+## 5. body-frame 微分 IK
 
-虚拟期望 body twist 为：
-
-\[
-V_A^A=\operatorname{Ad}_{E^{-1}}V_D^D
-+\mathrm{dexp}_{-\lambda}\dot\lambda
-\]
-
-新轨迹抢占时不直接清零导纳偏移。为保持 \(T_A\) 连续，以旧虚拟位姿重基准：
-
-\[
-\lambda_{new}=\operatorname{Log}(T_{D,new}^{-1}T_{A,old})^\vee
-\]
-
-并根据旧虚拟 twist 与新名义 twist 恢复 \(\dot\lambda_{new}\)。若速度恢复数值条件不满足，则只将 \(\dot\lambda\) 置零，位姿连续性仍保留。
-
-## 5. body-frame 微分逆运动学
-
-实际到虚拟期望的 body error 为：
+实际到虚拟目标的 body error 为：
 
 \[
 e_{IK}=\operatorname{Log}(T_B^{-1}T_A)^\vee
 \]
 
-将虚拟期望 twist 转到当前实际 body frame 后形成任务速度：
+任务速度为：
 
 \[
 V_{cmd}^B=\operatorname{Ad}_{T_B^{-1}T_A}V_A^A+K_{IK}e_{IK}
 \]
 
-使用当前 attachment body Jacobian \(J_B\) 和阻尼最小二乘：
+使用当前 attachment body Jacobian \(J_B\) 和固定阻尼最小二乘：
 
 \[
 J_B^\#=J_B^T(J_BJ_B^T+\mu^2I)^{-1}
 \]
 
 \[
-\dot q_{cmd}=J_B^\#V_{cmd}^B+(I-J_B^\#J_B)K_q(q_{nom}-q)
+\dot q_{cmd}=J_B^\#V_{cmd}^B
 \]
 
-通过 Jacobian 最小奇异值连续调整 \(\mu\)。接近奇异位置时增大阻尼并缩放任务速度，只发布告警，不因一次阈值穿越停止控制。
+最小基线不加入零空间回 home 运动，也不执行 SVD、自适应阻尼或奇异值状态机。任务速度先按六轴限制，`6x6 LDLT` 求解失败时保持上一条合法命令。
 
 ## 6. 连续关节位置参考
 
-控制器内部维护 \(q_r\)，启动时严格设置：
+控制器启动时从 Franka `q_d` 接管：
 
 \[
 q_r(0)=q_d(0)
 \]
 
-避免接管位置接口时产生阶跃。每周期先积分目标速度，再按顺序应用：
+每周期对关节速度、关节加速度、位置单步、Panda 软关节位置和 \(q_r-q\) 跟踪误差进行限制。跟踪误差超限时重置 limiter 速度并冻结内部参考，等待实测关节追上。IK 或 limiter 失败时保持上一条合法 \(q_r\)。
 
-- 关节速度限制；
-- 关节加速度限制；
-- 关节 jerk 限制；
-- 每周期位置增量限制；
-- Panda 软关节位置限制；
-- \(q_r-q\) 跟踪误差减速。
+停止控制器前应先释放外力并等待 TCP 回到平衡点，避免在仍有位置速度时直接切走 PositionJointInterface。
 
-限制器只修改未来关节参考，不改变导纳状态。若 IK 或限制器本周期失败，则保持上一个合法 \(q_r\)。只有非有限命令、硬关节限位越界、限制器内部状态失效或硬件接口失败才进入不可自动恢复的硬故障。
+## 7. 失败回退
 
-## 7. 运行状态和软降级
+- `select` 全零时不订阅 wrench，虚拟目标恒等于启动平衡点。
+- wrench 过期时输入平滑衰减为零，不冻结导纳恢复过程。
+- 控制周期无效、Franka 不在 move 状态、存在 robot error、模型非有限、IK 求解失败或 limiter 失败时，保持上一条合法关节位置命令。
+- wrench、导纳状态、任务速度和关节参考均有连续限幅。
+- 最小控制器不发布运行状态；现场以 `franka_control` 日志、Franka state 和机械臂行为为准，collision/reflex 仍是最终硬件保护。
 
-运行状态分为：
-
-- `HOLD`：无活动轨迹，固定名义位姿，可接受新鲜 wrench；
-- `TRACKING`：采样移动名义轨迹并叠加导纳偏移；
-- `WRENCH_DEGRADED`：wrench 短时过期，导纳输入平滑衰减；
-- `WRENCH_FROZEN`：wrench 长时缺失，冻结名义轨迹时间并保持最后合法关节参考；
-- `HARD_FAULT`：无法生成合法位置命令。
-
-wrench 时效策略：
-
-- `age <= wrench_fresh_timeout`：正常使用；
-- wrench 超过 `fresh_timeout` 后，滤波后的 wrench error 平滑衰减到零，名义轨迹继续；
-- wrench 恢复后重基准并自动继续。
-
-高 wrench、导纳偏移达到限值、奇异值降低、关节跟踪误差增大和控制周期超时均采用“限幅/减速 + 告警 + 计数”，不直接锁死实验。Franka collision/reflex 仍作为最终硬件保护。
-
-## 8. 软件结构与 ROS 接口
-
-`space_assembly_control` 新增：
+## 8. 软件结构与接口
 
 ```text
-se3_admittance_algorithm.h/.cpp
-admittance_controller.cpp 内部固定阻尼微分 IK
-joint_reference_limiter.h/.cpp
+admittance_algorithm.h/.cpp
+admittance_controller.cpp
 admittance_controller_configuration.h/.cpp
-admittance_position_controller.h/.cpp
+joint_reference_limiter.h/.cpp
 ```
 
-职责分别为纯导纳状态更新、body-frame DLS IK、连续关节参考限幅和 ROS/hardware 集成。核心三个类不依赖 ROS，便于使用合成输入测试。
+- `admittance_algorithm`：纯导纳状态更新，提供 `decoupled` 和 `se3` 两个启动期固定分支。
+- `admittance_controller`：ROS/hardware 集成、wrench 坐标变换和固定阻尼 DLS。
+- `admittance_controller_configuration`：严格解析公共导纳配置。
+- `joint_reference_limiter`：连续关节位置参考和边界限制。
 
-插件注册名：
+插件注册名为 `space_assembly_control/AdmittanceController`，声明 `FrankaStateInterface`、`FrankaModelInterface` 和 `PositionJointInterface`。仅在 `select` 至少启用一个轴时订阅 `/space_assembly/ft_sensor/contact_wrench`。
 
-```text
-space_assembly_control/AdmittanceController
-```
-
-插件声明：
-
-```text
-FrankaStateInterface
-FrankaModelInterface
-PositionJointInterface
-```
-
-订阅：
-
-```text
-/space_assembly/control/trajectory
-/space_assembly/control/cancel
-/space_assembly/ft_sensor/contact_wrench
-```
-
-发布：
-
-```text
-/space_assembly/control/status
-/space_assembly/control/admittance_diagnostics
-```
-
-位置导纳插件继续发布兼容的 `ControllerStatus`，`controller_type` 增加 `ADMITTANCE_POSITION`，使 planner、benchmark 和现有 recorder 不依赖插件具体实现。新增 `AdmittanceDiagnostics` 只用于调试，不进入默认论文 CSV。
-
-`control.launch` 支持：
+启动命令：
 
 ```bash
-tools/start_control_stack.sh control_mode:=admittance admittance_algorithm:=simplified
+tools/start_control_stack.sh control_mode:=admittance admittance_algorithm:=decoupled
+tools/start_control_stack.sh control_mode:=admittance admittance_algorithm:=se3
 ```
 
-`control_mode:=impedance` 加载力矩接口插件并由 `impedance_algorithm` 选择 classical/SE(3)；`control_mode:=admittance` 加载位置接口插件并由 `admittance_algorithm` 选择 simplified/commutative。planner 和命令入口不变。
+导纳模式不启动 planner/watchdog，也不使用 `send_hold_command.sh` 或 `send_trajectory_command.sh`。
 
 ## 9. 配置
 
-`control.yaml/controllers/admittance` 包含：
+公共参数根为 `/space_assembly/config/control/admittance`：
 
-- `mode: simplified|commutative`；
-- `virtual_inertia/stiffness/damping`；
-- `select`、`wrench_sign`、`wrench_reference`、`wrench_deadzone`、`wrench_limit`；
-- `position_limit/velocity_limit/acceleration_limit`；
-- `pose_error_gain`、`nullspace_gain`、DLS 参数；
-- 关节位置、速度、加速度、jerk、step 和 tracking-error 限制；
-- wrench 过期和积分子步参数；
-- status/diagnostics 发布频率。
+- `dynamics`：虚拟惯量、阻尼、刚度、方向选择、状态限幅和积分周期；
+- `wrench`：符号、参考、死区、幅值、滤波和新鲜度；
+- `differential_ik`：误差增益、任务速度限制和固定 DLS 阻尼；
+- `joint_reference`：关节位置、速度、加速度、单步和跟踪误差限制。
 
-默认配置仅开放 attachment `+z` 方向导纳，先验证 wrench 符号后再逐轴开放。默认模式为 `simplified`；`commutative` 在相同限幅下单独回归。
+算法由 launch 参数 `admittance_algorithm:=decoupled|se3` 选择，并映射到控制器私有参数 `algorithm`，不重复写入公共 YAML。默认配置仅开放 attachment Z 轴，先验证 wrench 符号后再逐轴开放。
 
-## 10. 验证顺序
+## 10. 真机验证顺序
 
-1. 纯算法测试：零力平衡、恒力稳态位移、卸载回零、限幅 anti-windup、两种模式有限输出。
-2. IK 测试：零误差、单轴速度映射、奇异值降低时阻尼连续增加。
-3. 限制器测试：速度/加速度/jerk/位置/跟踪误差边界和初始化连续性。
-4. 真机无 FT：启动位置控制器，确认位置接口接管无跳变；只能 HOLD，不发送移动轨迹。
-5. 真机单轴：启动 contact publisher，只开放 attachment z，确认推力方向与位移方向一致。
-6. 真机自由空间小轨迹：10 mm 平移和 5 deg 旋转，验证零外力时导纳轨迹与名义轨迹一致。
-7. 真机移动轨迹受力：沿慢速名义轨迹手推，确认轨迹运动与柔顺偏移可叠加。
-8. 真机刚性接触：低速、小偏移，确认无持续振荡且释放后平稳回归。
-9. 在相同输入、参数和限制下比较 `simplified` 与 `commutative`。
+1. 运行 `tools/start_minimal_joint_position_hold.sh`，确认 PositionJointInterface 接管无跳变。
+2. 临时将 `select` 设为全零，启动 `decoupled`，确认固定平衡点和空载 IK 链路稳定。
+3. 只开放 attachment Z 轴，在低外力下确认推力方向、TCP 位移方向和释放回零。
+4. 在相同参数和限幅下切换 `admittance_algorithm:=se3`，重复 Z 单轴测试。
+5. 单轴稳定后再逐轴开放；每次只增加一个方向。
+6. 最后进行低速、小偏移刚性接触，确认没有持续振荡和 Franka reflex。
 
-首轮不以“自动停止是否灵敏”为验收目标，而以参考连续、符号正确、状态有限、软降级可恢复和 Franka 无 reflex 为主。
+每一步都应手持急停、远离奇异位形和环境碰撞，并保存 `franka_control` 终端日志。第一阶段以接口连续、符号正确、状态有限、释放可回零和 Franka 无 reflex 为验收标准。

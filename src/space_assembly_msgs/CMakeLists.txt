@@ -9,7 +9,6 @@ find_package(catkin REQUIRED COMPONENTS
 
 add_message_files(
   FILES
-  AdmittanceDiagnostics.msg
   CartesianWaypoint.msg
   BenchmarkStatus.msg
   ContactState.msg

@@ -12,7 +12,7 @@
       type="space_assembly_control::AdmittanceController"
       base_class_type="controller_interface::ControllerBase">
     <description>
-      SE(3) admittance controller using Franka joint-position commands.
+      Minimal decoupled/SE(3) admittance controller using Franka joint-position commands.
     </description>
   </class>
 </library>

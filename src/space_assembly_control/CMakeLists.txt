@@ -51,8 +51,8 @@ include_directories(
 )
 
 add_library(${PROJECT_NAME}_controllers
+  src/algorithms/admittance_algorithm.cpp
   src/algorithms/classical_impedance_algorithm.cpp
-  src/algorithms/se3_admittance_algorithm.cpp
   src/algorithms/se3_impedance_algorithm.cpp
   src/configuration/admittance_controller_configuration.cpp
   src/configuration/impedance_controller_configuration.cpp

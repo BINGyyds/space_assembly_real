@@ -43,6 +43,8 @@ experiment_recorder
 
 `capture_benchmark_target` 和 `benchmark_runner` 都是非实时 runtime 进程，只通过 ROS topic 读取状态或发送规划命令，不创建 `franka::Robot`，也不占用 FCI。trial 的唯一 FCI 客户端仍是 `franka_control`；runner 只在终态请求实时控制器取消当前轨迹。
 
+当前 benchmark 依赖 planner、controller status 和 cancel，因此只接入阻抗控制器；最小导纳链路不参与 benchmark。
+
 `benchmark.launch` 不组合 hardware、control 或 FT publisher。现场必须先独立启动这些链路，再启动一个 runner。`reset_home` 仍是 libfranka 直连维护工具，只能在停止 `franka_control` 后运行。
 
 ## 控制链路
@@ -73,7 +75,7 @@ Jacobian 差分和依赖时间推进的状态保持不变；大于 `5 ms` 或其
 控制实现按目录分层：
 
 - `controllers/`：阻抗和导纳两个 ros_control 入口，负责硬件 handle、输入组装和命令下发。
-- `algorithms/`：classical/SE(3) 阻抗、simplified/commutative 导纳、固定阻尼 DLS 和关节参考限制。
+- `algorithms/`：classical/SE(3) 阻抗和 decoupled/SE(3) 导纳。
 - `configuration/`：启动期严格解析当前模式需要的配置。
 - `safety/`：力矩限幅、控制状态决策和 live safety 身份匹配。
 - `franka/`：把 Franka state/model 转成业务 TCP 数据；导纳路径只构造轻量运动学数据。
@@ -85,7 +87,7 @@ Jacobian 差分和依赖时间推进的状态保持不变；大于 `5 ms` 或其
 
 ```bash
 control_mode:=impedance impedance_algorithm:=classical|se3
-control_mode:=admittance admittance_algorithm:=simplified|commutative
+control_mode:=admittance admittance_algorithm:=decoupled|se3
 ```
 
 这些选项是启动期不可变配置。impedance 插件申领 `EffortJointInterface`，admittance 插件申领 `PositionJointInterface`；controller_manager 同一时刻只运行其中一个。
@@ -107,9 +109,9 @@ T_O_attachment = T_O_EE * T_EE_attachment
 
 controller、planner、FT 补偿和 recorder 都读取 `robot.yaml/tcp`。Franka `set_load` 的质心和惯量仍表达在 Franka `{E}` 坐标系中。
 
-轨迹点中的 body twist 和 body acceleration 均表达在 TCP 坐标系；前馈 wrench 表达在该点的期望 TCP 坐标系。classical/SE(3) 力矩阻抗只使用轨迹前馈 wrench，不使用 FT 测量。位置导纳插件只在 `select` 至少启用一个轴时订阅补偿后的 contact wrench，将实际 TCP body wrench 转到当前名义期望 TCP 轴后驱动虚拟二阶系统。
+轨迹点中的 body twist 和 body acceleration 均表达在 TCP 坐标系；前馈 wrench 表达在该点的期望 TCP 坐标系。classical/SE(3) 力矩阻抗只使用轨迹前馈 wrench，不使用 FT 测量。最小位置导纳插件不接轨迹，启动时锁存当前 TCP 为平衡点；只在 `select` 至少启用一个轴时订阅补偿后的 contact wrench，并将实际 TCP body wrench 转到固定平衡点坐标系后驱动虚拟二阶系统。
 
-导纳实时链路使用轻量 kinematic data 和固定阻尼 DLS，不读取质量矩阵/Coriolis，也不每周期计算 SVD。wrench 超时后滤波值衰减到零，名义轨迹继续；周期超限或单周期求解失败仅保持上一条合法位置命令并累计诊断。非有限模型/命令仍进入 hard fault，Franka 官方 collision/reflex 始终有效。
+导纳实时链路使用轻量 kinematic data 和固定阻尼 DLS，不读取质量矩阵/Coriolis，也不每周期计算 SVD。wrench 超时后滤波值衰减到零，TCP 回到启动平衡点；周期异常或单周期求解失败仅保持上一条合法位置命令。最小导纳不发布 ROS 状态，Franka 官方 collision/reflex 始终有效。
 
 ## 传感器链路
 

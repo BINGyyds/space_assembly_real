@@ -62,7 +62,7 @@ rosparam get /space_assembly/recording_config
 | --- | --- | --- |
 | `start_hardware.sh` | ROS master、机器人网络可用 | `reset_home.sh`、`calibrate_ft_joint_poses.sh` 或其他 FCI 客户端 |
 | `start_control_stack.sh` | hardware 且 safety ready | 第二个 control stack；admittance 还需 contact wrench |
-| `send_hold_command.sh` / `send_trajectory_command.sh` | hardware + control stack | 无；发送前确认当前没有未结束轨迹 |
+| `send_hold_command.sh` / `send_trajectory_command.sh` | hardware + impedance control stack | 仅服务阻抗轨迹链路；最小导纳不接收命令 |
 | `start_ft_raw_publisher.sh` | USB 串口可用 | contact publisher 或另一个 raw publisher |
 | `start_ft_contact_publisher.sh` | hardware（提供 Franka state） | 单独 raw publisher；本入口已经包含 raw |
 | `record_trajectory_tracking.sh` / `record_experiment.sh` | 无，可提前等待 topic | benchmark trial 已经包含 experiment recorder，不能重复记录同一 run |
@@ -85,17 +85,17 @@ rosparam get /space_assembly/recording_config
 ```bash
 tools/start_control_stack.sh control_mode:=impedance impedance_algorithm:=classical
 tools/start_control_stack.sh control_mode:=impedance impedance_algorithm:=se3
-tools/start_control_stack.sh control_mode:=admittance admittance_algorithm:=simplified
-tools/start_control_stack.sh control_mode:=admittance admittance_algorithm:=commutative
+tools/start_control_stack.sh control_mode:=admittance admittance_algorithm:=decoupled
+tools/start_control_stack.sh control_mode:=admittance admittance_algorithm:=se3
 ```
 
 检查控制器：
 
 ```bash
 rosservice call /controller_manager/list_controllers
-rostopic echo -n1 /space_assembly/control/status
 ```
 
+阻抗模式可继续检查 `/space_assembly/control/status`；最小导纳模式不发布该 topic。
 参数写错时 launch 会立即拒绝。`control_mode` 决定 Effort/Position 接口插件，算法参数只在启动时解析；切换时必须停止并重新加载 controller，不存在运行时切换 service。
 
 控制器加载失败时依次检查：
@@ -178,15 +178,31 @@ Jacobian 差分或时间累计；超过 `5 ms` 等异常只增加 `deadline_over
 启动阶段偶发增长可以记录观察，运行过程中持续增长仍说明实时调度或系统负载有
 问题，但不会由 controller 主动停机。
 
-`command_success_rate`、robot mode 和 Franka error 当前只用于状态诊断，不再由
-controller 自动转换成 `FAULT_ROBOT_ERROR` 或 `FAULT_LOW_COMMAND_SUCCESS_RATE`。
+阻抗控制器中的 `command_success_rate`、robot mode 和 Franka error 当前只用于状态诊断，不再由
+它自动转换成 `FAULT_ROBOT_ERROR` 或 `FAULT_LOW_COMMAND_SUCCESS_RATE`。最小导纳控制器在
+robot mode 非 move 或存在 Franka error 时冻结关节参考。
 若 Franka 发生真实 reflex/error，应从 `franka_control` 日志和 Franka state 排查。
+
+位置导纳出现 `communication_constraints_violation` 时，先保持 hardware 会话运行，停止
+完整 control stack，然后运行：
+
+```bash
+tools/start_minimal_joint_position_hold.sh
+```
+
+不要再发送 `send_hold_command.sh`。该模式只重复启动时的 `q_d`；若仍失败，算法、IK、
+轨迹和 ROS 状态发布已经排除，应检查 Release 编译、PREEMPT_RT、实时线程权限、CPU
+调频和 FCI 网卡。若该模式稳定，先用 `admittance_algorithm:=decoupled` 且 `select`
+全零确认固定平衡点与 IK 空载链路，再只开放 attachment Z 轴。解耦式单轴稳定后才切
+`admittance_algorithm:=se3`。
 
 `FaultHold` 仍用于阻抗算法计算失败等可降级故障，但不再永久锁死：下一条通过完整
 校验和起点连续性检查的轨迹会重置阻抗算法并恢复 tracking。模型数据或最终力矩命令
 出现 NaN/Inf 等 `HardFault` 仍会请求 watchdog 停止 controller。
 
 ## 5. Benchmark
+
+当前 benchmark 依赖 planner、controller status 和 cancel，只支持阻抗控制模式；不要在最小导纳模式下启动 trial。
 
 先确认正式 trial 的依赖都已启动：
 

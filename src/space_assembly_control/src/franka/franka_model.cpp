@@ -63,15 +63,11 @@ KinematicData buildKinematicData(const franka::RobotState &robot_state,
                                  franka_hw::FrankaModelHandle &model_handle) {
   KinematicData data;
   data.q = arrayToVector7(robot_state.q);
-  data.dq = arrayToVector7(robot_state.dq);
-  data.tau_ext = arrayToVector7(robot_state.tau_ext_hat_filtered);
   data.body_jacobian = arrayToMatrix6x7(
       model_handle.getBodyJacobian(franka::Frame::kEndEffector));
   data.transform = arrayToMatrix4(robot_state.O_T_EE);
-  data.body_twist = data.body_jacobian * data.dq;
   data.robot_mode_move = robot_state.robot_mode == franka::RobotMode::kMove;
   data.has_robot_error = static_cast<bool>(robot_state.current_errors);
-  data.control_command_success_rate = robot_state.control_command_success_rate;
   return data;
 }
 
@@ -106,7 +102,6 @@ transformKinematicDataToTcp(const KinematicData &ee_data,
   tcp_data.transform =
       tcp_frame::transformBaseTcp(ee_data.transform, transform_ee_tcp);
   tcp_data.body_jacobian = adjoint_tcp_ee * ee_data.body_jacobian;
-  tcp_data.body_twist = tcp_data.body_jacobian * tcp_data.dq;
   return tcp_data;
 }
 
@@ -158,10 +153,8 @@ bool allFinite(const ModelData &data) noexcept {
 }
 
 bool allFinite(const KinematicData &data) noexcept {
-  return data.q.allFinite() && data.dq.allFinite() &&
-         data.tau_ext.allFinite() && data.body_jacobian.allFinite() &&
-         data.transform.allFinite() && data.body_twist.allFinite() &&
-         std::isfinite(data.control_command_success_rate);
+  return data.q.allFinite() && data.body_jacobian.allFinite() &&
+         data.transform.allFinite();
 }
 
 } // namespace math

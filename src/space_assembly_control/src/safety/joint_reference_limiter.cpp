@@ -18,16 +18,11 @@ bool configValid(const JointReferenceLimiterConfig &config) noexcept {
          positiveFinite(config.velocity_limit) &&
          positiveFinite(config.acceleration_limit) &&
          positiveFinite(config.position_step_limit) &&
-         positiveFinite(config.tracking_error_limit) &&
-         std::isfinite(config.freeze_period) && config.freeze_period > 0.0;
+         positiveFinite(config.tracking_error_limit);
 }
 
-double clampScalar(double value, double limit, bool *saturated) noexcept {
-  const double clamped = std::clamp(value, -limit, limit);
-  if (saturated != nullptr && clamped != value) {
-    *saturated = true;
-  }
-  return clamped;
+double clampScalar(double value, double limit) noexcept {
+  return std::clamp(value, -limit, limit);
 }
 
 } // namespace
@@ -47,7 +42,6 @@ bool JointReferenceLimiter::reset(
   }
   position_ = initial_position;
   velocity_.setZero();
-  acceleration_.setZero();
   initialized_ = true;
   return true;
 }
@@ -56,60 +50,40 @@ bool JointReferenceLimiter::update(
     const JointReferenceLimiterInput &input,
     JointReferenceLimiterOutput *output) noexcept {
   if (output == nullptr || !initialized_ ||
-      !input.measured_position.allFinite() ||
-      !input.desired_velocity.allFinite() || !std::isfinite(input.dt)) {
+      !input.desired_velocity.allFinite() || !std::isfinite(input.dt) ||
+      input.dt <= 0.0) {
     return false;
   }
 
   JointReferenceLimiterOutput candidate;
   candidate.position = position_;
-  candidate.velocity = velocity_;
-  candidate.acceleration = acceleration_;
-  if (input.dt <= 0.0 || input.dt > config_.freeze_period) {
-    candidate.period_frozen = true;
-    candidate.velocity.setZero();
-    candidate.acceleration.setZero();
-    candidate.jerk.setZero();
-    velocity_.setZero();
-    acceleration_.setZero();
-    *output = candidate;
-    return true;
-  }
-
-  for (Eigen::Index index = 0; index < position_.size(); ++index) {
-    const double error =
-        std::abs(position_[index] - input.measured_position[index]);
-    if (error > config_.tracking_error_limit[index]) {
-      candidate.tracking_error_limited = true;
-    }
-  }
-
   math::Vector7d target_velocity = input.desired_velocity;
   for (Eigen::Index index = 0; index < target_velocity.size(); ++index) {
     target_velocity[index] =
-        clampScalar(target_velocity[index], config_.velocity_limit[index],
-                    &candidate.velocity_saturated);
+        clampScalar(target_velocity[index], config_.velocity_limit[index]);
   }
 
   math::Vector7d target_acceleration = (target_velocity - velocity_) / input.dt;
   for (Eigen::Index index = 0; index < target_acceleration.size(); ++index) {
-    target_acceleration[index] = clampScalar(target_acceleration[index],
-                                             config_.acceleration_limit[index],
-                                             &candidate.acceleration_saturated);
+    target_acceleration[index] =
+        clampScalar(target_acceleration[index],
+                    config_.acceleration_limit[index]);
   }
 
-  math::Vector7d next_acceleration = target_acceleration;
-  math::Vector7d next_velocity = velocity_ + input.dt * next_acceleration;
+  math::Vector7d next_velocity = velocity_ + input.dt * target_acceleration;
   for (Eigen::Index index = 0; index < next_velocity.size(); ++index) {
     next_velocity[index] =
-        clampScalar(next_velocity[index], config_.velocity_limit[index],
-                    &candidate.velocity_saturated);
+        clampScalar(next_velocity[index], config_.velocity_limit[index]);
   }
 
   math::Vector7d step = input.dt * next_velocity;
   for (Eigen::Index index = 0; index < step.size(); ++index) {
-    step[index] = clampScalar(step[index], config_.position_step_limit[index],
-                              &candidate.step_saturated);
+    const double clamped_step =
+        clampScalar(step[index], config_.position_step_limit[index]);
+    if (clamped_step != step[index]) {
+      next_velocity[index] = clamped_step / input.dt;
+      step[index] = clamped_step;
+    }
   }
   math::Vector7d next_position = position_ + step;
   for (Eigen::Index index = 0; index < next_position.size(); ++index) {
@@ -117,29 +91,22 @@ bool JointReferenceLimiter::update(
         std::clamp(next_position[index], config_.position_lower[index],
                    config_.position_upper[index]);
     if (clamped != next_position[index]) {
-      candidate.position_saturated = true;
       next_position[index] = clamped;
       if ((clamped >= config_.position_upper[index] &&
            next_velocity[index] > 0.0) ||
           (clamped <= config_.position_lower[index] &&
            next_velocity[index] < 0.0)) {
         next_velocity[index] = 0.0;
-        next_acceleration[index] = 0.0;
       }
     }
   }
-  if (!next_position.allFinite() || !next_velocity.allFinite() ||
-      !next_acceleration.allFinite()) {
+  if (!next_position.allFinite() || !next_velocity.allFinite()) {
     return false;
   }
 
   position_ = next_position;
   velocity_ = next_velocity;
-  acceleration_ = next_acceleration;
   candidate.position = position_;
-  candidate.velocity = velocity_;
-  candidate.acceleration = acceleration_;
-  candidate.jerk.setZero();
   *output = candidate;
   return true;
 }

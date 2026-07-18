@@ -17,5 +17,5 @@ fi
 # 启动控制栈：先按 control_mode 选择硬件接口插件，再选择具体阻抗/导纳算法。
 # 使用前需要另一个终端已经启动 tools/start_hardware.sh。
 # 导纳 select 至少启用一个轴时，要求补偿后的 contact wrench 已经正常发布。
-# 本脚本不会自动发送 hold 或 trajectory command，避免启动后机械臂立即运动。
+# 本脚本不会自动发送 hold 或 trajectory command；导纳模式会锁存启动 TCP 为固定平衡点。
 exec roslaunch space_assembly_bringup control.launch "$@"
