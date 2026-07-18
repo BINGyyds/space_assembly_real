@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <exception>
 #include <fstream>
 #include <iomanip>
 #include <limits>
@@ -260,25 +259,6 @@ std::string sampleCsvHeader() {
         }
     }
     return stream.str();
-}
-
-bool parseCsvNumbers(const std::string &line, std::vector<double> *values) {
-    values->clear();
-    std::stringstream line_stream(line);
-    std::string field;
-    while (std::getline(line_stream, field, ',')) {
-        try {
-            std::size_t parsed = 0;
-            const double value = std::stod(field, &parsed);
-            if (parsed != field.size() || !std::isfinite(value)) {
-                return false;
-            }
-            values->push_back(value);
-        } catch (const std::exception &) {
-            return false;
-        }
-    }
-    return true;
 }
 
 void writeSamplesCsvHeader(std::ostream &stream) {
@@ -609,125 +589,6 @@ bool writeFtSensorSamplesCsv(const std::string &csv_path,
             for (std::size_t index = 0; index < samples.size(); ++index) {
                 writeSampleCsvRow(stream, index, samples[index]);
             }
-        },
-        detail);
-}
-
-bool appendFtSensorSampleCsv(const std::string &csv_path,
-                             const FtSensorCalibrationDatasetIdentity &identity,
-                             const FtSensorStaticSample &sample,
-                             std::string *detail) {
-    if (!validateDatasetIdentity(identity, detail) ||
-        !validateStaticSample(sample, detail)) {
-        return false;
-    }
-
-    std::ifstream probe(csv_path);
-    if (!probe.good()) {
-        return writeFtSensorSamplesCsv(csv_path, identity, {sample}, detail);
-    }
-    probe.close();
-
-    std::vector<FtSensorStaticSample> samples;
-    if (!readFtSensorSamplesCsv(csv_path, identity, &samples, detail)) {
-        return false;
-    }
-    samples.push_back(sample);
-    return writeFtSensorSamplesCsv(csv_path, identity, samples, detail);
-}
-
-bool readFtSensorSamplesCsv(
-    const std::string &csv_path,
-    const FtSensorCalibrationDatasetIdentity &expected_identity,
-    std::vector<FtSensorStaticSample> *samples, std::string *detail) {
-    if (samples == nullptr) {
-        return failIo(detail,
-                      "calibration sample output pointer must not be null");
-    }
-    if (!validateDatasetIdentity(expected_identity, detail)) {
-        return false;
-    }
-    std::ifstream file(csv_path);
-    if (!file.is_open()) {
-        return failIo(detail, "failed to open sample file: " + csv_path);
-    }
-
-    std::string line;
-    for (const auto &expected : datasetMetadata(expected_identity)) {
-        if (!std::getline(file, line) || line != expected) {
-            return failIo(
-                detail,
-                "sample identity or geometry does not match robot.yaml");
-        }
-    }
-    if (!std::getline(file, line) || line != sampleCsvHeader()) {
-        return failIo(detail, "sample CSV header does not match v1 schema");
-    }
-
-    std::vector<FtSensorStaticSample> candidate;
-    while (std::getline(file, line)) {
-        if (line.empty()) {
-            continue;
-        }
-
-        std::vector<double> values;
-        if (!parseCsvNumbers(line, &values) || values.size() != 16) {
-            return failIo(detail, "invalid sample CSV row: " + line);
-        }
-        const double expected_index = static_cast<double>(candidate.size());
-        if (values[0] != expected_index) {
-            return failIo(
-                detail,
-                "sample CSV index must increase contiguously from zero");
-        }
-
-        FtSensorStaticSample sample;
-        sample.force_sensor = Eigen::Vector3d(values[1], values[2], values[3]);
-        sample.torque_sensor = Eigen::Vector3d(values[4], values[5], values[6]);
-        int value_index = 7;
-        for (int row = 0; row < 3; ++row) {
-            for (int col = 0; col < 3; ++col) {
-                sample.rotation_base_tcp(row, col) = values[value_index++];
-            }
-        }
-        if (!validateStaticSample(sample, detail)) {
-            return false;
-        }
-        candidate.push_back(sample);
-    }
-
-    if (!file.eof()) {
-        return failIo(detail, "I/O error while reading sample file");
-    }
-    if (candidate.empty()) {
-        return failIo(detail, "sample file contains no data rows");
-    }
-    *samples = std::move(candidate);
-    if (detail != nullptr) {
-        detail->clear();
-    }
-    return true;
-}
-
-bool writeFtSensorSinglePoseResultYaml(const std::string &output_path,
-                                       const Eigen::Vector3d &force_sensor,
-                                       const Eigen::Vector3d &torque_sensor,
-                                       std::string *detail) {
-    if (!force_sensor.allFinite() || !torque_sensor.allFinite()) {
-        return failIo(detail, "single-pose wrench must be finite");
-    }
-    return writeAtomically(
-        output_path,
-        [&](std::ostream &stream) {
-            stream
-                << "# Single-pose raw wrench mean is for power-on checks only; "
-                   "it is not a multi-pose contact wrench calibration.\n";
-            stream << "single_pose_raw_force_sensor: "
-                   << formatVector(math_utils::vectorToStd(force_sensor))
-                   << "\n";
-            stream << "single_pose_raw_torque_sensor: "
-                   << formatVector(math_utils::vectorToStd(torque_sensor))
-                   << "\n";
         },
         detail);
 }

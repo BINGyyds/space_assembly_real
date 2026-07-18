@@ -146,27 +146,6 @@ bool writeFtSensorSamplesCsv(
     const std::vector<FtSensorStaticSample>& samples,
     std::string* detail);
 
-/** 核对已有数据集身份后，通过原子重写追加一个样本。 */
-bool appendFtSensorSampleCsv(
-    const std::string& csv_path,
-    const FtSensorCalibrationDatasetIdentity& identity,
-    const FtSensorStaticSample& sample,
-    std::string* detail);
-
-/** 仅在数据集身份和几何指纹完全匹配时事务式读取样本。 */
-bool readFtSensorSamplesCsv(
-    const std::string& csv_path,
-    const FtSensorCalibrationDatasetIdentity& expected_identity,
-    std::vector<FtSensorStaticSample>* samples,
-    std::string* detail);
-
-/** 原子写出单姿态 raw wrench 均值，仅用于通电检查。 */
-bool writeFtSensorSinglePoseResultYaml(
-    const std::string& output_path,
-    const Eigen::Vector3d& force_sensor,
-    const Eigen::Vector3d& torque_sensor,
-    std::string* detail);
-
 // 原子写出可直接粘贴到 ft_compensation_calibration 下的 YAML map。
 bool writeFtSensorCalibrationResultYaml(
     const std::string& output_path,

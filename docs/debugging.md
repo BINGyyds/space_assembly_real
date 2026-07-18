@@ -66,8 +66,6 @@ rosparam get /space_assembly/recording_config
 | `start_ft_raw_publisher.sh` | USB 串口可用 | contact publisher 或另一个 raw publisher |
 | `start_ft_contact_publisher.sh` | hardware（提供 Franka state） | 单独 raw publisher；本入口已经包含 raw |
 | `record_trajectory_tracking.sh` / `record_experiment.sh` | 无，可提前等待 topic | benchmark trial 已经包含 experiment recorder，不能重复记录同一 run |
-| `collect_ft_calibration_sample.sh` | hardware、机器人静止 | 单独 raw/contact publisher；采样入口已经包含 raw |
-| `solve_ft_calibration.sh` | 已有样本 CSV | 无，可在 hardware/control 停止后运行 |
 | `capture_benchmark_target.sh` | hardware、机器人稳定在完全对接位姿 | 无，不连接 FCI |
 | `run_benchmark_trial.sh` | hardware + control stack + contact publisher | 单独 `record_experiment.sh`；trial 已包含 detector/recorder |
 | `reset_home.sh` | `franka_control` 已停止、FCI 空闲 | hardware/control/其他 FCI 客户端；独立 FT raw 可继续运行 |

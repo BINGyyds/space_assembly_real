@@ -57,19 +57,6 @@ target_link_libraries(${PROJECT_NAME}
   ${catkin_LIBRARIES}
 )
 
-add_executable(ft_sensor_calibrator
-  src/ft_sensor_calibrator.cpp
-)
-
-target_compile_features(ft_sensor_calibrator PRIVATE cxx_std_17)
-
-add_dependencies(ft_sensor_calibrator ${catkin_EXPORTED_TARGETS})
-
-target_link_libraries(ft_sensor_calibrator
-  ${PROJECT_NAME}
-  ${catkin_LIBRARIES}
-)
-
 add_executable(ft_sensor_contact_wrench_publisher
   src/ft_sensor_contact_wrench_publisher.cpp
 )
@@ -105,7 +92,6 @@ set_target_properties(ft_sensor_raw_publisher PROPERTIES
 
 install(TARGETS
     ${PROJECT_NAME}
-    ft_sensor_calibrator
     ft_sensor_contact_wrench_publisher
     ft_sensor_raw_publisher
   ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}

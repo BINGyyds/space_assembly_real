@@ -98,64 +98,9 @@ rostopic echo -n1 /space_assembly/ft_sensor/raw
 rostopic hz /space_assembly/ft_sensor/raw
 ```
 
-## 示教静态采样
+## 一次性标定
 
-当前推荐使用示教采样入口：现场操作者用 Franka Desk / 示教模式手动摆到一个安全静止姿态，然后运行采样脚本。每次脚本只采集当前姿态的一行 raw wrench 均值并追加到 CSV，不自动控制机械臂运动。
-
-先启动 Franka hardware，使 Franka state 可用。采样入口会自行启动唯一的 raw publisher：
-
-```bash
-tools/start_hardware.sh
-```
-
-每摆好一个静止姿态，运行一次采样：
-
-```bash
-tools/collect_ft_calibration_sample.sh
-```
-
-建议先采 4-6 个姿态。姿态数量越多，质量、质心和零偏估计越稳；第一版现场验证不强制 10-15 个姿态。每个姿态应尽量改变末端朝向，同时保持末端无接触、线缆不拉扯。
-
-每次采样写入一行静态样本：
-
-```text
-index, raw 六维力均值, 当前 attachment TCP 旋转矩阵
-```
-
-默认输出：
-
-```text
-/tmp/space_assembly_ft_sensor_samples.csv
-```
-
-采样完成后，单独求解标定结果：
-
-```bash
-tools/solve_ft_calibration.sh
-```
-
-求解入口只依赖 CSV 以及自身加载的 robot/maintenance 配置快照，不要求 Franka state，也不启动 raw publisher，因此可在 hardware/control 停止后离线运行。
-
-默认输入/输出：
-
-```text
-/tmp/space_assembly_ft_sensor_samples.csv
-/tmp/space_assembly_ft_sensor_calibration.yaml
-```
-
-手动求解器输出一段未批准的标定 YAML。核对传感器序列号、残差、条件数、样本数和物理参数后，将整段复制到 `robot.yaml/ft_compensation_calibration`，再由审核人员把 `approved` 改为 `true`。不要只复制质量、质心和零偏而丢失身份及质量字段。
-
-如果需要清空旧样本，直接删除旧 CSV 后重新采集：
-
-```bash
-rm -f /tmp/space_assembly_ft_sensor_samples.csv
-```
-
-`single_pose_bias` 只用于通电检查和方向/量纲确认，不作为正式标定结果。
-
-## 关节目标自动采样
-
-如果已经确认一组 4-6 个安全关节姿态，也可以使用 libfranka 直连工具自动完成“逐点运动、静止采样、求解标定”。这条链路类似 `reset_home`，直接占用 Franka FCI，不启动 `franka_control`、`control.launch` 或自研 controller。
+正式标定只保留 libfranka 直连的一次性入口，自动完成“逐点运动、静止采样、求解标定和配置写回”。这条链路类似 `reset_home`，直接占用 Franka FCI，不启动 `franka_control`、`control.launch` 或自研 controller。
 
 配置文件：
 
@@ -180,8 +125,8 @@ ft_joint_calibration:
     - [q1, q2, q3, q4, q5, q6, q7]
 ```
 
-手动示教和自动关节姿态标定共用 `ft_calibration` 的采样质量与输出参数；
-`ft_joint_calibration` 只保留自动运动真正特有的速度和关节目标。字段缺失、拼写
+`ft_calibration` 保存采样质量与输出参数；`ft_joint_calibration` 保存自动运动的速度和
+关节目标。字段缺失、拼写
 错误或超出代码内固定上限都会在启动时被拒绝，不会回退到隐藏默认值。
 
 `joint_targets` 必须由现场确认安全。工具不会做 IK、碰撞检测或自动目标筛选。
@@ -214,7 +159,7 @@ tools/start_hardware.sh
 tools/start_control_stack.sh
 ```
 
-自动工具输出路径与手动流程一致：
+一次性工具输出：
 
 ```text
 /tmp/space_assembly_ft_sensor_samples.csv

@@ -18,7 +18,7 @@ space_assembly_common
 - `space_assembly_common`：`geometry`、`robot_config`、`ros_utils`、`trajectory`。
 - `space_assembly_control`：8 个实现单元，覆盖控制器入口、运行时、配置、安全、阻抗算法、Franka 模型、轨迹命令和硬件安全握手。
 - `space_assembly_runtime`：轨迹、benchmark、记录与启动策略库，加非实时节点和 libfranka 独立维护工具。
-- `space_assembly_sensor`：FT 采样处理、标定处理和 3 个 executable。
+- `space_assembly_sensor`：FT 采样/标定处理库，以及 raw/contact 两个 executable。
 - `space_assembly_bringup`：5 个 YAML 和 7 个 launch。
 
 `space_assembly_control` 不依赖 runtime。非实时 planner、CSV 记录和 libfranka 工具不能进入控制器依赖链。
