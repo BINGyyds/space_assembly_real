@@ -243,7 +243,6 @@ makeTrajectoryPoint(double time_from_start,
   point.body_acceleration.angular.x = sample.body_acceleration[3];
   point.body_acceleration.angular.y = sample.body_acceleration[4];
   point.body_acceleration.angular.z = sample.body_acceleration[5];
-  point.has_wrench = false;
   return point;
 }
 

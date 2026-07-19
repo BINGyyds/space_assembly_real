@@ -264,7 +264,7 @@ private:
   space_assembly_common::InterfaceNames interface_names_;
   std::string controller_name_ = "space_assembly_controller";
   std::string controller_manager_ns_ = "/controller_manager";
-  std::string default_profile_ = "benchmark";
+  std::string default_profile_ = "admittance_tracking";
   std::string command_id_ = "trajectory_command";
   std::string trajectory_profile_;
   std::string mode_name_ = "profile";

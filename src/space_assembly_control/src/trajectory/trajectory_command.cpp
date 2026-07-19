@@ -43,8 +43,6 @@ bool validLimits(const TrajectoryValidationLimits &limits) {
          nonnegativeFinite(limits.max_angular_twist) &&
          nonnegativeFinite(limits.max_linear_acceleration) &&
          nonnegativeFinite(limits.max_angular_acceleration) &&
-         nonnegativeFinite(limits.max_force) &&
-         nonnegativeFinite(limits.max_torque) &&
          nonnegativeFinite(limits.quaternion_norm_tolerance);
 }
 
@@ -85,9 +83,8 @@ bool validatePoint(const space_assembly_msgs::ReferenceTrajectoryPoint &point,
   if (!finiteVector(point.body_twist.linear) ||
       !finiteVector(point.body_twist.angular) ||
       !finiteVector(point.body_acceleration.linear) ||
-      !finiteVector(point.body_acceleration.angular) ||
-      !finiteVector(point.wrench.force) || !finiteVector(point.wrench.torque)) {
-    setDetail(detail, "kinematics_and_wrench_must_be_finite");
+      !finiteVector(point.body_acceleration.angular)) {
+    setDetail(detail, "kinematics_must_be_finite");
     return false;
   }
   if (vectorNorm(point.body_twist.linear) > limits.max_linear_twist ||
@@ -100,11 +97,6 @@ bool validatePoint(const space_assembly_msgs::ReferenceTrajectoryPoint &point,
       vectorNorm(point.body_acceleration.angular) >
           limits.max_angular_acceleration) {
     setDetail(detail, "acceleration_limit_exceeded");
-    return false;
-  }
-  if (vectorNorm(point.wrench.force) > limits.max_force ||
-      vectorNorm(point.wrench.torque) > limits.max_torque) {
-    setDetail(detail, "wrench_limit_exceeded");
     return false;
   }
   *point_time = time;

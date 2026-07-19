@@ -14,7 +14,6 @@
 #include <franka_msgs/FrankaState.h>
 #include <geometry_msgs/Wrench.h>
 #include <ros/time.h>
-#include <space_assembly_msgs/BenchmarkStatus.h>
 
 namespace space_assembly_runtime {
 namespace recording {
@@ -289,8 +288,6 @@ struct ContactBoundary {
 std::string sanitizePathToken(const std::string &value);
 std::string localTimestampString();
 bool createDirectories(const std::string &path);
-std::string
-benchmarkSummaryYaml(const space_assembly_msgs::BenchmarkStatus &status);
 
 PoseRow poseRowFromTransform(const Eigen::Matrix4d &transform, double t = kNaN);
 PoseRow poseError(const PoseRow &desired, const PoseRow &actual);

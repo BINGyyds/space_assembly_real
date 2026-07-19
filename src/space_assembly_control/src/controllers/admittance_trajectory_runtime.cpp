@@ -1,6 +1,5 @@
 #include "space_assembly_control/admittance_trajectory_runtime.h"
 
-#include <algorithm>
 #include <chrono>
 #include <limits>
 #include <utility>
@@ -10,21 +9,8 @@
 #include <space_assembly_common/trajectory.h>
 
 namespace space_assembly_control {
-namespace {
-
 namespace reference_trajectory = space_assembly_common::reference_trajectory;
 namespace transformations = space_assembly_common::transformations;
-
-bool containsFeedforwardWrench(
-    const space_assembly_msgs::ReferenceTrajectory &trajectory) noexcept {
-  return std::any_of(
-      trajectory.points.begin(), trajectory.points.end(),
-      [](const space_assembly_msgs::ReferenceTrajectoryPoint &point) {
-        return point.has_wrench;
-      });
-}
-
-} // namespace
 
 bool AdmittanceTrajectoryRuntime::init(
     ros::NodeHandle &public_node_handle, const std::string &base_frame_id,
@@ -160,13 +146,6 @@ void AdmittanceTrajectoryRuntime::trajectoryCallback(
                     << message->trajectory_id << "`: " << detail);
     return;
   }
-  if (containsFeedforwardWrench(*message)) {
-    ROS_WARN_STREAM("AdmittanceTrajectoryRuntime: trajectory `"
-                    << message->trajectory_id
-                    << "` contains impedance feedforward wrench; admittance "
-                       "control ignores it");
-  }
-
   command.generation = generation;
   if (!trajectory_mailbox_.submit(std::move(command))) {
     ROS_WARN_STREAM("AdmittanceTrajectoryRuntime: rejected trajectory `"

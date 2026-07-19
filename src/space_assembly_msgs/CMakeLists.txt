@@ -10,10 +10,7 @@ find_package(catkin REQUIRED COMPONENTS
 add_message_files(
   FILES
   CartesianWaypoint.msg
-  BenchmarkStatus.msg
   ContactState.msg
-  ControllerDiagnostics.msg
-  ControllerStatus.msg
   FtWrenchStamped.msg
   PlannerStatus.msg
   ReferenceTrajectory.msg

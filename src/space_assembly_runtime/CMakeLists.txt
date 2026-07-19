@@ -18,6 +18,7 @@ find_package(catkin REQUIRED COMPONENTS
 )
 
 find_package(Eigen3 REQUIRED)
+set(Eigen3_INCLUDE_DIRS ${EIGEN3_INCLUDE_DIRS})
 find_package(Franka REQUIRED)
 find_package(yaml-cpp REQUIRED)
 
@@ -28,7 +29,6 @@ catkin_package(
     space_assembly_runtime_policies
     space_assembly_runtime_trajectory
     space_assembly_runtime_recording
-    space_assembly_runtime_benchmark
   CATKIN_DEPENDS
     controller_manager_msgs
     franka_msgs
@@ -66,14 +66,9 @@ add_library(space_assembly_runtime_recording
   src/recording.cpp
 )
 
-add_library(space_assembly_runtime_benchmark
-  src/benchmark.cpp
-)
-
 add_executable(cartesian_planner src/nodes/cartesian_planner.cpp)
 add_executable(planner_command_sender src/nodes/planner_command_sender.cpp)
 add_executable(contact_detector src/nodes/contact_detector.cpp)
-add_executable(controller_watchdog src/nodes/controller_watchdog.cpp)
 add_executable(robot_profile_static_tf_publisher
   src/nodes/robot_profile_static_tf_publisher.cpp
 )
@@ -82,33 +77,24 @@ add_executable(trajectory_tracking_recorder src/nodes/trajectory_tracking_record
 add_executable(reset_home src/tools/reset_home.cpp)
 add_executable(set_franka_load src/tools/set_franka_load.cpp)
 add_executable(ft_sensor_joint_pose_calibrator src/tools/ft_joint_calibrator.cpp)
-add_executable(capture_benchmark_target
-  src/tools/capture_benchmark_target.cpp
-)
-add_executable(benchmark_runner src/nodes/benchmark_runner.cpp)
 
 set(runtime_targets
   space_assembly_runtime_startup_config
   space_assembly_runtime_policies
   space_assembly_runtime_trajectory
   space_assembly_runtime_recording
-  space_assembly_runtime_benchmark
   cartesian_planner
   planner_command_sender
   contact_detector
-  controller_watchdog
   robot_profile_static_tf_publisher
   experiment_recorder
   trajectory_tracking_recorder
   reset_home
   set_franka_load
   ft_sensor_joint_pose_calibrator
-  capture_benchmark_target
-  benchmark_runner
 )
 foreach(target IN LISTS runtime_targets)
-  if("${target}" STREQUAL "space_assembly_runtime_policies" OR
-     "${target}" STREQUAL "controller_watchdog")
+  if("${target}" STREQUAL "space_assembly_runtime_policies")
     target_compile_features(${target} PRIVATE cxx_std_14)
   else()
     target_compile_features(${target} PRIVATE cxx_std_17)
@@ -119,15 +105,10 @@ endforeach()
 target_link_libraries(space_assembly_runtime_trajectory ${catkin_LIBRARIES} yaml-cpp)
 target_link_libraries(space_assembly_runtime_startup_config ${catkin_LIBRARIES})
 target_link_libraries(space_assembly_runtime_policies ${catkin_LIBRARIES})
-target_link_libraries(space_assembly_runtime_recording ${catkin_LIBRARIES} yaml-cpp)
-target_link_libraries(space_assembly_runtime_benchmark ${catkin_LIBRARIES})
+target_link_libraries(space_assembly_runtime_recording ${catkin_LIBRARIES})
 target_link_libraries(cartesian_planner space_assembly_runtime_trajectory ${catkin_LIBRARIES} yaml-cpp)
 target_link_libraries(planner_command_sender ${catkin_LIBRARIES} yaml-cpp)
 target_link_libraries(contact_detector
-  space_assembly_runtime_policies
-  ${catkin_LIBRARIES}
-)
-target_link_libraries(controller_watchdog
   space_assembly_runtime_policies
   ${catkin_LIBRARIES}
 )
@@ -135,7 +116,6 @@ target_link_libraries(robot_profile_static_tf_publisher ${catkin_LIBRARIES})
 target_link_libraries(experiment_recorder
   space_assembly_runtime_recording
   ${catkin_LIBRARIES}
-  yaml-cpp
 )
 target_link_libraries(trajectory_tracking_recorder space_assembly_runtime_recording ${catkin_LIBRARIES})
 target_link_libraries(reset_home
@@ -152,14 +132,6 @@ target_link_libraries(ft_sensor_joint_pose_calibrator
   space_assembly_runtime_recording
   ${catkin_LIBRARIES}
   Franka::Franka
-)
-target_link_libraries(capture_benchmark_target
-  space_assembly_runtime_benchmark
-  ${catkin_LIBRARIES}
-)
-target_link_libraries(benchmark_runner
-  space_assembly_runtime_benchmark
-  ${catkin_LIBRARIES}
 )
 install(TARGETS ${runtime_targets}
   ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}

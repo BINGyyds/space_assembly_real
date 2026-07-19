@@ -1,7 +1,7 @@
 schema_version: 1
 
 trajectory:
-  default_profile: benchmark
+  default_profile: admittance_tracking
   planner:
     backend: decoupled
     trajectory_dt: 0.005
@@ -37,17 +37,6 @@ trajectory:
       relative_delta_body: [-0.01, 0.0, 0.0, 0.0, 0.0, 0.0]
       segment_durations: [5.0]
       trajectory_dt: 0.005
-    benchmark:
-      mode: multi_cartesian
-      prepend_current_pose: true
-      hold_last_point: true
-      segment_durations: [20.0, 11.0]
-      trajectory_dt: 0.005
-      waypoints:
-        - position: [-0.107439320, -0.094432253, 0.335264111]
-          orientation: [-0.037002647, -0.011199266, 0.287840776]
-        - position: [-0.107439320, -0.094432253, 0.235264111]
-          orientation: [-0.037002647, -0.011199266, 0.287840776]
     circle_test:
       mode: circle_xy
       hold_last_point: true
@@ -101,90 +90,3 @@ recording:
     # 轨迹结束后继续记录一段收敛过程，单位 s。
     post_record_duration: 5.0
     write_header: true
-
-# Benchmark 真实目标配置：
-# - frame_id: 完全对接时 attachment 目标位姿的父坐标系，必须与 robot.base_frame_id 一致。
-# - approved: 只有人工示教、核对并显式改为 true 后才允许执行 trial。
-# - position: 完全对接时 attachment 原点在 base frame 下的位置，单位 m。
-# - orientation_xyzw: 完全对接时 attachment 在 base frame 下的四元数，顺序固定为 [x, y, z, w]。
-benchmark:
-  true_target:
-    frame_id: panda_link0
-    approved: false
-    position: [0.0, 0.0, 0.0]
-    orientation_xyzw: [0.0, 0.0, 0.0, 1.0]
-
-  # 虚拟手眼相机配置：
-  # - parent_frame_id: 相机固定安装的父 frame，当前固定为 attachment。
-  # - position: 相机原点相对 attachment 的位置，表达在 attachment 中，单位 m。
-  # - rpy_deg: 相机相对 attachment 的 ZYX roll/pitch/yaw，单位 deg。
-  virtual_camera:
-    parent_frame_id: attachment
-    position: [-0.08, 0.0, 0.10]
-    rpy_deg: [0.0, 0.0, 0.0]
-
-  # 标称手眼感知精度：
-  # - 只用于记录实验采用的误差尺度，不直接参与偏置计算。
-  # - translation_camera_m / rpy_camera_deg 均表达在冻结的相机 frame 中。
-  nominal_accuracy:
-    translation_camera_m: [0.002, 0.002, 0.005]
-    rpy_camera_deg: [0.5, 0.5, 1.0]
-
-  # Home 起点检查：
-  # - 当前关节角与 robot.home_joint_position 的逐轴最大允许误差，单位 rad。
-  home_check:
-    joint_tolerance: 0.03
-
-  # Benchmark 两段笛卡尔轨迹：
-  # - approach_distance: approach 点沿估计目标 attachment +z 方向的退让距离，单位 m。
-  # - approach_duration: 当前位姿到 approach 点的时间，单位 s。
-  # - insertion_duration: approach 点到估计目标的时间，单位 s。
-  trajectory:
-    approach_distance: 0.10
-    approach_duration: 20.0
-    insertion_duration: 11.0
-
-  # 成功与软件中止判据：
-  # - axial_tolerance: 实际 attachment 在真实目标 frame 下的轴向误差上限，单位 m。
-  # - stable_duration: 轴向误差和成功力阈值同时满足的连续时间，单位 s。
-  # - success_force_limit: 成功稳定窗口内允许的力范数上限，单位 N。
-  # - abort_force_limit: 超过后请求 controller cancel 的软件阈值，单位 N，不代替 Franka 硬件保护。
-  # - post_trajectory_timeout: 轨迹结束后等待成功条件成立的最长时间，单位 s。
-  success:
-    axial_tolerance: 0.001
-    stable_duration: 2.0
-    success_force_limit: 15.0
-    abort_force_limit: 30.0
-    post_trajectory_timeout: 5.0
-
-  # Benchmark 非实时运行时参数：
-  # - wait_timeout: 等待机器人、控制器、planner、wrench 和 recorder ready 的最长时间，单位 s。
-  # - *_timeout: 对应输入最后一次收到后的允许时间，单位 s。
-  # - status_publish_rate: benchmark 状态发布频率，单位 Hz。
-  # - terminal_publish_duration: 终态持续发布时间，保证 recorder 落盘，单位 s。
-  runtime:
-    wait_timeout: 30.0
-    state_timeout: 0.10
-    wrench_timeout: 0.10
-    controller_status_timeout: 0.20
-    planner_status_timeout: 1.50
-    status_publish_rate: 20.0
-    terminal_publish_duration: 1.0
-
-  # 相机 frame 左乘偏置组：
-  # - translation_camera: 平移偏置，表达在冻结的相机 frame 中，单位 m。
-  # - rpy_camera_deg: ZYX roll/pitch/yaw 偏置，表达在冻结的相机 frame 中，单位 deg。
-  bias_profiles:
-    B00: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
-    B01: {translation_camera: [0.004, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
-    B02: {translation_camera: [-0.004, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
-    B03: {translation_camera: [0.0, 0.004, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
-    B04: {translation_camera: [0.0, -0.004, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
-    B05: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [1.0, 0.0, 0.0]}
-    B06: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [-1.0, 0.0, 0.0]}
-    B07: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 1.0, 0.0]}
-    B08: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, -1.0, 0.0]}
-    B09: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 2.0]}
-    B10: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, -2.0]}
-    B11: {translation_camera: [0.002, -0.002, 0.0], rpy_camera_deg: [0.5, -0.5, 1.0]}
-    B12: {translation_camera: [-0.002, 0.002, 0.0], rpy_camera_deg: [-0.5, 0.5, -1.0]}

@@ -1,8 +1,5 @@
 # 负载设置完成后提供的只读硬件就绪状态。
-# safety_profile 字段为兼容旧接口保留，当前固定为空字符串和 0。
 ---
 bool ready
 string robot_profile_id
-string safety_profile_id
-int32 safety_profile_version
 string detail

@@ -90,7 +90,7 @@ private:
     planner_node.param<std::string>("backend", builder_config_.backend,
                                     "decoupled");
     trajectory_node.param<std::string>("default_profile", default_profile_,
-                                       "benchmark");
+                                       "admittance_tracking");
     planner_node.param("trajectory_dt", builder_config_.trajectory_dt,
                        builder_config_.trajectory_dt);
     planner_node.param("trajectory_start_delay",

@@ -161,7 +161,7 @@ python3 src/tools/merge_compile_commands.py
 source devel/setup.bash
 ```
 
-Release 编译是 Franka 1 kHz torque control 的真机默认要求。`CMAKE_EXPORT_COMPILE_COMMANDS=ON` 会让各 package build 目录生成 clangd 所需的 `compile_commands.json`。未优化编译可能让 Cartesian impedance 的 Eigen、LDLT 和 pseudo-inverse 计算超过实时周期，触发 `communication_constraints_violation`。
+Release 编译是 Franka 1 kHz 关节位置导纳控制的真机默认要求。`CMAKE_EXPORT_COMPILE_COMMANDS=ON` 会让各 package build 目录生成 clangd 所需的 `compile_commands.json`。未优化编译可能让运动学、导纳积分和固定阻尼 DLS 超过实时周期，触发 `communication_constraints_violation`。
 
 `catkin build` 用于编译 ROS 工作区。`merge_compile_commands.py` 会把各 package 的编译数据库合并到：
 
@@ -184,7 +184,7 @@ rospack find space_assembly_control
 rospack plugins --attrib=plugin controller_interface | grep space_assembly_control
 
 roslaunch --dump-params space_assembly_bringup control.launch \
-  control_mode:=impedance impedance_algorithm:=se3 start_planner:=false
+  admittance_algorithm:=se3 start_planner:=false
 roslaunch --dump-params space_assembly_bringup command.launch mode:=hold_current_tcp
 ```
 

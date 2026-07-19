@@ -179,7 +179,7 @@ tools/start_ft_contact_publisher.sh
 
 `ft_sensor_contact_wrench_publisher` 仍然需要订阅 `/franka_state_controller/franka_states` 来计算当前 `attachment` 姿态。实际实验时，需要先由 `tools/start_hardware.sh` 提供 Franka state；补偿入口本身不启动 `franka_control`。
 
-补偿入口会自行加载 robot/experiment 配置快照，不要求启动 torque controller 或 planner，也不要同时启动单独的 raw publisher。
+补偿入口会自行加载 robot/experiment 配置快照，不要求启动导纳控制器或 planner，也不要同时启动单独的 raw publisher。
 
 补偿公式为：
 
@@ -202,7 +202,7 @@ ft_contact:
 
 ## 接触监测与控制隔离
 
-确认补偿后的 contact wrench 在无接触时接近零、手动推力方向正确后，可将 `/space_assembly/ft_sensor/contact_wrench` 接入 Foxglove、`contact_detector`、实验 recorder 或位置导纳控制器。力矩阻抗控制器不订阅该信号，不会把 measured/contact wrench 与 trajectory 前馈 wrench 混合。
+确认补偿后的 contact wrench 在无接触时接近零、手动推力方向正确后，可将 `/space_assembly/ft_sensor/contact_wrench` 接入 Foxglove、`contact_detector`、实验 recorder 和位置导纳控制器。导纳控制器校验消息 frame 与新鲜度后，将它作为唯一的六维外力输入。
 
 `contact_detector` 不会让去抖状态跨越超过 50 ms 的断流、硬件帧号重启或
 时钟回拨；steady-time watchdog 在断流或输入被拒绝后主动发布一次
@@ -216,11 +216,11 @@ Franka 位姿同样使用 50 ms source/receipt TTL，并在 FT source stamp 两�
 容量受限的两级 pending 队列最多等待 50 ms；硬件 epoch/时钟/gap 变化会清除
 旧 pending，边界点不会跨断流或 source frame 跳变插值。
 
-当前控制器唯一的六维前馈输入来自 `ReferenceTrajectoryPoint.has_wrench/wrench`；采样后在 `/space_assembly/control/status` 中发布为 `feedforward_wrench_desired_tcp`。其数值沿当前期望 attachment/TCP 轴表达，是 trajectory 命令数据，不是 FT 测量值。
+轨迹消息只包含 pose、body twist 和 body acceleration，不携带力命令。轨迹激活时，contact wrench 会转换到当前 nominal TCP frame 后驱动柔顺偏移。
 
 ## 验证
 
 - 无接触、多姿态下，`/space_assembly/ft_sensor/contact_wrench` 应接近零。
 - 手动沿传感器已知轴向轻推，Foxglove 中显示的力方向必须和坐标系定义一致。
 - 如果标定得到非正质量，优先检查 raw wrench 的符号、单位和 `R_T_S` 定义。
-- contact wrench 只用于监测、检测和记录，不进入实时控制力矩路径。
+- contact wrench 会进入导纳外环，但不会作为关节力矩命令直接下发。

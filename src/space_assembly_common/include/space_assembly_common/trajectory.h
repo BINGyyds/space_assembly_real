@@ -16,10 +16,6 @@ struct ReferenceTrajectorySample {
   Eigen::Matrix4d transform = Eigen::Matrix4d::Identity();
   lie_group::Vector6d body_twist = lie_group::Vector6d::Zero();
   lie_group::Vector6d body_acceleration = lie_group::Vector6d::Zero();
-  bool has_feedforward_wrench = false;
-  // 前馈 wrench 表达在该采样点的期望 TCP 坐标系中。
-  lie_group::Vector6d feedforward_wrench_desired_tcp =
-      lie_group::Vector6d::Zero();
 };
 
 bool sample(const space_assembly_msgs::ReferenceTrajectory &trajectory,

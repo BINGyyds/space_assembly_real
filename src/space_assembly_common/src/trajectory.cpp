@@ -9,30 +9,6 @@ namespace space_assembly_common {
 namespace reference_trajectory {
 namespace {
 
-template <typename VectorType>
-bool interpolateOptional(bool has_start, const VectorType &start, bool has_end,
-                         const VectorType &end, double alpha,
-                         VectorType *output) {
-  if (has_start && has_end) {
-    *output = (1.0 - alpha) * start + alpha * end;
-    return true;
-  }
-  if (alpha < 0.5 && has_start) {
-    *output = start;
-    return true;
-  }
-  if (has_end) {
-    *output = end;
-    return true;
-  }
-  if (has_start) {
-    *output = start;
-    return true;
-  }
-  *output = VectorType::Zero();
-  return false;
-}
-
 ReferenceTrajectorySample
 pointFromMessage(const space_assembly_msgs::ReferenceTrajectoryPoint &point) {
   ReferenceTrajectorySample sample;
@@ -41,11 +17,6 @@ pointFromMessage(const space_assembly_msgs::ReferenceTrajectoryPoint &point) {
   sample.body_twist = transformations::vectorFromTwist(point.body_twist);
   sample.body_acceleration =
       transformations::vectorFromAccel(point.body_acceleration);
-  sample.has_feedforward_wrench = point.has_wrench;
-  if (sample.has_feedforward_wrench) {
-    sample.feedforward_wrench_desired_tcp =
-        transformations::vectorFromWrench(point.wrench);
-  }
   return sample;
 }
 
@@ -103,12 +74,6 @@ bool sample(const space_assembly_msgs::ReferenceTrajectory &trajectory,
       (1.0 - alpha) * lower_sample.body_twist + alpha * upper_sample.body_twist;
   result.body_acceleration = (1.0 - alpha) * lower_sample.body_acceleration +
                              alpha * upper_sample.body_acceleration;
-  result.has_feedforward_wrench = interpolateOptional(
-      lower_sample.has_feedforward_wrench,
-      lower_sample.feedforward_wrench_desired_tcp,
-      upper_sample.has_feedforward_wrench,
-      upper_sample.feedforward_wrench_desired_tcp, alpha,
-      &result.feedforward_wrench_desired_tcp);
   *output = result;
   return true;
 }

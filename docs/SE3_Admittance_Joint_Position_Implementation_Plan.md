@@ -173,11 +173,11 @@ joint_reference_limiter.h/.cpp
 启动命令：
 
 ```bash
-tools/start_control_stack.sh control_mode:=admittance admittance_algorithm:=decoupled
-tools/start_control_stack.sh control_mode:=admittance admittance_algorithm:=se3
+tools/start_control_stack.sh admittance_algorithm:=decoupled
+tools/start_control_stack.sh admittance_algorithm:=se3
 ```
 
-当前导纳模式会启动 planner 并支持 `send_hold_command.sh` / `send_trajectory_command.sh`；watchdog 仍只服务会发布 `ControllerStatus` 的阻抗模式。
+控制入口会启动 planner，并支持 `send_hold_command.sh` / `send_trajectory_command.sh`。
 
 ## 9. 配置
 

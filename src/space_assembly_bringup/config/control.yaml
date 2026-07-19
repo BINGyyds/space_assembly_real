@@ -1,26 +1,5 @@
 schema_version: 1
 
-# 阻抗参数坐标说明：
-# - stiffness / damping 顺序固定为 [x, y, z, rx, ry, rz]。
-# - 六个方向始终沿轨迹当前期望 attachment/TCP 坐标轴定义，不提供运行时 frame 选择。
-# - classical 算法内部转换到 base/world；SE(3) 算法内部转换到当前 TCP body frame。
-impedance:
-  # 力矩阻抗控制算法；由 control.launch 的 impedance_algorithm 选择其一。
-  algorithms:
-    classical:
-      stiffness: [200.0, 200.0, 200.0, 100.0, 100.0, 100.0]
-      damping: [50.0, 50.0, 50.0, 20.0, 20.0, 20.0]
-      nullspace:
-        stiffness: 1.0
-        damping: 0.5
-    se3:
-      stiffness: [200.0, 200.0, 200.0, 100.0, 100.0, 100.0]
-      damping: [50.0, 50.0, 50.0, 20.0, 20.0, 20.0]
-      apparent_inertia: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
-      nullspace:
-        stiffness: 1.0
-        damping: 0.5
-
 admittance:
   # 最小关节位置导纳；由 control.launch 选择 decoupled 或 se3。
   # - 未收到轨迹时，平衡点是 controller 启动或最近取消时的 attachment 位姿。
@@ -61,15 +40,3 @@ admittance:
   joint_reference:
     position_lower: [-2.85, -1.70, -2.85, -3.00, -2.85, -0.01, -2.85]
     position_upper: [2.85, 1.70, 2.85, -0.10, 2.85, 3.70, 2.85]
-
-filters:
-  # 设为 0.0 时禁用 Jdot*qdot 补偿，用于真机 A/B 排查数值微分噪声。
-  jacobian_dot_cutoff_hz: 0.0
-
-# 非实时控制诊断：
-# - enabled: 发布控制中间量，不改变 1 kHz 控制律。
-# - publish_rate: diagnostics topic 发布频率，单位 Hz。
-# - topic 包含期望/实际 body twist、任务/零空间/Coriolis 力矩、限幅前后力矩和 Jdot*qdot。
-diagnostics:
-  enabled: true
-  publish_rate: 100.0

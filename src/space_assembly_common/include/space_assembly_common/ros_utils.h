@@ -13,10 +13,7 @@ namespace space_assembly_common {
 /** 由同一已校验命名空间派生的公共业务接口。 */
 struct InterfaceNames {
   std::string trajectory;
-  std::string controller_status;
   std::string controller_cancel;
-  std::string controller_diagnostics;
-  std::string admittance_diagnostics;
   std::string planner_command;
   std::string planner_status;
   std::string raw_wrench;
@@ -24,8 +21,6 @@ struct InterfaceNames {
   std::string contact_state;
   std::string trajectory_error;
   std::string hardware_safety_status;
-  std::string benchmark_status;
-  std::string benchmark_cancel;
 };
 
 /**

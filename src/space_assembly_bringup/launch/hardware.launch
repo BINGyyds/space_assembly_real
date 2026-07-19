@@ -5,16 +5,11 @@
   <arg name="load_gripper" default="false" />
   <arg name="xacro_args" default="" />
 
-  <!-- 机器人、负载和软件控制配置只有一个正式来源。 -->
+  <!-- 机器人与负载配置只有一个正式来源。 -->
   <group ns="/space_assembly/config/robot" clear_params="true">
     <rosparam command="load"
               file="$(find space_assembly_bringup)/config/robot.yaml" />
   </group>
-  <group ns="/space_assembly/config/safety" clear_params="true">
-    <rosparam command="load"
-              file="$(find space_assembly_bringup)/config/safety.yaml" />
-  </group>
-
   <include file="$(find franka_control)/launch/franka_control.launch">
     <arg name="robot_ip" value="$(arg robot_ip)" />
     <arg name="robot" value="$(arg robot)" />

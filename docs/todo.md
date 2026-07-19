@@ -2,10 +2,7 @@
 2. [x] 完成六包重构、类型化轨迹命令、固定配置根和统一 trajectory sampler。
 3. [x] 修正 body/world 几何 twist 语义、轨迹启动延迟和螺旋首末连续性。
 4. [ ] 用 `single_test` 依次验证 10 mm 单轴平移和 5 deg 单轴旋转，达到首轮跟踪验收指标。
-5. [x] 实现 benchmark 真实目标采集、固定相机偏置、单 trial runner、安全判定和结果汇总基础设施。
-6. [ ] 完成 `B00-B12` pilot，筛选正式偏置组并冻结 controller/planner 参数。
-7. [ ] 完成正式 benchmark 重复实验，验证带先验误差的 direct insertion baseline。
-8. [ ] 用 `spiral_collection` 轨迹采集真实接触边界点，完成离线流形校准和最终论文实验。
+5. [ ] 用 `spiral_collection` 轨迹采集真实接触边界点，完成离线流形校准和最终论文实验。
 
 
 ## 真机数据采集与接触边界点云
@@ -61,11 +58,8 @@ C++ 优先原则：
 - 在线修正必须限幅，例如限制单次平移和旋转修正，并通过 planner 生成下一段轨迹，不能直接改 controller 当前 reference。
 - 如果 estimator 计算较重，需要控制运行频率，并避免占用 `franka_control` 实时线程所在 CPU 资源。
 
-benchmark 与螺旋探索轨迹：
+螺旋探索轨迹：
 
-- benchmark 正式入口为 `tools/run_benchmark_trial.sh bias_id:=Bxx repeat_index:=n`。
-- runner 在固定 home 观察位姿应用相机 frame 左乘偏置，并发送绝对 `approach -> final` 多点轨迹；成功始终相对人工确认的真实目标判定。
-- benchmark 基础设施已完成，但 `B00-B12` pilot、偏置筛选、参数冻结和正式重复实验尚未完成。
 - 离线接触流形采集新增 `spiral_exploration` planner 模式，手动触发，不做接触自动触发状态机。
 - `spiral_exploration` 参考仿真 `PegSpiralPoseTrajectory`：stage1/stage2 两段半径和 z 深度变化，并叠加 roll/pitch/yaw 正弦姿态振荡。
 - 真机首测螺旋探索时先使用小半径、零姿态振荡，确认接触力和轨迹无异常后再接近仿真默认参数。
@@ -76,7 +70,7 @@ benchmark 与螺旋探索轨迹：
 - 手动推力超过阈值后 `contact=true`。
 - 运行轨迹时 `robot_timeseries.csv` 连续记录。
 - 接触时 `contact_boundary_points.csv` 追加有效点。
-- 所有数据采集节点不连接 FCI，不影响 `franka_control` 和 torque controller。
+- 所有数据采集节点不连接 FCI，不影响 `franka_control` 和导纳控制器。
 
 
 # 面向特定空间望远镜模块化对接接口的接触构型流形实验与论文执行方案
@@ -128,11 +122,11 @@ SE(3) 接触流形配准，估计接口相对位姿 T_hat
         ↓
 计算 confidence / uncertainty
         ↓
-可信：SE(3) 阻抗控制对齐并插入
+可信：SE(3) 导纳控制对齐并插入
 不可信：继续探测或安全回退
 ```
 
-Kim 等人的 SE(3) 阻抗控制框架建议放在最底层，作为所有方法共享的执行层。它的作用是保证接触探索和插入过程中的低力、稳定和几何一致控制，但不要写成独立贡献。论文里可以说：所有 baseline 与本文方法均使用相同的 SE(3)-consistent impedance controller，因此实验差异主要来自位姿估计和流形校准，而不是控制器调参。
+SE(3) 导纳控制放在最底层，作为所有方法共享的执行层。它的作用是保证接触探索和插入过程中的低力、稳定和几何一致控制，但不写成独立贡献。所有 baseline 与本文方法使用相同控制配置，使实验差异主要来自位姿估计和流形校准。
 
 ---
 
@@ -293,11 +287,11 @@ sim_manifold/
 | Insert | 若可信，先小幅回退，再对齐，最后沿插入轴插入 |
 | Re-probe / Abort | 若不可信或力过大，追加探测或安全停止 |
 
-Kim 风格的 SE(3) 阻抗控制可以放在 Approach、Probe 和 Insert 的执行层中。建议使用三组固定阻抗参数：低刚度探测、高刚度对齐、中等刚度插入。关键是所有方法组都使用同一组参数，不要让控制器成为不可控变量。
+SE(3) 导纳控制可以放在 Approach、Probe 和 Insert 的执行层中。建议为探测、对齐和插入冻结对应的虚拟惯量、阻尼与刚度。关键是所有方法组使用同一组参数，不让控制器成为不可控变量。
 
 论文中可以这样表述：
 
-> The SE(3)-consistent impedance controller is used as a common execution layer for all methods. The proposed contribution lies in contact-manifold calibration, registration, and confidence-gated insertion rather than in low-level impedance control.
+> The SE(3) admittance controller is used as a common execution layer for all methods. The proposed contribution lies in contact-manifold calibration, registration, and confidence-gated insertion rather than in low-level control.
 
 ---
 
@@ -428,7 +422,7 @@ III. Method
    A. Simulation-generated contact configuration manifold
    B. Few-shot real contact boundary calibration
    C. SE(3) registration and confidence estimation
-   D. Impedance-based probing and insertion execution
+   D. Admittance-based probing and insertion execution
 
 IV. Experiments
    - interface and real-robot setup

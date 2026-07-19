@@ -9,68 +9,16 @@
 #include <cmath>
 #include <ctime>
 #include <iomanip>
-#include <stdexcept>
 #include <sys/stat.h>
 #include <sys/types.h>
 
 #include <space_assembly_common/geometry.h>
-#include <yaml-cpp/yaml.h>
 
 namespace space_assembly_runtime {
 namespace recording {
 
 namespace math_utils = space_assembly_common::math_utils;
 namespace transformations = space_assembly_common::transformations;
-
-namespace {
-
-const char *benchmarkStateName(std::uint8_t state) {
-  switch (state) {
-  case space_assembly_msgs::BenchmarkStatus::STATE_WAITING_READY:
-    return "waiting_ready";
-  case space_assembly_msgs::BenchmarkStatus::STATE_CHECKING_HOME:
-    return "checking_home";
-  case space_assembly_msgs::BenchmarkStatus::STATE_CAPTURING_OBSERVATION:
-    return "capturing_observation";
-  case space_assembly_msgs::BenchmarkStatus::STATE_EXECUTING:
-    return "executing";
-  case space_assembly_msgs::BenchmarkStatus::STATE_STABILIZING:
-    return "stabilizing";
-  case space_assembly_msgs::BenchmarkStatus::STATE_SUCCESS:
-    return "success";
-  case space_assembly_msgs::BenchmarkStatus::STATE_FAILED:
-    return "failed";
-  case space_assembly_msgs::BenchmarkStatus::STATE_ABORTED:
-    return "aborted";
-  default:
-    return "unknown";
-  }
-}
-
-YAML::Node vectorNode(double x, double y, double z) {
-  YAML::Node output(YAML::NodeType::Sequence);
-  output.push_back(x);
-  output.push_back(y);
-  output.push_back(z);
-  return output;
-}
-
-YAML::Node poseNode(const geometry_msgs::Pose &pose,
-                    const std::string &frame_id) {
-  YAML::Node output(YAML::NodeType::Map);
-  output["frame_id"] = frame_id;
-  output["position"] =
-      vectorNode(pose.position.x, pose.position.y, pose.position.z);
-  YAML::Node orientation(YAML::NodeType::Sequence);
-  orientation.push_back(pose.orientation.x);
-  orientation.push_back(pose.orientation.y);
-  orientation.push_back(pose.orientation.z);
-  orientation.push_back(pose.orientation.w);
-  output["orientation_xyzw"] = orientation;
-  return output;
-}
-
-} // namespace
 
 std::string sanitizePathToken(const std::string &value) {
   std::string output;
@@ -121,43 +69,6 @@ bool createDirectories(const std::string &path) {
     begin = end + 1;
   }
   return true;
-}
-
-std::string
-benchmarkSummaryYaml(const space_assembly_msgs::BenchmarkStatus &status) {
-  YAML::Node summary(YAML::NodeType::Map);
-  summary["trial_id"] = status.trial_id;
-  summary["bias_id"] = status.bias_id;
-  summary["repeat_index"] = status.repeat_index;
-  summary["state"] = benchmarkStateName(status.state);
-  summary["success"] = static_cast<bool>(status.success);
-  summary["failure_reason"] = status.failure_reason;
-  summary["elapsed_time"] = status.elapsed_time;
-  summary["axial_error"] = status.axial_error;
-  summary["force_norm"] = status.force_norm;
-  summary["peak_force_norm"] = status.peak_force_norm;
-  summary["stable_elapsed_time"] = status.stable_elapsed_time;
-  summary["home_camera_target_distance"] = status.home_camera_target_distance;
-
-  YAML::Node bias(YAML::NodeType::Map);
-  bias["translation_camera"] = vectorNode(status.bias_translation_camera.x,
-                                          status.bias_translation_camera.y,
-                                          status.bias_translation_camera.z);
-  bias["rpy_camera_deg"] =
-      vectorNode(status.bias_rpy_camera_deg.x, status.bias_rpy_camera_deg.y,
-                 status.bias_rpy_camera_deg.z);
-  summary["bias"] = bias;
-  summary["true_target"] =
-      poseNode(status.true_target_pose, status.header.frame_id);
-  summary["estimated_target"] =
-      poseNode(status.estimated_target_pose, status.header.frame_id);
-
-  YAML::Emitter emitter;
-  emitter << summary;
-  if (!emitter.good()) {
-    throw std::runtime_error("failed to emit benchmark summary YAML");
-  }
-  return emitter.c_str();
 }
 
 PoseRow poseRowFromTransform(const Eigen::Matrix4d &transform, double t) {

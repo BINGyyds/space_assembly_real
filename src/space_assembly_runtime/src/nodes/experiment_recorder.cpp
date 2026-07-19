@@ -1,13 +1,9 @@
 #include <algorithm>
-#include <cerrno>
 #include <chrono>
-#include <cstdio>
-#include <cstring>
 #include <fstream>
 #include <iomanip>
 #include <stdexcept>
 #include <string>
-#include <unordered_set>
 #include <utility>
 
 #include <franka_msgs/FrankaState.h>
@@ -16,7 +12,6 @@
 #include <space_assembly_common/robot_config.h>
 #include <space_assembly_common/ros_utils.h>
 #include <space_assembly_common/trajectory.h>
-#include <space_assembly_msgs/BenchmarkStatus.h>
 #include <space_assembly_msgs/ContactState.h>
 #include <space_assembly_msgs/FtWrenchStamped.h>
 #include <space_assembly_msgs/ReferenceTrajectory.h>
@@ -58,9 +53,6 @@ public:
     trajectory_subscriber_ = public_node_handle.subscribe(
         interface_names_.trajectory, 1, &ExperimentRecorder::trajectoryCallback,
         this);
-    benchmark_status_subscriber_ = public_node_handle.subscribe(
-        interface_names_.benchmark_status, 10,
-        &ExperimentRecorder::benchmarkStatusCallback, this);
     writeMetadata();
     record_timer_ = node_handle_.createTimer(
         ros::Duration(record_interval_),
@@ -171,8 +163,6 @@ private:
                      << contact_state_subscriber_.getTopic() << '\n';
     metadata_stream_ << "  trajectory: " << trajectory_subscriber_.getTopic()
                      << '\n';
-    metadata_stream_ << "  benchmark_status: "
-                     << benchmark_status_subscriber_.getTopic() << '\n';
   }
 
   void writeHeaders() {
@@ -284,44 +274,6 @@ private:
       active_trajectory_.header.stamp = ros::Time::now();
     }
     active_trajectory_valid_ = true;
-  }
-
-  void benchmarkStatusCallback(
-      const space_assembly_msgs::BenchmarkStatusConstPtr &message) {
-    if (!message || !message->terminal || message->trial_id.empty() ||
-        recorded_benchmark_trial_ids_.count(message->trial_id) != 0U) {
-      return;
-    }
-
-    const std::string final_path =
-        output_directory_ + "/benchmark_summary.yaml";
-    const std::string temporary_path = final_path + ".tmp";
-    try {
-      std::ofstream stream(temporary_path, std::ios::out | std::ios::trunc);
-      if (!stream) {
-        throw std::runtime_error("cannot open temporary summary");
-      }
-      stream << recording::benchmarkSummaryYaml(*message) << '\n';
-      stream.flush();
-      if (!stream) {
-        throw std::runtime_error("failed to write temporary summary");
-      }
-      stream.close();
-      if (!stream) {
-        throw std::runtime_error("failed to close temporary summary");
-      }
-      if (std::rename(temporary_path.c_str(), final_path.c_str()) != 0) {
-        throw std::runtime_error(std::string("atomic rename failed: ") +
-                                 std::strerror(errno));
-      }
-      recorded_benchmark_trial_ids_.insert(message->trial_id);
-      ROS_INFO_STREAM("experiment_recorder: wrote " << final_path);
-    } catch (const std::exception &error) {
-      std::remove(temporary_path.c_str());
-      ROS_ERROR_STREAM("experiment_recorder: failed to write benchmark "
-                       "summary: "
-                       << error.what());
-    }
   }
 
   void recordTimerCallback(const ros::TimerEvent &event) {
@@ -516,7 +468,6 @@ private:
   ros::Subscriber contact_wrench_subscriber_;
   ros::Subscriber contact_state_subscriber_;
   ros::Subscriber trajectory_subscriber_;
-  ros::Subscriber benchmark_status_subscriber_;
   ros::Timer record_timer_;
 
   space_assembly_common::InterfaceNames interface_names_;
@@ -543,7 +494,6 @@ private:
   bool active_trajectory_valid_{false};
   space_assembly_msgs::ReferenceTrajectory active_trajectory_;
   recording::ContactSample previous_sample_;
-  std::unordered_set<std::string> recorded_benchmark_trial_ids_;
 };
 
 } // namespace

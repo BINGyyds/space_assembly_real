@@ -4,8 +4,3 @@ duration time_from_start
 geometry_msgs/Pose pose
 geometry_msgs/Twist body_twist
 geometry_msgs/Accel body_acceleration
-# 可选前馈命令，顺序为 [force, torque]，表达在该点的期望 attachment/TCP
-# 坐标系中，作用点为 TCP 控制点。执行器符号约定为 +J^T F；它是命令数据，
-# 不是 FT 测量值。
-bool has_wrench
-geometry_msgs/Wrench wrench

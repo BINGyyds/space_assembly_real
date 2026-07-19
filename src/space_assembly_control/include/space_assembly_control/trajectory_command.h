@@ -23,8 +23,6 @@ struct TrajectoryValidationLimits {
   double max_angular_twist = 1.5;
   double max_linear_acceleration = 2.0;
   double max_angular_acceleration = 5.0;
-  double max_force = 100.0;
-  double max_torque = 10.0;
   double quaternion_norm_tolerance = 1.0e-6;
 };
 

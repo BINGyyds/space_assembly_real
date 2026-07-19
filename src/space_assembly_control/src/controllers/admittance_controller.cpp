@@ -261,14 +261,8 @@ bool AdmittanceController::loadParameters(ros::NodeHandle &node_handle) {
   constexpr const char *kAdmittanceConfigNamespace =
       "/space_assembly/config/control/admittance";
 
-  std::string control_mode;
   std::string algorithm;
   node_handle.param("joint_hold_only", joint_hold_only_, false);
-  if (!node_handle.getParam("control_mode", control_mode) ||
-      control_mode != "admittance") {
-    ROS_ERROR("AdmittanceController: control_mode must be admittance");
-    return false;
-  }
   if (!node_handle.getParam("algorithm", algorithm) ||
       (algorithm != "decoupled" && algorithm != "se3")) {
     ROS_ERROR("AdmittanceController: algorithm must be decoupled or se3");

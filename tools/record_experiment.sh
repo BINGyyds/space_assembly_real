@@ -14,5 +14,5 @@ if [[ -f /home/developer/catkin_ws/devel/setup.bash ]]; then
   source /home/developer/catkin_ws/devel/setup.bash
 fi
 
-# 启动接触判定和实验数据记录。"$@" 会原样透传 launch 参数，例如 run_id:=benchmark_001。
+# 启动接触判定和实验数据记录。"$@" 会原样透传 launch 参数，例如 run_id:=admittance_001。
 exec roslaunch space_assembly_bringup experiment.launch recording:=experiment "$@"

@@ -53,14 +53,8 @@ bool makeInterfaceNames(const std::string &interface_namespace,
   InterfaceNames candidate;
   candidate.trajectory =
       joinInterface(canonical_namespace, "control/trajectory");
-  candidate.controller_status =
-      joinInterface(canonical_namespace, "control/status");
   candidate.controller_cancel =
       joinInterface(canonical_namespace, "control/cancel");
-  candidate.controller_diagnostics =
-      joinInterface(canonical_namespace, "control/diagnostics");
-  candidate.admittance_diagnostics =
-      joinInterface(canonical_namespace, "control/admittance_diagnostics");
   candidate.planner_command =
       joinInterface(canonical_namespace, "planner/command");
   candidate.planner_status =
@@ -75,10 +69,6 @@ bool makeInterfaceNames(const std::string &interface_namespace,
       joinInterface(canonical_namespace, "data/trajectory_error");
   candidate.hardware_safety_status =
       joinInterface(canonical_namespace, "hardware/safety_status");
-  candidate.benchmark_status =
-      joinInterface(canonical_namespace, "benchmark/status");
-  candidate.benchmark_cancel =
-      joinInterface(canonical_namespace, "benchmark/cancel");
 
   *names = std::move(candidate);
   if (detail != nullptr) {

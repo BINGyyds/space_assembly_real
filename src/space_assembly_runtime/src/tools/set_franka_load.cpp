@@ -76,8 +76,6 @@ class HardwareSafetyStatusProvider {
               space_assembly_msgs::HardwareSafetyStatus::Response &response) {
     response.ready = true;
     response.robot_profile_id = robot_profile_id_;
-    response.safety_profile_id.clear();
-    response.safety_profile_version = 0;
     response.detail = "Franka load applied; native collision behavior retained";
     return true;
   }

@@ -14,7 +14,7 @@ if [[ -f /home/developer/catkin_ws/devel/setup.bash ]]; then
   source /home/developer/catkin_ws/devel/setup.bash
 fi
 
-# 启动控制栈：先按 control_mode 选择硬件接口插件，再选择具体阻抗/导纳算法。
+# 启动控制栈：加载关节位置导纳插件，并选择解耦式或 SE(3) 导纳算法。
 # 使用前需要另一个终端已经启动 tools/start_hardware.sh。
 # 导纳 select 至少启用一个轴时，要求补偿后的 contact wrench 已经正常发布。
 # 本脚本不会自动发送 hold 或 trajectory command；导纳在收到轨迹前使用启动 TCP 静态平衡点。

@@ -52,18 +52,12 @@ include_directories(
 
 add_library(${PROJECT_NAME}_controllers
   src/algorithms/admittance_algorithm.cpp
-  src/algorithms/classical_impedance_algorithm.cpp
-  src/algorithms/se3_impedance_algorithm.cpp
   src/configuration/admittance_controller_configuration.cpp
-  src/configuration/impedance_controller_configuration.cpp
   src/controllers/admittance_controller.cpp
   src/controllers/admittance_trajectory_runtime.cpp
-  src/controllers/impedance_controller.cpp
-  src/controllers/impedance_controller_runtime.cpp
   src/franka/franka_model.cpp
   src/safety/hardware_safety.cpp
   src/safety/joint_reference_limiter.cpp
-  src/safety/torque_controller_core.cpp
   src/trajectory/trajectory_command.cpp
 )
 

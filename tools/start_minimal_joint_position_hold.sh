@@ -17,9 +17,7 @@ fi
 # 最小位置接口诊断：只重复下发启动瞬间 q_d，不运行轨迹、导纳、IK 或状态发布。
 # 使用前需要另一个终端已经启动 tools/start_hardware.sh。
 exec roslaunch space_assembly_bringup control.launch \
-  control_mode:=admittance \
   admittance_algorithm:=decoupled \
   admittance_joint_hold_only:=true \
   start_planner:=false \
-  start_watchdog:=false \
   "$@"
