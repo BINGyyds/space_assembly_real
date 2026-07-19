@@ -57,6 +57,7 @@ add_library(${PROJECT_NAME}_controllers
   src/configuration/admittance_controller_configuration.cpp
   src/configuration/impedance_controller_configuration.cpp
   src/controllers/admittance_controller.cpp
+  src/controllers/admittance_trajectory_runtime.cpp
   src/controllers/impedance_controller.cpp
   src/controllers/impedance_controller_runtime.cpp
   src/franka/franka_model.cpp

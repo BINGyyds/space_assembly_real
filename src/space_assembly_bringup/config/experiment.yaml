@@ -25,6 +25,13 @@ trajectory:
     wait_timeout: 30.0
     result_timeout: 10.0
   profiles:
+    # 导纳轨迹接入的首个真机 baseline：沿当前 attachment X 轴慢速移动 10 mm。
+    admittance_tracking:
+      mode: single_cartesian
+      relative_delta_body: [0.01, 0.0, 0.0, 0.0, 0.0, 0.0]
+      hold_last_point: true
+      segment_durations: [10.0]
+      trajectory_dt: 0.005
     single_test:
       mode: single_cartesian
       relative_delta_body: [-0.01, 0.0, 0.0, 0.0, 0.0, 0.0]

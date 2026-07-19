@@ -61,7 +61,7 @@ rosparam get /space_assembly/recording_config
 | --- | --- | --- |
 | `start_hardware.sh` | ROS master、机器人网络可用 | `reset_home.sh`、`calibrate_ft_joint_poses.sh` 或其他 FCI 客户端 |
 | `start_control_stack.sh` | hardware 且 load ready | 第二个 control stack；admittance 还需 contact wrench |
-| `send_hold_command.sh` / `send_trajectory_command.sh` | hardware + impedance control stack | 仅服务阻抗轨迹链路；最小导纳不接收命令 |
+| `send_hold_command.sh` / `send_trajectory_command.sh` | hardware + control stack | planner 将轨迹发给阻抗或导纳 controller |
 | `start_ft_raw_publisher.sh` | USB 串口可用 | contact publisher 或另一个 raw publisher |
 | `start_ft_contact_publisher.sh` | hardware（提供 Franka state） | 单独 raw publisher；本入口已经包含 raw |
 | `record_trajectory_tracking.sh` / `record_experiment.sh` | 无，可提前等待 topic | benchmark trial 已经包含 experiment recorder，不能重复记录同一 run |
@@ -118,6 +118,14 @@ tools/send_trajectory_command.sh trajectory:=single_test
 tools/send_trajectory_command.sh trajectory:=benchmark
 ```
 
+导纳首次轨迹验证使用无接触、小幅慢速 profile：
+
+```bash
+tools/record_trajectory_tracking.sh run_id:=admittance_tracking
+tools/send_trajectory_command.sh trajectory:=admittance_tracking \
+  run_id:=admittance_tracking
+```
+
 逐段检查：
 
 ```bash
@@ -127,7 +135,7 @@ rostopic echo -n1 /space_assembly/control/trajectory
 rostopic echo -n1 /space_assembly/control/status
 ```
 
-若 `active_reference=false`，检查命令是否到达、轨迹 stamp 是否过旧、点时间是否严格递增以及轨迹误差是否超过 `safety.yaml/trajectory_error_limits`。
+若阻抗模式下 `active_reference=false`，检查命令是否到达、轨迹 stamp 是否过旧、点时间是否严格递增以及轨迹误差是否超过 `safety.yaml/trajectory_error_limits`。导纳当前不发布 `ControllerStatus`，以 controller 的 `received trajectory` 日志、轨迹 recorder 和实际运动为准。
 
 控制器状态中：
 

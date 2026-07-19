@@ -23,8 +23,8 @@ impedance:
 
 admittance:
   # 最小关节位置导纳；由 control.launch 选择 decoupled 或 se3。
-  # - 平衡点固定为 controller 启动时的 attachment 位姿。
-  # - 导纳位移、速度和 wrench 均表达在该固定 attachment frame。
+  # - 未收到轨迹时，平衡点是 controller 启动或最近取消时的 attachment 位姿。
+  # - 轨迹激活时，pose/twist 是时变 nominal，导纳偏移和 wrench 表达在当前 nominal frame。
   # - decoupled 使用六个独立二阶方程；se3 使用 SE(3) dexp 映射。
   # - select 顺序为 [x, y, z, rx, ry, rz]，1 表示该轴启用导纳，0 表示锁定在平衡点。
   # - 启用轴的虚拟惯量、阻尼和刚度必须严格为正，运行时不再裁剪虚拟状态。

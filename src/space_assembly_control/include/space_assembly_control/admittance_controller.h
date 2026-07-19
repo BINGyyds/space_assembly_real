@@ -18,6 +18,7 @@
 #include "space_assembly_common/ros_utils.h"
 #include "space_assembly_control/admittance_algorithm.h"
 #include "space_assembly_control/admittance_controller_configuration.h"
+#include "space_assembly_control/admittance_trajectory_runtime.h"
 #include "space_assembly_control/franka_model.h"
 #include "space_assembly_control/hardware_safety.h"
 #include "space_assembly_control/joint_reference_limiter.h"
@@ -25,10 +26,10 @@
 namespace space_assembly_control {
 
 /**
- * @brief 固定启动 TCP 平衡点的最小关节位置导纳控制器。
+ * @brief 使用静态或轨迹 TCP 平衡点的关节位置导纳控制器。
  *
  * 实时路径仅包含轻量运动学读取、wrench 坐标变换、导纳算法、固定阻尼
- * DLS、关节参考限制和 PositionJointInterface 下发。
+ * DLS、关节参考积分和 PositionJointInterface 下发。
  */
 class AdmittanceController
     : public controller_interface::MultiInterfaceController<
@@ -74,6 +75,7 @@ private:
 
   std::unique_ptr<AdmittanceAlgorithm> admittance_algorithm_;
   std::unique_ptr<JointReferenceLimiter> joint_reference_limiter_;
+  AdmittanceTrajectoryRuntime trajectory_runtime_;
 
   std::vector<hardware_interface::JointHandle> joint_handles_;
   std::unique_ptr<franka_hw::FrankaModelHandle> model_handle_;
@@ -83,7 +85,6 @@ private:
   ros::Subscriber wrench_subscriber_;
 
   Eigen::Matrix4d hold_transform_ = Eigen::Matrix4d::Identity();
-  Eigen::Matrix4d transform_hold_world_ = Eigen::Matrix4d::Identity();
   AdmittanceOutput admittance_output_;
   math::Vector7d last_joint_command_ = math::Vector7d::Zero();
   bool initialized_ = false;

@@ -78,9 +78,9 @@ tools/start_ft_contact_publisher.sh
 tools/start_control_stack.sh control_mode:=admittance admittance_algorithm:=decoupled
 ```
 
-最小导纳控制器启动时直接锁存当前 TCP 作为固定平衡点，不订阅 trajectory/cancel，
-不启动 planner/watchdog，也不发布 controller status。导纳实验不需要发送 hold 或
-trajectory 命令。
+导纳控制器启动时锁存当前 TCP 作为静态平衡点，同时订阅
+`/space_assembly/control/trajectory` 和 cancel。未收到轨迹时行为与原有静态导纳一致；
+收到轨迹后，planner pose/twist 成为时变平衡点，外力只生成相对柔顺偏移。
 
 导纳算法在启动时选择：
 
@@ -90,6 +90,19 @@ tools/start_control_stack.sh control_mode:=admittance admittance_algorithm:=se3
 ```
 
 `decoupled` 为传统六轴解耦式导纳，`se3` 为 SE(3) 导纳。算法只在启动时读取，切换需要停止并重新加载控制器。
+
+传统解耦导纳的无接触轨迹 baseline：
+
+```bash
+# 终端 4：记录 planner 期望与实际 attachment 轨迹
+tools/record_trajectory_tracking.sh run_id:=admittance_tracking
+
+# 终端 5：沿当前 attachment X 轴用 10 s 移动 10 mm
+tools/send_trajectory_command.sh trajectory:=admittance_tracking \
+  run_id:=admittance_tracking
+```
+
+轨迹点中的 impedance feedforward wrench 不用于导纳；导纳始终使用补偿后的 FT contact wrench。
 
 
 contact wrench 超过 `fresh_timeout` 后平滑衰减为零，TCP 回到启动平衡点；周期异常或单周期求解失败时保持上一条合法关节位置命令。导纳链路不再叠加 wrench、虚拟状态、任务速度和关节导数裁剪，关节速度/加速度/jerk 交给 Franka `limit_rate`。
@@ -108,7 +121,7 @@ tools/capture_benchmark_target.sh
 tools/run_benchmark_trial.sh bias_id:=B03 repeat_index:=2
 ```
 
-当前最小导纳控制器不提供 benchmark 依赖的 planner、controller status 和 cancel，暂不运行该流程。
+当前导纳控制器虽支持 planner 轨迹和 cancel，但不发布 benchmark 依赖的 `ControllerStatus`，暂不运行该流程。
 
 偏置定义、成功判据、人工中止和完整现场顺序见 [Benchmark 实验设计](docs/benchmark.md)。
 

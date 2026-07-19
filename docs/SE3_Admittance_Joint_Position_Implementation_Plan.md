@@ -104,7 +104,7 @@ A_\lambda\ddot\lambda+D_\lambda\dot\lambda+K\lambda=\gamma
 
 ## 4. 固定平衡点
 
-控制器 `starting()` 时锁存当前 attachment 位姿为 \(T_D\)，并将导纳位移、速度、加速度和 wrench 滤波状态清零。运行期间不接受 hold 或 trajectory 命令；虚拟目标始终由固定 \(T_D\) 和导纳偏移重建。
+控制器 `starting()` 时锁存当前 attachment 位姿为静态 \(T_D\)，并将导纳位移、速度和 wrench 滤波状态清零。当前实现可用 `ReferenceTrajectory` 的 pose/twist 替换该 nominal，虚拟目标由时变 \(T_D(t)\) 和导纳偏移重建。
 
 wrench 超过 `fresh_timeout` 后，输入目标切换为零并通过同一个一阶低通衰减。虚拟目标随后回到 \(T_D\)。
 
@@ -177,7 +177,7 @@ tools/start_control_stack.sh control_mode:=admittance admittance_algorithm:=deco
 tools/start_control_stack.sh control_mode:=admittance admittance_algorithm:=se3
 ```
 
-导纳模式不启动 planner/watchdog，也不使用 `send_hold_command.sh` 或 `send_trajectory_command.sh`。
+当前导纳模式会启动 planner 并支持 `send_hold_command.sh` / `send_trajectory_command.sh`；watchdog 仍只服务会发布 `ControllerStatus` 的阻抗模式。
 
 ## 9. 配置
 

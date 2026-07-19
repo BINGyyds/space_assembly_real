@@ -93,6 +93,15 @@ double deadzone(double value, double width) noexcept {
   return value - std::copysign(width, value);
 }
 
+Eigen::Matrix4d rigidInverse(const Eigen::Matrix4d &transform) noexcept {
+  Eigen::Matrix4d inverse = Eigen::Matrix4d::Identity();
+  const Eigen::Matrix3d rotation = transform.block<3, 3>(0, 0);
+  inverse.block<3, 3>(0, 0) = rotation.transpose();
+  inverse.block<3, 1>(0, 3) =
+      -rotation.transpose() * transform.block<3, 1>(0, 3);
+  return inverse;
+}
+
 bool outputFromState(const AdmittanceAlgorithmConfig &config,
                      const AdmittanceInput &input,
                      const math::Vector6d &displacement,
@@ -118,7 +127,9 @@ bool outputFromState(const AdmittanceAlgorithmConfig &config,
   }
 
   output->admitted_transform = input.nominal_transform * offset;
-  output->admitted_body_twist = relative_body_twist;
+  output->admitted_body_twist =
+      lie::adjoint(rigidInverse(offset)) * input.nominal_body_twist +
+      relative_body_twist;
   return output->admitted_transform.allFinite() &&
          output->admitted_body_twist.allFinite();
 }
@@ -145,6 +156,7 @@ bool AdmittanceAlgorithm::update(const AdmittanceInput &input,
                                  AdmittanceOutput *output) noexcept {
   if (output == nullptr || !config_valid_ ||
       !input.nominal_transform.allFinite() ||
+      !input.nominal_body_twist.allFinite() ||
       !input.measured_wrench_nominal_frame.allFinite() ||
       !std::isfinite(input.dt)) {
     return false;

@@ -43,7 +43,7 @@ experiment_recorder
 
 `capture_benchmark_target` 和 `benchmark_runner` 都是非实时 runtime 进程，只通过 ROS topic 读取状态或发送规划命令，不创建 `franka::Robot`，也不占用 FCI。trial 的唯一 FCI 客户端仍是 `franka_control`；runner 只在终态请求实时控制器取消当前轨迹。
 
-当前 benchmark 依赖 planner、controller status 和 cancel，因此只接入阻抗控制器；最小导纳链路不参与 benchmark。
+当前 benchmark 同时依赖 planner、controller status 和 cancel。导纳已支持 planner 轨迹与 cancel，但尚未发布 benchmark 所需的 controller status，因此 benchmark 仍只接入阻抗控制器。
 
 `benchmark.launch` 不组合 hardware、control 或 FT publisher。现场必须先独立启动这些链路，再启动一个 runner。`reset_home` 仍是 libfranka 直连维护工具，只能在停止 `franka_control` 后运行。
 
@@ -109,7 +109,7 @@ T_O_attachment = T_O_EE * T_EE_attachment
 
 controller、planner、FT 补偿和 recorder 都读取 `robot.yaml/tcp`。Franka `set_load` 的质心和惯量仍表达在 Franka `{E}` 坐标系中。
 
-轨迹点中的 body twist 和 body acceleration 均表达在 TCP 坐标系；前馈 wrench 表达在该点的期望 TCP 坐标系。classical/SE(3) 力矩阻抗只使用轨迹前馈 wrench，不使用 FT 测量。最小位置导纳插件不接轨迹，启动时锁存当前 TCP 为平衡点；只在 `select` 至少启用一个轴时订阅补偿后的 contact wrench，并将实际 TCP body wrench 转到固定平衡点坐标系后驱动虚拟二阶系统。
+轨迹点中的 body twist 和 body acceleration 均表达在 TCP 坐标系；前馈 wrench 表达在该点的期望 TCP 坐标系。classical/SE(3) 力矩阻抗只使用轨迹前馈 wrench，不使用 FT 测量。位置导纳把轨迹作为时变 nominal，并组合为 `T_admitted = T_trajectory * T_compliance`；轨迹前馈 wrench 在导纳模式下忽略，柔顺偏移只由补偿后的 FT contact wrench 驱动。未收到轨迹时，启动或最近取消时锁存的 TCP 作为静态 nominal。
 
 导纳实时链路使用轻量 kinematic data 和固定阻尼 DLS，不读取质量矩阵/Coriolis，也不每周期计算 SVD。wrench 超时后滤波值衰减到零，TCP 回到启动平衡点；周期异常或单周期求解失败仅保持上一条合法位置命令。虚拟状态和任务速度不再软件裁剪，关节参考仅保留合法位置范围，导数连续性交给 Franka `limit_rate`。
 

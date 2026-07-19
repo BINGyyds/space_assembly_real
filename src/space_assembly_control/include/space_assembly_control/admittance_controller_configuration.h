@@ -22,7 +22,7 @@ struct DifferentialIkConfig {
   double damping = 0.02;
 };
 
-/** @brief 最小关节位置导纳插件在启动时解析得到的参数快照。 */
+/** @brief 关节位置导纳插件在启动时解析得到的参数快照。 */
 struct AdmittanceControllerConfiguration {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 

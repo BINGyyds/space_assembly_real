@@ -91,8 +91,13 @@ bool AdmittanceController::init(hardware_interface::RobotHW *robot_hw,
     return false;
   }
 
+  ros::NodeHandle public_node_handle(interface_namespace_);
+  if (!trajectory_runtime_.init(public_node_handle,
+                                robot_profile_.base_frame_id,
+                                interface_names_)) {
+    return false;
+  }
   if (wrench_required_) {
-    ros::NodeHandle public_node_handle(interface_namespace_);
     wrench_subscriber_ = public_node_handle.subscribe(
         interface_names_.contact_wrench, 1,
         &AdmittanceController::wrenchCallback, this,
@@ -104,7 +109,8 @@ bool AdmittanceController::init(hardware_interface::RobotHW *robot_hw,
                   << ", equilibrium=current " << robot_profile_.tcp.frame_id
                   << ", wrench="
                   << (wrench_required_ ? interface_names_.contact_wrench
-                                       : "disabled"));
+                                       : "disabled")
+                  << ", trajectory=" << trajectory_runtime_.trajectoryTopic());
   return true;
 }
 
@@ -132,7 +138,7 @@ void AdmittanceController::starting(const ros::Time & /*time*/) {
   }
 
   hold_transform_ = model_data.transform;
-  transform_hold_world_ = rigidInverse(hold_transform_);
+  trajectory_runtime_.starting();
   admittance_algorithm_->reset();
   AdmittanceInput initial_input;
   initial_input.nominal_transform = hold_transform_;
@@ -170,6 +176,24 @@ void AdmittanceController::update(const ros::Time & /*time*/,
     return;
   }
 
+  AdmittanceTrajectorySelection trajectory = trajectory_runtime_.select(
+      TrajectorySteadyClock::now(), model_data, hold_transform_);
+  if (trajectory.event == AdmittanceTrajectoryEvent::kFreshTrajectory ||
+      trajectory.event == AdmittanceTrajectoryEvent::kPreempt) {
+    // planner 从当前实际 TCP 生成首点；清零相对偏移保证接管时不重复叠加。
+    admittance_algorithm_->reset();
+  } else if (trajectory.event == AdmittanceTrajectoryEvent::kCompleted ||
+             trajectory.event == AdmittanceTrajectoryEvent::kCancelled ||
+             trajectory.event ==
+                 AdmittanceTrajectoryEvent::kReferenceFault) {
+    // 不保持末点的轨迹结束或取消时，从当前实际 TCP 继续静态导纳。
+    hold_transform_ = model_data.transform;
+    trajectory.nominal_transform = hold_transform_;
+    trajectory.nominal_body_twist.setZero();
+    trajectory.active = false;
+    admittance_algorithm_->reset();
+  }
+
   bool wrench_fresh = false;
   math::Vector6d wrench_nominal_frame = math::Vector6d::Zero();
   if (wrench_required_) {
@@ -188,15 +212,16 @@ void AdmittanceController::update(const ros::Time & /*time*/,
     wrench_fresh = wrench_sample.valid &&
                    wrench_age <= configuration_.wrench_fresh_timeout;
     if (wrench_fresh) {
-      const Eigen::Matrix4d transform_hold_actual =
-          transform_hold_world_ * model_data.transform;
+      const Eigen::Matrix4d transform_nominal_actual =
+          rigidInverse(trajectory.nominal_transform) * model_data.transform;
       wrench_nominal_frame = transformations::wrenchInTargetFrame(
-          transform_hold_actual, wrench_sample.wrench_body);
+          transform_nominal_actual, wrench_sample.wrench_body);
     }
   }
 
   AdmittanceInput admittance_input;
-  admittance_input.nominal_transform = hold_transform_;
+  admittance_input.nominal_transform = trajectory.nominal_transform;
+  admittance_input.nominal_body_twist = trajectory.nominal_body_twist;
   admittance_input.measured_wrench_nominal_frame = wrench_nominal_frame;
   admittance_input.wrench_valid = wrench_fresh;
   admittance_input.dt = dt;

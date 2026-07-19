@@ -31,11 +31,12 @@ struct AdmittanceAlgorithmConfig {
   double freeze_period = 0.02;
 };
 
-/** @brief 单周期导纳输入；wrench 表达在启动时锁存的 TCP 坐标系。 */
+/** @brief 单周期导纳输入；wrench 表达在当前 nominal TCP 坐标系。 */
 struct AdmittanceInput {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
   Eigen::Matrix4d nominal_transform = Eigen::Matrix4d::Identity();
+  math::Vector6d nominal_body_twist = math::Vector6d::Zero();
   math::Vector6d measured_wrench_nominal_frame = math::Vector6d::Zero();
   bool wrench_valid = false;
   double dt = 0.001;
@@ -50,7 +51,7 @@ struct AdmittanceOutput {
 };
 
 /**
- * @brief 固定 TCP 平衡点下的最小导纳算法。
+ * @brief 静态或时变 TCP nominal 下的最小导纳算法。
  *
  * decoupled 使用六个独立二阶方程；se3 在同一状态上加入 SE(3)
  * dexp/dexp_dot 映射。类不依赖 ROS 或 Franka handle。
