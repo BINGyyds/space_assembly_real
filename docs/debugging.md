@@ -88,6 +88,15 @@ tools/send_trajectory_command.sh trajectory:=admittance_tracking \
   run_id:=admittance_tracking
 ```
 
+论文 benchmark 使用 `experiment.yaml/trajectory/profiles/benchmark`。其中
+`frame_id: panda_link0` 令 waypoint 按 Franka base link 下的绝对 TCP 位姿解析，
+不会继承命令入口默认的 `relative_to_current_tcp`：
+
+```bash
+tools/record_trajectory_tracking.sh run_id:=benchmark
+tools/send_trajectory_command.sh trajectory:=benchmark run_id:=benchmark
+```
+
 ## 5. FT 传感器
 
 raw publisher 可独立运行；contact publisher 会同时启动 raw，并需要 hardware 提供 Franka state。

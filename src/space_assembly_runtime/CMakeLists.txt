@@ -133,6 +133,21 @@ target_link_libraries(ft_sensor_joint_pose_calibrator
   ${catkin_LIBRARIES}
   Franka::Franka
 )
+
+if(CATKIN_ENABLE_TESTING)
+  catkin_add_gtest(trajectory_builder_test
+    test/trajectory_builder_test.cpp
+  )
+  if(TARGET trajectory_builder_test)
+    target_compile_features(trajectory_builder_test PRIVATE cxx_std_17)
+    target_link_libraries(trajectory_builder_test
+      space_assembly_runtime_trajectory
+      ${catkin_LIBRARIES}
+      yaml-cpp
+    )
+  endif()
+endif()
+
 install(TARGETS ${runtime_targets}
   ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}

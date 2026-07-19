@@ -392,9 +392,16 @@ finalTransform(const CartesianTrajectoryBuilderConfig &config,
 
 DecoupledTrajectory::TransformVector
 yamlWaypoints(const YAML::Node &nodes, std::uint8_t target_type,
+              const std::string &orientation_type,
               const Eigen::Matrix4d &start_transform) {
   if (!nodes.IsSequence()) {
     throw std::runtime_error("profile.waypoints must be a sequence");
+  }
+  if (!orientation_type.empty() && orientation_type != "quaternion_xyzw" &&
+      orientation_type != "rotation_vector") {
+    throw std::runtime_error(
+        "profile.orientation_type must be `quaternion_xyzw` or "
+        "`rotation_vector`");
   }
   DecoupledTrajectory::TransformVector waypoints;
   for (const auto &node : nodes) {
@@ -406,23 +413,33 @@ yamlWaypoints(const YAML::Node &nodes, std::uint8_t target_type,
         yamlVector3(node["position"], "waypoint.position");
     const YAML::Node orientation_node = node["orientation"];
     Eigen::Quaterniond orientation = Eigen::Quaterniond::Identity();
-    if (orientation_node.IsSequence() && orientation_node.size() == 4) {
+    const bool quaternion_orientation =
+        orientation_type == "quaternion_xyzw" ||
+        (orientation_type.empty() && orientation_node.IsSequence() &&
+         orientation_node.size() == 4);
+    const bool rotation_vector_orientation =
+        orientation_type == "rotation_vector" ||
+        (orientation_type.empty() && orientation_node.IsSequence() &&
+         orientation_node.size() == 3 &&
+         target_type == space_assembly_msgs::TrajectoryCommand::
+                            TARGET_TYPE_RELATIVE_TO_CURRENT_TCP);
+    if (quaternion_orientation && orientation_node.IsSequence() &&
+        orientation_node.size() == 4) {
       orientation = normalizedQuaternion(
           Eigen::Quaterniond(orientation_node[3].as<double>(),
                              orientation_node[0].as<double>(),
                              orientation_node[1].as<double>(),
                              orientation_node[2].as<double>()),
           "waypoint.orientation");
-    } else if (orientation_node.IsSequence() && orientation_node.size() == 3 &&
-               target_type == space_assembly_msgs::TrajectoryCommand::
-                                  TARGET_TYPE_RELATIVE_TO_CURRENT_TCP) {
+    } else if (rotation_vector_orientation && orientation_node.IsSequence() &&
+               orientation_node.size() == 3) {
       orientation =
           normalizedQuaternion(Eigen::Quaterniond(lie::expRotation(yamlVector3(
                                    orientation_node, "waypoint.orientation"))),
                                "waypoint.orientation");
     } else {
       throw std::runtime_error(
-          "absolute orientation must be [x,y,z,w]; relative may be [rx,ry,rz]");
+          "waypoint.orientation does not match profile.orientation_type");
     }
 
     const Eigen::Matrix4d waypoint = makeTransform(position, orientation);
@@ -432,6 +449,21 @@ yamlWaypoints(const YAML::Node &nodes, std::uint8_t target_type,
                             : waypoint);
   }
   return waypoints;
+}
+
+std::uint8_t
+profileWaypointTargetType(const CartesianTrajectoryBuilderConfig &config,
+                          const space_assembly_msgs::TrajectoryCommand &command,
+                          const YAML::Node &profile) {
+  if (!profile["frame_id"]) {
+    return command.target_type;
+  }
+  const std::string frame_id = profile["frame_id"].as<std::string>();
+  if (frame_id != config.base_frame_id) {
+    throw std::runtime_error(
+        "profile.frame_id must match the configured base_frame_id");
+  }
+  return space_assembly_msgs::TrajectoryCommand::TARGET_TYPE_ABSOLUTE;
 }
 
 DecoupledTrajectory::TransformVector
@@ -454,8 +486,14 @@ resolveWaypoints(const CartesianTrajectoryBuilderConfig &config,
     return waypoints;
   }
   if (profile["waypoints"]) {
-    waypoints = yamlWaypoints(profile["waypoints"], command.target_type,
-                              start_transform);
+    const std::uint8_t target_type =
+        profileWaypointTargetType(config, command, profile);
+    const std::string orientation_type =
+        profile["orientation_type"]
+            ? profile["orientation_type"].as<std::string>()
+            : std::string{};
+    waypoints = yamlWaypoints(profile["waypoints"], target_type,
+                              orientation_type, start_transform);
     if (prependCurrentPose(config, profile) || waypoints.size() == 1) {
       waypoints.insert(waypoints.begin(), start_transform);
     }

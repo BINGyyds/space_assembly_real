@@ -92,7 +92,8 @@ struct CartesianTrajectoryBuilderConfig {
  * @brief 单次规划请求。
  *
  * start_transform 是收到命令时的当前 attachment/TCP 位姿。command 和 profile
- * 决定生成 hold、单点笛卡尔、多点笛卡尔、圆轨迹或螺旋探索轨迹。
+ * 决定生成 hold、单点笛卡尔、多点笛卡尔、圆轨迹或螺旋探索轨迹。多点 profile
+ * 可用 frame_id 显式声明 base-frame 绝对 waypoint，避免继承命令的相对目标语义。
  */
 struct CartesianTrajectoryRequest {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW

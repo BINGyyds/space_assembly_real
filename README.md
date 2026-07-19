@@ -100,8 +100,17 @@ tools/send_trajectory_command.sh trajectory:=admittance_tracking \
 论文 benchmark 记录会额外保存配置中已确认的真实目标和 attachment 坐标系下的接触六维力。实验结束后生成两张论文图：目标系下的末端位姿偏差，以及接触力/接触力矩。
 
 ```bash
+# 终端 1：先启动记录器，再发送 benchmark 轨迹
+tools/record_trajectory_tracking.sh run_id:=benchmark
+
+# 终端 2：从当前 TCP 移动到 panda_link0 下的绝对接近点和真实目标
+tools/send_trajectory_command.sh trajectory:=benchmark run_id:=benchmark
+
+# 实验结束后绘图
 conda run -n sim_env python tools/plot_benchmark_results.py <run_dir>
 ```
+
+`benchmark.frame_id: panda_link0` 表示 waypoint 是 Franka base link 下的绝对 TCP 位姿；三维 `orientation` 由 `orientation_type: rotation_vector` 明确解释为绝对旋转向量，不会与启动 attachment 位姿复合。
 
 每张图同时输出矢量 PDF 和 600 DPI PNG；指标摘要与图片位于 `<run_dir>/analysis/`。`tools/analyze_trajectory_tracking.py` 保留为 reference 跟踪与关节量诊断工具，不用于 benchmark 结果图。
 

@@ -33,6 +33,20 @@ trajectory:
     wait_timeout: 30.0
     result_timeout: 10.0
   profiles:
+    # 绝对 benchmark：当前位姿 -> base 系接近点 -> base 系真实目标。
+    benchmark:
+      mode: multi_cartesian
+      frame_id: panda_link0
+      orientation_type: rotation_vector
+      prepend_current_pose: true
+      hold_last_point: true
+      segment_durations: [20.0, 11.0]
+      trajectory_dt: 0.005
+      waypoints:
+        - position: [-0.107439320, -0.094432253, 0.335264111]
+          orientation: [-0.037002647, -0.011199266, 0.287840776]
+        - position: [-0.107439320, -0.094432253, 0.235264111]
+          orientation: [-0.037002647, -0.011199266, 0.287840776]
     # 导纳轨迹接入的首个真机 baseline：沿当前 attachment X 轴慢速移动 10 mm。
     admittance_tracking:
       mode: single_cartesian
