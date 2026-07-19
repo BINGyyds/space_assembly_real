@@ -117,9 +117,13 @@ tools/record_trajectory_tracking.sh run_id:=tracking_001
 tools/record_experiment.sh run_id:=experiment_001
 ```
 
-轨迹记录生成 `desired_trajectory.csv`、`actual_trajectory.csv`、`tracking_error.csv` 和 `joint_state_torque.csv`。输出目录由 `experiment.yaml/recording` 管理。
+轨迹记录生成 `ground_truth_target.csv`、`contact_wrench.csv`、`actual_trajectory.csv`，并保留 `desired_trajectory.csv`、`tracking_error.csv` 和 `joint_state_torque.csv` 作为诊断数据。输出目录由 `experiment.yaml/recording` 管理。错坐标系、超时或未收到的 contact wrench 会写成 `valid=0`，绘图时不会沿用旧样本。
 
 ```bash
+# 论文 benchmark：目标位姿偏差、接触力和接触力矩
+conda run -n sim_env python tools/plot_benchmark_results.py <run_dir>
+
+# 控制 reference 跟踪与关节量诊断
 conda run -n sim_env python tools/analyze_trajectory_tracking.py <run_dir>
 ```
 

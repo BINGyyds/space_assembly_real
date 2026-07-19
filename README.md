@@ -97,6 +97,14 @@ tools/send_trajectory_command.sh trajectory:=admittance_tracking \
   run_id:=admittance_tracking
 ```
 
+论文 benchmark 记录会额外保存配置中已确认的真实目标和 attachment 坐标系下的接触六维力。实验结束后生成两张论文图：目标系下的末端位姿偏差，以及接触力/接触力矩。
+
+```bash
+conda run -n sim_env python tools/plot_benchmark_results.py <run_dir>
+```
+
+每张图同时输出矢量 PDF 和 600 DPI PNG；指标摘要与图片位于 `<run_dir>/analysis/`。`tools/analyze_trajectory_tracking.py` 保留为 reference 跟踪与关节量诊断工具，不用于 benchmark 结果图。
+
 其他入口：
 
 ```bash

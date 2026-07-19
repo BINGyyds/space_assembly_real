@@ -1,5 +1,13 @@
 schema_version: 1
 
+benchmark:
+  # 论文 benchmark 的真实装配目标，位姿均表达在 Franka base link 下。
+  ground_truth_target:
+    approved: true
+    frame_id: panda_link0
+    position: [-0.107439320, -0.094432253, 0.235264111]
+    orientation_rotation_vector: [-0.037002647, -0.011199266, 0.287840776]
+
 trajectory:
   default_profile: admittance_tracking
   planner:

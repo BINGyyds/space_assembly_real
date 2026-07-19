@@ -1,9 +1,13 @@
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <fstream>
+#include <iomanip>
 #include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <franka_msgs/FrankaState.h>
 #include <geometry_msgs/TwistStamped.h>
@@ -12,6 +16,7 @@
 #include <space_assembly_common/robot_config.h>
 #include <space_assembly_common/ros_utils.h>
 #include <space_assembly_common/trajectory.h>
+#include <space_assembly_msgs/FtWrenchStamped.h>
 #include <space_assembly_msgs/ReferenceTrajectory.h>
 
 #include "space_assembly_runtime/recording.h"
@@ -20,6 +25,7 @@ namespace {
 
 namespace recording = space_assembly_runtime::recording;
 namespace reference_trajectory = space_assembly_common::reference_trajectory;
+namespace lie = space_assembly_common::lie_group;
 namespace tcp_frame = space_assembly_common::tcp_frame;
 namespace transformations = space_assembly_common::transformations;
 
@@ -47,6 +53,9 @@ public:
         &TrajectoryTrackingRecorder::trajectoryCallback, this);
     state_subscriber_ = node_handle_.subscribe(
         "franka_states", 1, &TrajectoryTrackingRecorder::stateCallback, this);
+    contact_wrench_subscriber_ = public_node_handle.subscribe(
+        interface_names_.contact_wrench, 50,
+        &TrajectoryTrackingRecorder::contactWrenchCallback, this);
     error_publisher_ =
         public_node_handle.advertise<geometry_msgs::TwistStamped>(
             interface_names_.trajectory_error, 10);
@@ -108,6 +117,51 @@ private:
     private_node_handle_.param<std::string>("run_id", run_id_, run_id_);
     record_interval_ = std::max(0.001, record_interval_);
     post_record_duration_ = std::max(0.0, post_record_duration_);
+
+    ros::NodeHandle target_nh(experiment_node,
+                              "benchmark/ground_truth_target");
+    bool approved = false;
+    target_nh.param("approved", approved, approved);
+    if (!approved) {
+      throw std::runtime_error(
+          "trajectory_tracking_recorder requires an approved "
+          "benchmark/ground_truth_target");
+    }
+    if (!target_nh.getParam("frame_id", target_frame_id_) ||
+        target_frame_id_ != robot_profile_.base_frame_id) {
+      throw std::runtime_error(
+          "benchmark ground_truth_target.frame_id must match robot "
+          "base_frame_id");
+    }
+    std::vector<double> position;
+    std::vector<double> orientation_rotation_vector;
+    if (!target_nh.getParam("position", position) || position.size() != 3U ||
+        !target_nh.getParam("orientation_rotation_vector",
+                            orientation_rotation_vector) ||
+        orientation_rotation_vector.size() != 3U) {
+      throw std::runtime_error(
+          "benchmark ground_truth_target requires three-element position "
+          "and orientation_rotation_vector");
+    }
+    for (double value : position) {
+      if (!std::isfinite(value)) {
+        throw std::runtime_error(
+            "benchmark ground_truth_target.position must be finite");
+      }
+    }
+    for (double value : orientation_rotation_vector) {
+      if (!std::isfinite(value)) {
+        throw std::runtime_error(
+            "benchmark ground_truth_target.orientation_rotation_vector "
+            "must be finite");
+      }
+    }
+    target_transform_.setIdentity();
+    target_transform_.block<3, 1>(0, 3) =
+        Eigen::Vector3d(position[0], position[1], position[2]);
+    target_transform_.block<3, 3>(0, 0) = lie::expRotation(Eigen::Vector3d(
+        orientation_rotation_vector[0], orientation_rotation_vector[1],
+        orientation_rotation_vector[2]));
   }
 
   void trajectoryCallback(
@@ -140,6 +194,27 @@ private:
   void stateCallback(const franka_msgs::FrankaStateConstPtr &message) {
     latest_state_ = *message;
     has_state_ = true;
+  }
+
+  void contactWrenchCallback(
+      const space_assembly_msgs::FtWrenchStampedConstPtr &message) {
+    if (!message) {
+      return;
+    }
+    if (message->header.frame_id != robot_profile_.tcp.frame_id) {
+      ROS_WARN_STREAM_THROTTLE(
+          1.0, "trajectory_tracking_recorder: ignored contact wrench in `"
+                   << message->header.frame_id << "`; expected `"
+                   << robot_profile_.tcp.frame_id << "`");
+      return;
+    }
+    recording::ContactWrenchSnapshot snapshot;
+    snapshot.received = true;
+    snapshot.source_stamp = message->header.stamp;
+    snapshot.source_frame_number = message->source_frame_number;
+    snapshot.wrench = recording::wrenchRowFromWrench(message->wrench);
+    snapshot.receipt_steady_seconds = steadyNowSeconds();
+    contact_wrench_history_.add(snapshot);
   }
 
   void recordTimerCallback(const ros::TimerEvent &event) {
@@ -188,8 +263,15 @@ private:
                        std::ios::out | std::ios::trunc);
     joint_stream_.open(directory + "/joint_state_torque.csv",
                        std::ios::out | std::ios::trunc);
+    contact_wrench_stream_.open(directory + "/contact_wrench.csv",
+                                std::ios::out | std::ios::trunc);
+    std::ofstream target_stream(directory + "/ground_truth_target.csv",
+                                std::ios::out | std::ios::trunc);
+    std::ofstream metadata_stream(directory + "/metadata.yaml",
+                                  std::ios::out | std::ios::trunc);
     if (!desired_stream_ || !actual_stream_ || !error_stream_ ||
-        !joint_stream_) {
+        !joint_stream_ || !contact_wrench_stream_ || !target_stream ||
+        !metadata_stream) {
       closeFiles();
       return false;
     }
@@ -198,7 +280,27 @@ private:
       recording::writePoseCsvHeader(actual_stream_);
       recording::writePoseCsvHeader(error_stream_);
       recording::writeJointStateTorqueCsvHeader(joint_stream_);
+      contact_wrench_stream_
+          << "t,source_time,source_frame_number,valid,fx,fy,fz,tx,ty,tz\n";
+      target_stream << "frame_id,x,y,z,qx,qy,qz,qw\n";
     }
+    const Eigen::Quaterniond target_orientation(
+        target_transform_.block<3, 3>(0, 0));
+    target_stream << std::fixed << std::setprecision(9) << target_frame_id_
+                  << ',' << target_transform_(0, 3) << ','
+                  << target_transform_(1, 3) << ',' << target_transform_(2, 3)
+                  << ',' << target_orientation.x() << ','
+                  << target_orientation.y() << ',' << target_orientation.z()
+                  << ',' << target_orientation.w() << '\n';
+    metadata_stream << "base_frame_id: " << robot_profile_.base_frame_id
+                    << '\n';
+    metadata_stream << "tcp_frame_id: " << robot_profile_.tcp.frame_id << '\n';
+    metadata_stream << "ground_truth_target_frame_id: " << target_frame_id_
+                    << '\n';
+    metadata_stream << "contact_wrench_frame_id: "
+                    << robot_profile_.tcp.frame_id << '\n';
+    metadata_stream << "contact_wrench_topic: "
+                    << contact_wrench_subscriber_.getTopic() << '\n';
     active_output_dir_ = directory;
     files_open_ = true;
     ROS_INFO_STREAM("trajectory_tracking_recorder: writing " << directory);
@@ -210,6 +312,7 @@ private:
     actual_stream_.close();
     error_stream_.close();
     joint_stream_.close();
+    contact_wrench_stream_.close();
     files_open_ = false;
   }
 
@@ -241,7 +344,32 @@ private:
     recording::writeJointStateTorqueCsvRow(
         joint_stream_,
         recording::jointStateTorqueRowFromFrankaState(latest_state_, elapsed));
+    writeContactWrenchSample(elapsed, ros::Time::now(), steadyNowSeconds());
     publishError(stamp, error);
+  }
+
+  void writeContactWrenchSample(double elapsed, const ros::Time &ros_now,
+                                double steady_now_seconds) {
+    const recording::ContactObservation observation =
+        contact_wrench_history_.latest(nullptr, ros_now, steady_now_seconds);
+    contact_wrench_stream_ << std::fixed << std::setprecision(9) << elapsed;
+    if (!observation.wrench_valid) {
+      contact_wrench_stream_ << ',' << recording::kNaN << ','
+                             << recording::kNaN << ",0";
+      recording::writeNaNColumns(contact_wrench_stream_, 6);
+      contact_wrench_stream_ << '\n';
+      return;
+    }
+    contact_wrench_stream_ << ',' << observation.source_stamp.toSec() << ','
+                           << observation.source_frame_number << ",1";
+    recording::writeWrenchColumns(contact_wrench_stream_, observation.wrench);
+    contact_wrench_stream_ << '\n';
+  }
+
+  static double steadyNowSeconds() {
+    return std::chrono::duration<double>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
   }
 
   void publishError(const ros::Time &stamp, const recording::PoseRow &error) {
@@ -263,6 +391,7 @@ private:
   const space_assembly_common::RobotKinematicsProfile robot_profile_;
   ros::Subscriber trajectory_subscriber_;
   ros::Subscriber state_subscriber_;
+  ros::Subscriber contact_wrench_subscriber_;
   ros::Publisher error_publisher_;
   ros::Timer record_timer_;
 
@@ -273,11 +402,14 @@ private:
   double record_interval_{0.01};
   double post_record_duration_{0.0};
   bool write_header_{true};
+  std::string target_frame_id_;
+  Eigen::Matrix4d target_transform_ = Eigen::Matrix4d::Identity();
 
   ActiveTrajectory active_trajectory_;
   bool final_sample_written_{false};
   bool has_state_{false};
   franka_msgs::FrankaState latest_state_;
+  recording::ContactWrenchHistory contact_wrench_history_;
 
   std::string active_output_dir_;
   bool files_open_{false};
@@ -285,6 +417,7 @@ private:
   std::ofstream actual_stream_;
   std::ofstream error_stream_;
   std::ofstream joint_stream_;
+  std::ofstream contact_wrench_stream_;
 };
 
 } // namespace
