@@ -43,7 +43,7 @@
         output="screen"
         required="true" />
 
-  <node if="$(eval arg('start_watchdog') == 'true' and arg('validated_control_mode') == 'impedance')"
+  <node if="$(eval arg('start_watchdog') and arg('validated_control_mode') == 'impedance')"
         pkg="space_assembly_runtime"
         type="controller_watchdog"
         name="controller_watchdog"
@@ -61,7 +61,7 @@
         output="screen"
         required="true" />
 
-  <node if="$(eval arg('start_planner') == 'true')"
+  <node if="$(arg start_planner)"
         pkg="space_assembly_runtime"
         type="cartesian_planner"
         name="cartesian_planner"

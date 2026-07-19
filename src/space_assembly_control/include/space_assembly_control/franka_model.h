@@ -47,14 +47,15 @@ struct ModelData {
 /**
  * @brief 关节位置导纳每周期需要的最小运动学状态。
  *
- * 该结构只保留关节位置、TCP 位姿、body Jacobian 和硬件状态，避免位置控制
- * 实时路径计算或复制不参与命令的速度、外力和动力学量。
+ * 该结构只保留关节位置、TCP 位姿、body Jacobian/body twist 和硬件状态，
+ * 避免位置控制实时路径计算或复制不参与命令的外力和动力学量。
  */
 struct KinematicData {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
   Vector7d q = Vector7d::Zero();
   Matrix6x7d body_jacobian = Matrix6x7d::Zero();
+  Vector6d body_twist = Vector6d::Zero();
   Eigen::Matrix4d transform = Eigen::Matrix4d::Identity();
   bool robot_mode_move = false;
   bool has_robot_error = false;

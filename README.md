@@ -75,7 +75,10 @@ tools/start_hardware.sh
 tools/start_ft_contact_publisher.sh
 
 # 终端 3：锁存当前 TCP，并启动传统解耦式导纳
-tools/start_control_stack.sh control_mode:=admittance admittance_algorithm:=decoupled
+tools/start_control_stack.sh control_mode:=admittance admittance_algorithm:=se3
+
+# 终端4：发送轨迹
+tools/send_trajectory_command.sh
 ```
 
 导纳控制器启动时锁存当前 TCP 作为静态平衡点，同时订阅
