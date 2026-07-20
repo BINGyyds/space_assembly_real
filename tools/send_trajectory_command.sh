@@ -15,5 +15,5 @@ if [[ -f /home/developer/catkin_ws/devel/setup.bash ]]; then
 fi
 
 # 自行加载 experiment 配置快照，等待 controller/planner ready 后发送一次命令。
-# 例如：tools/send_trajectory_command.sh trajectory:=circle_test
+# 例如：tools/send_trajectory_command.sh trajectory:=benchmark bias_id:=B03
 exec roslaunch space_assembly_bringup command.launch "$@"

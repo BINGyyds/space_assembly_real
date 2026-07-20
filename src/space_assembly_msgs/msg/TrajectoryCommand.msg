@@ -9,6 +9,8 @@ uint8 mode
 
 # MODE_PROFILE 从 experiment.yaml 的命名轨迹配置解析全部参数。
 string profile_name
+# benchmark profile 可选的冻结相机观测偏置；空字符串使用配置中的默认偏置。
+string bias_id
 
 uint8 TARGET_TYPE_ABSOLUTE=0
 uint8 TARGET_TYPE_RELATIVE_TO_CURRENT_TCP=1

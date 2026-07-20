@@ -17,11 +17,35 @@
 
 namespace tcp_frame = space_assembly_common::tcp_frame;
 namespace transformations = space_assembly_common::transformations;
+namespace lie = space_assembly_common::lie_group;
+namespace math_utils = space_assembly_common::math_utils;
+namespace trajectory_internal = space_assembly_runtime::trajectory_internal;
 
 namespace {
 constexpr const char *kRobotConfigRoot = "/space_assembly/config/robot";
 constexpr const char *kExperimentConfigRoot =
     "/space_assembly/config/experiment";
+constexpr double kDegreesToRadians =
+    3.14159265358979323846 / 180.0;
+
+Eigen::Matrix4d transformFromPositionRotationVector(
+    const Eigen::Vector3d &position,
+    const Eigen::Vector3d &rotation_vector) {
+  Eigen::Matrix4d transform = Eigen::Matrix4d::Identity();
+  transform.block<3, 3>(0, 0) = lie::expRotation(rotation_vector);
+  transform.block<3, 1>(0, 3) = position;
+  return transform;
+}
+
+Eigen::Matrix4d transformFromPositionRpyDegrees(
+    const Eigen::Vector3d &position, const Eigen::Vector3d &rpy_degrees) {
+  Eigen::Matrix4d transform = Eigen::Matrix4d::Identity();
+  transform.block<3, 3>(0, 0) =
+      trajectory_internal::rotationFromRollPitchYaw(rpy_degrees *
+                                                    kDegreesToRadians);
+  transform.block<3, 1>(0, 3) = position;
+  return transform;
+}
 }  // namespace
 
 class CartesianPlannerNode {
@@ -120,6 +144,158 @@ private:
           "cartesian_planner selected trajectory config requires a `profiles` "
           "map");
     }
+    benchmark_config_ =
+        space_assembly_runtime::readYamlParameter(experiment_node, "benchmark");
+  }
+
+  YAML::Node biasedBenchmarkProfile(const YAML::Node &profile,
+                                    const Eigen::Matrix4d &start_transform,
+                                    const std::string &requested_bias_id,
+                                    std::string *resolved_bias_id) const {
+    if (!benchmark_config_ || !benchmark_config_.IsMap()) {
+      throw std::runtime_error("benchmark configuration is missing");
+    }
+    if (!profile["frame_id"] ||
+        profile["frame_id"].as<std::string>() != robot_profile_.base_frame_id ||
+        !profile["orientation_type"] ||
+        profile["orientation_type"].as<std::string>() != "rotation_vector" ||
+        !profile["waypoints"] || !profile["waypoints"].IsSequence() ||
+        profile["waypoints"].size() == 0U) {
+      throw std::runtime_error(
+          "benchmark profile requires absolute rotation-vector waypoints");
+    }
+
+    const YAML::Node ground_truth = benchmark_config_["ground_truth_target"];
+    if (!ground_truth || !ground_truth.IsMap() ||
+        !ground_truth["approved"] || !ground_truth["approved"].as<bool>() ||
+        !ground_truth["frame_id"] ||
+        ground_truth["frame_id"].as<std::string>() !=
+            robot_profile_.base_frame_id) {
+      throw std::runtime_error(
+          "benchmark ground_truth_target must be approved in the base frame");
+    }
+    const Eigen::Vector3d ground_truth_position =
+        trajectory_internal::yamlVector3(
+            ground_truth["position"],
+            "benchmark.ground_truth_target.position");
+    const Eigen::Vector3d ground_truth_rotation =
+        trajectory_internal::yamlVector3(
+            ground_truth["orientation_rotation_vector"],
+            "benchmark.ground_truth_target.orientation_rotation_vector");
+    if (!ground_truth_position.allFinite() ||
+        !ground_truth_rotation.allFinite()) {
+      throw std::runtime_error("benchmark ground_truth_target must be finite");
+    }
+    const Eigen::Matrix4d transform_base_ground_truth =
+        transformFromPositionRotationVector(ground_truth_position,
+                                            ground_truth_rotation);
+
+    const YAML::Node last_waypoint =
+        profile["waypoints"][profile["waypoints"].size() - 1U];
+    const Eigen::Vector3d profile_target_position =
+        trajectory_internal::yamlVector3(last_waypoint["position"],
+                                         "benchmark final position");
+    const Eigen::Vector3d profile_target_rotation =
+        trajectory_internal::yamlVector3(last_waypoint["orientation"],
+                                         "benchmark final orientation");
+    if (!profile_target_position.allFinite() ||
+        !profile_target_rotation.allFinite()) {
+      throw std::runtime_error("benchmark final waypoint must be finite");
+    }
+    const Eigen::Matrix4d transform_base_profile_target =
+        transformFromPositionRotationVector(profile_target_position,
+                                            profile_target_rotation);
+    if (lie::logTransform(transform_base_ground_truth.inverse() *
+                          transform_base_profile_target)
+            .norm() > 1.0e-6) {
+      throw std::runtime_error(
+          "benchmark final waypoint does not match ground_truth_target");
+    }
+
+    const YAML::Node camera = benchmark_config_["virtual_camera"];
+    if (!camera || !camera.IsMap() || !camera["parent_frame_id"] ||
+        camera["parent_frame_id"].as<std::string>() !=
+            robot_profile_.tcp.frame_id) {
+      throw std::runtime_error(
+          "benchmark virtual_camera must be attached to the configured TCP");
+    }
+    const Eigen::Vector3d camera_position =
+        trajectory_internal::yamlVector3(
+            camera["position"], "benchmark.virtual_camera.position");
+    const Eigen::Vector3d camera_rpy_degrees =
+        trajectory_internal::yamlVector3(
+            camera["rpy_deg"], "benchmark.virtual_camera.rpy_deg");
+    if (!camera_position.allFinite() || !camera_rpy_degrees.allFinite()) {
+      throw std::runtime_error("benchmark virtual_camera must be finite");
+    }
+    const Eigen::Matrix4d transform_tcp_camera =
+        transformFromPositionRpyDegrees(camera_position, camera_rpy_degrees);
+
+    const std::string default_bias_id =
+        benchmark_config_["default_bias_id"]
+            ? benchmark_config_["default_bias_id"].as<std::string>()
+            : std::string{"B00"};
+    const std::string bias_id =
+        requested_bias_id.empty() ? default_bias_id : requested_bias_id;
+    const YAML::Node bias_profiles = benchmark_config_["bias_profiles"];
+    if (!bias_profiles || !bias_profiles.IsMap()) {
+      throw std::runtime_error("benchmark bias_profiles map is missing");
+    }
+    const YAML::Node bias = bias_profiles[bias_id];
+    if (!bias || !bias.IsMap()) {
+      throw std::runtime_error("unknown benchmark bias profile: " + bias_id);
+    }
+    const Eigen::Vector3d bias_translation =
+        trajectory_internal::yamlVector3(
+            bias["translation_camera"],
+            "benchmark.bias_profiles." + bias_id + ".translation_camera");
+    const Eigen::Vector3d bias_rpy_degrees =
+        trajectory_internal::yamlVector3(
+            bias["rpy_camera_deg"],
+            "benchmark.bias_profiles." + bias_id + ".rpy_camera_deg");
+    if (!bias_translation.allFinite() || !bias_rpy_degrees.allFinite()) {
+      throw std::runtime_error("benchmark bias profile must be finite");
+    }
+    if (resolved_bias_id != nullptr) {
+      *resolved_bias_id = bias_id;
+    }
+    if (bias_translation.isZero(0.0) && bias_rpy_degrees.isZero(0.0)) {
+      return YAML::Clone(profile);
+    }
+
+    const Eigen::Matrix4d transform_base_camera =
+        start_transform * transform_tcp_camera;
+    const Eigen::Matrix4d transform_camera_bias =
+        transformFromPositionRpyDegrees(bias_translation, bias_rpy_degrees);
+    // 冻结命令到达时的相机位姿，并在相机 frame 左乘同一个 SE(3)
+    // 观测偏差：T_O_W_est = T_O_C * DeltaT_C * inv(T_O_C) * T_O_W_true。
+    const Eigen::Matrix4d transform_base_observation_bias =
+        transform_base_camera * transform_camera_bias *
+        transform_base_camera.inverse();
+
+    YAML::Node output = YAML::Clone(profile);
+    for (std::size_t index = 0; index < output["waypoints"].size(); ++index) {
+      YAML::Node waypoint = output["waypoints"][index];
+      const Eigen::Vector3d waypoint_position =
+          trajectory_internal::yamlVector3(waypoint["position"],
+                                           "benchmark waypoint position");
+      const Eigen::Vector3d waypoint_rotation =
+          trajectory_internal::yamlVector3(waypoint["orientation"],
+                                           "benchmark waypoint orientation");
+      if (!waypoint_position.allFinite() || !waypoint_rotation.allFinite()) {
+        throw std::runtime_error("benchmark waypoints must be finite");
+      }
+      const Eigen::Matrix4d transform_base_waypoint =
+          transformFromPositionRotationVector(waypoint_position,
+                                              waypoint_rotation);
+      const Eigen::Matrix4d transform_base_estimated_waypoint =
+          transform_base_observation_bias * transform_base_waypoint;
+      waypoint["position"] = math_utils::vectorToStd(
+          transform_base_estimated_waypoint.block<3, 1>(0, 3));
+      waypoint["orientation"] = math_utils::vectorToStd(lie::logRotation(
+          transform_base_estimated_waypoint.block<3, 3>(0, 0)));
+    }
+    return output;
   }
 
   void stateCallback(const franka_msgs::FrankaStateConstPtr &message) {
@@ -146,11 +322,27 @@ private:
         const std::string profile_name = message->profile_name.empty()
                                              ? default_profile_
                                              : message->profile_name;
-        request.profile = profiles_[profile_name];
-        if (!request.profile) {
+        const YAML::Node configured_profile = profiles_[profile_name];
+        if (!configured_profile) {
           throw std::runtime_error("unknown trajectory profile: " +
                                    profile_name);
         }
+        request.profile = YAML::Clone(configured_profile);
+        if (profile_name == "benchmark") {
+          std::string resolved_bias_id;
+          request.profile = biasedBenchmarkProfile(
+              request.profile, request.start_transform, message->bias_id,
+              &resolved_bias_id);
+          ROS_INFO_STREAM(
+              "cartesian_planner: froze benchmark camera observation, bias="
+              << resolved_bias_id);
+        } else if (!message->bias_id.empty()) {
+          throw std::runtime_error(
+              "bias_id is only supported by the benchmark profile");
+        }
+      } else if (!message->bias_id.empty()) {
+        throw std::runtime_error(
+            "bias_id requires mode=profile and profile_name=benchmark");
       }
 
       const space_assembly_runtime::CartesianTrajectoryBuilder builder(
@@ -201,6 +393,7 @@ private:
   double status_publish_rate_ = 2.0;
   space_assembly_runtime::CartesianTrajectoryBuilderConfig builder_config_;
   YAML::Node profiles_;
+  YAML::Node benchmark_config_;
   franka_msgs::FrankaState latest_state_;
   bool has_state_ = false;
   std::string active_command_id_;

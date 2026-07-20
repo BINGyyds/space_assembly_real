@@ -88,13 +88,19 @@ tools/send_trajectory_command.sh trajectory:=circle_test \
 ```
 
 论文 benchmark 使用 `experiment.yaml/trajectory/profiles/benchmark`。其中
-`frame_id: panda_link0` 令 waypoint 按 Franka base link 下的绝对 TCP 位姿解析，
-不会继承命令入口默认的 `relative_to_current_tcp`：
+`frame_id: panda_link0` 令 waypoint 按 Franka base link 下的绝对 TCP 位姿解析。
+planner 在命令到达时冻结 `experiment.yaml/benchmark/virtual_camera` 的 base 位姿，
+并在该相机 frame 中左乘所选观测偏差：
 
 ```bash
-tools/record_trajectory_tracking.sh run_id:=benchmark
-tools/send_trajectory_command.sh trajectory:=benchmark run_id:=benchmark
+tools/record_trajectory_tracking.sh run_id:=benchmark_B03
+tools/send_trajectory_command.sh trajectory:=benchmark \
+  bias_id:=B03 run_id:=benchmark_B03
 ```
+
+省略 `bias_id` 时使用零偏置 `B00`。未知 bias、在非 benchmark profile 上传入
+`bias_id`、未确认的 ground truth 或 benchmark 末点与 ground truth 不一致时，
+planner 均拒绝生成轨迹。对比不同 bias 时应从同一初始 TCP 位姿发送命令。
 
 ## 5. FT 传感器
 

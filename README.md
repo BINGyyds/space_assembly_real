@@ -2,6 +2,12 @@
 
 Franka Panda 真机实验仓库，基于 ROS1 Noetic，包含关节位置导纳控制、HPS74B 六维力传感器、笛卡尔轨迹和实验数据记录。
 
+[![ROS](https://img.shields.io/badge/ROS-Noetic-22314E?style=flat-square&logo=ros&logoColor=white)](https://wiki.ros.org/noetic)
+[![Ubuntu](https://img.shields.io/badge/Ubuntu-20.04-E95420?style=flat-square&logo=ubuntu&logoColor=white)](https://releases.ubuntu.com/20.04/)
+[![Robot](https://img.shields.io/badge/Robot-Franka%20Emika%20Panda-007ACC?style=flat-square)](https://franka.de/)
+[![libfranka](https://img.shields.io/badge/libfranka-0.9.2-blue?style=flat-square)](https://github.com/frankarobotics/libfranka)
+[![franka_ros](https://img.shields.io/badge/franka__ros-0.10.1-blue?style=flat-square)](https://github.com/frankarobotics/franka_ros)
+
 ## Repository Structure
 
 | Package | 职责 |
@@ -30,16 +36,20 @@ hardware/control 会话使用 `/space_assembly/config/...`；sensor、command �
 
 ## Build
 
+构建docker容器
+
 ```bash
 cp .env.example .env
 docker compose build
 docker compose up -d
-docker exec -it space_assembly_real_dev bash
+```
 
-cd /home/developer/catkin_ws
+进入容器编译
+
+```bash
+docker exec -it space_assembly_real_dev bash
 catkin config --cmake-args -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 catkin build
-source devel/setup.bash
 ```
 
 修改 `.msg` 或 `.srv` 后需要执行一次 `catkin clean -y`，避免旧消息 MD5 残留。
@@ -122,21 +132,21 @@ tools/start_ft_contact_publisher.sh
 # 终端 3：启动导纳控制器和 Cartesian planner
 tools/start_control_stack.sh admittance_algorithm:=se3
 
-# 终端 4：启动记录器
-tools/record_trajectory_tracking.sh run_id:=benchmark
+# 终端 4：启动记录器；run_id 建议写入本轮 bias，便于结果追溯
+tools/record_trajectory_tracking.sh run_id:=benchmark_B03
 
-# 终端 5：发布 benchmark 轨迹
-tools/send_trajectory_command.sh trajectory:=benchmark run_id:=benchmark
-
+# 终端 5：冻结当前虚拟相机观测，并在相机 Y 轴加入 +4 mm 偏置
+tools/send_trajectory_command.sh trajectory:=benchmark bias_id:=B03
 ```
+
+`bias_id` 省略时使用 `experiment.yaml/benchmark/default_bias_id`，当前为零偏置`B00`。
+相机外参与 `B00`～`B12` 偏置组统一配置在`experiment.yaml/benchmark`
 
 实验结果绘图分析 宿主机执行：
 ```bash
 conda activate sim_env
 python tools/plot_benchmark_results.py --show
 ```
-
-contact wrench 超过 `fresh_timeout` 后平滑衰减为零；周期、模型、算法或 IK 单周期失败时保持上一条合法关节位置命令。关节速度、加速度和 jerk 连续性由 Franka `limit_rate` 处理。
 
 ## Reset Home
 

@@ -8,6 +8,30 @@ benchmark:
     position: [-0.107439320, -0.094432253, 0.235264111]
     orientation_rotation_vector: [-0.037002647, -0.011199266, 0.287840776]
 
+  # 在命令到达时冻结一次虚拟手眼相机位姿；相机固定安装在 attachment 上。
+  virtual_camera:
+    parent_frame_id: attachment
+    position: [-0.08, 0.0, 0.10]
+    rpy_deg: [0.0, 0.0, 0.0]
+
+  # 未传入 bias_id 时使用零偏置。偏置均表达在冻结的相机 frame 中：
+  # translation_camera 单位 m，rpy_camera_deg 使用 ZYX roll/pitch/yaw、单位 deg。
+  default_bias_id: B00
+  bias_profiles:
+    B00: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
+    B01: {translation_camera: [0.004, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
+    B02: {translation_camera: [-0.004, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
+    B03: {translation_camera: [0.0, 0.004, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
+    B04: {translation_camera: [0.0, -0.004, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
+    B05: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [1.0, 0.0, 0.0]}
+    B06: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [-1.0, 0.0, 0.0]}
+    B07: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 1.0, 0.0]}
+    B08: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, -1.0, 0.0]}
+    B09: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 2.0]}
+    B10: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, -2.0]}
+    B11: {translation_camera: [0.002, -0.002, 0.0], rpy_camera_deg: [0.5, -0.5, 1.0]}
+    B12: {translation_camera: [-0.002, 0.002, 0.0], rpy_camera_deg: [-0.5, 0.5, -1.0]}
+
 trajectory:
   # send_trajectory_command.sh 未指定 trajectory 时使用这里的 profile。
   default_profile: circle_test
