@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <fstream>
 #include <iomanip>
@@ -17,6 +18,7 @@
 #include <space_assembly_msgs/FtWrenchStamped.h>
 #include <space_assembly_msgs/ReferenceTrajectory.h>
 
+#include "space_assembly_runtime/contact_manifold.h"
 #include "space_assembly_runtime/recording.h"
 
 namespace {
@@ -25,6 +27,7 @@ namespace recording = space_assembly_runtime::recording;
 namespace reference_trajectory = space_assembly_common::reference_trajectory;
 namespace tcp_frame = space_assembly_common::tcp_frame;
 namespace transformations = space_assembly_common::transformations;
+namespace contact_manifold = space_assembly_runtime::contact_manifold;
 
 constexpr const char *kRobotConfigRoot = "/space_assembly/config/robot";
 constexpr const char *kExperimentConfigRoot =
@@ -36,8 +39,7 @@ public:
                      ros::NodeHandle private_node_handle)
       : node_handle_(std::move(node_handle)),
         private_node_handle_(std::move(private_node_handle)),
-        robot_profile_(loadRobotProfile(private_node_handle_)),
-        run_start_time_(ros::Time::now()) {
+        robot_profile_(loadRobotProfile(private_node_handle_)) {
     loadParameters();
     openRunDirectory();
     writeHeaders();
@@ -62,6 +64,14 @@ public:
         "experiment_recorder: output directory = " << output_directory_);
   }
 
+  ~ExperimentRecorder() {
+    if (collect_contact_manifold_ && metadata_stream_) {
+      metadata_stream_ << "accepted_contact_samples: " << contact_sample_index_
+                       << '\n';
+      metadata_stream_.flush();
+    }
+  }
+
 private:
   static space_assembly_common::RobotKinematicsProfile
   loadRobotProfile(const ros::NodeHandle &private_node_handle) {
@@ -73,8 +83,8 @@ private:
     space_assembly_common::RobotKinematicsProfile robot_profile;
     if (!space_assembly_common::loadRobotKinematicsProfile(
             robot_profile_nh, &robot_profile, &detail)) {
-      throw std::runtime_error("experiment_recorder failed to read fixed robot.yaml: " +
-                               detail);
+      throw std::runtime_error(
+          "experiment_recorder failed to read fixed robot.yaml: " + detail);
     }
     return robot_profile;
   }
@@ -97,9 +107,8 @@ private:
     int schema_version = 0;
     if (!experiment_node.getParam("schema_version", schema_version) ||
         schema_version != 1) {
-      throw std::runtime_error(
-          "experiment_recorder requires "
-                                     "experiment.yaml schema_version=1");
+      throw std::runtime_error("experiment_recorder requires "
+                               "experiment.yaml schema_version=1");
     }
     ros::NodeHandle recorder_nh(experiment_node, "recording/experiment");
 
@@ -107,10 +116,65 @@ private:
     recorder_nh.param<std::string>("run_id", run_id_, run_id_);
     recorder_nh.param("record_interval", record_interval_, record_interval_);
     recorder_nh.param("write_header", write_header_, write_header_);
+    private_node_handle_.param("contact_manifold_collection",
+                               collect_contact_manifold_, false);
     // run_id 是本次实验标识，只允许 launch 在启动时覆盖。
     private_node_handle_.param<std::string>("run_id", run_id_, run_id_);
     record_interval_ = std::max(0.001, record_interval_);
     run_id_ = recording::sanitizePathToken(run_id_);
+
+    if (!collect_contact_manifold_) {
+      return;
+    }
+
+    std::string robot_config_root{kRobotConfigRoot};
+    private_node_handle_.param<std::string>(
+        "robot_config_root", robot_config_root, robot_config_root);
+    ros::NodeHandle robot_node(robot_config_root);
+    if (!contact_manifold::loadDockingInterfaceConfig(
+            robot_node, robot_profile_.tcp.frame_id, &docking_interface_,
+            &detail)) {
+      throw std::runtime_error("experiment_recorder: " + detail);
+    }
+    if (!docking_interface_.complete()) {
+      throw std::runtime_error(
+          "contact manifold collection requires measured "
+          "robot.yaml/docking_interface/position_attachment_peg");
+    }
+    if (!contact_manifold::loadOfflineContactManifoldConfig(
+            experiment_node, docking_interface_.peg_frame_id,
+            &contact_manifold_config_, &detail)) {
+      throw std::runtime_error("experiment_recorder: " + detail);
+    }
+    Eigen::Matrix4d transform_base_attachment_target =
+        Eigen::Matrix4d::Identity();
+    if (!contact_manifold::loadApprovedAttachmentTarget(
+            experiment_node, robot_profile_.base_frame_id,
+            robot_profile_.tcp.frame_id, &transform_base_attachment_target,
+            &detail)) {
+      throw std::runtime_error("experiment_recorder: " + detail);
+    }
+    transform_base_hole_ = contact_manifold::deriveBaseHoleTransform(
+        transform_base_attachment_target,
+        docking_interface_.transform_attachment_peg,
+        contact_manifold_config_.transform_hole_peg_aligned);
+
+    ros::NodeHandle spiral_node(experiment_node,
+                                "trajectory/profiles/spiral_collection/spiral");
+    if (!spiral_node.getParam("approach_duration",
+                              collection_approach_duration_) ||
+        !spiral_node.getParam("stage1_duration", collection_stage1_duration_) ||
+        !spiral_node.getParam("stage2_duration", collection_stage2_duration_) ||
+        !std::isfinite(collection_approach_duration_) ||
+        collection_approach_duration_ < 0.0 ||
+        !std::isfinite(collection_stage1_duration_) ||
+        collection_stage1_duration_ <= 0.0 ||
+        !std::isfinite(collection_stage2_duration_) ||
+        collection_stage2_duration_ <= 0.0) {
+      throw std::runtime_error(
+          "contact manifold collection requires finite spiral approach/stage "
+          "durations");
+    }
   }
 
   void openRunDirectory() {
@@ -122,16 +186,35 @@ private:
     }
     robot_stream_.open(output_directory_ + "/robot_timeseries.csv",
                        std::ios::out | std::ios::trunc);
-    boundary_stream_.open(output_directory_ + "/contact_boundary_points.csv",
-                          std::ios::out | std::ios::trunc);
+    if (collect_contact_manifold_) {
+      offline_stream_.open(output_directory_ + "/offline_data.csv",
+                           std::ios::out | std::ios::trunc);
+    }
     metadata_stream_.open(output_directory_ + "/metadata.yaml",
                           std::ios::out | std::ios::trunc);
-    if (!robot_stream_ || !boundary_stream_ || !metadata_stream_) {
+    if (!robot_stream_ || !metadata_stream_ ||
+        (collect_contact_manifold_ && !offline_stream_)) {
       throw std::runtime_error("experiment_recorder failed to open files in " +
                                output_directory_);
     }
     robot_stream_ << std::fixed << std::setprecision(9);
-    boundary_stream_ << std::fixed << std::setprecision(9);
+    offline_stream_ << std::fixed << std::setprecision(9);
+    metadata_stream_ << std::setprecision(17);
+  }
+
+  static void writeTransformYaml(std::ostream &stream, const char *name,
+                                 const Eigen::Matrix4d &transform) {
+    stream << name << ":\n";
+    for (Eigen::Index row = 0; row < 4; ++row) {
+      stream << "  - [";
+      for (Eigen::Index column = 0; column < 4; ++column) {
+        if (column != 0) {
+          stream << ", ";
+        }
+        stream << transform(row, column);
+      }
+      stream << "]\n";
+    }
   }
 
   void writeMetadata() {
@@ -143,6 +226,10 @@ private:
     metadata_stream_ << "tcp_frame_id: " << robot_profile_.tcp.frame_id << '\n';
     metadata_stream_ << "record_interval: " << record_interval_ << '\n';
     metadata_stream_ << "time_axis: uniform_sample_index\n";
+    metadata_stream_ << "mode: "
+                     << (collect_contact_manifold_ ? "offline_contact_manifold"
+                                                   : "experiment_timeseries")
+                     << '\n';
     metadata_stream_ << "ft_source_past_ttl: "
                      << recording::kFtSourcePastTtlSeconds << '\n';
     metadata_stream_ << "ft_receipt_ttl: " << recording::kFtReceiptTtlSeconds
@@ -165,6 +252,28 @@ private:
                      << contact_state_subscriber_.getTopic() << '\n';
     metadata_stream_ << "  trajectory: " << trajectory_subscriber_.getTopic()
                      << '\n';
+    if (collect_contact_manifold_) {
+      metadata_stream_ << "offline_data: offline_data.csv\n";
+      metadata_stream_ << "offline_coordinates: Log(H_T_P)\n";
+      metadata_stream_ << "contact_sample_rule: valid_in_contact\n";
+      metadata_stream_ << "contact_sample_window: spiral_stage1_and_stage2\n";
+      metadata_stream_ << "collection_approach_duration: "
+                       << collection_approach_duration_ << '\n';
+      metadata_stream_ << "collection_exploration_duration: "
+                       << collection_stage1_duration_ +
+                              collection_stage2_duration_
+                       << '\n';
+      metadata_stream_ << "hole_frame_id: "
+                       << contact_manifold_config_.hole_frame_id << '\n';
+      metadata_stream_ << "peg_frame_id: " << docking_interface_.peg_frame_id
+                       << '\n';
+      writeTransformYaml(metadata_stream_, "O_T_H", transform_base_hole_);
+      writeTransformYaml(metadata_stream_, "attachment_T_P",
+                         docking_interface_.transform_attachment_peg);
+      writeTransformYaml(metadata_stream_, "aligned_H_T_P",
+                         contact_manifold_config_.transform_hole_peg_aligned);
+    }
+    metadata_stream_.flush();
   }
 
   void writeHeaders() {
@@ -184,14 +293,10 @@ private:
         << ",contact_fx,contact_fy,contact_fz,contact_tx,contact_ty,contact_tz";
     robot_stream_ << ",force_norm,in_contact\n";
 
-    boundary_stream_
-        << "t,ros_time,alpha,contact_source_time,contact_source_"
-           "frame_number,contact_source_age,force_norm,on_threshold";
-    boundary_stream_ << ",O_T_attachment_x,O_T_attachment_y,O_T_attachment_z,O_"
-                        "T_attachment_roll,";
-    boundary_stream_ << "O_T_attachment_pitch,O_T_attachment_yaw";
-    boundary_stream_ << ",contact_fx,contact_fy,contact_fz,contact_tx,contact_"
-                        "ty,contact_tz\n";
+    if (collect_contact_manifold_) {
+      offline_stream_ << "index,xi_x,xi_y,xi_z,xi_rx,xi_ry,xi_rz\n";
+      offline_stream_.flush();
+    }
   }
 
   void stateCallback(const franka_msgs::FrankaStateConstPtr &message) {
@@ -208,7 +313,6 @@ private:
     snapshot.transform = tcp_frame::transformBaseTcp(
         transform_base_ee, robot_profile_.tcp.transform_ee_tcp);
     robot_pose_history_.add(snapshot);
-    retryPendingContactStates(ros::Time::now(), steady_now_seconds);
   }
 
   void contactWrenchCallback(
@@ -224,14 +328,10 @@ private:
     snapshot.wrench = recording::wrenchRowFromWrench(message->wrench);
     snapshot.receipt_steady_seconds = receipt_steady_seconds;
     if (contact_wrench_history_.add(snapshot)) {
-      contact_epochs_.advanceFromWrenchReset(&pending_contact_states_,
-                                             &pending_boundaries_);
-      previous_sample_ = recording::ContactSample{};
       latest_contact_state_ = space_assembly_msgs::ContactState{};
       latest_contact_state_receipt_steady_seconds_ = recording::kNaN;
       has_contact_state_ = false;
     }
-    retryPendingContactStates(ros::Time::now(), receipt_steady_seconds);
   }
 
   void contactStateCallback(
@@ -240,29 +340,15 @@ private:
       return;
     }
     const double steady_now_seconds = steadyNowSeconds();
-    const recording::ContactStateSnapshot state =
-        contactStateSnapshot(*message, steady_now_seconds);
-    const bool epoch_reset =
-        pending_contact_states_.add(state, previous_sample_);
-    const bool identical_duplicate =
-        pending_contact_states_.lastAddWasIdenticalDuplicate();
-    if (epoch_reset) {
-      contact_epochs_.advanceFromStateReset(&contact_wrench_history_,
-                                            &pending_boundaries_);
-      previous_sample_ = recording::ContactSample{};
+    if (!message->valid) {
       latest_contact_state_ = space_assembly_msgs::ContactState{};
       latest_contact_state_receipt_steady_seconds_ = recording::kNaN;
       has_contact_state_ = false;
-    } else if (!identical_duplicate) {
-      latest_contact_state_ = *message;
-      latest_contact_state_receipt_steady_seconds_ = steady_now_seconds;
-      has_contact_state_ = true;
-    }
-    if (!message->valid) {
       return;
     }
-    const ros::Time ros_now = ros::Time::now();
-    retryPendingContactStates(ros_now, steady_now_seconds);
+    latest_contact_state_ = *message;
+    latest_contact_state_receipt_steady_seconds_ = steady_now_seconds;
+    has_contact_state_ = true;
   }
 
   void trajectoryCallback(
@@ -281,19 +367,14 @@ private:
   void recordTimerCallback(const ros::TimerEvent &event) {
     const ros::Time ros_now = ros::Time::now();
     const double steady_now_seconds = steadyNowSeconds();
-    retryPendingContactStates(ros_now, steady_now_seconds);
     // CSV 相对时间按已写行数生成，真实 ROS 时间保留在 ros_time 列。
     const double sample_time =
         static_cast<double>(sample_index_) * record_interval_;
-    const recording::ContactSample sample = makeCurrentSample(
-        event.current_real, ros_now, steady_now_seconds, nullptr, nullptr);
+    const recording::ContactSample sample =
+        makeCurrentSample(event.current_real, ros_now, steady_now_seconds);
     writeRobotTimeseries(sample, sample_time);
+    writeOfflineContactSample(sample);
     ++sample_index_;
-    if (sample.valid && sample.contact_wrench_valid) {
-      previous_sample_ = sample;
-    } else {
-      previous_sample_ = recording::ContactSample{};
-    }
   }
 
   static double steadyNowSeconds() {
@@ -320,28 +401,25 @@ private:
     snapshot.source_frame_number = message.source_frame_number;
     snapshot.receipt_steady_seconds = receipt_steady_seconds;
     snapshot.in_contact = message.in_contact;
-    snapshot.rising_edge = message.rising_edge;
-    snapshot.falling_edge = message.falling_edge;
     snapshot.force_norm = message.force_norm;
     snapshot.on_threshold = message.on_threshold;
     snapshot.off_threshold = message.off_threshold;
     return snapshot;
   }
 
-  recording::ContactSample
-  makeCurrentSample(const ros::Time &stamp, const ros::Time &ros_now,
-                    double steady_now_seconds,
-                    const recording::ContactObservation *matched_observation,
-                    const recording::RobotPoseObservation *matched_pose) {
+  recording::ContactSample makeCurrentSample(const ros::Time &stamp,
+                                             const ros::Time &ros_now,
+                                             double steady_now_seconds) {
     recording::ContactSample sample;
     sample.stamp = stamp;
     const recording::ContactStateSnapshot state = latestContactStateSnapshot();
     const recording::ContactStateSnapshot *state_pointer =
         state.received ? &state : nullptr;
     const recording::ContactObservation observation =
-        matched_observation != nullptr
-            ? *matched_observation
-            : contact_wrench_history_.latest(state_pointer, ros_now,
+        state_pointer != nullptr
+            ? contact_wrench_history_.matching(*state_pointer, ros_now,
+                                               steady_now_seconds)
+            : contact_wrench_history_.latest(nullptr, ros_now,
                                              steady_now_seconds);
     if (observation.wrench_valid) {
       sample.contact_wrench_valid = true;
@@ -354,51 +432,18 @@ private:
     if (observation.state_valid) {
       sample.contact_state_valid = true;
       sample.in_contact = observation.in_contact;
-      sample.rising_edge = observation.rising_edge;
-      sample.falling_edge = observation.falling_edge;
-      sample.on_threshold = observation.on_threshold;
-      sample.off_threshold = observation.off_threshold;
     }
-    recording::RobotPoseObservation pose;
-    if (matched_pose != nullptr) {
-      pose = *matched_pose;
-    } else if (observation.wrench_valid) {
-      pose = robot_pose_history_.matching(observation.source_stamp, ros_now,
-                                          steady_now_seconds);
-    } else {
-      pose = robot_pose_history_.latest(ros_now, steady_now_seconds);
-    }
+    const recording::RobotPoseObservation pose =
+        observation.wrench_valid
+            ? robot_pose_history_.matching(observation.source_stamp, ros_now,
+                                           steady_now_seconds)
+            : robot_pose_history_.latest(ros_now, steady_now_seconds);
     if (!pose.valid) {
       return sample;
     }
     sample.transform = pose.transform;
     sample.valid = true;
     return sample;
-  }
-
-  void retryPendingBoundaries(const ros::Time &ros_now,
-                              double steady_now_seconds) {
-    const auto ready = pending_boundaries_.takeReady(
-        &robot_pose_history_, ros_now, steady_now_seconds);
-    for (const recording::PendingContactBoundaryMatch &match : ready) {
-      const recording::ContactSample current =
-          makeCurrentSample(match.contact.source_stamp, ros_now,
-                            steady_now_seconds, &match.contact, &match.pose);
-      if (current.valid && current.contact_wrench_valid &&
-          current.contact_state_valid) {
-        writeBoundaryPoint(match.previous, current);
-      }
-    }
-  }
-
-  void retryPendingContactStates(const ros::Time &ros_now,
-                                 double steady_now_seconds) {
-    const auto matched = pending_contact_states_.takeMatched(
-        &contact_wrench_history_, ros_now, steady_now_seconds);
-    for (const recording::PendingContactStateMatch &match : matched) {
-      pending_boundaries_.add(match.contact, match.previous);
-    }
-    retryPendingBoundaries(ros_now, steady_now_seconds);
   }
 
   bool sampleDesiredTransform(const ros::Time &stamp,
@@ -450,21 +495,38 @@ private:
     robot_stream_ << '\n';
   }
 
-  void writeBoundaryPoint(const recording::ContactSample &previous,
-                          const recording::ContactSample &current) {
-    const recording::ContactBoundary boundary =
-        recording::interpolateContactBoundary(previous, current,
-                                              current.on_threshold);
-    boundary_stream_ << (boundary.stamp - run_start_time_).toSec() << ','
-                     << boundary.stamp.toSec() << ',' << boundary.alpha << ','
-                     << boundary.contact_source_stamp.toSec() << ','
-                     << boundary.contact_source_frame_number << ','
-                     << boundary.contact_source_age_seconds << ','
-                     << boundary.force_norm << ',' << current.on_threshold;
-    recording::writePoseColumns(
-        boundary_stream_, recording::poseRowFromTransform(boundary.transform));
-    recording::writeWrenchColumns(boundary_stream_, boundary.wrench);
-    boundary_stream_ << '\n';
+  void writeOfflineContactSample(const recording::ContactSample &sample) {
+    if (!collect_contact_manifold_ || !sample.valid ||
+        !sample.contact_state_valid || !sample.in_contact ||
+        !collectionWindowActive(sample.contact_source_stamp)) {
+      return;
+    }
+    const space_assembly_common::lie_group::Vector6d coordinates =
+        contact_manifold::offlineCoordinates(
+            sample.transform, transform_base_hole_,
+            docking_interface_.transform_attachment_peg);
+    offline_stream_ << contact_sample_index_;
+    for (Eigen::Index index = 0; index < coordinates.size(); ++index) {
+      offline_stream_ << ',' << coordinates[index];
+    }
+    offline_stream_ << '\n';
+    offline_stream_.flush();
+    ++contact_sample_index_;
+  }
+
+  bool collectionWindowActive(const ros::Time &stamp) const {
+    if (!active_trajectory_valid_ || stamp.isZero() ||
+        active_trajectory_.trajectory_id != "spiral_collection") {
+      return false;
+    }
+    constexpr double kTimeTolerance = 1.0e-6;
+    const double elapsed = (stamp - active_trajectory_.header.stamp).toSec();
+    const double exploration_end = collection_approach_duration_ +
+                                   collection_stage1_duration_ +
+                                   collection_stage2_duration_;
+    return std::isfinite(elapsed) &&
+           elapsed >= collection_approach_duration_ - kTimeTolerance &&
+           elapsed <= exploration_end + kTimeTolerance;
   }
 
   ros::NodeHandle node_handle_;
@@ -484,24 +546,28 @@ private:
   std::string output_directory_;
   double record_interval_{0.01};
   bool write_header_{true};
-  ros::Time run_start_time_;
+  bool collect_contact_manifold_{false};
+  double collection_approach_duration_{0.0};
+  double collection_stage1_duration_{0.0};
+  double collection_stage2_duration_{0.0};
   std::uint64_t sample_index_{0U};
+  std::uint64_t contact_sample_index_{0U};
 
   std::ofstream robot_stream_;
-  std::ofstream boundary_stream_;
+  std::ofstream offline_stream_;
   std::ofstream metadata_stream_;
+
+  contact_manifold::DockingInterfaceConfig docking_interface_;
+  contact_manifold::OfflineContactManifoldConfig contact_manifold_config_;
+  Eigen::Matrix4d transform_base_hole_ = Eigen::Matrix4d::Identity();
 
   bool has_contact_state_{false};
   space_assembly_msgs::ContactState latest_contact_state_;
   double latest_contact_state_receipt_steady_seconds_{recording::kNaN};
   recording::ContactWrenchHistory contact_wrench_history_;
   recording::RobotPoseHistory robot_pose_history_;
-  recording::PendingRisingContactStateQueue pending_contact_states_;
-  recording::PendingContactBoundaryQueue pending_boundaries_;
-  recording::ContactEpochCoordinator contact_epochs_;
   bool active_trajectory_valid_{false};
   space_assembly_msgs::ReferenceTrajectory active_trajectory_;
-  recording::ContactSample previous_sample_;
 };
 
 } // namespace

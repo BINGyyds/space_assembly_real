@@ -20,6 +20,17 @@ tcp:
                      0.0, 0.0, 1.0]
   position_ee_tcp: [0.0, 0.0, 0.107]
 
+# attachment 控制坐标系到真机物理 pig 对接坐标系的固定安装外参；pig 的原点和
+# 坐标轴语义必须与仿真 father_dock31_frame 一致。
+# 已确认两坐标系相差绕 attachment X 轴 180 deg；平移测量完成后填入三元素米制向量。
+docking_interface:
+  parent_frame_id: attachment
+  peg_frame_id: pig
+  rotation_attachment_peg: [1.0, 0.0, 0.0,
+                            0.0, -1.0, 0.0,
+                            0.0, 0.0, -1.0]
+  position_attachment_peg: []
+
 home_joint_position: [0.0, -0.7853981633974483, 0.0,
                       -2.356194490192345, 0.0, 1.5707963267948966,
                       0.7853981633974483]

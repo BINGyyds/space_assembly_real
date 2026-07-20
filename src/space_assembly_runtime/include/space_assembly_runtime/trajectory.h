@@ -71,9 +71,9 @@ namespace space_assembly_runtime {
 /**
  * @brief 笛卡尔轨迹生成器的固定配置。
  *
- * 该配置来自 experiment.yaml，由 ROS 节点在启动时读取。Builder 只负责根据这些配置
- * 和 TrajectoryCommand 生成 ReferenceTrajectory，不订阅 topic，也不连接
- * Franka。
+ * 该配置来自 experiment.yaml，由 ROS 节点在启动时读取。Builder
+ * 只负责根据这些配置 和 TrajectoryCommand 生成 ReferenceTrajectory，不订阅
+ * topic，也不连接 Franka。
  */
 struct CartesianTrajectoryBuilderConfig {
   std::string base_frame_id;
@@ -100,6 +100,10 @@ struct CartesianTrajectoryRequest {
   space_assembly_msgs::TrajectoryCommand command;
   YAML::Node profile;
   Eigen::Matrix4d start_transform = Eigen::Matrix4d::Identity();
+  // spiral_collection 在物理 H/P frame 中生成，再换算成 attachment 目标。
+  bool spiral_interface_frames_configured = false;
+  Eigen::Matrix4d spiral_reference_transform = Eigen::Matrix4d::Identity();
+  Eigen::Matrix4d transform_attachment_peg = Eigen::Matrix4d::Identity();
 };
 
 /**
@@ -134,7 +138,6 @@ private:
 #include <space_assembly_msgs/ReferenceTrajectory.h>
 #include <space_assembly_msgs/ReferenceTrajectoryPoint.h>
 #include <space_assembly_msgs/TrajectoryCommand.h>
-
 
 namespace space_assembly_runtime {
 namespace trajectory_internal {
@@ -181,6 +184,8 @@ void appendCircle(const CartesianTrajectoryBuilderConfig &config,
 void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
                   const YAML::Node &profile,
                   const Eigen::Matrix4d &start_transform,
+                  const Eigen::Matrix4d &reference_transform,
+                  const Eigen::Matrix4d &transform_attachment_peg,
                   space_assembly_msgs::ReferenceTrajectory *trajectory);
 
 } // namespace trajectory_internal

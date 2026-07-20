@@ -29,6 +29,7 @@ catkin_package(
     space_assembly_runtime_policies
     space_assembly_runtime_trajectory
     space_assembly_runtime_recording
+    space_assembly_runtime_contact_manifold
   CATKIN_DEPENDS
     controller_manager_msgs
     franka_msgs
@@ -66,6 +67,10 @@ add_library(space_assembly_runtime_recording
   src/recording.cpp
 )
 
+add_library(space_assembly_runtime_contact_manifold
+  src/contact_manifold.cpp
+)
+
 add_executable(cartesian_planner src/nodes/cartesian_planner.cpp)
 add_executable(planner_command_sender src/nodes/planner_command_sender.cpp)
 add_executable(contact_detector src/nodes/contact_detector.cpp)
@@ -83,6 +88,7 @@ set(runtime_targets
   space_assembly_runtime_policies
   space_assembly_runtime_trajectory
   space_assembly_runtime_recording
+  space_assembly_runtime_contact_manifold
   cartesian_planner
   planner_command_sender
   contact_detector
@@ -106,7 +112,13 @@ target_link_libraries(space_assembly_runtime_trajectory ${catkin_LIBRARIES} yaml
 target_link_libraries(space_assembly_runtime_startup_config ${catkin_LIBRARIES})
 target_link_libraries(space_assembly_runtime_policies ${catkin_LIBRARIES})
 target_link_libraries(space_assembly_runtime_recording ${catkin_LIBRARIES})
-target_link_libraries(cartesian_planner space_assembly_runtime_trajectory ${catkin_LIBRARIES} yaml-cpp)
+target_link_libraries(space_assembly_runtime_contact_manifold ${catkin_LIBRARIES})
+target_link_libraries(cartesian_planner
+  space_assembly_runtime_trajectory
+  space_assembly_runtime_contact_manifold
+  ${catkin_LIBRARIES}
+  yaml-cpp
+)
 target_link_libraries(planner_command_sender ${catkin_LIBRARIES} yaml-cpp)
 target_link_libraries(contact_detector
   space_assembly_runtime_policies
@@ -115,6 +127,7 @@ target_link_libraries(contact_detector
 target_link_libraries(robot_profile_static_tf_publisher ${catkin_LIBRARIES})
 target_link_libraries(experiment_recorder
   space_assembly_runtime_recording
+  space_assembly_runtime_contact_manifold
   ${catkin_LIBRARIES}
 )
 target_link_libraries(trajectory_tracking_recorder space_assembly_runtime_recording ${catkin_LIBRARIES})

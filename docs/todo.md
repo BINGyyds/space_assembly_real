@@ -1,16 +1,16 @@
 1. [x] FT sensor 示教/关节目标标定，并发布补偿后的 contact wrench。
 2. [x] 完成六包重构、类型化轨迹命令、固定配置根和统一 trajectory sampler。
 3. [x] 修正 body/world 几何 twist 语义、轨迹启动延迟和螺旋首末连续性。
-4. [ ] 用 `spiral_collection` 轨迹采集真实接触边界点，完成离线流形校准和最终论文实验。
+4. [ ] 测量并填写 `attachment_T_P` 平移，随后执行真机离线流形采集。
 
 
-## 真机数据采集与接触边界点云
+## 真机离线接触流形采集
 
 数据采集节点已经统一放入 C++ 包 `space_assembly_runtime`；当前先记录论文实验所需的最小数据，不做在线 estimator 闭环：
 
 - `contact_detector`：订阅 `/space_assembly/ft_sensor/contact_wrench`，基于补偿后的 force norm 输出接触状态。
-- `experiment_recorder`：订阅 Franka state、reference trajectory、contact wrench 和 contact state，按 0.01 s 写 CSV。
-- `contact_manifold_builder`：待实现的 C++ 离线工具，从接触边界 CSV 整理流形数据。
+- `experiment_recorder`：订阅 Franka state、reference trajectory、contact wrench 和 contact state，按 0.01 s 写时序；正式采集时额外写 `Log(H_T_P)`。
+- `contact_manifold_builder` 不在本仓库重复实现，继续使用已通过仿真验证的 `ref/pose_estimation`。
 
 第一版接触判断策略：
 
@@ -22,8 +22,8 @@
 数据输出：
 
 - `robot_timeseries.csv`：实际/期望/误差 attachment 位姿、contact wrench、force norm 和 contact flag。
-- `contact_boundary_points.csv`：只在 contact rising edge 保存阈值穿越插值得到的 attachment 位姿和 wrench。
-- `metadata.yaml`：保存 run id、时间、frame、topic 和记录周期。
+- `offline_data.csv`：stage1/stage2 接触期间按 0.01 s 保存 `index + Log(H_T_P)`，列与仿真采集程序一致。
+- `metadata.yaml`：保存 run id、H/P frame、`O_T_H`、`attachment_T_P`、对准 `H_T_P*` 和记录周期。
 
 现场流程：
 
@@ -31,8 +31,8 @@
 tools/start_hardware.sh
 tools/start_control_stack.sh
 tools/start_ft_contact_publisher.sh
-tools/record_experiment.sh
-tools/send_trajectory_command.sh
+tools/record_experiment.sh contact_manifold_collection:=true run_id:=offline_collection_001
+tools/send_trajectory_command.sh trajectory:=spiral_collection
 ```
 
 C++ 优先原则：
@@ -67,7 +67,7 @@ C++ 优先原则：
 - 无接触时 `contact=false`。
 - 手动推力超过阈值后 `contact=true`。
 - 运行轨迹时 `robot_timeseries.csv` 连续记录。
-- 接触时 `contact_boundary_points.csv` 追加有效点。
+- stage1/stage2 接触期间 `offline_data.csv` 按记录周期追加有效 `H_T_P` 样本。
 - 所有数据采集节点不连接 FCI，不影响 `franka_control` 和导纳控制器。
 
 
@@ -150,7 +150,7 @@ SE(3) 导纳控制放在最底层，作为所有方法共享的执行层。它�
 
 ## 4. 数据采集闭环
 
-真机阶段的首要目标不是马上插入成功，而是把数据链路跑通。每次实验都应完整记录时序数据、接触判定、接触边界点和元数据。
+真机阶段的首要目标不是马上插入成功，而是把数据链路跑通。正式离线采集按仿真程序的语义记录所有有效接触姿态，同时保留最小诊断时序和坐标元数据。
 
 建议数据目录如下：
 
@@ -159,32 +159,18 @@ runs/
   2026_xx_xx_run_001/
     metadata.yaml
     robot_timeseries.csv
-    contact_boundary_points.csv
-    registration_result.yaml
-    insertion_result.yaml
+    offline_data.csv
 ```
 
 核心字段建议如下：
 
 | 文件 | 内容 |
 |---|---|
-| `metadata.yaml` | 接口编号、样件编号、装夹状态、控制器参数、FT 标定参数、接触阈值、实验组别 |
+| `metadata.yaml` | H/P frame、`O_T_H`、`attachment_T_P`、对准 `H_T_P*` 和记录周期 |
 | `robot_timeseries.csv` | 时间戳、实际 TCP 位姿、期望 TCP 位姿、跟踪误差、compensated wrench、force norm、contact flag |
-| `contact_boundary_points.csv` | 用于校准和配准的真实接触边界点，包含阈值穿越插值得到的 TCP 位姿、wrench 和 force norm |
-| `registration_result.yaml` | 配准结果、残差、多初值分散度、confidence、是否触发插入 |
-| `insertion_result.yaml` | 成功/失败、峰值力、峰值力矩、插入时间、失败类型 |
+| `offline_data.csv` | 与仿真一致的 `index + Log(H_T_P)`，直接交给 `ref/pose_estimation` |
 
-这里最关键的是 `contact_boundary_points.csv`。不要直接把 `contact=true` 之后的所有点都当作接触边界，因为这些点可能已经有压入、柔顺变形和滤波延迟。更好的做法是在 contact flag 从 0 到 1 时，取阈值前后两个位姿进行 SE(3) 插值：
-
-\[
-T_c = T^- \exp\left(\alpha \log\left((T^-)^{-1}T^+\right)\right)
-\]
-
-\[
-\alpha = \frac{F_{th}-F^-}{F^+-F^-}
-\]
-
-这样得到的点更接近几何接触边界，也更适合和仿真接触流形对齐。
+采样规则与 `ref/space_assembly_contact_collection` 对齐：记录器在 `spiral_collection` 的 stage1/stage2 内每 0.01 s 检查一次接触状态，只要实际 FK、contact state 和对应 wrench 均有效且 `in_contact=true`，就记录当前实际 `H_T_P`。approach/return 不进入离线流形；不再只取 rising edge，也不做位姿去重。真机没有直接的 penetration 测量，因此当前只用经过持续时间和双阈值滤波的 contact state 作为数据有效性门控。
 
 ---
 
@@ -280,7 +266,7 @@ sim_manifold/
 | 状态 | 行为 |
 |---|---|
 | Approach | 根据初始粗定位到达部分插入或接近接触区域 |
-| Probe | 执行低力螺旋/姿态振荡探索，采集接触边界点 |
+| Probe | 执行低力螺旋/姿态振荡探索，采集有效接触姿态 |
 | Register | 使用校准后的接触流形估计接口位姿和可信度 |
 | Insert | 若可信，先小幅回退，再对齐，最后沿插入轴插入 |
 | Re-probe / Abort | 若不可信或力过大，追加探测或安全停止 |
@@ -371,7 +357,7 @@ roll,pitch,yaw \sim U(-3^\circ,3^\circ)
 
 ### Phase C：少样本校准
 
-目标是采集少量真实接触边界点，优化 \(\theta\)，并证明校准后残差下降。产出包括校准前后流形对齐图、不同样本数的校准曲线，以及 validation set 上的性能提升。
+目标是采集少量真实有效接触样本，优化 \(\theta\)，并证明校准后残差下降。产出包括校准前后流形对齐图、不同样本数的校准曲线，以及 validation set 上的性能提升。
 
 判断标准是：校准后在独立验证数据上的接触流形距离明显下降，并且插入实验趋势改善。
 

@@ -15,4 +15,6 @@ if [[ -f /home/developer/catkin_ws/devel/setup.bash ]]; then
 fi
 
 # 启动接触判定和实验数据记录。"$@" 会原样透传 launch 参数，例如 run_id:=admittance_001。
+# 正式采集流形时额外传 contact_manifold_collection:=true；attachment_T_P
+# 平移尚未填写时记录器会明确拒绝启动，避免输出错误坐标语义的数据。
 exec roslaunch space_assembly_bringup experiment.launch recording:=experiment "$@"

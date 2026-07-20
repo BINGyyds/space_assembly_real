@@ -148,6 +148,35 @@ conda activate sim_env
 python tools/plot_benchmark_results.py --show
 ```
 
+## Offline Contact Manifold Collection
+
+真机与仿真统一使用物理接口相对位姿 `H_T_P`：真机中 `H` 的 frame id 为
+`hole`，`P` 的 frame id 为 `pig`，控制器仍只接收
+`attachment` 轨迹。规划器会在 `H/P` 中生成螺旋，再用固定的
+`attachment_T_P` 换算成控制目标；记录器用实际 Franka FK 做相反换算并写出
+`Log(H_T_P)`。
+
+当前 `robot.yaml/docking_interface/position_attachment_peg` 有意保留为空。测量并填入
+三元素米制平移前，`spiral_collection` 和正式流形记录都会明确拒绝启动，普通 benchmark、
+circle 和实验时序记录不受影响。
+
+外参补齐后的正式采集命令为：
+
+```bash
+# 终端 4：0.01 s 周期记录 stage1/stage2 内的有效接触样本
+tools/record_experiment.sh \
+  contact_manifold_collection:=true run_id:=offline_collection_001
+
+# 终端 5：执行物理 peg 相对 hole 的两阶段螺旋探索
+tools/send_trajectory_command.sh trajectory:=spiral_collection
+```
+
+每轮输出只包含 `robot_timeseries.csv`、仿真兼容的 `offline_data.csv` 和
+`metadata.yaml`。`offline_data.csv` 只采集 `spiral_collection` 的 stage1/stage2，
+列固定为
+`index,xi_x,xi_y,xi_z,xi_rx,xi_ry,xi_rz`，不做位姿去重，也不再把 rising edge
+插值点作为流形主数据。
+
 ## Reset Home
 
 ```bash

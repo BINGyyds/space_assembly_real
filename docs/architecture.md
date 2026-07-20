@@ -68,6 +68,25 @@ T_admitted = T_trajectory * T_compliance
 
 柔顺偏移只由补偿后的 FT contact wrench 驱动。未收到轨迹、轨迹取消或不保持末点的轨迹结束后，当前实际 TCP 会成为新的静态 nominal。
 
+离线接触流形使用独立的物理接口坐标：
+
+```text
+O = panda_link0
+T = attachment
+P = pig
+H = hole
+
+O_T_P(t) = O_T_attachment(t) attachment_T_P
+H_T_P(t) = inverse(O_T_H) O_T_P(t)
+```
+
+`benchmark.ground_truth_target` 是对准状态下的 `O_T_attachment*`，不是 hole
+位姿。系统通过
+`O_T_H = O_T_attachment* attachment_T_P inverse(H_T_P*)` 恢复固定 hole 位姿。
+`spiral_collection` 在 `H/P` 中规划后换算为 attachment 轨迹；
+`experiment_recorder` 则从实际 attachment FK 恢复 `H_T_P`，保证 CSV 与仿真采集
+程序使用同一坐标语义。安装平移外参为空时，仅这两条正式采集路径 fail closed。
+
 ## 实时边界
 
 - 轨迹 ROS 回调只校验并提交完整命令；实时线程只切换已就绪邮箱并采样。
@@ -116,3 +135,9 @@ raw publisher 是唯一访问厂商 SDK 的进程。补偿加载采用 fail-clos
 | `maintenance.launch` | 独占 FCI 执行回位或一次性 FT 标定 |
 
 sensor、command 和 recorder 使用各自命名空间下的只读配置快照，避免依赖其他 launch 遗留的 ROS 参数。配置快照不消除真实数据依赖：contact 仍需要 Franka state，command 仍需要 controller/planner。
+
+`experiment.launch` 默认只写实验时序。传入
+`contact_manifold_collection:=true` 后额外按 0.01 s 记录 `spiral_collection`
+stage1/stage2 内所有有效接触状态下的 `Log(H_T_P)` 到 `offline_data.csv`；
+该文件直接兼容 `ref/pose_estimation`，流形构建
+仍由参考仓库负责。

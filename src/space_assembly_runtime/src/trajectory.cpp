@@ -847,6 +847,8 @@ Eigen::Matrix4d sampleTransform(const Eigen::Matrix4d &reference,
 void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
                   const YAML::Node &profile,
                   const Eigen::Matrix4d &start_transform,
+                  const Eigen::Matrix4d &reference_transform,
+                  const Eigen::Matrix4d &transform_attachment_peg,
                   space_assembly_msgs::ReferenceTrajectory *trajectory) {
   using namespace spiral_trajectory_primitive_detail;
 
@@ -854,10 +856,11 @@ void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
   const double exploration_duration =
       options.stage1_duration + options.stage2_duration;
 
-  Eigen::Matrix4d approach_transform = start_transform;
-  approach_transform.block<3, 1>(0, 3) +=
-      start_transform.block<3, 3>(0, 0) *
-      Eigen::Vector3d(0.0, 0.0, options.approach_z);
+  const Eigen::Matrix4d transform_peg_attachment =
+      transform_attachment_peg.inverse();
+  const Eigen::Matrix4d approach_transform =
+      sampleTransform(reference_transform, options, 0.0) *
+      transform_peg_attachment;
   if (options.approach_duration > 1.0e-9) {
     const DecoupledTrajectory approach({start_transform, approach_transform},
                                        {options.approach_duration});
@@ -884,7 +887,9 @@ void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
                             : std::min(exploration_duration,
                                        static_cast<double>(index) * options.dt);
     times.push_back(time);
-    transforms.push_back(sampleTransform(start_transform, options, time));
+    const Eigen::Matrix4d transform_base_peg =
+        sampleTransform(reference_transform, options, time);
+    transforms.push_back(transform_base_peg * transform_peg_attachment);
   }
 
   std::vector<lie::Vector6d> world_twists(times.size(), lie::Vector6d::Zero());
@@ -950,7 +955,6 @@ void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
 
 #include <ros/ros.h>
 
-
 namespace space_assembly_runtime {
 
 namespace primitive = trajectory_internal;
@@ -1013,7 +1017,16 @@ space_assembly_msgs::ReferenceTrajectory CartesianTrajectoryBuilder::build(
     primitive::appendCircle(config_, profile, request.start_transform,
                             &trajectory);
   } else if (mode == "spiral_exploration") {
+    const Eigen::Matrix4d reference_transform =
+        request.spiral_interface_frames_configured
+            ? request.spiral_reference_transform
+            : request.start_transform;
+    const Eigen::Matrix4d transform_attachment_peg =
+        request.spiral_interface_frames_configured
+            ? request.transform_attachment_peg
+            : Eigen::Matrix4d::Identity();
     primitive::appendSpiral(config_, profile, request.start_transform,
+                            reference_transform, transform_attachment_peg,
                             &trajectory);
   } else {
     throw std::runtime_error("unsupported planner mode: " + mode);

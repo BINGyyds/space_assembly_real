@@ -133,6 +133,20 @@ tools/record_experiment.sh run_id:=experiment_001
 
 轨迹记录生成 `ground_truth_target.csv`、`contact_wrench.csv`、`actual_trajectory.csv`，并保留 `desired_trajectory.csv`、`tracking_error.csv` 和 `joint_state_torque.csv` 作为诊断数据。输出目录由 `experiment.yaml/recording` 管理。错坐标系、超时或未收到的 contact wrench 会写成 `valid=0`，绘图时不会沿用旧样本。
 
+离线接触流形采集在测得 `robot.yaml/docking_interface/position_attachment_peg`
+后显式开启：
+
+```bash
+tools/record_experiment.sh \
+  contact_manifold_collection:=true run_id:=offline_collection_001
+tools/send_trajectory_command.sh trajectory:=spiral_collection
+```
+
+记录器按 0.01 s timer 采样 `spiral_collection` stage1/stage2 内所有
+`contact_state.valid && in_contact` 的实际 FK，
+输出 `offline_data.csv` 中连续的 `index + Log(H_T_P)`；完整时序仍保存在
+`robot_timeseries.csv`。未填写安装平移时这两个命令会报出明确配置错误，这是预期行为。
+
 ```bash
 # 论文 benchmark：目标位姿偏差、接触力和接触力矩
 conda run -n sim_env python tools/plot_benchmark_results.py <run_dir>
