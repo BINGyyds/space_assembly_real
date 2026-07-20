@@ -45,7 +45,7 @@ bool selectedDynamicsPositive(
   return true;
 }
 
-bool configValid(const AdmittanceAlgorithmConfig &config) noexcept {
+bool isConfigValid(const AdmittanceAlgorithmConfig &config) noexcept {
   const bool known_type =
       config.type == AdmittanceAlgorithmType::kDecoupled ||
       config.type == AdmittanceAlgorithmType::kSe3;
@@ -102,11 +102,11 @@ Eigen::Matrix4d rigidInverse(const Eigen::Matrix4d &transform) noexcept {
   return inverse;
 }
 
-bool outputFromState(const AdmittanceAlgorithmConfig &config,
-                     const AdmittanceInput &input,
-                     const math::Vector6d &displacement,
-                     const math::Vector6d &velocity,
-                     AdmittanceOutput *output) noexcept {
+bool buildOutput(const AdmittanceAlgorithmConfig &config,
+                 const AdmittanceInput &input,
+                 const math::Vector6d &displacement,
+                 const math::Vector6d &velocity,
+                 AdmittanceOutput *output) noexcept {
   Eigen::Matrix4d offset = Eigen::Matrix4d::Identity();
   math::Vector6d relative_body_twist = math::Vector6d::Zero();
 
@@ -138,7 +138,7 @@ bool outputFromState(const AdmittanceAlgorithmConfig &config,
 
 AdmittanceAlgorithm::AdmittanceAlgorithm(
     const AdmittanceAlgorithmConfig &config) noexcept
-    : config_(config), config_valid_(configValid(config_)) {}
+    : config_(config), config_valid_(isConfigValid(config_)) {}
 
 bool AdmittanceAlgorithm::valid() const noexcept { return config_valid_; }
 
@@ -154,6 +154,7 @@ void AdmittanceAlgorithm::reset() noexcept {
 
 bool AdmittanceAlgorithm::update(const AdmittanceInput &input,
                                  AdmittanceOutput *output) noexcept {
+  // 1. 先拒绝非法输入。后续全部在局部候选状态上计算，失败时不污染成员状态。
   if (output == nullptr || !config_valid_ ||
       !input.nominal_transform.allFinite() ||
       !input.nominal_body_twist.allFinite() ||
@@ -162,82 +163,100 @@ bool AdmittanceAlgorithm::update(const AdmittanceInput &input,
     return false;
   }
 
-  AdmittanceOutput candidate;
-  math::Vector6d wrench_target = math::Vector6d::Zero();
+  // 2. 生成导纳方程使用的 wrench：符号/参考值 -> 轴选择 -> 死区。
+  // wrench 无效时目标明确置零，使已滤波 wrench 平滑衰减而不是突变。
+  math::Vector6d processed_wrench = math::Vector6d::Zero();
   if (input.wrench_valid) {
-    wrench_target =
+    processed_wrench =
         config_.wrench_sign.cwiseProduct(
             input.measured_wrench_nominal_frame) -
         config_.wrench_reference;
   }
-  for (Eigen::Index index = 0; index < wrench_target.size(); ++index) {
-    wrench_target[index] =
+  for (Eigen::Index index = 0; index < processed_wrench.size(); ++index) {
+    processed_wrench[index] =
         config_.select[index] *
-        deadzone(wrench_target[index], config_.wrench_deadzone[index]);
+        deadzone(processed_wrench[index], config_.wrench_deadzone[index]);
   }
-  math::Vector6d wrench = wrench_target;
-  if (input.dt > 0.0 && input.dt <= config_.freeze_period) {
+
+  // 3. 只有合法控制周期才推进低通和动力学；超时周期保持上一状态。
+  const bool integrate = input.dt > 0.0 && input.dt <= config_.freeze_period;
+  math::Vector6d applied_wrench = processed_wrench;
+  if (integrate) {
     const double alpha =
         1.0 - std::exp(-kTwoPi * config_.wrench_filter_cutoff_hz * input.dt);
-    wrench = filtered_wrench_ + alpha * (wrench_target - filtered_wrench_);
+    applied_wrench =
+        filtered_wrench_ + alpha * (processed_wrench - filtered_wrench_);
   }
-  math::Vector6d next_displacement = displacement_;
-  math::Vector6d next_velocity = velocity_;
-  math::Vector6d next_acceleration = math::Vector6d::Zero();
-  if (input.dt <= 0.0 || input.dt > config_.freeze_period) {
-    if (!outputFromState(config_, input, next_displacement, next_velocity,
-                         &candidate)) {
+
+  math::Vector6d candidate_displacement = displacement_;
+  math::Vector6d candidate_velocity = velocity_;
+  math::Vector6d candidate_acceleration = math::Vector6d::Zero();
+  AdmittanceOutput candidate_output;
+  if (!integrate) {
+    if (!buildOutput(config_, input, candidate_displacement,
+                     candidate_velocity, &candidate_output)) {
       return false;
     }
-    *output = candidate;
+    *output = candidate_output;
     return true;
   }
 
+  // 4. 将异常偏大的合法周期拆成固定上限的子步，按半隐式 Euler 积分：
+  //    v[k+1] = v[k] + a[k] * h
+  //    x[k+1] = x[k] + v[k+1] * h
   const int substeps = std::max(
       1, static_cast<int>(std::ceil(input.dt / config_.integration_max_step)));
-  const double substep = input.dt / static_cast<double>(substeps);
+  const double integration_step = input.dt / static_cast<double>(substeps);
   for (int step = 0; step < substeps; ++step) {
-    math::Matrix6d inertia = config_.virtual_inertia;
-    math::Matrix6d damping = config_.damping;
-    math::Vector6d generalized_wrench = wrench;
+    math::Matrix6d effective_inertia = config_.virtual_inertia;
+    math::Matrix6d effective_damping = config_.damping;
+    math::Vector6d generalized_wrench = applied_wrench;
 
     if (config_.type == AdmittanceAlgorithmType::kSe3) {
-      const math::Matrix6d dexp = lie::dexpTransform(next_displacement);
+      // SE(3) 模式把虚拟惯量、阻尼和 wrench 映射到指数坐标。
+      const math::Matrix6d dexp =
+          lie::dexpTransform(candidate_displacement);
       const math::Matrix6d dexp_dot =
-          lie::dexpDotTransform(next_displacement, next_velocity);
-      inertia = dexp.transpose() * config_.virtual_inertia * dexp;
-      damping = dexp.transpose() *
-                (config_.damping * dexp +
-                 config_.virtual_inertia * dexp_dot);
-      generalized_wrench = dexp.transpose() * wrench;
+          lie::dexpDotTransform(candidate_displacement, candidate_velocity);
+      effective_inertia =
+          dexp.transpose() * config_.virtual_inertia * dexp;
+      effective_damping =
+          dexp.transpose() *
+          (config_.damping * dexp + config_.virtual_inertia * dexp_dot);
+      generalized_wrench = dexp.transpose() * applied_wrench;
     }
 
-    const math::Vector6d rhs = generalized_wrench - damping * next_velocity -
-                               config_.stiffness * next_displacement;
+    // M(x) * a = F(x) - D(x,v) * v - K * x。
+    const math::Vector6d dynamics_rhs =
+        generalized_wrench - effective_damping * candidate_velocity -
+        config_.stiffness * candidate_displacement;
     if (config_.type == AdmittanceAlgorithmType::kDecoupled) {
-      next_acceleration =
-          rhs.cwiseQuotient(config_.virtual_inertia.diagonal());
-    } else if (!solvePositiveDefinite(inertia, rhs, &next_acceleration)) {
+      candidate_acceleration = dynamics_rhs.cwiseQuotient(
+          config_.virtual_inertia.diagonal());
+    } else if (!solvePositiveDefinite(effective_inertia, dynamics_rhs,
+                                      &candidate_acceleration)) {
       return false;
     }
 
-    next_velocity += substep * next_acceleration;
-    next_displacement += substep * next_velocity;
-    if (!next_displacement.allFinite() || !next_velocity.allFinite() ||
-        !next_acceleration.allFinite()) {
+    candidate_velocity += integration_step * candidate_acceleration;
+    candidate_displacement += integration_step * candidate_velocity;
+    if (!candidate_displacement.allFinite() ||
+        !candidate_velocity.allFinite() ||
+        !candidate_acceleration.allFinite()) {
       return false;
     }
   }
 
-  if (!outputFromState(config_, input, next_displacement, next_velocity,
-                       &candidate)) {
+  // 5. 状态可完整重建为虚拟 TCP 后，才一次性提交本周期结果。
+  if (!buildOutput(config_, input, candidate_displacement,
+                   candidate_velocity, &candidate_output)) {
     return false;
   }
 
-  displacement_ = next_displacement;
-  velocity_ = next_velocity;
-  filtered_wrench_ = wrench;
-  *output = candidate;
+  displacement_ = candidate_displacement;
+  velocity_ = candidate_velocity;
+  filtered_wrench_ = applied_wrench;
+  *output = candidate_output;
   return true;
 }
 

@@ -1,4 +1,4 @@
-#include "space_assembly_control/hardware_safety.h"
+#include "space_assembly_control/hardware_startup_gate.h"
 
 #include <cstddef>
 #include <utility>

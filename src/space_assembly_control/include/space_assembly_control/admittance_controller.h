@@ -17,11 +17,11 @@
 #include "space_assembly_common/robot_config.h"
 #include "space_assembly_common/ros_utils.h"
 #include "space_assembly_control/admittance_algorithm.h"
-#include "space_assembly_control/admittance_controller_configuration.h"
-#include "space_assembly_control/admittance_trajectory_runtime.h"
-#include "space_assembly_control/franka_model.h"
-#include "space_assembly_control/hardware_safety.h"
-#include "space_assembly_control/joint_reference_limiter.h"
+#include "space_assembly_control/controller_config.h"
+#include "space_assembly_control/franka_kinematics.h"
+#include "space_assembly_control/hardware_startup_gate.h"
+#include "space_assembly_control/joint_reference.h"
+#include "space_assembly_control/trajectory_runtime.h"
 
 namespace space_assembly_control {
 

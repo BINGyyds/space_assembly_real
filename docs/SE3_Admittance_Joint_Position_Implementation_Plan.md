@@ -157,16 +157,24 @@ q_r(0)=q_d(0)
 ## 8. 软件结构与接口
 
 ```text
+control_types.h
 admittance_algorithm.h/.cpp
-admittance_controller.cpp
-admittance_controller_configuration.h/.cpp
-joint_reference_limiter.h/.cpp
+admittance_controller.h/.cpp
+controller_config.h/.cpp
+trajectory_command.h/.cpp
+trajectory_runtime.h/.cpp
+franka_kinematics.h/.cpp
+hardware_startup_gate.h/.cpp
+joint_reference.h/.cpp
 ```
 
 - `admittance_algorithm`：纯导纳状态更新，提供 `decoupled` 和 `se3` 两个启动期固定分支。
 - `admittance_controller`：ROS/hardware 集成、wrench 坐标变换和固定阻尼 DLS。
-- `admittance_controller_configuration`：严格解析公共导纳配置。
-- `joint_reference_limiter`：连续关节位置参考和边界限制。
+- `controller_config`：严格解析公共导纳配置。
+- `trajectory_command` / `trajectory_runtime`：轨迹校验、邮箱和实时采样。
+- `franka_kinematics`：Franka EE 状态到业务 TCP 的最小运动学适配。
+- `hardware_startup_gate`：启动期 load ready 与机器人身份检查。
+- `joint_reference`：连续关节位置参考和边界限制。
 
 插件注册名为 `space_assembly_control/AdmittanceController`，声明 `FrankaStateInterface`、`FrankaModelInterface` 和 `PositionJointInterface`。仅在 `select` 至少启用一个轴时订阅 `/space_assembly/ft_sensor/contact_wrench`。
 

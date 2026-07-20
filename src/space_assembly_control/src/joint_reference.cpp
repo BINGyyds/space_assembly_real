@@ -1,4 +1,4 @@
-#include "space_assembly_control/joint_reference_limiter.h"
+#include "space_assembly_control/joint_reference.h"
 
 #include <algorithm>
 #include <cmath>

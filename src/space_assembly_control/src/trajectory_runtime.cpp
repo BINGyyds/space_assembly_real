@@ -1,4 +1,4 @@
-#include "space_assembly_control/admittance_trajectory_runtime.h"
+#include "space_assembly_control/trajectory_runtime.h"
 
 #include <chrono>
 #include <limits>

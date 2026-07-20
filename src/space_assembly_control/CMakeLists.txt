@@ -51,14 +51,14 @@ include_directories(
 )
 
 add_library(${PROJECT_NAME}_controllers
-  src/algorithms/admittance_algorithm.cpp
-  src/configuration/admittance_controller_configuration.cpp
-  src/controllers/admittance_controller.cpp
-  src/controllers/admittance_trajectory_runtime.cpp
-  src/franka/franka_model.cpp
-  src/safety/hardware_safety.cpp
-  src/safety/joint_reference_limiter.cpp
-  src/trajectory/trajectory_command.cpp
+  src/admittance_algorithm.cpp
+  src/admittance_controller.cpp
+  src/controller_config.cpp
+  src/franka_kinematics.cpp
+  src/hardware_startup_gate.cpp
+  src/joint_reference.cpp
+  src/trajectory_command.cpp
+  src/trajectory_runtime.cpp
 )
 
 target_compile_features(${PROJECT_NAME}_controllers PRIVATE cxx_std_17)
@@ -72,6 +72,20 @@ target_link_libraries(${PROJECT_NAME}_controllers
   ${catkin_LIBRARIES}
   Franka::Franka
 )
+
+if(CATKIN_ENABLE_TESTING)
+  catkin_add_gtest(admittance_control_test
+    test/admittance_control_test.cpp
+  )
+  if(TARGET admittance_control_test)
+    target_compile_features(admittance_control_test PRIVATE cxx_std_17)
+    target_link_libraries(admittance_control_test
+      ${PROJECT_NAME}_controllers
+      ${catkin_LIBRARIES}
+      Franka::Franka
+    )
+  endif()
+endif()
 
 install(TARGETS ${PROJECT_NAME}_controllers
   ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}

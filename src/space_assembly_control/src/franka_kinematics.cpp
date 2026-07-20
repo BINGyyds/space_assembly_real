@@ -1,4 +1,4 @@
-#include "space_assembly_control/franka_model.h"
+#include "space_assembly_control/franka_kinematics.h"
 
 #include <cmath>
 
@@ -45,7 +45,7 @@ transformKinematicDataToTcp(const KinematicData &ee_data,
   return tcp_data;
 }
 
-bool allFinite(const Vector7d &values) {
+bool allFinite(const Vector7d &values) noexcept {
   for (Eigen::Index index = 0; index < values.size(); ++index) {
     if (!std::isfinite(values[index])) {
       return false;

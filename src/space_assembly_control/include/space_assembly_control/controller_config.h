@@ -5,8 +5,8 @@
 #include <xmlrpcpp/XmlRpcValue.h>
 
 #include "space_assembly_control/admittance_algorithm.h"
-#include "space_assembly_control/franka_model.h"
-#include "space_assembly_control/joint_reference_limiter.h"
+#include "space_assembly_control/control_types.h"
+#include "space_assembly_control/joint_reference.h"
 
 namespace ros {
 class NodeHandle;

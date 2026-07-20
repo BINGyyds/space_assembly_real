@@ -4,7 +4,7 @@
 
 #include <Eigen/Core>
 
-#include "space_assembly_control/franka_model.h"
+#include "space_assembly_control/control_types.h"
 
 namespace space_assembly_control {
 

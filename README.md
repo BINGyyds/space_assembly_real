@@ -62,7 +62,7 @@ tools/calibrate_ft_joint_poses.sh
 
 ## Startup
 
-导纳控制链分三个终端启动：
+* 控制器调试
 
 ```bash
 # 终端 1：启动 franka_control、设置末端负载并发布硬件 ready
@@ -72,7 +72,26 @@ tools/start_hardware.sh
 tools/start_ft_contact_publisher.sh
 
 # 终端 3：启动导纳控制器和 Cartesian planner
-tools/start_control_stack.sh admittance_algorithm:=decoupled
+tools/start_control_stack.sh admittance_algorithm:=se3
+```
+
+* 轨迹跟踪测试
+
+```bash
+# 终端 1：启动 franka_control、设置末端负载并发布硬件 ready
+tools/start_hardware.sh
+
+# 终端 2：发布标定补偿后的 attachment wrench
+tools/start_ft_contact_publisher.sh
+
+# 终端 3：启动导纳控制器和 Cartesian planner
+tools/start_control_stack.sh admittance_algorithm:=se3
+
+# 终端 4：记录 planner 期望与实际 attachment 轨迹
+tools/record_trajectory_tracking.sh
+
+# 终端 5：发布轨迹
+tools/send_trajectory_command.sh 
 ```
 
 `decoupled` 为传统六轴解耦式导纳，`se3` 为 SE(3) 导纳。算法只在启动时读取，切换时停止并重新加载控制器：
@@ -84,18 +103,7 @@ tools/start_control_stack.sh admittance_algorithm:=se3
 
 未收到轨迹时，控制器以启动或最近取消时的 TCP 作为静态平衡点；收到轨迹后，planner pose/twist 成为时变平衡点，补偿后的 FT wrench 只生成相对柔顺偏移。
 
-## Trajectory Tracking
-
-传统解耦导纳的无接触小位移 baseline：
-
-```bash
-# 记录 planner 期望与实际 attachment 轨迹
-tools/record_trajectory_tracking.sh run_id:=admittance_tracking
-
-# 沿当前 attachment X 轴用 10 s 移动 10 mm
-tools/send_trajectory_command.sh trajectory:=admittance_tracking \
-  run_id:=admittance_tracking
-```
+* benchmark
 
 论文 benchmark 记录会额外保存配置中已确认的真实目标和 attachment 坐标系下的接触六维力。实验结束后生成两张论文图：目标系下的末端位姿偏差，以及接触力/接触力矩。
 

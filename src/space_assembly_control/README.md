@@ -13,15 +13,18 @@ tools/start_control_stack.sh admittance_algorithm:=decoupled
 tools/start_control_stack.sh admittance_algorithm:=se3
 ```
 
-## 代码层次
+## 代码结构
 
 ```text
-src/controllers/     ros_control 入口、硬件 handle、输入组装和位置命令下发
-src/algorithms/      传统解耦式和 SE(3) 导纳算法
-src/configuration/   启动期参数解析与严格 schema 校验
-src/safety/          关节参考限制和硬件安全握手
-src/franka/          Franka state/model 到业务 TCP 数据的转换
+include/space_assembly_control/  控制器、算法和数据类型接口
+src/                             与头文件同名的扁平化实现
+test/                            不依赖真机的控制逻辑表征测试
 ```
+
+`admittance_controller` 负责 ros_control 入口和链路编排，
+`admittance_algorithm` 只实现传统解耦式与 SE(3) 导纳，
+`trajectory_command` / `trajectory_runtime` 负责轨迹校验、邮箱和采样，
+`franka_kinematics` 是唯一直接整理 Franka model/state 的适配层。
 
 最小导纳链路为：
 

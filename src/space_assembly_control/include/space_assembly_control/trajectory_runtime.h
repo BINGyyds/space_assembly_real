@@ -10,7 +10,7 @@
 #include <std_msgs/Empty.h>
 
 #include "space_assembly_common/ros_utils.h"
-#include "space_assembly_control/franka_model.h"
+#include "space_assembly_control/control_types.h"
 #include "space_assembly_control/trajectory_command.h"
 
 namespace space_assembly_control {

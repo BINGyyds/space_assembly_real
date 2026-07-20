@@ -1,4 +1,4 @@
-#include "space_assembly_control/admittance_controller_configuration.h"
+#include "space_assembly_control/controller_config.h"
 
 #include <cmath>
 #include <initializer_list>
