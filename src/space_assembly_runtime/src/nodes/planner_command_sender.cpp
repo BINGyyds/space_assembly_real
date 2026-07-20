@@ -23,8 +23,8 @@ constexpr const char *kDefaultExperimentConfigRoot =
     "/space_assembly/config/experiment";
 
 std::uint8_t parseMode(const std::string &name) {
-  if (name == "hold_current_tcp") {
-    return space_assembly_msgs::TrajectoryCommand::MODE_HOLD_CURRENT_TCP;
+  if (name == "profile") {
+    return space_assembly_msgs::TrajectoryCommand::MODE_PROFILE;
   }
   if (name == "single_cartesian") {
     return space_assembly_msgs::TrajectoryCommand::MODE_SINGLE_CARTESIAN;
@@ -32,7 +32,7 @@ std::uint8_t parseMode(const std::string &name) {
   if (name == "multi_cartesian") {
     return space_assembly_msgs::TrajectoryCommand::MODE_MULTI_CARTESIAN;
   }
-  return space_assembly_msgs::TrajectoryCommand::MODE_PROFILE;
+  throw std::invalid_argument("unsupported planner command mode: " + name);
 }
 
 std::uint8_t parseTargetType(const std::string &name) {
@@ -94,20 +94,25 @@ private:
   void loadSenderSection(const ros::NodeHandle &trajectory_node) {
     ros::NodeHandle sender_node(trajectory_node, "command");
     sender_node.param<std::string>("command_id", command_id_, command_id_);
-    sender_node.param<std::string>("trajectory_profile", trajectory_profile_,
-                                   trajectory_profile_);
-    sender_node.param<std::string>("mode", mode_name_, mode_name_);
-    sender_node.param<std::string>("target_type", target_type_name_,
-                                   target_type_name_);
-    sender_node.param("hold_last_point", hold_last_point_, hold_last_point_);
     sender_node.param("wait_timeout", planner_wait_timeout_,
                       planner_wait_timeout_);
     sender_node.param("result_timeout", result_timeout_, result_timeout_);
-    if (!ros_params::readVector6Param(sender_node, "relative_delta_body",
-                                      relative_delta_body_,
-                                      &relative_delta_body_)) {
-      throw std::runtime_error(
-          "planner_command_sender failed to read relative_delta_body");
+
+    const std::uint8_t mode = parseMode(mode_name_);
+    if (mode == space_assembly_msgs::TrajectoryCommand::MODE_SINGLE_CARTESIAN ||
+        mode == space_assembly_msgs::TrajectoryCommand::MODE_MULTI_CARTESIAN) {
+      sender_node.param<std::string>("target_type", target_type_name_,
+                                     target_type_name_);
+      sender_node.param("hold_last_point", hold_last_point_, hold_last_point_);
+    }
+    if (mode ==
+        space_assembly_msgs::TrajectoryCommand::MODE_SINGLE_CARTESIAN) {
+      if (!ros_params::readVector6Param(sender_node, "relative_delta_body",
+                                        relative_delta_body_,
+                                        &relative_delta_body_)) {
+        throw std::runtime_error(
+            "planner_command_sender failed to read relative_delta_body");
+      }
     }
   }
 
@@ -135,7 +140,6 @@ private:
     ros::NodeHandle trajectory_node(experiment_node, "trajectory");
     loadPlannerSection(trajectory_node);
     trajectory_profile_ = default_profile_;
-    loadSenderSection(trajectory_node);
 
     // 仅允许 launch 在启动时覆盖本次命令的轨迹、模式和运行标识。
     std::string startup_trajectory;
@@ -144,6 +148,7 @@ private:
       trajectory_profile_ = startup_trajectory;
     }
     private_node_handle_.param<std::string>("mode", mode_name_, mode_name_);
+    loadSenderSection(trajectory_node);
     std::string run_id;
     if (private_node_handle_.getParam("run_id", run_id) && !run_id.empty()) {
       command_id_ = run_id;
@@ -154,8 +159,14 @@ private:
           "planner_command_sender controller_name must not be empty");
     }
     controller_manager_ns_ = canonicalManagerNamespace(controller_manager_ns_);
-    if (trajectory_profile_.empty() || command_id_.empty() ||
-        !relative_delta_body_.allFinite() ||
+    const std::uint8_t mode = parseMode(mode_name_);
+    const bool missing_profile =
+        mode == space_assembly_msgs::TrajectoryCommand::MODE_PROFILE &&
+        trajectory_profile_.empty();
+    const bool invalid_single_delta =
+        mode == space_assembly_msgs::TrajectoryCommand::MODE_SINGLE_CARTESIAN &&
+        !relative_delta_body_.allFinite();
+    if (missing_profile || invalid_single_delta || command_id_.empty() ||
         !std::isfinite(controller_wait_timeout_) ||
         controller_wait_timeout_ <= 0.0 ||
         !std::isfinite(planner_wait_timeout_) || planner_wait_timeout_ <= 0.0 ||
@@ -224,13 +235,27 @@ private:
     space_assembly_msgs::TrajectoryCommand command;
     command.header.stamp = ros::Time::now();
     command.command_id = command_id_;
-    command.profile_name = trajectory_profile_;
     command.mode = parseMode(mode_name_);
-    command.target_type = parseTargetType(target_type_name_);
-    command.hold_last_point = hold_last_point_;
-    for (std::size_t index = 0; index < lie::kTaskDof; ++index) {
-      command.relative_delta_body[index] =
-          relative_delta_body_[static_cast<Eigen::Index>(index)];
+
+    if (command.mode ==
+        space_assembly_msgs::TrajectoryCommand::MODE_PROFILE) {
+      command.profile_name = trajectory_profile_;
+      command.target_type = space_assembly_msgs::TrajectoryCommand::
+          TARGET_TYPE_RELATIVE_TO_CURRENT_TCP;
+    } else if (
+        command.mode ==
+            space_assembly_msgs::TrajectoryCommand::MODE_SINGLE_CARTESIAN ||
+        command.mode ==
+            space_assembly_msgs::TrajectoryCommand::MODE_MULTI_CARTESIAN) {
+      command.target_type = parseTargetType(target_type_name_);
+      command.hold_last_point = hold_last_point_;
+      if (command.mode ==
+          space_assembly_msgs::TrajectoryCommand::MODE_SINGLE_CARTESIAN) {
+        for (std::size_t index = 0; index < lie::kTaskDof; ++index) {
+          command.relative_delta_body[index] =
+              relative_delta_body_[static_cast<Eigen::Index>(index)];
+        }
+      }
     }
     return command;
   }
@@ -264,7 +289,7 @@ private:
   space_assembly_common::InterfaceNames interface_names_;
   std::string controller_name_ = "space_assembly_controller";
   std::string controller_manager_ns_ = "/controller_manager";
-  std::string default_profile_ = "admittance_tracking";
+  std::string default_profile_ = "circle_test";
   std::string command_id_ = "trajectory_command";
   std::string trajectory_profile_;
   std::string mode_name_ = "profile";

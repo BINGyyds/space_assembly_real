@@ -1,8 +1,7 @@
 1. [x] FT sensor 示教/关节目标标定，并发布补偿后的 contact wrench。
 2. [x] 完成六包重构、类型化轨迹命令、固定配置根和统一 trajectory sampler。
 3. [x] 修正 body/world 几何 twist 语义、轨迹启动延迟和螺旋首末连续性。
-4. [ ] 用 `single_test` 依次验证 10 mm 单轴平移和 5 deg 单轴旋转，达到首轮跟踪验收指标。
-5. [ ] 用 `spiral_collection` 轨迹采集真实接触边界点，完成离线流形校准和最终论文实验。
+4. [ ] 用 `spiral_collection` 轨迹采集真实接触边界点，完成离线流形校准和最终论文实验。
 
 
 ## 真机数据采集与接触边界点云
@@ -33,7 +32,6 @@ tools/start_hardware.sh
 tools/start_control_stack.sh
 tools/start_ft_contact_publisher.sh
 tools/record_experiment.sh
-tools/send_hold_command.sh
 tools/send_trajectory_command.sh
 ```
 

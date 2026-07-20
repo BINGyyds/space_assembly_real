@@ -80,7 +80,6 @@ struct CartesianTrajectoryBuilderConfig {
   std::string backend = "decoupled";
   double trajectory_dt = 0.001;
   double trajectory_start_delay = 0.1;
-  double hold_command_duration = 0.25;
   bool hold_last_point = true;
   bool prepend_current_pose_to_target_commands = true;
   double max_translation_delta = 0.0;
@@ -92,7 +91,7 @@ struct CartesianTrajectoryBuilderConfig {
  * @brief 单次规划请求。
  *
  * start_transform 是收到命令时的当前 attachment/TCP 位姿。command 和 profile
- * 决定生成 hold、单点笛卡尔、多点笛卡尔、圆轨迹或螺旋探索轨迹。多点 profile
+ * 决定生成单点笛卡尔、多点笛卡尔、圆轨迹或螺旋探索轨迹。多点 profile
  * 可用 frame_id 显式声明 base-frame 绝对 waypoint，避免继承命令的相对目标语义。
  */
 struct CartesianTrajectoryRequest {
@@ -170,9 +169,6 @@ angularVelocityFromFiniteDifference(const Eigen::Matrix3d &rotation_prev,
                                     double dt);
 double quinticBlend(double normalized_time);
 
-void appendHold(const CartesianTrajectoryBuilderConfig &config,
-                const Eigen::Matrix4d &start_transform,
-                space_assembly_msgs::ReferenceTrajectory *trajectory);
 void appendCartesian(const CartesianTrajectoryBuilderConfig &config,
                      const space_assembly_msgs::TrajectoryCommand &command,
                      const YAML::Node &profile,

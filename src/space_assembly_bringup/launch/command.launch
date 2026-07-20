@@ -8,7 +8,7 @@
   <arg name="validated_trajectory"
        value="$(eval arg('trajectory') if not arg('trajectory') or arg('trajectory').isascii() and arg('trajectory')[0].isalpha() and arg('trajectory').replace('_', '').isalnum() else 1 / 0)" />
   <arg name="validated_mode"
-       value="$(eval arg('mode') if arg('mode') in ['profile', 'hold_current_tcp', 'single_cartesian', 'multi_cartesian'] else 1 / 0)" />
+       value="$(eval arg('mode') if arg('mode') in ['profile', 'single_cartesian', 'multi_cartesian'] else 1 / 0)" />
 
   <!-- 命令入口自行加载 experiment 快照；运行时仍等待 controller/planner ready。 -->
   <group ns="/space_assembly/command_config/experiment" clear_params="true">

@@ -65,13 +65,16 @@ tools/calibrate_ft_joint_poses.sh
 * 控制器调试
 
 ```bash
-# 终端 1：启动 franka_control、设置末端负载并发布硬件 ready
+# 终端 1：启动foxglove
+tools/start_foxglove.sh
+
+# 终端 2：启动 franka_control、设置末端负载并发布硬件 ready
 tools/start_hardware.sh
 
-# 终端 2：发布标定补偿后的 attachment wrench
+# 终端 3：发布标定补偿后的 attachment wrench
 tools/start_ft_contact_publisher.sh
 
-# 终端 3：启动导纳控制器和 Cartesian planner
+# 终端 4：启动导纳控制器和 Cartesian planner
 tools/start_control_stack.sh admittance_algorithm:=se3
 ```
 
@@ -90,8 +93,8 @@ tools/start_control_stack.sh admittance_algorithm:=se3
 # 终端 4：记录 planner 期望与实际 attachment 轨迹
 tools/record_trajectory_tracking.sh
 
-# 终端 5：发布轨迹
-tools/send_trajectory_command.sh 
+# 终端 5：发布默认的 circle_test 轨迹
+tools/send_trajectory_command.sh
 ```
 
 `decoupled` 为传统六轴解耦式导纳，`se3` 为 SE(3) 导纳。算法只在启动时读取，切换时停止并重新加载控制器：
@@ -101,34 +104,36 @@ tools/start_control_stack.sh admittance_algorithm:=decoupled
 tools/start_control_stack.sh admittance_algorithm:=se3
 ```
 
-未收到轨迹时，控制器以启动或最近取消时的 TCP 作为静态平衡点；收到轨迹后，planner pose/twist 成为时变平衡点，补偿后的 FT wrench 只生成相对柔顺偏移。
+测试结果绘图分析 宿主机执行：
+```bash
+conda activate sim_env
+python tools/analyze_trajectory_tracking.py --show
+```
 
 * benchmark
 
-论文 benchmark 记录会额外保存配置中已确认的真实目标和 attachment 坐标系下的接触六维力。实验结束后生成两张论文图：目标系下的末端位姿偏差，以及接触力/接触力矩。
-
 ```bash
-# 终端 1：先启动记录器，再发送 benchmark 轨迹
+# 终端 1：启动 franka_control、设置末端负载并发布硬件 ready
+tools/start_hardware.sh
+
+# 终端 2：发布标定补偿后的 attachment wrench
+tools/start_ft_contact_publisher.sh
+
+# 终端 3：启动导纳控制器和 Cartesian planner
+tools/start_control_stack.sh admittance_algorithm:=se3
+
+# 终端 4：启动记录器
 tools/record_trajectory_tracking.sh run_id:=benchmark
 
-# 终端 2：从当前 TCP 移动到 panda_link0 下的绝对接近点和真实目标
+# 终端 5：发布 benchmark 轨迹
 tools/send_trajectory_command.sh trajectory:=benchmark run_id:=benchmark
 
-# 实验结束后绘图
-conda run -n sim_env python tools/plot_benchmark_results.py <run_dir>
 ```
 
-`benchmark.frame_id: panda_link0` 表示 waypoint 是 Franka base link 下的绝对 TCP 位姿；三维 `orientation` 由 `orientation_type: rotation_vector` 明确解释为绝对旋转向量，不会与启动 attachment 位姿复合。
-
-每张图同时输出矢量 PDF 和 600 DPI PNG；指标摘要与图片位于 `<run_dir>/analysis/`。`tools/analyze_trajectory_tracking.py` 保留为 reference 跟踪与关节量诊断工具，不用于 benchmark 结果图。
-
-其他入口：
-
+实验结果绘图分析 宿主机执行：
 ```bash
-tools/send_hold_command.sh
-tools/send_trajectory_command.sh trajectory:=circle_test
-tools/send_trajectory_command.sh trajectory:=spiral_collection
-tools/record_experiment.sh run_id:=experiment_001
+conda activate sim_env
+python tools/plot_benchmark_results.py --show
 ```
 
 contact wrench 超过 `fresh_timeout` 后平滑衰减为零；周期、模型、算法或 IK 单周期失败时保持上一条合法关节位置命令。关节速度、加速度和 jerk 连续性由 Franka `limit_rate` 处理。

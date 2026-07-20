@@ -3,7 +3,6 @@ std_msgs/Header header
 string command_id
 
 uint8 MODE_PROFILE=0
-uint8 MODE_HOLD_CURRENT_TCP=1
 uint8 MODE_SINGLE_CARTESIAN=2
 uint8 MODE_MULTI_CARTESIAN=3
 uint8 mode

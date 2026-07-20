@@ -44,8 +44,6 @@ PAPER_STYLE = {
     "lines.linewidth": 1.0,
     "savefig.bbox": "tight",
     "savefig.pad_inches": 0.03,
-    "pdf.fonttype": 42,
-    "ps.fonttype": 42,
 }
 
 
@@ -338,10 +336,8 @@ def configure_axis(axis):
 
 def save_figure(figure, analysis_dir, stem):
     png_path = analysis_dir / f"{stem}.png"
-    pdf_path = analysis_dir / f"{stem}.pdf"
     figure.savefig(png_path, dpi=PLOT_DPI)
-    figure.savefig(pdf_path)
-    return png_path, pdf_path
+    return png_path
 
 
 def plot_pose_deviation(plt, deviations, analysis_dir):
@@ -436,11 +432,11 @@ def main(argv):
     output_paths = []
     try:
         with plt.rc_context(PAPER_STYLE):
-            paths, figure = plot_pose_deviation(plt, deviations, analysis_dir)
-            output_paths.extend(paths)
+            path, figure = plot_pose_deviation(plt, deviations, analysis_dir)
+            output_paths.append(path)
             figures.append(figure)
-            paths, figure = plot_contact_wrench(plt, wrench_rows, analysis_dir)
-            output_paths.extend(paths)
+            path, figure = plot_contact_wrench(plt, wrench_rows, analysis_dir)
+            output_paths.append(path)
             figures.append(figure)
             if args.show:
                 plt.show()

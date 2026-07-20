@@ -57,7 +57,8 @@ tools/start_control_stack.sh admittance_algorithm:=se3
 仅排查 PositionJointInterface 与 FCI 实时链时：
 
 ```bash
-tools/start_minimal_joint_position_hold.sh
+roslaunch space_assembly_bringup control.launch \
+  admittance_joint_hold_only:=true start_planner:=false
 ```
 
 此模式只重复下发启动时的 `q_d`，不运行轨迹、导纳或 IK，也不要再发送轨迹命令。若它仍触发 `communication_constraints_violation`，优先检查 Release 编译、PREEMPT_RT、实时线程权限、CPU 调频和 FCI 网卡。
@@ -65,8 +66,6 @@ tools/start_minimal_joint_position_hold.sh
 ## 4. 轨迹链路
 
 ```bash
-tools/send_hold_command.sh
-tools/send_trajectory_command.sh trajectory:=admittance_tracking
 tools/send_trajectory_command.sh trajectory:=circle_test
 ```
 
@@ -83,9 +82,9 @@ rostopic echo -n1 /space_assembly/control/trajectory
 导纳首次轨迹验证使用无接触、小幅慢速 profile：
 
 ```bash
-tools/record_trajectory_tracking.sh run_id:=admittance_tracking
-tools/send_trajectory_command.sh trajectory:=admittance_tracking \
-  run_id:=admittance_tracking
+tools/record_trajectory_tracking.sh run_id:=circle_test
+tools/send_trajectory_command.sh trajectory:=circle_test \
+  run_id:=circle_test
 ```
 
 论文 benchmark 使用 `experiment.yaml/trajectory/profiles/benchmark`。其中
@@ -102,7 +101,7 @@ tools/send_trajectory_command.sh trajectory:=benchmark run_id:=benchmark
 raw publisher 可独立运行；contact publisher 会同时启动 raw，并需要 hardware 提供 Franka state。
 
 ```bash
-tools/start_ft_raw_publisher.sh
+roslaunch space_assembly_bringup sensor.launch mode:=raw
 rostopic echo -n1 /space_assembly/ft_sensor/raw
 rostopic hz /space_assembly/ft_sensor/raw
 

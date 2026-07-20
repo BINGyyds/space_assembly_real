@@ -17,5 +17,5 @@ fi
 # 启动控制栈：加载关节位置导纳插件，并选择解耦式或 SE(3) 导纳算法。
 # 使用前需要另一个终端已经启动 tools/start_hardware.sh。
 # 导纳 select 至少启用一个轴时，要求补偿后的 contact wrench 已经正常发布。
-# 本脚本不会自动发送 hold 或 trajectory command；导纳在收到轨迹前使用启动 TCP 静态平衡点。
+# 本脚本不会自动发送 trajectory command；导纳在收到轨迹前使用启动 TCP 静态平衡点。
 exec roslaunch space_assembly_bringup control.launch "$@"

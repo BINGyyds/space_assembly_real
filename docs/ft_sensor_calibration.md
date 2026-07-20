@@ -82,13 +82,14 @@ Foxglove 的通用消息/Plot 视图可以直接读取字段；只接受标准
 ```bash
 ls /dev/ttyUSB*
 sudo chmod 666 /dev/ttyUSB0
-tools/start_ft_raw_publisher.sh
+roslaunch space_assembly_bringup sensor.launch mode:=raw
 ```
 
 如果设备不是 `/dev/ttyUSB0`，通过 launch 参数覆盖：
 
 ```bash
-tools/start_ft_raw_publisher.sh serial_port:=/dev/ttyUSB1
+roslaunch space_assembly_bringup sensor.launch mode:=raw \
+  serial_port:=/dev/ttyUSB1
 ```
 
 另一个终端检查 raw topic：

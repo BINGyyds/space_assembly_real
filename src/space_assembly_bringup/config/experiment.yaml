@@ -9,27 +9,21 @@ benchmark:
     orientation_rotation_vector: [-0.037002647, -0.011199266, 0.287840776]
 
 trajectory:
-  default_profile: admittance_tracking
+  # send_trajectory_command.sh 未指定 trajectory 时使用这里的 profile。
+  default_profile: circle_test
   planner:
     backend: decoupled
     trajectory_dt: 0.005
     trajectory_start_delay: 0.1
-    # send_hold_command 也会被 trajectory recorder 按轨迹时长截断；
-    # 这里给足静态调试记录窗口，单位 s。
-    hold_command_duration: 30.0
     hold_last_point: true
     prepend_current_pose_to_target_commands: true
     max_translation_delta: 0.0
     max_rotation_delta: 0.0
     status_publish_rate: 2.0
     default_segment_durations: [10.0]
+  # 命令发送器只保留通信/等待参数；轨迹形状统一由 profiles 定义。
   command:
     command_id: trajectory_command
-    trajectory_profile: circle_test
-    mode: profile
-    target_type: relative_to_current_tcp
-    relative_delta_body: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-    hold_last_point: true
     wait_timeout: 30.0
     result_timeout: 10.0
   profiles:
@@ -39,29 +33,14 @@ trajectory:
       frame_id: panda_link0
       orientation_type: rotation_vector
       prepend_current_pose: true
-      hold_last_point: true
       segment_durations: [20.0, 11.0]
-      trajectory_dt: 0.005
       waypoints:
         - position: [-0.107439320, -0.094432253, 0.335264111]
           orientation: [-0.037002647, -0.011199266, 0.287840776]
         - position: [-0.107439320, -0.094432253, 0.235264111]
           orientation: [-0.037002647, -0.011199266, 0.287840776]
-    # 导纳轨迹接入的首个真机 baseline：沿当前 attachment X 轴慢速移动 10 mm。
-    admittance_tracking:
-      mode: single_cartesian
-      relative_delta_body: [0.01, 0.0, 0.0, 0.0, 0.0, 0.0]
-      hold_last_point: true
-      segment_durations: [10.0]
-      trajectory_dt: 0.005
-    single_test:
-      mode: single_cartesian
-      relative_delta_body: [-0.01, 0.0, 0.0, 0.0, 0.0, 0.0]
-      segment_durations: [5.0]
-      trajectory_dt: 0.005
     circle_test:
       mode: circle_xy
-      hold_last_point: true
       circle:
         radius: 0.02
         approach_duration: 5.0
@@ -69,11 +48,9 @@ trajectory:
         return_duration: 5.0
         revolutions: 1.0
         direction: cw
-        trajectory_dt: 0.005
         start_phase: 0.0
     spiral_collection:
       mode: spiral_exploration
-      hold_last_point: true
       spiral:
         approach_z: 0.005
         approach_duration: 4.0
@@ -88,7 +65,6 @@ trajectory:
         stage1_rotation_amplitude: [0.0, 0.0, 0.0]
         stage2_rotation_amplitude: [0.0, 0.0, 0.0]
         rotation_frequency: [0.4, 0.4, 0.5]
-        trajectory_dt: 0.005
         random_phase: false
 
 contact_detector:

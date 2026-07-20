@@ -150,10 +150,6 @@ namespace transformations = space_assembly_common::transformations;
 std::string resolveMode(const space_assembly_msgs::TrajectoryCommand &command,
                         const YAML::Node &profile) {
   if (command.mode ==
-      space_assembly_msgs::TrajectoryCommand::MODE_HOLD_CURRENT_TCP) {
-    return "hold_current_tcp";
-  }
-  if (command.mode ==
       space_assembly_msgs::TrajectoryCommand::MODE_SINGLE_CARTESIAN) {
     return "single_cartesian";
   }
@@ -511,20 +507,6 @@ resolveWaypoints(const CartesianTrajectoryBuilderConfig &config,
 
 } // namespace cartesian_trajectory_primitive_detail
 
-void appendHold(const CartesianTrajectoryBuilderConfig &config,
-                const Eigen::Matrix4d &start_transform,
-                space_assembly_msgs::ReferenceTrajectory *trajectory) {
-  using namespace cartesian_trajectory_primitive_detail;
-
-  DecoupledTrajectorySample sample;
-  sample.transform = start_transform;
-  trajectory->points.push_back(makeTrajectoryPoint(0.0, sample));
-  if (config.hold_command_duration > 0.0) {
-    trajectory->points.push_back(
-        makeTrajectoryPoint(config.hold_command_duration, sample));
-  }
-}
-
 void appendCartesian(const CartesianTrajectoryBuilderConfig &config,
                      const space_assembly_msgs::TrajectoryCommand &command,
                      const YAML::Node &profile,
@@ -535,8 +517,8 @@ void appendCartesian(const CartesianTrajectoryBuilderConfig &config,
   const auto waypoints =
       resolveWaypoints(config, command, profile, start_transform);
   if (waypoints.size() < 2) {
-    appendHold(config, start_transform, trajectory);
-    return;
+    throw std::runtime_error(
+        "Cartesian trajectory target must differ from the current pose");
   }
   for (std::size_t index = 1; index < waypoints.size(); ++index) {
     checkDelta(config, lie::logTransform(waypoints[index - 1].inverse() *
@@ -986,7 +968,6 @@ CartesianTrajectoryBuilder::CartesianTrajectoryBuilder(
   config_.trajectory_dt = std::max(1.0e-4, config_.trajectory_dt);
   config_.trajectory_start_delay =
       std::max(0.0, config_.trajectory_start_delay);
-  config_.hold_command_duration = std::max(0.0, config_.hold_command_duration);
   if (config_.default_segment_durations.empty()) {
     config_.default_segment_durations.push_back(10.0);
   }
@@ -1018,9 +999,7 @@ space_assembly_msgs::ReferenceTrajectory CartesianTrajectoryBuilder::build(
       primitive::resolveHoldLastPoint(config_, command, profile);
 
   const std::string mode = primitive::resolveMode(command, profile);
-  if (mode == "hold_current_tcp") {
-    primitive::appendHold(config_, request.start_transform, &trajectory);
-  } else if (mode == "single_cartesian") {
+  if (mode == "single_cartesian") {
     primitive::appendCartesian(config_, command, profile,
                                request.start_transform, &trajectory);
   } else if (mode == "multi_cartesian") {

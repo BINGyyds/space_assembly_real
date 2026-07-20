@@ -73,20 +73,6 @@ target_link_libraries(${PROJECT_NAME}_controllers
   Franka::Franka
 )
 
-if(CATKIN_ENABLE_TESTING)
-  catkin_add_gtest(admittance_control_test
-    test/admittance_control_test.cpp
-  )
-  if(TARGET admittance_control_test)
-    target_compile_features(admittance_control_test PRIVATE cxx_std_17)
-    target_link_libraries(admittance_control_test
-      ${PROJECT_NAME}_controllers
-      ${catkin_LIBRARIES}
-      Franka::Franka
-    )
-  endif()
-endif()
-
 install(TARGETS ${PROJECT_NAME}_controllers
   ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}

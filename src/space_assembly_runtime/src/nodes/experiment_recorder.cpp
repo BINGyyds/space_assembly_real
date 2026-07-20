@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <fstream>
 #include <iomanip>
 #include <stdexcept>
@@ -141,6 +142,7 @@ private:
                      << '\n';
     metadata_stream_ << "tcp_frame_id: " << robot_profile_.tcp.frame_id << '\n';
     metadata_stream_ << "record_interval: " << record_interval_ << '\n';
+    metadata_stream_ << "time_axis: uniform_sample_index\n";
     metadata_stream_ << "ft_source_past_ttl: "
                      << recording::kFtSourcePastTtlSeconds << '\n';
     metadata_stream_ << "ft_receipt_ttl: " << recording::kFtReceiptTtlSeconds
@@ -280,9 +282,13 @@ private:
     const ros::Time ros_now = ros::Time::now();
     const double steady_now_seconds = steadyNowSeconds();
     retryPendingContactStates(ros_now, steady_now_seconds);
+    // CSV 相对时间按已写行数生成，真实 ROS 时间保留在 ros_time 列。
+    const double sample_time =
+        static_cast<double>(sample_index_) * record_interval_;
     const recording::ContactSample sample = makeCurrentSample(
         event.current_real, ros_now, steady_now_seconds, nullptr, nullptr);
-    writeRobotTimeseries(sample);
+    writeRobotTimeseries(sample, sample_time);
+    ++sample_index_;
     if (sample.valid && sample.contact_wrench_valid) {
       previous_sample_ = sample;
     } else {
@@ -409,10 +415,11 @@ private:
     return true;
   }
 
-  void writeRobotTimeseries(const recording::ContactSample &sample) {
+  void writeRobotTimeseries(const recording::ContactSample &sample,
+                            double sample_time) {
     const ros::Time stamp =
         sample.stamp.isZero() ? ros::Time::now() : sample.stamp;
-    robot_stream_ << (stamp - run_start_time_).toSec() << ',' << stamp.toSec();
+    robot_stream_ << sample_time << ',' << stamp.toSec();
 
     recording::PoseRow actual;
     if (sample.valid) {
@@ -478,6 +485,7 @@ private:
   double record_interval_{0.01};
   bool write_header_{true};
   ros::Time run_start_time_;
+  std::uint64_t sample_index_{0U};
 
   std::ofstream robot_stream_;
   std::ofstream boundary_stream_;

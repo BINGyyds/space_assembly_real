@@ -10,7 +10,7 @@ The script reads one run directory produced by trajectory_tracking_recorder:
 
 It always writes text/CSV summaries. If matplotlib is installed, it writes a
 publication-oriented TCP overview PNG and, when joint data is available, a
-joint-state and torque PNG into an analysis/ subdirectory. With --show, the
+joint position and velocity PNG into an analysis/ subdirectory. With --show, the
 saved figures are also displayed together in the Matplotlib GUI.
 """
 
@@ -605,11 +605,11 @@ def plot_tracking_overview(plt, desired, actual, error, analysis_dir):
     return output_path, fig
 
 
-def create_joint_state_torque_figure(plt, joint_rows):
+def create_joint_state_figure(plt, joint_rows):
     from matplotlib.lines import Line2D
 
     times = [row["t"] - joint_rows[0]["t"] for row in joint_rows]
-    fig, axes = plt.subplots(3, 1, figsize=(FIGURE_SIZE_IN[0], 7.2), sharex=True)
+    fig, axes = plt.subplots(2, 1, figsize=FIGURE_SIZE_IN, sharex=True)
     color_handles = [
         Line2D([], [], color=color, label=f"q{index}")
         for index, color in enumerate(JOINT_COLORS, start=1)
@@ -642,48 +642,19 @@ def create_joint_state_torque_figure(plt, joint_rows):
         handlelength=1.4,
         columnspacing=0.8,
     )
-
-    torque_axis = axes[2]
-    for commanded_field, measured_field, color in zip(
-        JOINT_COMMANDED_TORQUE_FIELDS,
-        JOINT_MEASURED_TORQUE_FIELDS,
-        JOINT_COLORS,
-    ):
-        torque_axis.plot(times, series(joint_rows, commanded_field), color=color)
-        torque_axis.plot(
-            times,
-            series(joint_rows, measured_field),
-            color=color,
-            linestyle="--",
-            linewidth=0.9,
-        )
-    style_axis(torque_axis, "(c)", "tau_J_d solid, tau_J dashed [N m]")
-    torque_axis.set_xlabel("Time [s]")
-    torque_axis.legend(
-        handles=[
-            Line2D([], [], color="#202020", label="commanded"),
-            Line2D([], [], color="#202020", linestyle="--", label="measured"),
-        ]
-        + color_handles,
-        loc="lower center",
-        bbox_to_anchor=(0.5, 1.025),
-        ncol=9,
-        borderaxespad=0.0,
-        handlelength=1.2,
-        columnspacing=0.55,
-    )
+    velocity_axis.set_xlabel("Time [s]")
 
     if times[-1] > times[0]:
         for axis in axes:
             axis.set_xlim(times[0], times[-1])
 
-    fig.subplots_adjust(left=0.105, right=0.985, bottom=0.075, top=0.96, hspace=0.62)
+    fig.subplots_adjust(left=0.105, right=0.985, bottom=0.105, top=0.94, hspace=0.55)
     return fig, axes
 
 
-def plot_joint_state_torque(plt, joint_rows, analysis_dir):
+def plot_joint_state(plt, joint_rows, analysis_dir):
     with plt.rc_context(PAPER_STYLE):
-        fig, _ = create_joint_state_torque_figure(plt, joint_rows)
+        fig, _ = create_joint_state_figure(plt, joint_rows)
         output_path = analysis_dir / "trajectory_tracking_joints.png"
         fig.savefig(output_path, dpi=PLOT_DPI)
     return output_path, fig
@@ -700,7 +671,7 @@ def write_plots(desired, actual, error, joint_rows, analysis_dir, show=False):
         output_paths = [output_path]
         figures.append(figure)
         if joint_rows is not None:
-            output_path, figure = plot_joint_state_torque(plt, joint_rows, analysis_dir)
+            output_path, figure = plot_joint_state(plt, joint_rows, analysis_dir)
             output_paths.append(output_path)
             figures.append(figure)
         if show:

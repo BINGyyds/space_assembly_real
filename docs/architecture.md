@@ -111,7 +111,7 @@ raw publisher 是唯一访问厂商 SDK 的进程。补偿加载采用 fail-clos
 | `hardware.launch` | 加载 robot，启动 `franka_control`、设置 load 并发布硬件 ready |
 | `control.launch` | 加载 control/experiment，启动导纳控制器和可选 planner |
 | `sensor.launch` | 启动 raw 或 contact FT 链路 |
-| `command.launch` | 发送 hold 或命名轨迹命令 |
+| `command.launch` | 发送命名轨迹命令 |
 | `experiment.launch` | 启动接触检测和实验/轨迹记录 |
 | `maintenance.launch` | 独占 FCI 执行回位或一次性 FT 标定 |
 

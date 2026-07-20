@@ -185,7 +185,7 @@ tools/start_control_stack.sh admittance_algorithm:=decoupled
 tools/start_control_stack.sh admittance_algorithm:=se3
 ```
 
-控制入口会启动 planner，并支持 `send_hold_command.sh` / `send_trajectory_command.sh`。
+控制入口会启动 planner，并通过 `send_trajectory_command.sh` 发布轨迹。
 
 ## 9. 配置
 
@@ -200,7 +200,7 @@ tools/start_control_stack.sh admittance_algorithm:=se3
 
 ## 10. 真机验证顺序
 
-1. 运行 `tools/start_minimal_joint_position_hold.sh`，确认 PositionJointInterface 接管无跳变。
+1. 以 `admittance_joint_hold_only:=true start_planner:=false` 启动 `control.launch`，确认 PositionJointInterface 接管无跳变。
 2. 临时将 `select` 设为全零，启动 `decoupled`，确认固定平衡点和空载 IK 链路稳定。
 3. 只开放 attachment Z 轴，在低外力下确认推力方向、TCP 位移方向和释放回零。
 4. 在相同参数和限幅下切换 `admittance_algorithm:=se3`，重复 Z 单轴测试。

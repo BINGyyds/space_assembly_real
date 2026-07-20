@@ -18,7 +18,6 @@ tools/start_control_stack.sh admittance_algorithm:=se3
 ```text
 include/space_assembly_control/  控制器、算法和数据类型接口
 src/                             与头文件同名的扁平化实现
-test/                            不依赖真机的控制逻辑表征测试
 ```
 
 `admittance_controller` 负责 ros_control 入口和链路编排，
@@ -52,7 +51,8 @@ test/                            不依赖真机的控制逻辑表征测试
 仅排查 PositionJointInterface 和 FCI 实时链路时，可运行：
 
 ```bash
-tools/start_minimal_joint_position_hold.sh
+roslaunch space_assembly_bringup control.launch \
+  admittance_joint_hold_only:=true start_planner:=false
 ```
 
 该模式只重复下发启动时的 `q_d`，不会进入导纳或 IK 实时路径。

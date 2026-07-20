@@ -185,7 +185,7 @@ rospack plugins --attrib=plugin controller_interface | grep space_assembly_contr
 
 roslaunch --dump-params space_assembly_bringup control.launch \
   admittance_algorithm:=se3 start_planner:=false
-roslaunch --dump-params space_assembly_bringup command.launch mode:=hold_current_tcp
+roslaunch --dump-params space_assembly_bringup command.launch
 ```
 
 ## 路径关系

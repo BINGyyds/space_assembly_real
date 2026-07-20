@@ -90,15 +90,12 @@ private:
     planner_node.param<std::string>("backend", builder_config_.backend,
                                     "decoupled");
     trajectory_node.param<std::string>("default_profile", default_profile_,
-                                       "admittance_tracking");
+                                       "circle_test");
     planner_node.param("trajectory_dt", builder_config_.trajectory_dt,
                        builder_config_.trajectory_dt);
     planner_node.param("trajectory_start_delay",
                        builder_config_.trajectory_start_delay,
                        builder_config_.trajectory_start_delay);
-    planner_node.param("hold_command_duration",
-                       builder_config_.hold_command_duration,
-                       builder_config_.hold_command_duration);
     planner_node.param("hold_last_point", builder_config_.hold_last_point,
                        builder_config_.hold_last_point);
     planner_node.param("prepend_current_pose_to_target_commands",

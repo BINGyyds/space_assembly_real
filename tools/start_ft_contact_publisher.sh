@@ -16,5 +16,5 @@ fi
 
 # 启动 raw 与补偿后的 contact wrench 两个独立进程。
 # 需先启动 hardware 以提供 Franka state；不依赖 torque controller/planner。
-# 本入口已经包含 raw publisher，不要同时运行 start_ft_raw_publisher.sh。
+# 本入口已经包含 raw publisher，不要再启动第二个 raw publisher。
 exec roslaunch space_assembly_bringup sensor.launch mode:=contact "$@"

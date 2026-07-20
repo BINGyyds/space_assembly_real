@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <fstream>
 #include <iomanip>
 #include <limits>
@@ -188,7 +189,7 @@ private:
         message->points.back().time_from_start.toSec();
     active_trajectory_.valid =
         openFiles(active_trajectory_.message.trajectory_id);
-    final_sample_written_ = false;
+    sample_index_ = 0U;
   }
 
   void stateCallback(const franka_msgs::FrankaStateConstPtr &message) {
@@ -229,18 +230,20 @@ private:
 
     const double stop_time =
         active_trajectory_.duration + post_record_duration_;
+    // 离线分析时间按已写行数严格对齐；真实调度时间只用于轨迹采样。
+    const double sample_time =
+        static_cast<double>(sample_index_) * record_interval_;
     if (elapsed >= stop_time) {
-      if (!final_sample_written_) {
-        writeSample(stop_time, event.current_real);
-        final_sample_written_ = true;
-      }
+      writeSample(sample_time, stop_time, event.current_real);
+      ++sample_index_;
       closeFiles();
       active_trajectory_ = ActiveTrajectory{};
       ROS_INFO_STREAM("trajectory_tracking_recorder: finished "
                       << active_output_dir_);
       return;
     }
-    writeSample(elapsed, event.current_real);
+    writeSample(sample_time, elapsed, event.current_real);
+    ++sample_index_;
   }
 
   bool openFiles(const std::string &trajectory_id) {
@@ -301,6 +304,8 @@ private:
                     << robot_profile_.tcp.frame_id << '\n';
     metadata_stream << "contact_wrench_topic: "
                     << contact_wrench_subscriber_.getTopic() << '\n';
+    metadata_stream << "record_interval: " << record_interval_ << '\n';
+    metadata_stream << "time_axis: uniform_sample_index\n";
     active_output_dir_ = directory;
     files_open_ = true;
     ROS_INFO_STREAM("trajectory_tracking_recorder: writing " << directory);
@@ -316,9 +321,10 @@ private:
     files_open_ = false;
   }
 
-  void writeSample(double elapsed, const ros::Time &stamp) {
+  void writeSample(double sample_time, double trajectory_elapsed,
+                   const ros::Time &stamp) {
     const double desired_elapsed =
-        std::clamp(elapsed, 0.0, active_trajectory_.duration);
+        std::clamp(trajectory_elapsed, 0.0, active_trajectory_.duration);
     const ros::Time desired_time = active_trajectory_.message.header.stamp +
                                    ros::Duration(desired_elapsed);
     reference_trajectory::ReferenceTrajectorySample desired_sample;
@@ -333,9 +339,9 @@ private:
     const Eigen::Matrix4d actual_transform = tcp_frame::transformBaseTcp(
         transform_base_ee, robot_profile_.tcp.transform_ee_tcp);
     const recording::PoseRow desired =
-        recording::poseRowFromTransform(desired_sample.transform, elapsed);
+        recording::poseRowFromTransform(desired_sample.transform, sample_time);
     const recording::PoseRow actual =
-        recording::poseRowFromTransform(actual_transform, elapsed);
+        recording::poseRowFromTransform(actual_transform, sample_time);
     const recording::PoseRow error = recording::poseError(desired, actual);
 
     recording::writePoseCsvRow(desired_stream_, desired);
@@ -343,8 +349,9 @@ private:
     recording::writePoseCsvRow(error_stream_, error);
     recording::writeJointStateTorqueCsvRow(
         joint_stream_,
-        recording::jointStateTorqueRowFromFrankaState(latest_state_, elapsed));
-    writeContactWrenchSample(elapsed, ros::Time::now(), steadyNowSeconds());
+        recording::jointStateTorqueRowFromFrankaState(latest_state_,
+                                                      sample_time));
+    writeContactWrenchSample(sample_time, ros::Time::now(), steadyNowSeconds());
     publishError(stamp, error);
   }
 
@@ -406,7 +413,7 @@ private:
   Eigen::Matrix4d target_transform_ = Eigen::Matrix4d::Identity();
 
   ActiveTrajectory active_trajectory_;
-  bool final_sample_written_{false};
+  std::uint64_t sample_index_{0U};
   bool has_state_{false};
   franka_msgs::FrankaState latest_state_;
   recording::ContactWrenchHistory contact_wrench_history_;
