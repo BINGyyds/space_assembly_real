@@ -91,7 +91,8 @@ H_T_P(t) = inverse(O_T_H) O_T_P(t)
 
 - 轨迹 ROS 回调只校验并提交完整命令；实时线程只切换已就绪邮箱并采样。
 - 微分 IK 使用固定尺寸 `6x6 LDLT`，不在控制周期执行动态尺寸分配或 SVD。
-- wrench 使用 frame 和 freshness 门控；超时后滤波值平滑衰减到零。
+- wrench 使用 frame 和 freshness 门控；有效输入不在控制器内二次滤波，超时后
+  上一次输入按时间常数平滑衰减到零。
 - 周期、模型、算法或 IK 单周期失败时，保持上一条合法位置命令。
 - 关节位置保持在合法范围，速度、加速度和 jerk 连续性由 Franka `limit_rate` 处理。
 - Franka collision/reflex 仍由官方硬件和 `franka_control/libfranka` 负责。

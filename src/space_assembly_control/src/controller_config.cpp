@@ -147,12 +147,12 @@ bool parseWrench(const XmlValue &value,
                  std::string *detail) {
   const std::string path = "admittance.wrench";
   if (!hasOnlyKeys(value,
-                   {"sign", "reference", "deadzone", "filter_cutoff_hz",
-                    "fresh_timeout"},
+                   {"sign", "reference", "deadzone",
+                    "loss_decay_time_constant", "fresh_timeout"},
                    path, detail) ||
       !requireKeys(value,
-                   {"sign", "reference", "deadzone", "filter_cutoff_hz",
-                    "fresh_timeout"},
+                   {"sign", "reference", "deadzone",
+                    "loss_decay_time_constant", "fresh_timeout"},
                    path, detail)) {
     return false;
   }
@@ -162,8 +162,10 @@ bool parseWrench(const XmlValue &value,
                       &output->algorithm.wrench_reference, detail) ||
       !parseVector<6>(value["deadzone"], path + ".deadzone",
                       &output->algorithm.wrench_deadzone, detail) ||
-      !parsePositive(value["filter_cutoff_hz"], path + ".filter_cutoff_hz",
-                     &output->algorithm.wrench_filter_cutoff_hz, detail) ||
+      !parsePositive(value["loss_decay_time_constant"],
+                     path + ".loss_decay_time_constant",
+                     &output->algorithm.wrench_loss_decay_time_constant,
+                     detail) ||
       !parsePositive(value["fresh_timeout"], path + ".fresh_timeout",
                      &output->wrench_fresh_timeout, detail)) {
     return false;
