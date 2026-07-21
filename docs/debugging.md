@@ -89,8 +89,10 @@ tools/send_trajectory_command.sh trajectory:=circle_test \
 
 论文 benchmark 使用 `experiment.yaml/trajectory/profiles/benchmark`。其中
 `frame_id: panda_link0` 令 waypoint 按 Franka base link 下的绝对 TCP 位姿解析。
-planner 在命令到达时冻结 `experiment.yaml/benchmark/virtual_camera` 的 base 位姿，
-并在该相机 frame 中左乘所选观测偏差：
+虚拟视觉目标中心假定与 `ground_truth_target` 原点重合；planner 将观测相机固定在
+该点世界 +z 上方 0.5 m、光轴指向世界 -z，并在该相机 frame 中左乘所选视线
+偏差。偏差先生成唯一的估计目标，再由估计目标生成世界 z 接近点，因此结果不再
+依赖发送命令时的 home 位姿：
 
 ```bash
 tools/record_trajectory_tracking.sh run_id:=benchmark_B03

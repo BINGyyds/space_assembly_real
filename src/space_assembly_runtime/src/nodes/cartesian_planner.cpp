@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -168,7 +169,6 @@ private:
   }
 
   YAML::Node biasedBenchmarkProfile(const YAML::Node &profile,
-                                    const Eigen::Matrix4d &start_transform,
                                     const std::string &requested_bias_id,
                                     std::string *resolved_bias_id) const {
     if (!benchmark_config_ || !benchmark_config_.IsMap()) {
@@ -207,20 +207,27 @@ private:
     }
 
     const YAML::Node camera = benchmark_config_["virtual_camera"];
-    if (!camera || !camera.IsMap() || !camera["parent_frame_id"] ||
-        camera["parent_frame_id"].as<std::string>() !=
-            robot_profile_.tcp.frame_id) {
+    if (!camera || !camera.IsMap() || !camera["frame_id"] ||
+        camera["frame_id"].as<std::string>() !=
+            robot_profile_.base_frame_id ||
+        !camera["observation_height"] ||
+        !camera["orientation_rpy_deg"]) {
       throw std::runtime_error(
-          "benchmark virtual_camera must be attached to the configured TCP");
+          "benchmark virtual_camera must define a base-frame observation");
     }
-    const Eigen::Vector3d camera_position = trajectory_internal::yamlVector3(
-        camera["position"], "benchmark.virtual_camera.position");
-    const Eigen::Vector3d camera_rpy_degrees = trajectory_internal::yamlVector3(
-        camera["rpy_deg"], "benchmark.virtual_camera.rpy_deg");
-    if (!camera_position.allFinite() || !camera_rpy_degrees.allFinite()) {
+    const double observation_height = camera["observation_height"].as<double>();
+    const Eigen::Vector3d camera_rpy_degrees =
+        trajectory_internal::yamlVector3(
+            camera["orientation_rpy_deg"],
+            "benchmark.virtual_camera.orientation_rpy_deg");
+    if (!std::isfinite(observation_height) || observation_height <= 0.0 ||
+        !camera_rpy_degrees.allFinite()) {
       throw std::runtime_error("benchmark virtual_camera must be finite");
     }
-    const Eigen::Matrix4d transform_tcp_camera =
+    Eigen::Vector3d camera_position =
+        transform_base_attachment_target_.block<3, 1>(0, 3);
+    camera_position.z() += observation_height;
+    const Eigen::Matrix4d transform_base_camera =
         transformFromPositionRpyDegrees(camera_position, camera_rpy_degrees);
 
     const std::string default_bias_id =
@@ -253,15 +260,15 @@ private:
       return YAML::Clone(profile);
     }
 
-    const Eigen::Matrix4d transform_base_camera =
-        start_transform * transform_tcp_camera;
     const Eigen::Matrix4d transform_camera_bias =
         transformFromPositionRpyDegrees(bias_translation, bias_rpy_degrees);
-    // 冻结命令到达时的相机位姿，并在相机 frame 左乘同一个 SE(3)
-    // 观测偏差：T_O_W_est = T_O_C * DeltaT_C * inv(T_O_C) * T_O_W_true。
+    // 虚拟相机固定在真实 attachment 目标原点的世界 +z 上方，光轴方向由配置
+    // 给定。在相机 frame 左乘视线偏差，先得到唯一的估计 attachment 目标。
     const Eigen::Matrix4d transform_base_observation_bias =
         transform_base_camera * transform_camera_bias *
         transform_base_camera.inverse();
+    const Eigen::Matrix4d transform_base_estimated_target =
+        transform_base_observation_bias * transform_base_attachment_target_;
 
     YAML::Node output = YAML::Clone(profile);
     for (std::size_t index = 0; index < output["waypoints"].size(); ++index) {
@@ -278,8 +285,17 @@ private:
       const Eigen::Matrix4d transform_base_waypoint =
           transformFromPositionRotationVector(waypoint_position,
                                               waypoint_rotation);
-      const Eigen::Matrix4d transform_base_estimated_waypoint =
-          transform_base_observation_bias * transform_base_waypoint;
+      // 保留 waypoint 相对真实最终目标的世界系位置偏移，避免相机角度偏差
+      // 旋转当前 benchmark 的世界 z 接近方向；姿态相对量仍跟随估计目标。
+      Eigen::Matrix4d transform_base_estimated_waypoint =
+          Eigen::Matrix4d::Identity();
+      transform_base_estimated_waypoint.block<3, 3>(0, 0) =
+          transform_base_estimated_target.block<3, 3>(0, 0) *
+          transform_base_attachment_target_.block<3, 3>(0, 0).transpose() *
+          transform_base_waypoint.block<3, 3>(0, 0);
+      transform_base_estimated_waypoint.block<3, 1>(0, 3) =
+          transform_base_estimated_target.block<3, 1>(0, 3) +
+          waypoint_position - profile_target_position;
       waypoint["position"] = math_utils::vectorToStd(
           transform_base_estimated_waypoint.block<3, 1>(0, 3));
       waypoint["orientation"] = math_utils::vectorToStd(lie::logRotation(
@@ -323,10 +339,11 @@ private:
         if (profile_name == "benchmark") {
           std::string resolved_bias_id;
           request.profile =
-              biasedBenchmarkProfile(request.profile, request.start_transform,
-                                     message->bias_id, &resolved_bias_id);
+              biasedBenchmarkProfile(request.profile, message->bias_id,
+                                     &resolved_bias_id);
           ROS_INFO_STREAM(
-              "cartesian_planner: froze benchmark camera observation, bias="
+              "cartesian_planner: applied fixed benchmark camera "
+              "observation, bias="
               << resolved_bias_id);
         } else if (!message->bias_id.empty()) {
           throw std::runtime_error(

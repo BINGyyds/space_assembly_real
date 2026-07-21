@@ -135,12 +135,12 @@ tools/start_control_stack.sh admittance_algorithm:=se3
 # 终端 4：启动记录器；run_id 建议写入本轮 bias，便于结果追溯
 tools/record_trajectory_tracking.sh run_id:=benchmark_B03
 
-# 终端 5：冻结当前虚拟相机观测，并在相机 Y 轴加入 +4 mm 偏置
+# 终端 5：使用固定的目标上方虚拟相机观测，并在相机 Y 轴加入 +4 mm 偏置
 tools/send_trajectory_command.sh trajectory:=benchmark bias_id:=B03
 ```
 
 `bias_id` 省略时使用 `experiment.yaml/benchmark/default_bias_id`，当前为零偏置`B00`。
-相机外参与 `B00`～`B12` 偏置组统一配置在`experiment.yaml/benchmark`
+固定虚拟观测位姿与 `B00`～`B12` 偏置组统一配置在`experiment.yaml/benchmark`。
 
 实验结果绘图分析 宿主机执行：
 ```bash
