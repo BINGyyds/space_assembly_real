@@ -100,7 +100,7 @@ struct CartesianTrajectoryRequest {
   space_assembly_msgs::TrajectoryCommand command;
   YAML::Node profile;
   Eigen::Matrix4d start_transform = Eigen::Matrix4d::Identity();
-  // spiral_collection 在物理 H/P frame 中生成，再换算成 attachment 目标。
+  // spiral_exploration profile 在 H/P frame 中生成，再换算成 attachment 目标。
   bool spiral_interface_frames_configured = false;
   Eigen::Matrix4d spiral_reference_transform = Eigen::Matrix4d::Identity();
   Eigen::Matrix4d transform_attachment_peg = Eigen::Matrix4d::Identity();

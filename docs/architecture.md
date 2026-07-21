@@ -83,7 +83,7 @@ H_T_P(t) = inverse(O_T_H) O_T_P(t)
 `benchmark.ground_truth_target` 是对准状态下的 `O_T_attachment*`，不是 hole
 位姿。真机把示教对准状态定义为 `H_T_P*=I`，因此系统通过
 `O_T_H = O_T_attachment* attachment_T_P` 定义固定 hole 位姿。
-`spiral_collection` 在 `H/P` 中规划后换算为 attachment 轨迹；
+两个 `spiral_collection_*` profile 在 `H/P` 中规划后换算为 attachment 轨迹；
 `experiment_recorder` 则从实际 attachment FK 恢复 `H_T_P`，保证 CSV 与仿真采集
 程序规范化后的离线输出使用同一坐标语义。安装平移外参为空时，仅这两条正式采集路径 fail closed。
 
@@ -137,7 +137,8 @@ raw publisher 是唯一访问厂商 SDK 的进程。补偿加载采用 fail-clos
 sensor、command 和 recorder 使用各自命名空间下的只读配置快照，避免依赖其他 launch 遗留的 ROS 参数。配置快照不消除真实数据依赖：contact 仍需要 Franka state，command 仍需要 controller/planner。
 
 `experiment.launch` 默认只写实验时序。传入
-`contact_manifold_collection:=true` 后额外按 0.01 s 记录 `spiral_collection`
-stage1/stage2 内所有有效接触状态下的 `Log(H_T_P)` 到 `offline_data.csv`；
+`contact_manifold_collection:=true` 后额外按 0.01 s 记录两个螺旋profile每个episode
+的stage1/stage2内接触力绝对范数处于 `[1.0, 3.0] N` 的有效接触状态下的
+`Log(H_T_P)` 到 `offline_data.csv`；
 其中示教对准状态固定为 `H_T_P=I`。该文件直接兼容 `ref/pose_estimation`，流形构建
 仍由参考仓库负责。

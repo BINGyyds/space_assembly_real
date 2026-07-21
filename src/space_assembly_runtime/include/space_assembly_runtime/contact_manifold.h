@@ -28,6 +28,7 @@ struct DockingInterfaceConfig {
 struct OfflineContactManifoldConfig {
   std::string hole_frame_id;
   std::string peg_frame_id;
+  double max_sample_force_norm = 0.0;
 };
 
 /**

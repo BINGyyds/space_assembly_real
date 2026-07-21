@@ -324,6 +324,7 @@ private:
       request.command = *message;
       request.start_transform = currentTcpTransform();
       std::string resolved_profile_name;
+      bool spiral_collection_profile = false;
       if (message->mode ==
           space_assembly_msgs::TrajectoryCommand::MODE_PROFILE) {
         const std::string profile_name = message->profile_name.empty()
@@ -335,6 +336,10 @@ private:
           throw std::runtime_error("unknown trajectory profile: " +
                                    profile_name);
         }
+        spiral_collection_profile =
+            configured_profile["mode"] &&
+            configured_profile["mode"].as<std::string>() ==
+                "spiral_exploration";
         request.profile = YAML::Clone(configured_profile);
         if (profile_name == "benchmark") {
           std::string resolved_bias_id;
@@ -349,10 +354,11 @@ private:
           throw std::runtime_error(
               "bias_id is only supported by the benchmark profile");
         }
-        if (profile_name == "spiral_collection") {
+        if (spiral_collection_profile) {
           if (!docking_interface_.complete()) {
             throw std::runtime_error(
-                "spiral_collection requires measured "
+                profile_name +
+                " requires measured "
                 "robot.yaml/docking_interface/position_attachment_peg");
           }
           request.spiral_interface_frames_configured = true;
@@ -371,7 +377,7 @@ private:
       const space_assembly_runtime::CartesianTrajectoryBuilder builder(
           builder_config_);
       auto trajectory = builder.build(request);
-      if (resolved_profile_name == "spiral_collection") {
+      if (spiral_collection_profile) {
         trajectory.trajectory_id = resolved_profile_name;
       }
       trajectory_publisher_.publish(trajectory);

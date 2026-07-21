@@ -141,11 +141,12 @@ tools/record_experiment.sh run_id:=experiment_001
 ```bash
 tools/record_experiment.sh \
   contact_manifold_collection:=true run_id:=offline_collection_001
-tools/send_trajectory_command.sh trajectory:=spiral_collection
+tools/send_trajectory_command.sh trajectory:=spiral_collection_debug
 ```
 
-记录器按 0.01 s timer 采样 `spiral_collection` stage1/stage2 内所有
-`contact_state.valid && in_contact` 的实际 FK，
+调试通过后把轨迹改为 `spiral_collection_experiment`。记录器按 0.01 s timer
+采样两个螺旋profile每个episode的stage1/stage2内所有
+`contact_state.valid && in_contact && 1.0 N <= force_norm <= 3.0 N` 的实际 FK，
 输出 `offline_data.csv` 中连续的 `index + Log(H_T_P)`；完整时序仍保存在
 `robot_timeseries.csv`。这里的 hole 由示教对准 pig 位姿定义，所以对准状态为
 `H_T_P=I`。未填写安装平移时这两个命令会报出明确配置错误，这是预期行为。

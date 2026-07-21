@@ -76,14 +76,19 @@ trajectory:
         revolutions: 1.0
         direction: cw
         start_phase: 0.0
-    spiral_collection:
+    # 单轮保守调试：Home/当前位置 -> H系高位预接近点 -> 10 mm采样锚点；
+    # 探索后先沿H系+z退出，再在安全高度回到采样锚点。
+    spiral_collection_debug:
       mode: spiral_exploration
       spiral:
-        approach_z: 0.005
-        approach_duration: 4.0
+        preapproach_z: 0.10
+        sample_start_z: 0.01
+        transfer_duration: 20.0
+        approach_duration: 5.0
+        episodes: 1
+        episode_phase_step: 0.0
         stage1_duration: 4.0
         stage2_duration: 6.0
-        return_duration: 4.0
         stage1_z: 0.001
         stage2_z: 0.0
         stage1_radius: 0.01
@@ -92,6 +97,38 @@ trajectory:
         stage1_rotation_amplitude: [0.0, 0.0, 0.0]
         stage2_rotation_amplitude: [0.0, 0.0, 0.0]
         rotation_frequency: [0.4, 0.4, 0.5]
+        retract_duration: 3.0
+        recenter_duration: 3.0
+        settle_duration: 1.0
+        random_phase: false
+    # 正式采集：5个确定性相位episode，总时长110 s、22001个轨迹点，低于
+    # controller的120 s/25000点限制；小角度姿态幅值后续按真机结果再调整。
+    spiral_collection_experiment:
+      mode: spiral_exploration
+      spiral:
+        preapproach_z: 0.10
+        sample_start_z: 0.01
+        transfer_duration: 20.0
+        approach_duration: 5.0
+        episodes: 5
+        episode_phase_step: 1.2566370614359172
+        stage1_duration: 4.0
+        stage2_duration: 6.0
+        stage1_z: 0.001
+        stage2_z: 0.0
+        stage1_radius: 0.01
+        stage2_radius: 0.005
+        spiral_frequency: 0.2
+        stage1_rotation_amplitude: [0.0174532925199433,
+                                    0.0174532925199433,
+                                    0.0349065850398866]
+        stage2_rotation_amplitude: [0.00872664625997165,
+                                    0.00872664625997165,
+                                    0.0174532925199433]
+        rotation_frequency: [0.4, 0.4, 0.5]
+        retract_duration: 3.0
+        recenter_duration: 3.0
+        settle_duration: 1.0
         random_phase: false
 
 # 离线接触流形始终采用物理接口 H_T_P。
@@ -101,11 +138,13 @@ trajectory:
 offline_contact_manifold:
   hole_frame_id: hole
   peg_frame_id: pig
+  # 仅记录低载接触样本；下限复用 contact_on_threshold。
+  max_sample_force_norm: 3.0
 
 contact_detector:
-  contact_on_threshold: 5.0
-  contact_off_threshold: 3.0
-  contact_on_duration: 0.02
+  contact_on_threshold: 1.0
+  contact_off_threshold: 0.8
+  contact_on_duration: 0.03
   contact_off_duration: 0.05
 
 ft_contact:

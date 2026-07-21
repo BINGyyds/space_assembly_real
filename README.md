@@ -161,8 +161,8 @@ python tools/plot_benchmark_results.py --show
 `H_T_P*` 规范化，再生成同一坐标约定下的离线数据。
 
 当前 `robot.yaml/docking_interface/position_attachment_peg` 有意保留为空。测量并填入
-三元素米制平移前，`spiral_collection` 和正式流形记录都会明确拒绝启动，普通 benchmark、
-circle 和实验时序记录不受影响。
+三元素米制平移前，两个 `spiral_collection_*` profile 和正式流形记录都会明确拒绝启动，
+普通 benchmark、circle 和实验时序记录不受影响。
 
 外参补齐后的正式采集命令为：
 
@@ -171,15 +171,23 @@ circle 和实验时序记录不受影响。
 tools/record_experiment.sh \
   contact_manifold_collection:=true run_id:=offline_collection_001
 
-# 终端 5：执行物理 peg 相对 hole 的两阶段螺旋探索
-tools/send_trajectory_command.sh trajectory:=spiral_collection
+# 终端 5：先执行单episode保守调试
+tools/send_trajectory_command.sh trajectory:=spiral_collection_debug
+
+# 调试通过后执行5个确定性相位episode的正式采集
+tools/send_trajectory_command.sh trajectory:=spiral_collection_experiment
 ```
 
 每轮输出只包含 `robot_timeseries.csv`、仿真兼容的 `offline_data.csv` 和
-`metadata.yaml`。`offline_data.csv` 只采集 `spiral_collection` 的 stage1/stage2，
-列固定为
+`metadata.yaml`。`offline_data.csv` 只采集两个螺旋profile每个episode的stage1/stage2
+内接触力绝对范数处于 `[1.0, 3.0] N` 的有效接触样本，列固定为
 `index,xi_x,xi_y,xi_z,xi_rx,xi_ry,xi_rz`，不做位姿去重，也不再把 rising edge
 插值点作为流形主数据。
+
+两个profile都先经过H系100 mm预接近点到达10 mm采样锚点。每个episode结束后
+先保持末端XY/姿态沿H系+z退出到10 mm，再在该高度回中并稳定1 s；恢复段不写入
+`offline_data.csv`。调试版为42 s/8401点/1个episode，正式版为110 s/22001点/5个episode。
+命令结束后保持在10 mm采样锚点，不自动返回Home。
 
 ## Reset Home
 

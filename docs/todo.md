@@ -32,7 +32,7 @@ tools/start_hardware.sh
 tools/start_control_stack.sh
 tools/start_ft_contact_publisher.sh
 tools/record_experiment.sh contact_manifold_collection:=true run_id:=offline_collection_001
-tools/send_trajectory_command.sh trajectory:=spiral_collection
+tools/send_trajectory_command.sh trajectory:=spiral_collection_experiment
 ```
 
 C++ 优先原则：
@@ -43,7 +43,8 @@ C++ 优先原则：
 
 真机多轮采集 reset 约束：
 
-- 真机不采用仿真式自动状态 reset；每轮实验结束后应停止 `control_stack` 和 `hardware/franka_control`。
+- `spiral_collection_experiment` 内部的5个episode只在10 mm采样锚点之间循环，
+  不做仿真式状态reset；整个实验run结束后再按需停止控制并回Home。
 - `tools/reset_home.sh` 是 libfranka 直连工具，必须在 `franka_control` 停止后单独运行，避免抢 FCI。
 - recorder / planner / estimator 不自动调用 reset，回位作为人工确认后的独立步骤。
 - 多轮数据采集时，每轮新建独立 run 目录，并在 `metadata.yaml` 记录 homepos、配置路径和采集时间。
@@ -58,7 +59,10 @@ C++ 优先原则：
 
 螺旋探索轨迹：
 
-- 离线接触流形采集新增 `spiral_exploration` planner 模式，手动触发，不做接触自动触发状态机。
+- `spiral_collection_debug` 执行1个零姿态振荡episode；
+  `spiral_collection_experiment` 执行5个确定性相位、小角度姿态episode。
+- 两者都由Home/当前位置经100 mm预接近点进入10 mm采样锚点；每个episode结束后
+  先轴向退出、再高位回中并稳定1 s，不做接触自动触发状态机。
 - `spiral_exploration` 参考仿真 `PegSpiralPoseTrajectory`：stage1/stage2 两段半径和 z 深度变化，并叠加 roll/pitch/yaw 正弦姿态振荡。
 - 真机首测螺旋探索时先使用小半径、零姿态振荡，确认接触力和轨迹无异常后再接近仿真默认参数。
 
@@ -170,7 +174,12 @@ runs/
 | `robot_timeseries.csv` | 时间戳、实际 TCP 位姿、期望 TCP 位姿、跟踪误差、compensated wrench、force norm、contact flag |
 | `offline_data.csv` | 与仿真一致的 `index + Log(H_T_P)`，直接交给 `ref/pose_estimation` |
 
-采样规则与 `ref/space_assembly_contact_collection` 对齐：记录器在 `spiral_collection` 的 stage1/stage2 内每 0.01 s 检查一次接触状态，只要实际 FK、contact state 和对应 wrench 均有效且 `in_contact=true`，就记录当前实际 `H_T_P`。approach/return 不进入离线流形；不再只取 rising edge，也不做位姿去重。真机没有直接的 penetration 测量，因此当前只用经过持续时间和双阈值滤波的 contact state 作为数据有效性门控。
+采样规则与 `ref/space_assembly_contact_collection` 对齐：记录器在两个螺旋
+profile 每个 episode 的 stage1/stage2 内每 0.01 s 检查一次接触状态。实际
+FK、contact state 和对应 wrench 均有效、`in_contact=true` 且接触力绝对范数
+处于 `[1.0, 3.0] N` 时，记录当前实际 `H_T_P`。入场、轴向退出、回中和稳定
+等待不进入离线流形；不再只取 rising edge，也不做位姿去重。真机没有直接的
+penetration 测量，因此用接触力上限排除加载过大的样本。
 
 坐标约定固定为示教对准状态 `H_T_P=I`。仿真采集程序以模型中读取的原始
 `H_T_P*` 建立规范化 hole 坐标系，规划和离线记录都在该规范坐标系中执行；

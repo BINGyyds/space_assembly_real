@@ -240,10 +240,14 @@ bool loadOfflineContactManifoldConfig(
   const std::string path = "experiment.offline_contact_manifold";
   XmlValue value;
   if (!readRoot(node, &value, detail) ||
-      !hasOnlyKeys(value, {"hole_frame_id", "peg_frame_id"}, path, detail)) {
+      !hasOnlyKeys(value,
+                   {"hole_frame_id", "peg_frame_id",
+                    "max_sample_force_norm"},
+                   path, detail)) {
     return false;
   }
-  for (const char *key : {"hole_frame_id", "peg_frame_id"}) {
+  for (const char *key :
+       {"hole_frame_id", "peg_frame_id", "max_sample_force_norm"}) {
     if (!requireMember(value, key, path, detail)) {
       return false;
     }
@@ -253,8 +257,14 @@ bool loadOfflineContactManifoldConfig(
   if (!parseString(value["hole_frame_id"], path + ".hole_frame_id",
                    &candidate.hole_frame_id, detail) ||
       !parseString(value["peg_frame_id"], path + ".peg_frame_id",
-                   &candidate.peg_frame_id, detail)) {
+                   &candidate.peg_frame_id, detail) ||
+      !parseNumber(value["max_sample_force_norm"],
+                   path + ".max_sample_force_norm",
+                   &candidate.max_sample_force_norm, detail)) {
     return false;
+  }
+  if (candidate.max_sample_force_norm <= 0.0) {
+    return fail(detail, path + ".max_sample_force_norm must be positive");
   }
   if (candidate.peg_frame_id != expected_peg_frame) {
     return fail(detail, path + ".peg_frame_id must match docking_interface " +

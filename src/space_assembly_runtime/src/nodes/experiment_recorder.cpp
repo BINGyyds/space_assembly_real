@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <fstream>
 #include <iomanip>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -32,6 +33,18 @@ namespace contact_manifold = space_assembly_runtime::contact_manifold;
 constexpr const char *kRobotConfigRoot = "/space_assembly/config/robot";
 constexpr const char *kExperimentConfigRoot =
     "/space_assembly/config/experiment";
+
+struct CollectionProfileTiming {
+  double entry_duration = 0.0;
+  double exploration_duration = 0.0;
+  double recovery_duration = 0.0;
+  double settle_duration = 0.0;
+  std::size_t episodes = 0U;
+
+  double episodeDuration() const {
+    return exploration_duration + recovery_duration + settle_duration;
+  }
+};
 
 class ExperimentRecorder {
 public:
@@ -146,6 +159,17 @@ private:
             &contact_manifold_config_, &detail)) {
       throw std::runtime_error("experiment_recorder: " + detail);
     }
+    ros::NodeHandle contact_detector_node(experiment_node, "contact_detector");
+    if (!contact_detector_node.getParam("contact_on_threshold",
+                                        min_sample_force_norm_) ||
+        !std::isfinite(min_sample_force_norm_) ||
+        min_sample_force_norm_ <= 0.0 ||
+        contact_manifold_config_.max_sample_force_norm <
+            min_sample_force_norm_) {
+      throw std::runtime_error(
+          "contact manifold collection requires a finite contact on "
+          "threshold and max sample force not below it");
+    }
     Eigen::Matrix4d transform_base_attachment_target =
         Eigen::Matrix4d::Identity();
     if (!contact_manifold::loadApprovedAttachmentTarget(
@@ -158,21 +182,44 @@ private:
         transform_base_attachment_target,
         docking_interface_.transform_attachment_peg);
 
-    ros::NodeHandle spiral_node(experiment_node,
-                                "trajectory/profiles/spiral_collection/spiral");
-    if (!spiral_node.getParam("approach_duration",
-                              collection_approach_duration_) ||
-        !spiral_node.getParam("stage1_duration", collection_stage1_duration_) ||
-        !spiral_node.getParam("stage2_duration", collection_stage2_duration_) ||
-        !std::isfinite(collection_approach_duration_) ||
-        collection_approach_duration_ < 0.0 ||
-        !std::isfinite(collection_stage1_duration_) ||
-        collection_stage1_duration_ <= 0.0 ||
-        !std::isfinite(collection_stage2_duration_) ||
-        collection_stage2_duration_ <= 0.0) {
-      throw std::runtime_error(
-          "contact manifold collection requires finite spiral approach/stage "
-          "durations");
+    for (const std::string &profile_name :
+         {"spiral_collection_debug", "spiral_collection_experiment"}) {
+      ros::NodeHandle spiral_node(
+          experiment_node, "trajectory/profiles/" + profile_name + "/spiral");
+      double transfer_duration = 0.0;
+      double approach_duration = 0.0;
+      double stage1_duration = 0.0;
+      double stage2_duration = 0.0;
+      double retract_duration = 0.0;
+      double recenter_duration = 0.0;
+      double settle_duration = 0.0;
+      int episodes = 0;
+      if (!spiral_node.getParam("transfer_duration", transfer_duration) ||
+          !spiral_node.getParam("approach_duration", approach_duration) ||
+          !spiral_node.getParam("stage1_duration", stage1_duration) ||
+          !spiral_node.getParam("stage2_duration", stage2_duration) ||
+          !spiral_node.getParam("retract_duration", retract_duration) ||
+          !spiral_node.getParam("recenter_duration", recenter_duration) ||
+          !spiral_node.getParam("settle_duration", settle_duration) ||
+          !spiral_node.getParam("episodes", episodes) ||
+          !std::isfinite(transfer_duration) || transfer_duration <= 0.0 ||
+          !std::isfinite(approach_duration) || approach_duration <= 0.0 ||
+          !std::isfinite(stage1_duration) || stage1_duration <= 0.0 ||
+          !std::isfinite(stage2_duration) || stage2_duration <= 0.0 ||
+          !std::isfinite(retract_duration) || retract_duration <= 0.0 ||
+          !std::isfinite(recenter_duration) || recenter_duration <= 0.0 ||
+          !std::isfinite(settle_duration) || settle_duration < 0.0 ||
+          episodes <= 0) {
+        throw std::runtime_error("contact manifold collection profile " +
+                                 profile_name + " has invalid timing");
+      }
+      CollectionProfileTiming timing;
+      timing.entry_duration = transfer_duration + approach_duration;
+      timing.exploration_duration = stage1_duration + stage2_duration;
+      timing.recovery_duration = retract_duration + recenter_duration;
+      timing.settle_duration = settle_duration;
+      timing.episodes = static_cast<std::size_t>(episodes);
+      collection_profile_timings_.emplace(profile_name, timing);
     }
   }
 
@@ -256,14 +303,27 @@ private:
       metadata_stream_ << "offline_coordinates: Log(H_T_P)\n";
       metadata_stream_ << "offline_coordinate_convention: "
                           "taught_alignment_is_identity\n";
-      metadata_stream_ << "contact_sample_rule: valid_in_contact\n";
-      metadata_stream_ << "contact_sample_window: spiral_stage1_and_stage2\n";
-      metadata_stream_ << "collection_approach_duration: "
-                       << collection_approach_duration_ << '\n';
-      metadata_stream_ << "collection_exploration_duration: "
-                       << collection_stage1_duration_ +
-                              collection_stage2_duration_
+      metadata_stream_
+          << "contact_sample_rule: valid_in_contact_and_force_norm_range\n";
+      metadata_stream_ << "contact_sample_force_norm_min: "
+                       << min_sample_force_norm_ << '\n';
+      metadata_stream_ << "contact_sample_force_norm_max: "
+                       << contact_manifold_config_.max_sample_force_norm
                        << '\n';
+      metadata_stream_ << "contact_sample_window: spiral_stage1_and_stage2\n";
+      metadata_stream_ << "collection_profiles:\n";
+      for (const auto &entry : collection_profile_timings_) {
+        metadata_stream_ << "  " << entry.first << ":\n";
+        metadata_stream_ << "    episodes: " << entry.second.episodes << '\n';
+        metadata_stream_ << "    entry_duration: "
+                         << entry.second.entry_duration << '\n';
+        metadata_stream_ << "    exploration_duration: "
+                         << entry.second.exploration_duration << '\n';
+        metadata_stream_ << "    recovery_duration: "
+                         << entry.second.recovery_duration << '\n';
+        metadata_stream_ << "    settle_duration: "
+                         << entry.second.settle_duration << '\n';
+      }
       metadata_stream_ << "hole_frame_id: "
                        << contact_manifold_config_.hole_frame_id << '\n';
       metadata_stream_ << "peg_frame_id: " << docking_interface_.peg_frame_id
@@ -499,6 +559,8 @@ private:
   void writeOfflineContactSample(const recording::ContactSample &sample) {
     if (!collect_contact_manifold_ || !sample.valid ||
         !sample.contact_state_valid || !sample.in_contact ||
+        sample.force_norm < min_sample_force_norm_ ||
+        sample.force_norm > contact_manifold_config_.max_sample_force_norm ||
         !collectionWindowActive(sample.contact_source_stamp)) {
       return;
     }
@@ -516,18 +578,32 @@ private:
   }
 
   bool collectionWindowActive(const ros::Time &stamp) const {
-    if (!active_trajectory_valid_ || stamp.isZero() ||
-        active_trajectory_.trajectory_id != "spiral_collection") {
+    if (!active_trajectory_valid_ || stamp.isZero()) {
       return false;
     }
+    const auto timing_iterator =
+        collection_profile_timings_.find(active_trajectory_.trajectory_id);
+    if (timing_iterator == collection_profile_timings_.end()) {
+      return false;
+    }
+    const CollectionProfileTiming &timing = timing_iterator->second;
     constexpr double kTimeTolerance = 1.0e-6;
     const double elapsed = (stamp - active_trajectory_.header.stamp).toSec();
-    const double exploration_end = collection_approach_duration_ +
-                                   collection_stage1_duration_ +
-                                   collection_stage2_duration_;
-    return std::isfinite(elapsed) &&
-           elapsed >= collection_approach_duration_ - kTimeTolerance &&
-           elapsed <= exploration_end + kTimeTolerance;
+    if (!std::isfinite(elapsed) ||
+        elapsed < timing.entry_duration - kTimeTolerance) {
+      return false;
+    }
+    const double episode_time = timing.episodeDuration();
+    const double collection_elapsed =
+        std::max(0.0, elapsed - timing.entry_duration);
+    const std::size_t episode =
+        static_cast<std::size_t>(std::floor(collection_elapsed / episode_time));
+    if (episode >= timing.episodes) {
+      return false;
+    }
+    const double elapsed_in_episode =
+        collection_elapsed - static_cast<double>(episode) * episode_time;
+    return elapsed_in_episode <= timing.exploration_duration + kTimeTolerance;
   }
 
   ros::NodeHandle node_handle_;
@@ -548,9 +624,8 @@ private:
   double record_interval_{0.01};
   bool write_header_{true};
   bool collect_contact_manifold_{false};
-  double collection_approach_duration_{0.0};
-  double collection_stage1_duration_{0.0};
-  double collection_stage2_duration_{0.0};
+  double min_sample_force_norm_{0.0};
+  std::map<std::string, CollectionProfileTiming> collection_profile_timings_;
   std::uint64_t sample_index_{0U};
   std::uint64_t contact_sample_index_{0U};
 

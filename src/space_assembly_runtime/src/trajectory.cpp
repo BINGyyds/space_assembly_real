@@ -704,11 +704,12 @@ namespace transformations = space_assembly_common::transformations;
 constexpr double kPi = 3.14159265358979323846;
 
 struct SpiralOptions {
-  double approach_z = 0.02;
-  double approach_duration = 4.0;
+  double preapproach_z = 0.10;
+  double sample_start_z = 0.01;
+  double transfer_duration = 20.0;
+  double approach_duration = 5.0;
   double stage1_duration = 4.0;
   double stage2_duration = 6.0;
-  double return_duration = 4.0;
   double stage1_z = 0.001;
   double stage2_z = 0.0;
   double stage1_radius = 0.06;
@@ -721,6 +722,11 @@ struct SpiralOptions {
   Eigen::Vector3d rotation_frequency = Eigen::Vector3d(0.4, 0.4, 0.5);
   Eigen::Vector3d rotation_phase = Eigen::Vector3d::Zero();
   double phase = 0.0;
+  double episode_phase_step = 0.0;
+  double retract_duration = 3.0;
+  double recenter_duration = 3.0;
+  double settle_duration = 1.0;
+  std::size_t episodes = 1U;
   double dt = 0.005;
 };
 
@@ -737,16 +743,18 @@ SpiralOptions parseOptions(const CartesianTrajectoryBuilderConfig &config,
   }
 
   SpiralOptions output;
-  output.approach_z =
-      yamlDoubleOrDefault(spiral, "approach_z", output.approach_z);
+  output.preapproach_z =
+      yamlDoubleOrDefault(spiral, "preapproach_z", output.preapproach_z);
+  output.sample_start_z =
+      yamlDoubleOrDefault(spiral, "sample_start_z", output.sample_start_z);
+  output.transfer_duration = yamlDoubleOrDefault(spiral, "transfer_duration",
+                                                 output.transfer_duration);
   output.approach_duration = yamlDoubleOrDefault(spiral, "approach_duration",
                                                  output.approach_duration);
   output.stage1_duration =
       yamlDoubleOrDefault(spiral, "stage1_duration", output.stage1_duration);
   output.stage2_duration =
       yamlDoubleOrDefault(spiral, "stage2_duration", output.stage2_duration);
-  output.return_duration =
-      yamlDoubleOrDefault(spiral, "return_duration", output.return_duration);
   output.stage1_z = yamlDoubleOrDefault(spiral, "stage1_z", output.stage1_z);
   output.stage2_z = yamlDoubleOrDefault(spiral, "stage2_z", output.stage2_z);
   output.stage1_radius =
@@ -756,6 +764,21 @@ SpiralOptions parseOptions(const CartesianTrajectoryBuilderConfig &config,
   output.frequency =
       yamlDoubleOrDefault(spiral, "spiral_frequency", output.frequency);
   output.phase = yamlDoubleOrDefault(spiral, "spiral_phase", output.phase);
+  output.episode_phase_step = yamlDoubleOrDefault(spiral, "episode_phase_step",
+                                                  output.episode_phase_step);
+  output.retract_duration =
+      yamlDoubleOrDefault(spiral, "retract_duration", output.retract_duration);
+  output.recenter_duration = yamlDoubleOrDefault(spiral, "recenter_duration",
+                                                 output.recenter_duration);
+  output.settle_duration =
+      yamlDoubleOrDefault(spiral, "settle_duration", output.settle_duration);
+  if (spiral["episodes"]) {
+    const int episodes = spiral["episodes"].as<int>();
+    if (episodes <= 0) {
+      throw std::runtime_error("spiral.episodes must be positive");
+    }
+    output.episodes = static_cast<std::size_t>(episodes);
+  }
   output.dt = resolveTrajectoryDt(config, profile, spiral);
   if (spiral["stage1_rotation_amplitude"]) {
     output.stage1_rotation_amplitude =
@@ -776,21 +799,33 @@ SpiralOptions parseOptions(const CartesianTrajectoryBuilderConfig &config,
         yamlVector3(spiral["rotation_phase"], "spiral.rotation_phase");
   }
 
-  if (!std::isfinite(output.approach_duration) ||
-      output.approach_duration < 0.0 ||
-      !std::isfinite(output.return_duration) || output.return_duration < 0.0 ||
+  if (!std::isfinite(output.transfer_duration) ||
+      output.transfer_duration <= 0.0 ||
+      !std::isfinite(output.approach_duration) ||
+      output.approach_duration <= 0.0 ||
       !std::isfinite(output.stage1_duration) || output.stage1_duration <= 0.0 ||
-      !std::isfinite(output.stage2_duration) || output.stage2_duration <= 0.0) {
+      !std::isfinite(output.stage2_duration) || output.stage2_duration <= 0.0 ||
+      !std::isfinite(output.retract_duration) ||
+      output.retract_duration <= 0.0 ||
+      !std::isfinite(output.recenter_duration) ||
+      output.recenter_duration <= 0.0 ||
+      !std::isfinite(output.settle_duration) || output.settle_duration < 0.0) {
     throw std::runtime_error("spiral durations are invalid");
   }
-  if (std::abs(output.approach_z) > 1.0e-12 &&
-      output.approach_duration <= 1.0e-9) {
-    throw std::runtime_error("spiral.approach_duration must be positive when "
-                             "approach_z is non-zero");
+  if (!std::isfinite(output.preapproach_z) ||
+      !std::isfinite(output.sample_start_z) ||
+      !std::isfinite(output.stage1_z) || !std::isfinite(output.stage2_z) ||
+      output.preapproach_z < output.sample_start_z ||
+      output.sample_start_z < output.stage1_z ||
+      output.stage1_z < output.stage2_z) {
+    throw std::runtime_error(
+        "spiral z values must satisfy preapproach >= sample_start >= "
+        "stage1 >= stage2");
   }
   if (!std::isfinite(output.stage1_radius) || output.stage1_radius < 0.0 ||
       !std::isfinite(output.stage2_radius) || output.stage2_radius < 0.0 ||
       !std::isfinite(output.frequency) || !std::isfinite(output.phase) ||
+      !std::isfinite(output.episode_phase_step) ||
       !output.stage1_rotation_amplitude.allFinite() ||
       !output.stage2_rotation_amplitude.allFinite() ||
       !output.rotation_frequency.allFinite() ||
@@ -802,7 +837,8 @@ SpiralOptions parseOptions(const CartesianTrajectoryBuilderConfig &config,
 }
 
 Eigen::Matrix4d sampleTransform(const Eigen::Matrix4d &reference,
-                                const SpiralOptions &options, double elapsed) {
+                                const SpiralOptions &options, double elapsed,
+                                double phase_offset) {
   const double exploration_duration =
       options.stage1_duration + options.stage2_duration;
   double radius = 0.0;
@@ -811,7 +847,8 @@ Eigen::Matrix4d sampleTransform(const Eigen::Matrix4d &reference,
   if (elapsed < options.stage1_duration) {
     const double blend = quinticBlend(elapsed / options.stage1_duration);
     radius = options.stage1_radius * blend;
-    z = options.approach_z + blend * (options.stage1_z - options.approach_z);
+    z = options.sample_start_z +
+        blend * (options.stage1_z - options.sample_start_z);
     amplitude = options.stage1_rotation_amplitude * blend;
   } else {
     const double blend = quinticBlend((elapsed - options.stage1_duration) /
@@ -827,7 +864,7 @@ Eigen::Matrix4d sampleTransform(const Eigen::Matrix4d &reference,
   const double phase_time =
       exploration_duration * quinticBlend(elapsed / exploration_duration);
   const double phase =
-      options.phase + 2.0 * kPi * options.frequency * phase_time;
+      phase_offset + 2.0 * kPi * options.frequency * phase_time;
   const Eigen::Vector3d rotation_phase =
       2.0 * kPi * options.rotation_frequency * phase_time +
       options.rotation_phase;
@@ -855,93 +892,130 @@ void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
   const SpiralOptions options = parseOptions(config, profile);
   const double exploration_duration =
       options.stage1_duration + options.stage2_duration;
-
   const Eigen::Matrix4d transform_peg_attachment =
       transform_attachment_peg.inverse();
-  const Eigen::Matrix4d approach_transform =
-      sampleTransform(reference_transform, options, 0.0) *
-      transform_peg_attachment;
-  if (options.approach_duration > 1.0e-9) {
-    const DecoupledTrajectory approach({start_transform, approach_transform},
-                                       {options.approach_duration});
-    const std::size_t steps = static_cast<std::size_t>(
-        std::ceil(options.approach_duration / options.dt));
-    for (std::size_t index = 0; index < steps; ++index) {
-      const double time = std::min(options.approach_duration,
-                                   static_cast<double>(index) * options.dt);
-      trajectory->points.push_back(
-          makeTrajectoryPoint(time, approach.sample(time)));
-    }
-  }
+  const auto centeredAttachmentTransform = [&](double z) -> Eigen::Matrix4d {
+    Eigen::Matrix4d relative = Eigen::Matrix4d::Identity();
+    relative(2, 3) = z;
+    return (reference_transform * relative * transform_peg_attachment).eval();
+  };
 
-  const std::size_t steps =
-      static_cast<std::size_t>(std::ceil(exploration_duration / options.dt));
-  std::vector<double> times;
-  std::vector<Eigen::Matrix4d, Eigen::aligned_allocator<Eigen::Matrix4d>>
-      transforms;
-  times.reserve(steps + 1);
-  transforms.reserve(steps + 1);
-  for (std::size_t index = 0; index <= steps; ++index) {
-    const double time = index == steps
-                            ? exploration_duration
-                            : std::min(exploration_duration,
-                                       static_cast<double>(index) * options.dt);
-    times.push_back(time);
-    const Eigen::Matrix4d transform_base_peg =
-        sampleTransform(reference_transform, options, time);
-    transforms.push_back(transform_base_peg * transform_peg_attachment);
-  }
-
-  std::vector<lie::Vector6d> world_twists(times.size(), lie::Vector6d::Zero());
-  std::vector<lie::Vector6d> world_accelerations(times.size(),
-                                                 lie::Vector6d::Zero());
-  for (std::size_t index = 1; index + 1 < times.size(); ++index) {
-    const double dt = times[index + 1] - times[index - 1];
-    world_twists[index].head<3>() = (transforms[index + 1].block<3, 1>(0, 3) -
-                                     transforms[index - 1].block<3, 1>(0, 3)) /
-                                    dt;
-    world_twists[index].tail<3>() = angularVelocityFromFiniteDifference(
-        transforms[index - 1].block<3, 3>(0, 0),
-        transforms[index].block<3, 3>(0, 0),
-        transforms[index + 1].block<3, 3>(0, 0), dt);
-  }
-  for (std::size_t index = 1; index + 1 < times.size(); ++index) {
-    const double dt = times[index + 1] - times[index - 1];
-    world_accelerations[index] =
-        (world_twists[index + 1] - world_twists[index - 1]) / dt;
-  }
-
-  for (std::size_t index = 0; index < times.size(); ++index) {
-    DecoupledTrajectorySample sample;
-    sample.transform = transforms[index];
-    const Eigen::Matrix3d rotation = sample.transform.block<3, 3>(0, 0);
-    sample.body_twist = transformations::bodyGeometricTwistFromWorld(
-        sample.transform, world_twists[index]);
-    sample.body_acceleration.head<3>() =
-        rotation.transpose() * world_accelerations[index].head<3>() -
-        sample.body_twist.tail<3>().cross(sample.body_twist.head<3>());
-    sample.body_acceleration.tail<3>() =
-        rotation.transpose() * world_accelerations[index].tail<3>();
+  const Eigen::Matrix4d preapproach_transform =
+      centeredAttachmentTransform(options.preapproach_z);
+  const Eigen::Matrix4d sample_start_transform =
+      centeredAttachmentTransform(options.sample_start_z);
+  const DecoupledTrajectory entry_trajectory(
+      {start_transform, preapproach_transform, sample_start_transform},
+      {options.transfer_duration, options.approach_duration});
+  const double entry_duration = entry_trajectory.duration();
+  const std::size_t entry_steps =
+      static_cast<std::size_t>(std::ceil(entry_duration / options.dt));
+  for (std::size_t index = 0; index < entry_steps; ++index) {
+    const double time =
+        std::min(entry_duration, static_cast<double>(index) * options.dt);
     trajectory->points.push_back(
-        makeTrajectoryPoint(options.approach_duration + times[index], sample));
+        makeTrajectoryPoint(time, entry_trajectory.sample(time)));
   }
 
-  if (options.return_duration > 1.0e-9) {
-    const DecoupledTrajectory return_trajectory(
-        {transforms.back(), start_transform}, {options.return_duration});
-    const std::size_t return_steps = static_cast<std::size_t>(
-        std::ceil(options.return_duration / options.dt));
-    const double return_start =
-        options.approach_duration + exploration_duration;
-    for (std::size_t index = 1; index <= return_steps; ++index) {
+  double trajectory_time = entry_duration;
+  const std::size_t exploration_steps =
+      static_cast<std::size_t>(std::ceil(exploration_duration / options.dt));
+  for (std::size_t episode = 0; episode < options.episodes; ++episode) {
+    const double episode_phase = options.phase + static_cast<double>(episode) *
+                                                     options.episode_phase_step;
+    std::vector<double> times;
+    std::vector<Eigen::Matrix4d, Eigen::aligned_allocator<Eigen::Matrix4d>>
+        transforms;
+    times.reserve(exploration_steps + 1U);
+    transforms.reserve(exploration_steps + 1U);
+    for (std::size_t index = 0; index <= exploration_steps; ++index) {
       const double time =
-          index == return_steps
-              ? options.return_duration
-              : std::min(options.return_duration,
+          index == exploration_steps
+              ? exploration_duration
+              : std::min(exploration_duration,
+                         static_cast<double>(index) * options.dt);
+      times.push_back(time);
+      const Eigen::Matrix4d transform_base_peg =
+          sampleTransform(reference_transform, options, time, episode_phase);
+      transforms.push_back(transform_base_peg * transform_peg_attachment);
+    }
+
+    std::vector<lie::Vector6d> world_twists(times.size(),
+                                            lie::Vector6d::Zero());
+    std::vector<lie::Vector6d> world_accelerations(times.size(),
+                                                   lie::Vector6d::Zero());
+    for (std::size_t index = 1; index + 1 < times.size(); ++index) {
+      const double dt = times[index + 1] - times[index - 1];
+      world_twists[index].head<3>() =
+          (transforms[index + 1].block<3, 1>(0, 3) -
+           transforms[index - 1].block<3, 1>(0, 3)) /
+          dt;
+      world_twists[index].tail<3>() = angularVelocityFromFiniteDifference(
+          transforms[index - 1].block<3, 3>(0, 0),
+          transforms[index].block<3, 3>(0, 0),
+          transforms[index + 1].block<3, 3>(0, 0), dt);
+    }
+    for (std::size_t index = 1; index + 1 < times.size(); ++index) {
+      const double dt = times[index + 1] - times[index - 1];
+      world_accelerations[index] =
+          (world_twists[index + 1] - world_twists[index - 1]) / dt;
+    }
+
+    const std::size_t first_index = episode == 0U ? 0U : 1U;
+    for (std::size_t index = first_index; index < times.size(); ++index) {
+      DecoupledTrajectorySample sample;
+      sample.transform = transforms[index];
+      const Eigen::Matrix3d rotation = sample.transform.block<3, 3>(0, 0);
+      sample.body_twist = transformations::bodyGeometricTwistFromWorld(
+          sample.transform, world_twists[index]);
+      sample.body_acceleration.head<3>() =
+          rotation.transpose() * world_accelerations[index].head<3>() -
+          sample.body_twist.tail<3>().cross(sample.body_twist.head<3>());
+      sample.body_acceleration.tail<3>() =
+          rotation.transpose() * world_accelerations[index].tail<3>();
+      trajectory->points.push_back(
+          makeTrajectoryPoint(trajectory_time + times[index], sample));
+    }
+    trajectory_time += exploration_duration;
+
+    const Eigen::Matrix4d terminal_peg = sampleTransform(
+        reference_transform, options, exploration_duration, episode_phase);
+    Eigen::Matrix4d retracted_relative =
+        reference_transform.inverse() * terminal_peg;
+    retracted_relative(2, 3) = options.sample_start_z;
+    const Eigen::Matrix4d retracted_transform =
+        reference_transform * retracted_relative * transform_peg_attachment;
+    const DecoupledTrajectory recovery_trajectory(
+        {transforms.back(), retracted_transform, sample_start_transform},
+        {options.retract_duration, options.recenter_duration});
+    const double recovery_duration = recovery_trajectory.duration();
+    const std::size_t recovery_steps =
+        static_cast<std::size_t>(std::ceil(recovery_duration / options.dt));
+    for (std::size_t index = 1; index <= recovery_steps; ++index) {
+      const double time =
+          index == recovery_steps
+              ? recovery_duration
+              : std::min(recovery_duration,
                          static_cast<double>(index) * options.dt);
       trajectory->points.push_back(makeTrajectoryPoint(
-          return_start + time, return_trajectory.sample(time)));
+          trajectory_time + time, recovery_trajectory.sample(time)));
     }
+    trajectory_time += recovery_duration;
+
+    const std::size_t settle_steps = static_cast<std::size_t>(
+        std::ceil(options.settle_duration / options.dt));
+    for (std::size_t index = 1; index <= settle_steps; ++index) {
+      const double time =
+          index == settle_steps
+              ? options.settle_duration
+              : std::min(options.settle_duration,
+                         static_cast<double>(index) * options.dt);
+      DecoupledTrajectorySample sample;
+      sample.transform = sample_start_transform;
+      trajectory->points.push_back(
+          makeTrajectoryPoint(trajectory_time + time, sample));
+    }
+    trajectory_time += options.settle_duration;
   }
 }
 
