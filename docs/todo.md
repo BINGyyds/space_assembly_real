@@ -166,11 +166,15 @@ runs/
 
 | 文件 | 内容 |
 |---|---|
-| `metadata.yaml` | H/P frame、`O_T_H`、`attachment_T_P`、对准 `H_T_P*` 和记录周期 |
+| `metadata.yaml` | H/P frame、`O_T_H`、`attachment_T_P`、`H_T_P*=I` 坐标约定和记录周期 |
 | `robot_timeseries.csv` | 时间戳、实际 TCP 位姿、期望 TCP 位姿、跟踪误差、compensated wrench、force norm、contact flag |
 | `offline_data.csv` | 与仿真一致的 `index + Log(H_T_P)`，直接交给 `ref/pose_estimation` |
 
 采样规则与 `ref/space_assembly_contact_collection` 对齐：记录器在 `spiral_collection` 的 stage1/stage2 内每 0.01 s 检查一次接触状态，只要实际 FK、contact state 和对应 wrench 均有效且 `in_contact=true`，就记录当前实际 `H_T_P`。approach/return 不进入离线流形；不再只取 rising edge，也不做位姿去重。真机没有直接的 penetration 测量，因此当前只用经过持续时间和双阈值滤波的 contact state 作为数据有效性门控。
+
+坐标约定固定为示教对准状态 `H_T_P=I`。仿真采集程序以模型中读取的原始
+`H_T_P*` 建立规范化 hole 坐标系，规划和离线记录都在该规范坐标系中执行；
+旧的未规范化仿真 CSV 不能直接与新真机数据混用。
 
 ---
 

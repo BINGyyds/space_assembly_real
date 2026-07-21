@@ -361,8 +361,7 @@ private:
           request.spiral_reference_transform =
               contact_manifold::deriveBaseHoleTransform(
                   transform_base_attachment_target_,
-                  docking_interface_.transform_attachment_peg,
-                  contact_manifold_config_.transform_hole_peg_aligned);
+                  docking_interface_.transform_attachment_peg);
         }
       } else if (!message->bias_id.empty()) {
         throw std::runtime_error(

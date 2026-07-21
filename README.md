@@ -156,6 +156,10 @@ python tools/plot_benchmark_results.py --show
 `attachment_T_P` 换算成控制目标；记录器用实际 Franka FK 做相反换算并写出
 `Log(H_T_P)`。
 
+真机不独立测量物理 hole 位姿，而把示教对准状态下的 pig 坐标系定义为 `hole`，
+因此对准状态恒有 `H_T_P=I`。仿真原始 site 坐标先用模型中读出的对准
+`H_T_P*` 规范化，再生成同一坐标约定下的离线数据。
+
 当前 `robot.yaml/docking_interface/position_attachment_peg` 有意保留为空。测量并填入
 三元素米制平移前，`spiral_collection` 和正式流形记录都会明确拒绝启动，普通 benchmark、
 circle 和实验时序记录不受影响。

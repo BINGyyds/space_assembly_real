@@ -240,11 +240,10 @@ bool loadOfflineContactManifoldConfig(
   const std::string path = "experiment.offline_contact_manifold";
   XmlValue value;
   if (!readRoot(node, &value, detail) ||
-      !hasOnlyKeys(value, {"hole_frame_id", "peg_frame_id", "aligned_h_T_p"},
-                   path, detail)) {
+      !hasOnlyKeys(value, {"hole_frame_id", "peg_frame_id"}, path, detail)) {
     return false;
   }
-  for (const char *key : {"hole_frame_id", "peg_frame_id", "aligned_h_T_p"}) {
+  for (const char *key : {"hole_frame_id", "peg_frame_id"}) {
     if (!requireMember(value, key, path, detail)) {
       return false;
     }
@@ -264,24 +263,6 @@ bool loadOfflineContactManifoldConfig(
   if (candidate.hole_frame_id == candidate.peg_frame_id) {
     return fail(detail, path + ": hole and peg frames must be distinct");
   }
-
-  const XmlValue &aligned = value["aligned_h_T_p"];
-  const std::string aligned_path = path + ".aligned_h_T_p";
-  if (!hasOnlyKeys(aligned, {"rotation", "position"}, aligned_path, detail) ||
-      !requireMember(aligned, "rotation", aligned_path, detail) ||
-      !requireMember(aligned, "position", aligned_path, detail)) {
-    return false;
-  }
-  Eigen::Matrix3d rotation;
-  Eigen::Vector3d position;
-  if (!parseRotation(aligned["rotation"], aligned_path + ".rotation", &rotation,
-                     detail) ||
-      !parseVector3(aligned["position"], aligned_path + ".position", &position,
-                    detail)) {
-    return false;
-  }
-  candidate.transform_hole_peg_aligned.block<3, 3>(0, 0) = rotation;
-  candidate.transform_hole_peg_aligned.block<3, 1>(0, 3) = position;
 
   *config = std::move(candidate);
   if (detail != nullptr) {
@@ -356,10 +337,8 @@ bool loadApprovedAttachmentTarget(
 
 Eigen::Matrix4d
 deriveBaseHoleTransform(const Eigen::Matrix4d &transform_base_attachment_target,
-                        const Eigen::Matrix4d &transform_attachment_peg,
-                        const Eigen::Matrix4d &transform_hole_peg_aligned) {
-  return transform_base_attachment_target * transform_attachment_peg *
-         transform_hole_peg_aligned.inverse();
+                        const Eigen::Matrix4d &transform_attachment_peg) {
+  return transform_base_attachment_target * transform_attachment_peg;
 }
 
 space_assembly_common::lie_group::Vector6d

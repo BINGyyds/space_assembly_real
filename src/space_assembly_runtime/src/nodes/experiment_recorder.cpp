@@ -156,8 +156,7 @@ private:
     }
     transform_base_hole_ = contact_manifold::deriveBaseHoleTransform(
         transform_base_attachment_target,
-        docking_interface_.transform_attachment_peg,
-        contact_manifold_config_.transform_hole_peg_aligned);
+        docking_interface_.transform_attachment_peg);
 
     ros::NodeHandle spiral_node(experiment_node,
                                 "trajectory/profiles/spiral_collection/spiral");
@@ -255,6 +254,8 @@ private:
     if (collect_contact_manifold_) {
       metadata_stream_ << "offline_data: offline_data.csv\n";
       metadata_stream_ << "offline_coordinates: Log(H_T_P)\n";
+      metadata_stream_ << "offline_coordinate_convention: "
+                          "taught_alignment_is_identity\n";
       metadata_stream_ << "contact_sample_rule: valid_in_contact\n";
       metadata_stream_ << "contact_sample_window: spiral_stage1_and_stage2\n";
       metadata_stream_ << "collection_approach_duration: "
@@ -271,7 +272,7 @@ private:
       writeTransformYaml(metadata_stream_, "attachment_T_P",
                          docking_interface_.transform_attachment_peg);
       writeTransformYaml(metadata_stream_, "aligned_H_T_P",
-                         contact_manifold_config_.transform_hole_peg_aligned);
+                         Eigen::Matrix4d::Identity());
     }
     metadata_stream_.flush();
   }

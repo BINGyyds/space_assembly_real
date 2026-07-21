@@ -24,13 +24,10 @@ struct DockingInterfaceConfig {
   bool complete() const noexcept { return translation_configured; }
 };
 
-/** 离线流形统一使用的物理 hole/peg 坐标约定。 */
+/** 离线流形统一使用的规范化 hole/peg frame id。 */
 struct OfflineContactManifoldConfig {
-  EIGEN_MAKE_ALIGNED_OPERATOR_NEW
-
   std::string hole_frame_id;
   std::string peg_frame_id;
-  Eigen::Matrix4d transform_hole_peg_aligned = Eigen::Matrix4d::Identity();
 };
 
 /**
@@ -57,15 +54,15 @@ bool loadApprovedAttachmentTarget(
     Eigen::Matrix4d *transform_base_attachment_target, std::string *detail);
 
 /**
- * 由对准时 attachment 目标恢复物理 hole 位姿：
- * O_T_H = O_T_attachment* attachment_T_P inverse(H_T_P*)。
+ * 由示教对准时的 attachment 目标定义 hole 位姿。
+ * 对准状态固定为 H_T_P*=I，因此
+ * O_T_H = O_T_attachment* attachment_T_P。
  */
 Eigen::Matrix4d
 deriveBaseHoleTransform(const Eigen::Matrix4d &transform_base_attachment_target,
-                        const Eigen::Matrix4d &transform_attachment_peg,
-                        const Eigen::Matrix4d &transform_hole_peg_aligned);
+                        const Eigen::Matrix4d &transform_attachment_peg);
 
-/** 将实际 attachment FK 位姿转换成仿真兼容的 Log(H_T_P)。 */
+/** 将实际 attachment FK 位姿转换成规范坐标下的 Log(H_T_P)。 */
 space_assembly_common::lie_group::Vector6d
 offlineCoordinates(const Eigen::Matrix4d &transform_base_attachment,
                    const Eigen::Matrix4d &transform_base_hole,

@@ -94,18 +94,13 @@ trajectory:
         rotation_frequency: [0.4, 0.4, 0.5]
         random_phase: false
 
-# 离线接触流形始终采用物理接口 H_T_P，与仿真采集程序保持一致。
+# 离线接触流形始终采用物理接口 H_T_P。
 # 真机 hole/pig 分别对应仿真的 mother_dock11_frame/father_dock31_frame。
-# O_T_H 由 benchmark 的 attachment 对准目标、attachment_T_P 和这里的
-# H_T_P* 自动推导，不把 attachment 误当成 peg frame。
+# hole 定义为示教对准状态下的 pig 坐标系，因此 H_T_P*=I；O_T_H 由
+# benchmark 的 attachment 对准目标与 attachment_T_P 自动推导。
 offline_contact_manifold:
   hole_frame_id: hole
   peg_frame_id: pig
-  aligned_h_T_p:
-    rotation: [9.999998416e-01, -5.154937176e-04, -2.260183406e-04,
-               5.155056887e-04, 9.999998657e-01, 5.291034746e-05,
-               2.259910353e-04, -5.302685281e-05, 9.999999731e-01]
-    position: [-3.308040796e-05, -9.262954255e-05, 1.537412551e-03]
 
 contact_detector:
   contact_on_threshold: 5.0

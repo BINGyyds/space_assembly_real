@@ -147,7 +147,8 @@ tools/send_trajectory_command.sh trajectory:=spiral_collection
 记录器按 0.01 s timer 采样 `spiral_collection` stage1/stage2 内所有
 `contact_state.valid && in_contact` 的实际 FK，
 输出 `offline_data.csv` 中连续的 `index + Log(H_T_P)`；完整时序仍保存在
-`robot_timeseries.csv`。未填写安装平移时这两个命令会报出明确配置错误，这是预期行为。
+`robot_timeseries.csv`。这里的 hole 由示教对准 pig 位姿定义，所以对准状态为
+`H_T_P=I`。未填写安装平移时这两个命令会报出明确配置错误，这是预期行为。
 
 ```bash
 # 论文 benchmark：目标位姿偏差、接触力和接触力矩
