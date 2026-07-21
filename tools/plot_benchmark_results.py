@@ -340,8 +340,23 @@ def save_figure(figure, analysis_dir, stem):
     return png_path
 
 
-def plot_pose_deviation(plt, deviations, analysis_dir):
-    time = [row["t"] for row in deviations]
+def plot_pose_deviation(
+    plt,
+    deviations,
+    analysis_dir,
+    *,
+    start_time=None,
+    stem="benchmark_pose_deviation",
+):
+    plotted_deviations = (
+        deviations
+        if start_time is None
+        else [row for row in deviations if row["t"] >= start_time]
+    )
+    if not plotted_deviations:
+        raise ValueError(f"no pose deviation samples at or after {start_time:g} s")
+
+    time = [row["t"] for row in plotted_deviations]
     labels = (("ex", r"$e_x$"), ("ey", r"$e_y$"), ("ez", r"$e_z$"))
     rotation_labels = (
         ("erx", r"$e_{r,x}$"),
@@ -350,9 +365,19 @@ def plot_pose_deviation(plt, deviations, analysis_dir):
     )
     figure, axes = plt.subplots(2, 1, figsize=FIGURE_SIZE_IN, sharex=True)
     for color, (field, label) in zip(COLORS, labels):
-        axes[0].plot(time, [1000.0 * row[field] for row in deviations], color=color, label=label)
+        axes[0].plot(
+            time,
+            [1000.0 * row[field] for row in plotted_deviations],
+            color=color,
+            label=label,
+        )
     for color, (field, label) in zip(COLORS, rotation_labels):
-        axes[1].plot(time, [math.degrees(row[field]) for row in deviations], color=color, label=label)
+        axes[1].plot(
+            time,
+            [math.degrees(row[field]) for row in plotted_deviations],
+            color=color,
+            label=label,
+        )
     axes[0].set_ylabel("Translation deviation (mm)")
     axes[1].set_ylabel("Rotation deviation (deg)")
     axes[1].set_xlabel("Time (s)")
@@ -361,7 +386,7 @@ def plot_pose_deviation(plt, deviations, analysis_dir):
         axis.legend(loc="best", ncol=3)
     figure.align_ylabels(axes)
     figure.subplots_adjust(left=0.12, right=0.985, bottom=0.105, top=0.975, hspace=0.13)
-    return save_figure(figure, analysis_dir, "benchmark_pose_deviation"), figure
+    return save_figure(figure, analysis_dir, stem), figure
 
 
 def plot_contact_wrench(plt, wrench_rows, analysis_dir):
@@ -410,12 +435,20 @@ def parse_args(argv):
     )
     parser.add_argument("--output-root", type=Path, default=None)
     parser.add_argument("--analysis-dir", type=Path, default=None)
+    parser.add_argument(
+        "--pose-detail-start",
+        type=float,
+        default=35.0,
+        help="start time in seconds for the detailed pose-deviation plot (default: 35)",
+    )
     parser.add_argument("--show", action="store_true")
     return parser.parse_args(argv)
 
 
 def main(argv):
     args = parse_args(argv)
+    if not math.isfinite(args.pose_detail_start) or args.pose_detail_start < 0.0:
+        raise ValueError("--pose-detail-start must be a finite non-negative time")
     output_root = args.output_root or default_output_root()
     run_dir = (args.run_dir or latest_run(output_root)).resolve()
     analysis_dir = (args.analysis_dir or (run_dir / "analysis")).resolve()
@@ -435,6 +468,24 @@ def main(argv):
             path, figure = plot_pose_deviation(plt, deviations, analysis_dir)
             output_paths.append(path)
             figures.append(figure)
+            detail_start = args.pose_detail_start
+            if deviations[-1]["t"] >= detail_start:
+                detail_stem_time = f"{detail_start:g}".replace(".", "p")
+                path, figure = plot_pose_deviation(
+                    plt,
+                    deviations,
+                    analysis_dir,
+                    start_time=detail_start,
+                    stem=f"benchmark_pose_deviation_after_{detail_stem_time}s",
+                )
+                output_paths.append(path)
+                figures.append(figure)
+            else:
+                print(
+                    f"warning: pose detail plot skipped because the run ends at "
+                    f"{deviations[-1]['t']:.3f} s, before {detail_start:g} s",
+                    file=sys.stderr,
+                )
             path, figure = plot_contact_wrench(plt, wrench_rows, analysis_dir)
             output_paths.append(path)
             figures.append(figure)

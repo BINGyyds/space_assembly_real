@@ -6,8 +6,8 @@ benchmark:
     approved: true
     frame_id: panda_link0
     tcp_frame_id: attachment
-    position: [-0.107439320, -0.094432253, 0.235264111]
-    orientation_rotation_vector: [-0.037002647, -0.011199266, 0.287840776]
+    position: [0.581180002, -0.104851829, 0.446591633]
+    orientation_rotation_vector: [0.010821573, 3.117058778, 0.050268018]
 
   # 在命令到达时冻结一次虚拟手眼相机位姿；相机固定安装在 attachment 上。
   virtual_camera:
@@ -58,12 +58,12 @@ trajectory:
       frame_id: panda_link0
       orientation_type: rotation_vector
       prepend_current_pose: true
-      segment_durations: [20.0, 11.0]
+      segment_durations: [30.0, 10.0]
       waypoints:
-        - position: [-0.107439320, -0.094432253, 0.335264111]
-          orientation: [-0.037002647, -0.011199266, 0.287840776]
-        - position: [-0.107439320, -0.094432253, 0.235264111]
-          orientation: [-0.037002647, -0.011199266, 0.287840776]
+        - position: [0.581180002, -0.104851829, 0.546591633]
+          orientation: [0.010821573, 3.117058778, 0.050268018]
+        - position: [0.581180002, -0.104851829, 0.446591633]
+          orientation: [0.010821573, 3.117058778, 0.050268018]
     circle_test:
       mode: circle_xy
       circle:
