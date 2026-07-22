@@ -117,6 +117,10 @@ $$
 $$
 
 `O` 仅保留在厂商 API 边界，不作为仓库理论层的机器人基座符号。
+`robot.yaml/ee_frame_id: panda_EE` 是对外逻辑 frame id；
+`kinematic_tip_frame_id: panda_link8` 是 `robot_description` 中用于 FK/IK 的链末端。
+本实验配置中两者物理重合，planner 在每次 benchmark 规划前还会将 KDL FK
+与当前 `O_T_EE` 间接得到的 TCP 位姿比对，不一致时 fail closed。
 
 C++ 变量使用 `transform_<reference>_<body>`，例如：
 

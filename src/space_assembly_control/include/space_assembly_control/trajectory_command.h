@@ -10,6 +10,8 @@
 #include <ros/time.h>
 #include <space_assembly_msgs/ReferenceTrajectory.h>
 
+#include "space_assembly_control/control_types.h"
+
 namespace space_assembly_control {
 
 using TrajectorySteadyClock = std::chrono::steady_clock;
@@ -31,6 +33,7 @@ struct TrajectoryContinuityLimits {
   double max_orientation_jump = 0.20;
   double max_linear_twist_jump = 0.20;
   double max_angular_twist_jump = 0.50;
+  double max_joint_position_jump = 0.10;
 };
 
 struct ValidatedTrajectoryCommand {
@@ -41,18 +44,20 @@ struct ValidatedTrajectoryCommand {
   bool valid = false;
 };
 
-bool validateTrajectory(
-    const space_assembly_msgs::ReferenceTrajectory &message,
-    const std::string &expected_frame,
-    const TrajectoryValidationLimits &limits, const ros::Time &ros_now,
-    const TrajectorySteadyClock::time_point &steady_now,
-    ValidatedTrajectoryCommand *output, std::string *detail);
+bool validateTrajectory(const space_assembly_msgs::ReferenceTrajectory &message,
+                        const std::string &expected_frame,
+                        const TrajectoryValidationLimits &limits,
+                        const ros::Time &ros_now,
+                        const TrajectorySteadyClock::time_point &steady_now,
+                        ValidatedTrajectoryCommand *output,
+                        std::string *detail);
 
-bool isTrajectoryStartContinuous(
-    const ValidatedTrajectoryCommand &candidate,
-    const geometry_msgs::Pose &current_pose,
-    const geometry_msgs::Twist &current_body_twist,
-    const TrajectoryContinuityLimits &limits, std::string *detail);
+bool isTrajectoryStartContinuous(const ValidatedTrajectoryCommand &candidate,
+                                 const geometry_msgs::Pose &current_pose,
+                                 const geometry_msgs::Twist &current_body_twist,
+                                 const math::Vector7d &current_joint_position,
+                                 const TrajectoryContinuityLimits &limits,
+                                 std::string *detail);
 
 double trajectoryElapsedTime(
     const ValidatedTrajectoryCommand &command,
@@ -69,8 +74,8 @@ namespace space_assembly_control {
 
 class TrajectoryReceiptCounter {
 public:
-  explicit TrajectoryReceiptCounter(std::uint64_t initial_generation = 0)
-      noexcept;
+  explicit TrajectoryReceiptCounter(
+      std::uint64_t initial_generation = 0) noexcept;
 
   bool beginReceipt(std::uint64_t *generation) noexcept;
   std::uint64_t snapshot() const noexcept;
@@ -91,7 +96,9 @@ public:
     std::uint64_t generation = 0;
     const ValidatedTrajectoryCommand *command = nullptr;
 
-    explicit operator bool() const noexcept { return command != nullptr; }
+    explicit operator bool() const noexcept {
+      return command != nullptr;
+    }
   };
 
   TrajectoryCommandMailbox() noexcept;
@@ -105,8 +112,8 @@ public:
   std::uint64_t startGeneration() const noexcept;
 
   // 只返回已经到达计划起点的最新命令；未来命令继续保持 READY。
-  ReadyCommand latestReady(
-      const TrajectorySteadyClock::time_point &steady_now) noexcept;
+  ReadyCommand
+  latestReady(const TrajectorySteadyClock::time_point &steady_now) noexcept;
   bool accept(const ReadyCommand &ready) noexcept;
   bool reject(const ReadyCommand &ready) noexcept;
   bool clearActive() noexcept;

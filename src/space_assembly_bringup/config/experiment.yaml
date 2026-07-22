@@ -54,18 +54,19 @@ trajectory:
     wait_timeout: 30.0
     result_timeout: 10.0
   profiles:
-    # 绝对 benchmark：当前位姿 -> base 系接近点 -> base 系真实目标。
+    # benchmark 的预接近点由本轮 bias 后的估计目标自动生成：
+    # 位于世界 +z 上方 0.10 m，姿态与估计目标相同。第一段为
+    # 七关节五次时间律 PTP，第二段才进入导纳+DLS的笛卡尔直线插入。
     benchmark:
-      mode: multi_cartesian
-      frame_id: panda_link0
-      orientation_type: rotation_vector
-      prepend_current_pose: true
-      segment_durations: [30.0, 10.0]
-      waypoints:
-        - position: [0.581180002, -0.104851829, 0.546591633]
-          orientation: [0.010821573, 3.117058778, 0.050268018]
-        - position: [0.581180002, -0.104851829, 0.446591633]
-          orientation: [0.010821573, 3.117058778, 0.050268018]
+      mode: benchmark
+      preapproach_distance: 0.10
+      joint_ptp_duration: 30.0
+      insertion_duration: 10.0
+      # 2026-07-22 B00 真机到达预接近点时的构型，只用于固定 7-DoF
+      # IK 的冗余解分支；每次 PTP 的实际起点仍从当前 q_d 读取。
+      ik_seed_joint_position: [-0.060263240, 0.143091383, -0.149073861,
+                               -1.317583687, 0.057935509, 1.476401563,
+                               0.590591024]
     circle_test:
       mode: circle_xy
       circle:

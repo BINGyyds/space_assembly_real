@@ -141,6 +141,9 @@ tools/send_trajectory_command.sh trajectory:=benchmark bias_id:=B03
 
 `bias_id` 省略时使用 `experiment.yaml/benchmark/default_bias_id`，当前为零偏置`B00`。
 固定虚拟观测位姿与 `B00`～`B12` 偏置组统一配置在`experiment.yaml/benchmark`。
+benchmark 不再手写两个 waypoint：planner 从本轮 bias 后的估计目标自动
+生成世界 `+z` 上方 0.10 m 的预接近点。前 30 s 为关节空间五次
+PTP（不经过导纳和 DLS），后 10 s 才由原导纳–DLS 链路执行笛卡尔直线插入。
 
 实验结果绘图分析 宿主机执行：
 ```bash

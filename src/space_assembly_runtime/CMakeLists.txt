@@ -7,6 +7,7 @@ find_package(catkin REQUIRED COMPONENTS
   controller_manager_msgs
   franka_msgs
   geometry_msgs
+  kdl_parser
   roscpp
   sensor_msgs
   space_assembly_common
@@ -14,6 +15,7 @@ find_package(catkin REQUIRED COMPONENTS
   space_assembly_sensor
   std_msgs
   tf2_ros
+  urdf
   xmlrpcpp
 )
 
@@ -34,6 +36,7 @@ catkin_package(
     controller_manager_msgs
     franka_msgs
     geometry_msgs
+    kdl_parser
     roscpp
     sensor_msgs
     space_assembly_common
@@ -41,6 +44,7 @@ catkin_package(
     space_assembly_sensor
     std_msgs
     tf2_ros
+    urdf
     xmlrpcpp
   DEPENDS Eigen3 Franka
 )
@@ -52,6 +56,7 @@ include_directories(
 )
 
 add_library(space_assembly_runtime_trajectory
+  src/joint_ptp.cpp
   src/trajectory.cpp
 )
 

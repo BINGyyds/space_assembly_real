@@ -11,6 +11,9 @@ joint_names:
   - panda_joint7
 base_frame_id: panda_link0
 ee_frame_id: panda_EE
+# franka_description 的 panda_link8 与本实验中 libfranka O_T_EE 物理重合；
+# panda_EE 是仓库对外使用的逻辑 TF frame id。
+kinematic_tip_frame_id: panda_link8
 
 # TCP 位姿表达在 Franka 末端 {E} 坐标系中。
 tcp:

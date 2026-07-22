@@ -68,6 +68,11 @@ T_admitted = T_trajectory * T_compliance
 
 柔顺偏移只由补偿后的 FT contact wrench 驱动。未收到轨迹、轨迹取消或不保持末点的轨迹结束后，当前实际 TCP 会成为新的静态 nominal。
 
+benchmark 是唯一带有前置 `joint_ptp` 元数据的混合轨迹。该阶段由 controller
+直接采样七关节五次时间律，不计算导纳或 DLS；达到预接近点后重锦定关节
+参考积分器，再切回上述笛卡尔导纳链路。`ReferenceTrajectory.points` 始终覆盖
+完整时间轴，因此 recorder 仍能记录前后两段的期望 TCP 位姿。
+
 离线接触流形使用独立的物理接口坐标：
 
 ```text

@@ -14,7 +14,9 @@ void setDetail(std::string *detail, const char *value) {
   }
 }
 
-bool finite(double value) { return std::isfinite(value); }
+bool finite(double value) {
+  return std::isfinite(value);
+}
 
 template <typename Vector3Like> bool finiteVector(const Vector3Like &value) {
   return finite(value.x) && finite(value.y) && finite(value.z);
@@ -33,7 +35,9 @@ double quaternionNorm(const geometry_msgs::Quaternion &value) {
   return std::hypot(std::hypot(value.x, value.y), std::hypot(value.z, value.w));
 }
 
-bool nonnegativeFinite(double value) { return finite(value) && value >= 0.0; }
+bool nonnegativeFinite(double value) {
+  return finite(value) && value >= 0.0;
+}
 
 bool validLimits(const TrajectoryValidationLimits &limits) {
   return limits.max_points > 0 && nonnegativeFinite(limits.max_duration) &&
@@ -50,7 +54,29 @@ bool validLimits(const TrajectoryContinuityLimits &limits) {
   return nonnegativeFinite(limits.max_position_jump) &&
          nonnegativeFinite(limits.max_orientation_jump) &&
          nonnegativeFinite(limits.max_linear_twist_jump) &&
-         nonnegativeFinite(limits.max_angular_twist_jump);
+         nonnegativeFinite(limits.max_angular_twist_jump) &&
+         nonnegativeFinite(limits.max_joint_position_jump);
+}
+
+bool validJointPtp(const space_assembly_msgs::ReferenceTrajectory &message,
+                   double terminal_time, std::string *detail) {
+  if (!message.has_leading_joint_ptp) {
+    return true;
+  }
+  const double duration = message.joint_ptp_duration.toSec();
+  if (!finite(duration) || duration <= 0.0 || duration > terminal_time ||
+      std::abs(message.points.front().time_from_start.toSec()) > 1.0e-9) {
+    setDetail(detail, "joint_ptp_duration_or_time_axis_is_invalid");
+    return false;
+  }
+  for (std::size_t index = 0; index < 7U; ++index) {
+    if (!finite(message.joint_ptp_start[index]) ||
+        !finite(message.joint_ptp_goal[index])) {
+      setDetail(detail, "joint_ptp_positions_must_be_finite");
+      return false;
+    }
+  }
+  return true;
 }
 
 template <typename LeftVector3Like, typename RightVector3Like>
@@ -143,6 +169,9 @@ bool validateTrajectory(const space_assembly_msgs::ReferenceTrajectory &message,
     setDetail(detail, "trajectory_duration_limit_exceeded");
     return false;
   }
+  if (!validJointPtp(message, previous_time, detail)) {
+    return false;
+  }
 
   double start_offset = 0.0;
   if (!message.header.stamp.isZero()) {
@@ -181,6 +210,7 @@ bool validateTrajectory(const space_assembly_msgs::ReferenceTrajectory &message,
 bool isTrajectoryStartContinuous(const ValidatedTrajectoryCommand &candidate,
                                  const geometry_msgs::Pose &current_pose,
                                  const geometry_msgs::Twist &current_body_twist,
+                                 const math::Vector7d &current_joint_position,
                                  const TrajectoryContinuityLimits &limits,
                                  std::string *detail) {
   if (!validLimits(limits)) {
@@ -199,9 +229,23 @@ bool isTrajectoryStartContinuous(const ValidatedTrajectoryCommand &candidate,
       !finiteVector(start.pose.position) ||
       !finiteQuaternion(start.pose.orientation) ||
       !finiteVector(start.body_twist.linear) ||
-      !finiteVector(start.body_twist.angular)) {
+      !finiteVector(start.body_twist.angular) ||
+      !current_joint_position.allFinite()) {
     setDetail(detail, "continuity_state_must_be_finite");
     return false;
+  }
+  if (candidate.trajectory.has_leading_joint_ptp) {
+    double max_joint_jump = 0.0;
+    for (std::size_t index = 0; index < 7U; ++index) {
+      max_joint_jump = std::max(
+          max_joint_jump,
+          std::abs(candidate.trajectory.joint_ptp_start[index] -
+                   current_joint_position[static_cast<Eigen::Index>(index)]));
+    }
+    if (max_joint_jump > limits.max_joint_position_jump) {
+      setDetail(detail, "joint_position_jump_limit_exceeded");
+      return false;
+    }
   }
   if (differenceNorm(start.pose.position, current_pose.position) >
       limits.max_position_jump) {

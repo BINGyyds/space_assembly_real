@@ -87,12 +87,14 @@ tools/send_trajectory_command.sh trajectory:=circle_test \
   run_id:=circle_test
 ```
 
-论文 benchmark 使用 `experiment.yaml/trajectory/profiles/benchmark`。其中
-`frame_id: panda_link0` 令 waypoint 按 Franka base link 下的绝对 TCP 位姿解析。
+论文 benchmark 使用 `experiment.yaml/trajectory/profiles/benchmark`。该 profile 只配置
+预接近距离、两段时长和 7-DoF IK 冗余分支 seed，不再重复手写绝对
+waypoint。
 虚拟视觉目标中心假定与 `ground_truth_target` 原点重合；planner 将观测相机固定在
 该点世界 +z 上方 0.5 m、光轴指向世界 -z，并在该相机 frame 中左乘所选视线
-偏差。偏差先生成唯一的估计目标，再由估计目标生成世界 z 接近点，因此结果不再
-依赖发送命令时的 home 位姿：
+偏差。偏差先生成唯一的估计目标，再由估计目标生成世界 +z 上方
+0.10 m 的预接近点。planner 用 `robot_description` 求解该点：前 30 s 执行关节
+PTP，后 10 s 再执行笛卡尔直线插入：
 
 ```bash
 tools/record_trajectory_tracking.sh run_id:=benchmark_B03
@@ -101,8 +103,9 @@ tools/send_trajectory_command.sh trajectory:=benchmark \
 ```
 
 省略 `bias_id` 时使用零偏置 `B00`。未知 bias、在非 benchmark profile 上传入
-`bias_id`、未确认的 ground truth 或 benchmark 末点与 ground truth 不一致时，
-planner 均拒绝生成轨迹。对比不同 bias 时应从同一初始 TCP 位姿发送命令。
+`bias_id`、未确认的 ground truth、KDL/Franka frame 不一致或 IK 不收敛时，planner
+均拒绝生成轨迹。`ik_seed_joint_position` 只固定冗余解分支；关节 PTP 的起点
+每次仍从当前 `q_d` 读取。
 
 ## 5. FT 传感器
 

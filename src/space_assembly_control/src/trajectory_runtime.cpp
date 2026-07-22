@@ -1,5 +1,6 @@
 #include "space_assembly_control/trajectory_runtime.h"
 
+#include <algorithm>
 #include <chrono>
 #include <limits>
 #include <utility>
@@ -11,6 +12,17 @@
 namespace space_assembly_control {
 namespace reference_trajectory = space_assembly_common::reference_trajectory;
 namespace transformations = space_assembly_common::transformations;
+
+namespace {
+
+double quinticBlend(double normalized_time) noexcept {
+  const double tau = std::max(0.0, std::min(1.0, normalized_time));
+  const double tau2 = tau * tau;
+  const double tau3 = tau2 * tau;
+  return 10.0 * tau3 - 15.0 * tau3 * tau + 6.0 * tau3 * tau2;
+}
+
+} // namespace
 
 bool AdmittanceTrajectoryRuntime::init(
     ros::NodeHandle &public_node_handle, const std::string &base_frame_id,
@@ -43,6 +55,7 @@ void AdmittanceTrajectoryRuntime::starting() noexcept {
 AdmittanceTrajectorySelection AdmittanceTrajectoryRuntime::select(
     const TrajectorySteadyClock::time_point &steady_now,
     const math::KinematicData &model_data,
+    const math::Vector7d &current_joint_position,
     const Eigen::Matrix4d &fallback_nominal_transform) {
   AdmittanceTrajectorySelection result;
   result.nominal_transform = fallback_nominal_transform;
@@ -73,8 +86,8 @@ AdmittanceTrajectorySelection AdmittanceTrajectoryRuntime::select(
     current_body_twist.angular.y = model_data.body_twist[4];
     current_body_twist.angular.z = model_data.body_twist[5];
     if (isTrajectoryStartContinuous(*ready.command, current_pose,
-                                    current_body_twist, continuity_limits_,
-                                    nullptr) &&
+                                    current_body_twist, current_joint_position,
+                                    continuity_limits_, nullptr) &&
         trajectory_mailbox_.accept(ready)) {
       result.event = had_active ? AdmittanceTrajectoryEvent::kPreempt
                                 : AdmittanceTrajectoryEvent::kFreshTrajectory;
@@ -100,9 +113,9 @@ AdmittanceTrajectorySelection AdmittanceTrajectoryRuntime::select(
   reference_trajectory::ReferenceTrajectorySample sample;
   const ros::Time sample_time =
       command->trajectory.header.stamp + ros::Duration(elapsed);
-  if (!reference_trajectory::sample(
-          command->trajectory, sample_time,
-          std::numeric_limits<double>::infinity(), &sample)) {
+  if (!reference_trajectory::sample(command->trajectory, sample_time,
+                                    std::numeric_limits<double>::infinity(),
+                                    &sample)) {
     trajectory_mailbox_.clearActive();
     result.event = AdmittanceTrajectoryEvent::kReferenceFault;
     return result;
@@ -112,11 +125,30 @@ AdmittanceTrajectorySelection AdmittanceTrajectoryRuntime::select(
   result.nominal_body_twist = sample.body_twist;
   result.elapsed = elapsed;
   result.active = true;
+  if (command->trajectory.has_leading_joint_ptp &&
+      elapsed < command->trajectory.joint_ptp_duration.toSec()) {
+    const double alpha =
+        quinticBlend(elapsed / command->trajectory.joint_ptp_duration.toSec());
+    for (std::size_t index = 0; index < 7U; ++index) {
+      const double start = command->trajectory.joint_ptp_start[index];
+      const double goal = command->trajectory.joint_ptp_goal[index];
+      result.joint_position[static_cast<Eigen::Index>(index)] =
+          start + alpha * (goal - start);
+    }
+    if (!result.joint_position.allFinite()) {
+      trajectory_mailbox_.clearActive();
+      result.event = AdmittanceTrajectoryEvent::kReferenceFault;
+      result.active = false;
+      result.joint_position_control = false;
+      return result;
+    }
+    result.joint_position_control = true;
+  }
   return result;
 }
 
-const std::string &AdmittanceTrajectoryRuntime::trajectoryTopic() const
-    noexcept {
+const std::string &
+AdmittanceTrajectoryRuntime::trajectoryTopic() const noexcept {
   return interface_names_.trajectory;
 }
 
@@ -140,8 +172,8 @@ void AdmittanceTrajectoryRuntime::trajectoryCallback(
   std::string detail;
   const ros::Time ros_now = ros::Time::now();
   const auto steady_now = TrajectorySteadyClock::now();
-  if (!validateTrajectory(*message, base_frame_id_, validation_limits_,
-                          ros_now, steady_now, &command, &detail)) {
+  if (!validateTrajectory(*message, base_frame_id_, validation_limits_, ros_now,
+                          steady_now, &command, &detail)) {
     ROS_WARN_STREAM("AdmittanceTrajectoryRuntime: rejected trajectory `"
                     << message->trajectory_id << "`: " << detail);
     return;

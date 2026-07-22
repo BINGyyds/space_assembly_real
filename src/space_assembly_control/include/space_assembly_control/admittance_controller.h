@@ -28,8 +28,9 @@ namespace space_assembly_control {
 /**
  * @brief 使用静态或轨迹 TCP 平衡点的关节位置导纳控制器。
  *
- * 实时路径仅包含轻量运动学读取、wrench 坐标变换、导纳算法、固定阻尼
- * DLS、关节参考积分和 PositionJointInterface 下发。
+ * 普通笛卡尔阶段的实时路径仅包含轻量运动学读取、wrench 坐标变换、
+ * 导纳算法、固定阻尼 DLS、关节参考积分和 PositionJointInterface 下发。
+ * benchmark 可以先执行 planner 给定的关节 PTP，该阶段不经过导纳和 DLS。
  */
 class AdmittanceController
     : public controller_interface::MultiInterfaceController<
@@ -90,6 +91,7 @@ private:
   bool initialized_ = false;
   bool wrench_required_ = false;
   bool joint_hold_only_ = false;
+  bool joint_ptp_active_ = false;
 };
 
 } // namespace space_assembly_control

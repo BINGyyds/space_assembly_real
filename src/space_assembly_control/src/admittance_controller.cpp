@@ -67,6 +67,13 @@ Eigen::Matrix4d rigidInverse(const Eigen::Matrix4d &transform) noexcept {
   return inverse;
 }
 
+bool withinPositionLimits(const math::Vector7d &position,
+                          const JointReferenceLimiterConfig &limits) noexcept {
+  return position.allFinite() &&
+         (position.array() >= limits.position_lower.array()).all() &&
+         (position.array() <= limits.position_upper.array()).all();
+}
+
 } // namespace
 
 bool AdmittanceController::init(hardware_interface::RobotHW *robot_hw,
@@ -85,16 +92,14 @@ bool AdmittanceController::init(hardware_interface::RobotHW *robot_hw,
       std::make_unique<AdmittanceAlgorithm>(configuration_.algorithm);
   joint_reference_limiter_ =
       std::make_unique<JointReferenceLimiter>(configuration_.joint_reference);
-  if (!admittance_algorithm_->valid() ||
-      !joint_reference_limiter_->valid()) {
+  if (!admittance_algorithm_->valid() || !joint_reference_limiter_->valid()) {
     ROS_ERROR("AdmittanceController: invalid minimal control configuration");
     return false;
   }
 
   ros::NodeHandle public_node_handle(interface_namespace_);
-  if (!trajectory_runtime_.init(public_node_handle,
-                                robot_profile_.base_frame_id,
-                                interface_names_)) {
+  if (!trajectory_runtime_.init(
+          public_node_handle, robot_profile_.base_frame_id, interface_names_)) {
     return false;
   }
   if (wrench_required_) {
@@ -104,22 +109,21 @@ bool AdmittanceController::init(hardware_interface::RobotHW *robot_hw,
         ros::TransportHints().reliable().tcpNoDelay());
   }
 
-  ROS_INFO_STREAM("AdmittanceController initialized: algorithm="
-                  << algorithmName(configuration_.algorithm.type)
-                  << ", equilibrium=current " << robot_profile_.tcp.frame_id
-                  << ", wrench="
-                  << (wrench_required_ ? interface_names_.contact_wrench
-                                       : "disabled")
-                  << ", trajectory=" << trajectory_runtime_.trajectoryTopic());
+  ROS_INFO_STREAM(
+      "AdmittanceController initialized: algorithm="
+      << algorithmName(configuration_.algorithm.type)
+      << ", equilibrium=current " << robot_profile_.tcp.frame_id << ", wrench="
+      << (wrench_required_ ? interface_names_.contact_wrench : "disabled")
+      << ", trajectory=" << trajectory_runtime_.trajectoryTopic());
   return true;
 }
 
 void AdmittanceController::starting(const ros::Time & /*time*/) {
   const franka::RobotState robot_state = state_handle_->getRobotState();
   const math::Vector7d handoff_position = commandedPosition(robot_state);
-  last_joint_command_ =
-      handoff_position.allFinite() ? handoff_position
-                                   : measuredPosition(joint_handles_);
+  last_joint_command_ = handoff_position.allFinite()
+                            ? handoff_position
+                            : measuredPosition(joint_handles_);
   writeLastCommand();
 
   if (joint_hold_only_) {
@@ -138,6 +142,7 @@ void AdmittanceController::starting(const ros::Time & /*time*/) {
   }
 
   hold_transform_ = model_data.transform;
+  joint_ptp_active_ = false;
   trajectory_runtime_.starting();
   admittance_algorithm_->reset();
   AdmittanceInput initial_input;
@@ -160,9 +165,8 @@ void AdmittanceController::update(const ros::Time & /*time*/,
   }
 
   const double dt = period.toSec();
-  const bool valid_period =
-      std::isfinite(dt) && dt > 0.0 &&
-      dt <= configuration_.algorithm.freeze_period;
+  const bool valid_period = std::isfinite(dt) && dt > 0.0 &&
+                            dt <= configuration_.algorithm.freeze_period;
   if (!valid_period) {
     freezeJointReference();
     return;
@@ -176,21 +180,49 @@ void AdmittanceController::update(const ros::Time & /*time*/,
     return;
   }
 
-  AdmittanceTrajectorySelection trajectory = trajectory_runtime_.select(
-      TrajectorySteadyClock::now(), model_data, hold_transform_);
+  const math::Vector7d current_joint_position = commandedPosition(robot_state);
+  AdmittanceTrajectorySelection trajectory =
+      trajectory_runtime_.select(TrajectorySteadyClock::now(), model_data,
+                                 current_joint_position, hold_transform_);
+  const bool was_joint_ptp_active = joint_ptp_active_;
   if (trajectory.event == AdmittanceTrajectoryEvent::kFreshTrajectory ||
       trajectory.event == AdmittanceTrajectoryEvent::kPreempt) {
-    // planner 从当前实际 TCP 生成首点；清零相对偏移保证接管时不重复叠加。
+    // 新轨迹接管时清零相对柔顺偏移。
     admittance_algorithm_->reset();
   } else if (trajectory.event == AdmittanceTrajectoryEvent::kCompleted ||
              trajectory.event == AdmittanceTrajectoryEvent::kCancelled ||
-             trajectory.event ==
-                 AdmittanceTrajectoryEvent::kReferenceFault) {
+             trajectory.event == AdmittanceTrajectoryEvent::kReferenceFault) {
     // 不保持末点的轨迹结束或取消时，从当前实际 TCP 继续静态导纳。
     hold_transform_ = model_data.transform;
     trajectory.nominal_transform = hold_transform_;
     trajectory.nominal_body_twist.setZero();
     trajectory.active = false;
+    admittance_algorithm_->reset();
+  }
+
+  if (trajectory.joint_position_control) {
+    if (!withinPositionLimits(trajectory.joint_position,
+                              configuration_.joint_reference)) {
+      joint_ptp_active_ = false;
+      freezeJointReference();
+      return;
+    }
+    // 前置 PTP 直接跟踪七关节五次时间律；该阶段明确绕过导纳和 DLS。
+    last_joint_command_ = trajectory.joint_position;
+    hold_transform_ = model_data.transform;
+    joint_ptp_active_ = true;
+    writeLastCommand();
+    return;
+  }
+
+  joint_ptp_active_ = false;
+  if (was_joint_ptp_active) {
+    // PTP 末端速度为零。从最后一条关节命令重新锚定积分器，
+    // 然后才让导纳+DLS 接管预接近位姿。
+    if (!joint_reference_limiter_->reset(last_joint_command_)) {
+      freezeJointReference();
+      return;
+    }
     admittance_algorithm_->reset();
   }
 
@@ -204,10 +236,10 @@ void AdmittanceController::update(const ros::Time & /*time*/,
     }
     const double wrench_age =
         wrench_sample.valid
-            ? std::max(0.0, std::chrono::duration<double>(
-                                SteadyClock::now() -
-                                wrench_sample.receipt_steady)
-                                .count())
+            ? std::max(0.0,
+                       std::chrono::duration<double>(
+                           SteadyClock::now() - wrench_sample.receipt_steady)
+                           .count())
             : configuration_.wrench_fresh_timeout + 1.0;
     wrench_fresh = wrench_sample.valid &&
                    wrench_age <= configuration_.wrench_fresh_timeout;
@@ -225,15 +257,13 @@ void AdmittanceController::update(const ros::Time & /*time*/,
   admittance_input.measured_wrench_nominal_frame = wrench_nominal_frame;
   admittance_input.wrench_valid = wrench_fresh;
   admittance_input.dt = dt;
-  if (!admittance_algorithm_->update(admittance_input,
-                                     &admittance_output_)) {
+  if (!admittance_algorithm_->update(admittance_input, &admittance_output_)) {
     freezeJointReference();
     return;
   }
 
   math::Vector7d joint_velocity = math::Vector7d::Zero();
-  if (!solveDifferentialIk(model_data,
-                           admittance_output_.admitted_transform,
+  if (!solveDifferentialIk(model_data, admittance_output_.admitted_transform,
                            admittance_output_.admitted_body_twist,
                            &joint_velocity)) {
     freezeJointReference();
@@ -292,16 +322,16 @@ bool AdmittanceController::loadParameters(ros::NodeHandle &node_handle) {
 
   ros::NodeHandle controller_nh(kAdmittanceConfigNamespace);
   AdmittanceControllerConfiguration configuration;
-  if (!loadAdmittanceControllerConfiguration(
-          controller_nh, algorithm_type, &configuration, &detail)) {
+  if (!loadAdmittanceControllerConfiguration(controller_nh, algorithm_type,
+                                             &configuration, &detail)) {
     ROS_ERROR_STREAM("AdmittanceController: invalid configuration: " << detail);
     return false;
   }
 
   if (!makeHardwareSafetyExpectation(robot_profile.profile_name,
                                      &hardware_safety_expectation_, &detail)) {
-    ROS_ERROR_STREAM("AdmittanceController: invalid robot identity: "
-                     << detail);
+    ROS_ERROR_STREAM(
+        "AdmittanceController: invalid robot identity: " << detail);
     return false;
   }
 
@@ -344,8 +374,7 @@ bool AdmittanceController::verifyHardwareSafetyStatus(
   return true;
 }
 
-bool AdmittanceController::initHandles(
-    hardware_interface::RobotHW *robot_hw) {
+bool AdmittanceController::initHandles(hardware_interface::RobotHW *robot_hw) {
   auto *model_interface = robot_hw->get<franka_hw::FrankaModelInterface>();
   auto *state_interface = robot_hw->get<franka_hw::FrankaStateInterface>();
   auto *position_interface =

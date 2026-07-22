@@ -31,6 +31,7 @@ bool hasOnlyKnownRootKeys(const XmlValue &value, std::string *detail) {
       "arm_id",
       "base_frame_id",
       "ee_frame_id",
+      "kinematic_tip_frame_id",
       "joint_names",
       "home_joint_position",
       "tcp",
@@ -43,12 +44,10 @@ bool hasOnlyKnownRootKeys(const XmlValue &value, std::string *detail) {
   };
   for (auto iterator = value.begin(); iterator != value.end(); ++iterator) {
     const bool recognized =
-        std::any_of(allowed.begin(), allowed.end(), [&](const char *key) {
-          return iterator->first == key;
-        });
+        std::any_of(allowed.begin(), allowed.end(),
+                    [&](const char *key) { return iterator->first == key; });
     if (!recognized) {
-      return fail(detail,
-                  "robot_profile." + iterator->first + ": unknown key");
+      return fail(detail, "robot_profile." + iterator->first + ": unknown key");
     }
   }
   return true;
@@ -57,8 +56,7 @@ bool hasOnlyKnownRootKeys(const XmlValue &value, std::string *detail) {
 bool requireMember(const XmlValue &value, const std::string &key,
                    std::string *detail) {
   if (!value.hasMember(key)) {
-    return fail(detail,
-                "robot_profile." + key + ": missing required key");
+    return fail(detail, "robot_profile." + key + ": missing required key");
   }
   return true;
 }
@@ -76,8 +74,8 @@ bool parseNonEmptyString(const XmlValue &value, const std::string &path,
   return true;
 }
 
-bool parseNumber(const XmlValue &value, const std::string &path,
-                 double *output, std::string *detail) {
+bool parseNumber(const XmlValue &value, const std::string &path, double *output,
+                 std::string *detail) {
   double candidate = 0.0;
   if (value.getType() == XmlValue::TypeInt) {
     candidate = static_cast<int>(value);
@@ -133,8 +131,7 @@ bool parseJointNames(const XmlValue &root, const std::string &arm_id,
     return fail(detail, "robot_profile.joint_names: expected string array");
   }
   if (value.size() != static_cast<int>(kJointCount)) {
-    return fail(detail,
-                "robot_profile.joint_names: expected array length 7");
+    return fail(detail, "robot_profile.joint_names: expected array length 7");
   }
 
   std::set<std::string> unique_names;
@@ -146,7 +143,8 @@ bool parseJointNames(const XmlValue &root, const std::string &arm_id,
                              detail)) {
       return false;
     }
-    if (!unique_names.insert(candidate[static_cast<std::size_t>(index)]).second) {
+    if (!unique_names.insert(candidate[static_cast<std::size_t>(index)])
+             .second) {
       return fail(detail, path.str() + ": joint name must be unique");
     }
   }
@@ -164,7 +162,7 @@ bool isAsciiDigit(const unsigned char character) {
   return character >= '0' && character <= '9';
 }
 
-}  // namespace
+} // namespace
 
 bool validateAbsoluteRobotConfigNamespace(const std::string &value,
                                           std::string *detail) {
@@ -183,8 +181,8 @@ bool validateAbsoluteRobotConfigNamespace(const std::string &value,
       return fail(detail, "namespace must not contain an empty segment");
     }
 
-    const auto first =
-        static_cast<unsigned char>(value[static_cast<std::size_t>(segment_begin)]);
+    const auto first = static_cast<unsigned char>(
+        value[static_cast<std::size_t>(segment_begin)]);
     if (!isAsciiLetter(first)) {
       return fail(detail,
                   "every namespace segment must start with an ASCII letter");
@@ -223,9 +221,10 @@ bool parseRobotKinematicsProfile(const XmlRpc::XmlRpcValue &value,
   if (!hasOnlyKnownRootKeys(value, detail)) {
     return false;
   }
-  for (const char *key : {"schema_version", "profile_name", "arm_id",
-                          "base_frame_id", "ee_frame_id",
-                          "home_joint_position", "tcp"}) {
+  for (const char *key :
+       {"schema_version", "profile_name", "arm_id", "base_frame_id",
+        "ee_frame_id", "kinematic_tip_frame_id", "home_joint_position",
+        "tcp"}) {
     if (!requireMember(value, key, detail)) {
       return false;
     }
@@ -240,26 +239,34 @@ bool parseRobotKinematicsProfile(const XmlRpc::XmlRpcValue &value,
 
   RobotKinematicsProfile candidate;
   candidate.schema_version = 1;
-  if (!parseNonEmptyString(value["profile_name"],
-                           "robot_profile.profile_name",
+  if (!parseNonEmptyString(value["profile_name"], "robot_profile.profile_name",
                            &candidate.profile_name, detail) ||
       !parseNonEmptyString(value["arm_id"], "robot_profile.arm_id",
                            &candidate.arm_id, detail) ||
       !parseNonEmptyString(value["base_frame_id"],
                            "robot_profile.base_frame_id",
                            &candidate.base_frame_id, detail) ||
-      !parseNonEmptyString(value["ee_frame_id"],
-                           "robot_profile.ee_frame_id",
-                           &candidate.ee_frame_id, detail)) {
+      !parseNonEmptyString(value["ee_frame_id"], "robot_profile.ee_frame_id",
+                           &candidate.ee_frame_id, detail) ||
+      !parseNonEmptyString(value["kinematic_tip_frame_id"],
+                           "robot_profile.kinematic_tip_frame_id",
+                           &candidate.kinematic_tip_frame_id, detail)) {
     return false;
   }
   if (candidate.base_frame_id.front() == '/') {
-    return fail(detail,
-                "robot_profile.base_frame_id: TF frame must not start with '/'");
+    return fail(
+        detail,
+        "robot_profile.base_frame_id: TF frame must not start with '/'");
   }
   if (candidate.ee_frame_id.front() == '/') {
     return fail(detail,
                 "robot_profile.ee_frame_id: TF frame must not start with '/'");
+  }
+  if (candidate.kinematic_tip_frame_id.front() == '/') {
+    return fail(
+        detail,
+        "robot_profile.kinematic_tip_frame_id: TF frame must not start with "
+        "'/'");
   }
 
   if (!parseJointNames(value, candidate.arm_id, &candidate.joint_names,
@@ -271,15 +278,14 @@ bool parseRobotKinematicsProfile(const XmlRpc::XmlRpcValue &value,
 
   std::string tcp_detail;
   if (!tcp_frame::parseRequiredTcpFrameParameters(value["tcp"], &candidate.tcp,
-                                                   &tcp_detail)) {
+                                                  &tcp_detail)) {
     return fail(detail, "robot_profile." + tcp_detail);
   }
   if (candidate.base_frame_id == candidate.ee_frame_id ||
       candidate.base_frame_id == candidate.tcp.frame_id ||
       candidate.ee_frame_id == candidate.tcp.frame_id) {
-    return fail(detail,
-                "robot_profile frames: base_frame_id, ee_frame_id and "
-                "tcp_frame_id must be pairwise distinct");
+    return fail(detail, "robot_profile frames: base_frame_id, ee_frame_id and "
+                        "tcp_frame_id must be pairwise distinct");
   }
 
   *profile = std::move(candidate);
@@ -323,4 +329,4 @@ bool loadRobotKinematicsProfile(const ros::NodeHandle &absolute_config_nh,
   return true;
 }
 
-}  // namespace space_assembly_common
+} // namespace space_assembly_common
