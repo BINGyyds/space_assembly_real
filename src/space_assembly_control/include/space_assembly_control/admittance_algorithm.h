@@ -31,13 +31,14 @@ struct AdmittanceAlgorithmConfig {
   double freeze_period = 0.02;
 };
 
-/** @brief 单周期导纳输入；wrench 表达在当前 nominal TCP 坐标系。 */
+/** @brief 单周期导纳输入；wrench 表达在当前 reference attachment frame。 */
 struct AdmittanceInput {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
-  Eigen::Matrix4d nominal_transform = Eigen::Matrix4d::Identity();
-  math::Vector6d nominal_body_twist = math::Vector6d::Zero();
-  math::Vector6d measured_wrench_nominal_frame = math::Vector6d::Zero();
+  Eigen::Matrix4d transform_base_reference_attachment =
+      Eigen::Matrix4d::Identity();
+  math::Vector6d reference_body_twist = math::Vector6d::Zero();
+  math::Vector6d measured_wrench_reference_frame = math::Vector6d::Zero();
   bool wrench_valid = false;
   double dt = 0.001;
 };
@@ -46,12 +47,13 @@ struct AdmittanceInput {
 struct AdmittanceOutput {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
-  Eigen::Matrix4d admitted_transform = Eigen::Matrix4d::Identity();
-  math::Vector6d admitted_body_twist = math::Vector6d::Zero();
+  Eigen::Matrix4d transform_base_compliant_attachment =
+      Eigen::Matrix4d::Identity();
+  math::Vector6d compliant_body_twist = math::Vector6d::Zero();
 };
 
 /**
- * @brief 静态或时变 TCP nominal 下的最小导纳算法。
+ * @brief 静态或时变 attachment reference 下的最小导纳算法。
  *
  * decoupled 使用六个独立二阶方程；se3 在同一状态上加入 SE(3)
  * dexp/dexp_dot 映射。类不依赖 ROS 或 Franka handle。
@@ -66,13 +68,12 @@ public:
   bool valid() const noexcept;
   AdmittanceAlgorithmType type() const noexcept;
   void reset() noexcept;
-  bool update(const AdmittanceInput &input,
-              AdmittanceOutput *output) noexcept;
+  bool update(const AdmittanceInput &input, AdmittanceOutput *output) noexcept;
 
 private:
   AdmittanceAlgorithmConfig config_;
-  math::Vector6d displacement_ = math::Vector6d::Zero();
-  math::Vector6d velocity_ = math::Vector6d::Zero();
+  math::Vector6d lambda_delta_ = math::Vector6d::Zero();
+  math::Vector6d lambda_delta_dot_ = math::Vector6d::Zero();
   math::Vector6d last_applied_wrench_ = math::Vector6d::Zero();
   bool config_valid_ = false;
 };

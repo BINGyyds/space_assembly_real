@@ -51,7 +51,7 @@ private:
   struct WrenchSample {
     EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
-    math::Vector6d wrench_body = math::Vector6d::Zero();
+    math::Vector6d measured_wrench_attachment = math::Vector6d::Zero();
     SteadyClock::time_point receipt_steady{};
     bool valid = false;
   };
@@ -61,10 +61,11 @@ private:
   bool initHandles(hardware_interface::RobotHW *robot_hw);
   void
   wrenchCallback(const space_assembly_msgs::FtWrenchStampedConstPtr &message);
-  bool solveDifferentialIk(const math::KinematicData &model_data,
-                           const Eigen::Matrix4d &desired_transform,
-                           const math::Vector6d &desired_body_twist,
-                           math::Vector7d *joint_velocity) const noexcept;
+  bool solveDifferentialIk(
+      const math::KinematicData &model_data,
+      const Eigen::Matrix4d &transform_base_compliant_attachment,
+      const math::Vector6d &compliant_body_twist,
+      math::Vector7d *joint_velocity) const noexcept;
   void freezeJointReference() noexcept;
   void writeLastCommand() noexcept;
 
@@ -85,7 +86,7 @@ private:
   realtime_tools::RealtimeBuffer<WrenchSample> wrench_buffer_;
   ros::Subscriber wrench_subscriber_;
 
-  Eigen::Matrix4d hold_transform_ = Eigen::Matrix4d::Identity();
+  Eigen::Matrix4d static_reference_transform_ = Eigen::Matrix4d::Identity();
   AdmittanceOutput admittance_output_;
   math::Vector7d last_joint_command_ = math::Vector7d::Zero();
   bool initialized_ = false;

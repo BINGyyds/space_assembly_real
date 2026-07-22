@@ -1,9 +1,9 @@
-schema_version: 1
+schema_version: 2
 
 admittance:
   # 最小关节位置导纳；由 control.launch 选择 decoupled 或 se3。
   # - 未收到轨迹时，平衡点是 controller 启动或最近取消时的 attachment 位姿。
-  # - 轨迹激活时，pose/twist 是时变 nominal，导纳偏移和 wrench 表达在当前 nominal frame。
+  # - 轨迹激活时，pose/twist 是时变 reference，导纳偏移和 wrench 表达在当前 reference frame。
   # - decoupled 使用六个独立二阶方程；se3 使用 SE(3) dexp 映射。
   # - select 顺序为 [x, y, z, rx, ry, rz]，1 表示该轴启用导纳，0 表示锁定在平衡点。
   # - 启用轴的虚拟惯量、阻尼和刚度必须严格为正，运行时不再裁剪虚拟状态。
@@ -28,10 +28,10 @@ admittance:
     fresh_timeout: 0.20
 
   # 微分 IK 参数：
-  # - pose_error_gain 将实际 TCP 到虚拟 TCP 的 body error 转成闭环速度。
+  # - tracking_error_gain 将 lambda_trk=Log(T^-1*T_c) 转成闭环 body twist。
   # - damping 是固定阻尼最小二乘系数；求解只使用固定尺寸 6x6 LDLT。
   differential_ik:
-    pose_error_gain: [2.0, 2.0, 2.0, 1.0, 1.0, 1.0]
+    tracking_error_gain: [2.0, 2.0, 2.0, 1.0, 1.0, 1.0]
     damping: 0.02
 
   # 关节位置参考：

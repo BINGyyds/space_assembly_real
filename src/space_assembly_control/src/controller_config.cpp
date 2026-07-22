@@ -176,19 +176,20 @@ bool parseWrench(const XmlValue &value,
 bool parseIk(const XmlValue &value, DifferentialIkConfig *output,
              std::string *detail) {
   const std::string path = "admittance.differential_ik";
-  if (!hasOnlyKeys(value, {"pose_error_gain", "damping"}, path, detail) ||
-      !requireKeys(value, {"pose_error_gain", "damping"}, path, detail)) {
+  if (!hasOnlyKeys(value, {"tracking_error_gain", "damping"}, path, detail) ||
+      !requireKeys(value, {"tracking_error_gain", "damping"}, path, detail)) {
     return false;
   }
-  return parseVector<6>(value["pose_error_gain"], path + ".pose_error_gain",
-                        &output->pose_error_gain, detail) &&
+  return parseVector<6>(value["tracking_error_gain"],
+                        path + ".tracking_error_gain",
+                        &output->tracking_error_gain, detail) &&
          parsePositive(value["damping"], path + ".damping", &output->damping,
                        detail);
 }
 
 bool ikConfigurationValid(const DifferentialIkConfig &config) noexcept {
-  return config.pose_error_gain.allFinite() &&
-         (config.pose_error_gain.array() >= 0.0).all() &&
+  return config.tracking_error_gain.allFinite() &&
+         (config.tracking_error_gain.array() >= 0.0).all() &&
          std::isfinite(config.damping) && config.damping > 0.0;
 }
 

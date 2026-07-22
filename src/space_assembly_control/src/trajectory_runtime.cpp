@@ -56,9 +56,9 @@ AdmittanceTrajectorySelection AdmittanceTrajectoryRuntime::select(
     const TrajectorySteadyClock::time_point &steady_now,
     const math::KinematicData &model_data,
     const math::Vector7d &current_joint_position,
-    const Eigen::Matrix4d &fallback_nominal_transform) {
+    const Eigen::Matrix4d &fallback_reference_transform) {
   AdmittanceTrajectorySelection result;
-  result.nominal_transform = fallback_nominal_transform;
+  result.transform_base_reference_attachment = fallback_reference_transform;
 
   const auto *active_before_cancel = trajectory_mailbox_.active();
   if (cancel_requested_.exchange(false, std::memory_order_acq_rel)) {
@@ -76,15 +76,15 @@ AdmittanceTrajectorySelection AdmittanceTrajectoryRuntime::select(
   const bool had_active = trajectory_mailbox_.active() != nullptr;
   const auto ready = trajectory_mailbox_.latestReady(steady_now);
   if (ready) {
-    const geometry_msgs::Pose current_pose =
-        transformations::poseFromTransform(model_data.transform);
+    const geometry_msgs::Pose current_pose = transformations::poseFromTransform(
+        model_data.transform_base_attachment);
     geometry_msgs::Twist current_body_twist;
-    current_body_twist.linear.x = model_data.body_twist[0];
-    current_body_twist.linear.y = model_data.body_twist[1];
-    current_body_twist.linear.z = model_data.body_twist[2];
-    current_body_twist.angular.x = model_data.body_twist[3];
-    current_body_twist.angular.y = model_data.body_twist[4];
-    current_body_twist.angular.z = model_data.body_twist[5];
+    current_body_twist.linear.x = model_data.attachment_body_twist[0];
+    current_body_twist.linear.y = model_data.attachment_body_twist[1];
+    current_body_twist.linear.z = model_data.attachment_body_twist[2];
+    current_body_twist.angular.x = model_data.attachment_body_twist[3];
+    current_body_twist.angular.y = model_data.attachment_body_twist[4];
+    current_body_twist.angular.z = model_data.attachment_body_twist[5];
     if (isTrajectoryStartContinuous(*ready.command, current_pose,
                                     current_body_twist, current_joint_position,
                                     continuity_limits_, nullptr) &&
@@ -121,8 +121,8 @@ AdmittanceTrajectorySelection AdmittanceTrajectoryRuntime::select(
     return result;
   }
 
-  result.nominal_transform = sample.transform;
-  result.nominal_body_twist = sample.body_twist;
+  result.transform_base_reference_attachment = sample.transform;
+  result.reference_body_twist = sample.body_twist;
   result.elapsed = elapsed;
   result.active = true;
   if (command->trajectory.has_leading_joint_ptp &&

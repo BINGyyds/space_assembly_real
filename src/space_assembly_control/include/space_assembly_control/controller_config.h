@@ -18,7 +18,7 @@ namespace space_assembly_control {
 struct DifferentialIkConfig {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
-  math::Vector6d pose_error_gain = math::Vector6d::Ones();
+  math::Vector6d tracking_error_gain = math::Vector6d::Ones();
   double damping = 0.02;
 };
 

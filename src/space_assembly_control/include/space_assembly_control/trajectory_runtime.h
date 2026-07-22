@@ -27,8 +27,9 @@ enum class AdmittanceTrajectoryEvent : std::uint8_t {
 struct AdmittanceTrajectorySelection {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
-  Eigen::Matrix4d nominal_transform = Eigen::Matrix4d::Identity();
-  math::Vector6d nominal_body_twist = math::Vector6d::Zero();
+  Eigen::Matrix4d transform_base_reference_attachment =
+      Eigen::Matrix4d::Identity();
+  math::Vector6d reference_body_twist = math::Vector6d::Zero();
   math::Vector7d joint_position = math::Vector7d::Zero();
   AdmittanceTrajectoryEvent event = AdmittanceTrajectoryEvent::kNone;
   std::uint64_t generation = 0;
@@ -41,7 +42,7 @@ struct AdmittanceTrajectorySelection {
  * @brief 导纳控制器使用的最小轨迹邮箱和稳态时钟采样器。
  *
  * ROS 回调只负责校验并提交完整轨迹；实时周期只切换已就绪的邮箱槽位
- * 并采样 nominal pose/twist。类不处理导纳状态或关节命令。
+ * 并采样 reference pose/twist。类不处理导纳状态或关节命令。
  */
 class AdmittanceTrajectoryRuntime {
 public:
@@ -56,7 +57,7 @@ public:
   select(const TrajectorySteadyClock::time_point &steady_now,
          const math::KinematicData &model_data,
          const math::Vector7d &current_joint_position,
-         const Eigen::Matrix4d &fallback_nominal_transform);
+         const Eigen::Matrix4d &fallback_reference_transform);
 
   const std::string &trajectoryTopic() const noexcept;
   const std::string &cancelTopic() const noexcept;

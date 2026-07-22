@@ -131,9 +131,8 @@ void AdmittanceController::starting(const ros::Time & /*time*/) {
     return;
   }
 
-  const math::KinematicData model_data = math::transformKinematicDataToTcp(
-      math::buildKinematicData(robot_state, *model_handle_),
-      robot_profile_.tcp.transform_ee_tcp);
+  const math::KinematicData model_data = math::buildAttachmentKinematicData(
+      robot_state, *model_handle_, robot_profile_.tcp.transform_ee_tcp);
   initialized_ = math::allFinite(model_data) &&
                  last_joint_command_.allFinite() &&
                  joint_reference_limiter_->reset(last_joint_command_);
@@ -141,12 +140,13 @@ void AdmittanceController::starting(const ros::Time & /*time*/) {
     return;
   }
 
-  hold_transform_ = model_data.transform;
+  static_reference_transform_ = model_data.transform_base_attachment;
   joint_ptp_active_ = false;
   trajectory_runtime_.starting();
   admittance_algorithm_->reset();
   AdmittanceInput initial_input;
-  initial_input.nominal_transform = hold_transform_;
+  initial_input.transform_base_reference_attachment =
+      static_reference_transform_;
   initial_input.wrench_valid = false;
   initial_input.dt = 0.0;
   initialized_ =
@@ -172,18 +172,17 @@ void AdmittanceController::update(const ros::Time & /*time*/,
     return;
   }
   const franka::RobotState robot_state = state_handle_->getRobotState();
-  const math::KinematicData model_data = math::transformKinematicDataToTcp(
-      math::buildKinematicData(robot_state, *model_handle_),
-      robot_profile_.tcp.transform_ee_tcp);
+  const math::KinematicData model_data = math::buildAttachmentKinematicData(
+      robot_state, *model_handle_, robot_profile_.tcp.transform_ee_tcp);
   if (!math::allFinite(model_data)) {
     freezeJointReference();
     return;
   }
 
   const math::Vector7d current_joint_position = commandedPosition(robot_state);
-  AdmittanceTrajectorySelection trajectory =
-      trajectory_runtime_.select(TrajectorySteadyClock::now(), model_data,
-                                 current_joint_position, hold_transform_);
+  AdmittanceTrajectorySelection trajectory = trajectory_runtime_.select(
+      TrajectorySteadyClock::now(), model_data, current_joint_position,
+      static_reference_transform_);
   const bool was_joint_ptp_active = joint_ptp_active_;
   if (trajectory.event == AdmittanceTrajectoryEvent::kFreshTrajectory ||
       trajectory.event == AdmittanceTrajectoryEvent::kPreempt) {
@@ -193,9 +192,10 @@ void AdmittanceController::update(const ros::Time & /*time*/,
              trajectory.event == AdmittanceTrajectoryEvent::kCancelled ||
              trajectory.event == AdmittanceTrajectoryEvent::kReferenceFault) {
     // 不保持末点的轨迹结束或取消时，从当前实际 TCP 继续静态导纳。
-    hold_transform_ = model_data.transform;
-    trajectory.nominal_transform = hold_transform_;
-    trajectory.nominal_body_twist.setZero();
+    static_reference_transform_ = model_data.transform_base_attachment;
+    trajectory.transform_base_reference_attachment =
+        static_reference_transform_;
+    trajectory.reference_body_twist.setZero();
     trajectory.active = false;
     admittance_algorithm_->reset();
   }
@@ -209,7 +209,7 @@ void AdmittanceController::update(const ros::Time & /*time*/,
     }
     // 前置 PTP 直接跟踪七关节五次时间律；该阶段明确绕过导纳和 DLS。
     last_joint_command_ = trajectory.joint_position;
-    hold_transform_ = model_data.transform;
+    static_reference_transform_ = model_data.transform_base_attachment;
     joint_ptp_active_ = true;
     writeLastCommand();
     return;
@@ -227,7 +227,7 @@ void AdmittanceController::update(const ros::Time & /*time*/,
   }
 
   bool wrench_fresh = false;
-  math::Vector6d wrench_nominal_frame = math::Vector6d::Zero();
+  math::Vector6d measured_wrench_reference_frame = math::Vector6d::Zero();
   if (wrench_required_) {
     WrenchSample wrench_sample;
     const WrenchSample *wrench_ptr = wrench_buffer_.readFromRT();
@@ -244,17 +244,20 @@ void AdmittanceController::update(const ros::Time & /*time*/,
     wrench_fresh = wrench_sample.valid &&
                    wrench_age <= configuration_.wrench_fresh_timeout;
     if (wrench_fresh) {
-      const Eigen::Matrix4d transform_nominal_actual =
-          rigidInverse(trajectory.nominal_transform) * model_data.transform;
-      wrench_nominal_frame = transformations::wrenchInTargetFrame(
-          transform_nominal_actual, wrench_sample.wrench_body);
+      const Eigen::Matrix4d transform_reference_actual =
+          rigidInverse(trajectory.transform_base_reference_attachment) *
+          model_data.transform_base_attachment;
+      measured_wrench_reference_frame = transformations::wrenchInTargetFrame(
+          transform_reference_actual, wrench_sample.measured_wrench_attachment);
     }
   }
 
   AdmittanceInput admittance_input;
-  admittance_input.nominal_transform = trajectory.nominal_transform;
-  admittance_input.nominal_body_twist = trajectory.nominal_body_twist;
-  admittance_input.measured_wrench_nominal_frame = wrench_nominal_frame;
+  admittance_input.transform_base_reference_attachment =
+      trajectory.transform_base_reference_attachment;
+  admittance_input.reference_body_twist = trajectory.reference_body_twist;
+  admittance_input.measured_wrench_reference_frame =
+      measured_wrench_reference_frame;
   admittance_input.wrench_valid = wrench_fresh;
   admittance_input.dt = dt;
   if (!admittance_algorithm_->update(admittance_input, &admittance_output_)) {
@@ -263,9 +266,9 @@ void AdmittanceController::update(const ros::Time & /*time*/,
   }
 
   math::Vector7d joint_velocity = math::Vector7d::Zero();
-  if (!solveDifferentialIk(model_data, admittance_output_.admitted_transform,
-                           admittance_output_.admitted_body_twist,
-                           &joint_velocity)) {
+  if (!solveDifferentialIk(
+          model_data, admittance_output_.transform_base_compliant_attachment,
+          admittance_output_.compliant_body_twist, &joint_velocity)) {
     freezeJointReference();
     return;
   }
@@ -415,9 +418,10 @@ void AdmittanceController::wrenchCallback(
     return;
   }
   WrenchSample sample;
-  sample.wrench_body = transformations::vectorFromWrench(message->wrench);
+  sample.measured_wrench_attachment =
+      transformations::vectorFromWrench(message->wrench);
   sample.receipt_steady = SteadyClock::now();
-  sample.valid = sample.wrench_body.allFinite();
+  sample.valid = sample.measured_wrench_attachment.allFinite();
   if (sample.valid) {
     wrench_buffer_.writeFromNonRT(sample);
   }
@@ -425,23 +429,28 @@ void AdmittanceController::wrenchCallback(
 
 bool AdmittanceController::solveDifferentialIk(
     const math::KinematicData &model_data,
-    const Eigen::Matrix4d &desired_transform,
-    const math::Vector6d &desired_body_twist,
+    const Eigen::Matrix4d &transform_base_compliant_attachment,
+    const math::Vector6d &compliant_body_twist,
     math::Vector7d *joint_velocity) const noexcept {
   if (joint_velocity == nullptr || !math::allFinite(model_data) ||
-      !desired_transform.allFinite() || !desired_body_twist.allFinite()) {
+      !transform_base_compliant_attachment.allFinite() ||
+      !compliant_body_twist.allFinite()) {
     return false;
   }
 
-  const Eigen::Matrix4d error_transform =
-      rigidInverse(model_data.transform) * desired_transform;
-  const math::Vector6d pose_error = lie::logTransform(error_transform);
-  math::Vector6d command_body_twist =
-      lie::adjoint(error_transform) * desired_body_twist +
-      configuration_.ik.pose_error_gain.cwiseProduct(pose_error);
+  // T_trk = T^-1 T_c，lambda_trk = Log(T_trk)。
+  const Eigen::Matrix4d transform_actual_compliant =
+      rigidInverse(model_data.transform_base_attachment) *
+      transform_base_compliant_attachment;
+  const math::Vector6d lambda_tracking =
+      lie::logTransform(transform_actual_compliant);
+  const math::Vector6d commanded_body_twist =
+      lie::adjoint(transform_actual_compliant) * compliant_body_twist +
+      configuration_.ik.tracking_error_gain.cwiseProduct(lambda_tracking);
 
   const math::Matrix6d regularized =
-      model_data.body_jacobian * model_data.body_jacobian.transpose() +
+      model_data.attachment_body_jacobian *
+          model_data.attachment_body_jacobian.transpose() +
       configuration_.ik.damping * configuration_.ik.damping *
           math::Matrix6d::Identity();
   Eigen::LDLT<math::Matrix6d> decomposition(regularized);
@@ -457,9 +466,9 @@ bool AdmittanceController::solveDifferentialIk(
   }
 
   const math::Matrix7x6d pseudoinverse =
-      model_data.body_jacobian.transpose() * regularized_inverse;
-  const math::Vector7d candidate = pseudoinverse * command_body_twist;
-  if (!pose_error.allFinite() || !command_body_twist.allFinite() ||
+      model_data.attachment_body_jacobian.transpose() * regularized_inverse;
+  const math::Vector7d candidate = pseudoinverse * commanded_body_twist;
+  if (!lambda_tracking.allFinite() || !commanded_body_twist.allFinite() ||
       !pseudoinverse.allFinite() || !candidate.allFinite()) {
     return false;
   }

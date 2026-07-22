@@ -102,34 +102,36 @@ Eigen::Matrix4d rigidInverse(const Eigen::Matrix4d &transform) noexcept {
 
 bool buildOutput(const AdmittanceAlgorithmConfig &config,
                  const AdmittanceInput &input,
-                 const math::Vector6d &displacement,
-                 const math::Vector6d &velocity,
+                 const math::Vector6d &lambda_delta,
+                 const math::Vector6d &lambda_delta_dot,
                  AdmittanceOutput *output) noexcept {
-  Eigen::Matrix4d offset = Eigen::Matrix4d::Identity();
+  Eigen::Matrix4d transform_reference_compliant = Eigen::Matrix4d::Identity();
   math::Vector6d relative_body_twist = math::Vector6d::Zero();
 
   if (config.type == AdmittanceAlgorithmType::kDecoupled) {
     // 传统解耦式导纳分别重建平移和旋转，不引入 SE(3) 平移-转动耦合。
-    const Eigen::Vector3d rotation_vector = displacement.tail<3>();
+    const Eigen::Vector3d rotation_vector = lambda_delta.tail<3>();
     const Eigen::Matrix3d rotation = lie::expRotation(rotation_vector);
-    offset.block<3, 3>(0, 0) = rotation;
-    offset.block<3, 1>(0, 3) = displacement.head<3>();
+    transform_reference_compliant.block<3, 3>(0, 0) = rotation;
+    transform_reference_compliant.block<3, 1>(0, 3) = lambda_delta.head<3>();
     relative_body_twist.head<3>() =
-        rotation.transpose() * velocity.head<3>();
+        rotation.transpose() * lambda_delta_dot.head<3>();
     relative_body_twist.tail<3>() =
-        lie::dexpRotation(-rotation_vector) * velocity.tail<3>();
+        lie::dexpRotation(-rotation_vector) * lambda_delta_dot.tail<3>();
   } else {
     // SE(3) 导纳使用群指数和右平凡化速度重建虚拟 TCP。
-    offset = lie::expTransform(displacement);
-    relative_body_twist = lie::dexpTransform(-displacement) * velocity;
+    transform_reference_compliant = lie::expTransform(lambda_delta);
+    relative_body_twist = lie::dexpTransform(-lambda_delta) * lambda_delta_dot;
   }
 
-  output->admitted_transform = input.nominal_transform * offset;
-  output->admitted_body_twist =
-      lie::adjoint(rigidInverse(offset)) * input.nominal_body_twist +
+  output->transform_base_compliant_attachment =
+      input.transform_base_reference_attachment * transform_reference_compliant;
+  output->compliant_body_twist =
+      lie::adjoint(rigidInverse(transform_reference_compliant)) *
+          input.reference_body_twist +
       relative_body_twist;
-  return output->admitted_transform.allFinite() &&
-         output->admitted_body_twist.allFinite();
+  return output->transform_base_compliant_attachment.allFinite() &&
+         output->compliant_body_twist.allFinite();
 }
 
 } // namespace
@@ -145,8 +147,8 @@ AdmittanceAlgorithmType AdmittanceAlgorithm::type() const noexcept {
 }
 
 void AdmittanceAlgorithm::reset() noexcept {
-  displacement_.setZero();
-  velocity_.setZero();
+  lambda_delta_.setZero();
+  lambda_delta_dot_.setZero();
   last_applied_wrench_.setZero();
 }
 
@@ -154,9 +156,9 @@ bool AdmittanceAlgorithm::update(const AdmittanceInput &input,
                                  AdmittanceOutput *output) noexcept {
   // 1. 先拒绝非法输入。后续全部在局部候选状态上计算，失败时不污染成员状态。
   if (output == nullptr || !config_valid_ ||
-      !input.nominal_transform.allFinite() ||
-      !input.nominal_body_twist.allFinite() ||
-      !input.measured_wrench_nominal_frame.allFinite() ||
+      !input.transform_base_reference_attachment.allFinite() ||
+      !input.reference_body_twist.allFinite() ||
+      !input.measured_wrench_reference_frame.allFinite() ||
       !std::isfinite(input.dt)) {
     return false;
   }
@@ -165,10 +167,9 @@ bool AdmittanceAlgorithm::update(const AdmittanceInput &input,
   // wrench 无效时目标明确置零，后续从上一次输入平滑衰减而不是突变。
   math::Vector6d processed_wrench = math::Vector6d::Zero();
   if (input.wrench_valid) {
-    processed_wrench =
-        config_.wrench_sign.cwiseProduct(
-            input.measured_wrench_nominal_frame) -
-        config_.wrench_reference;
+    processed_wrench = config_.wrench_sign.cwiseProduct(
+                           input.measured_wrench_reference_frame) -
+                       config_.wrench_reference;
   }
   for (Eigen::Index index = 0; index < processed_wrench.size(); ++index) {
     processed_wrench[index] =
@@ -186,13 +187,13 @@ bool AdmittanceAlgorithm::update(const AdmittanceInput &input,
     applied_wrench = decay * last_applied_wrench_;
   }
 
-  math::Vector6d candidate_displacement = displacement_;
-  math::Vector6d candidate_velocity = velocity_;
+  math::Vector6d candidate_lambda_delta = lambda_delta_;
+  math::Vector6d candidate_lambda_delta_dot = lambda_delta_dot_;
   math::Vector6d candidate_acceleration = math::Vector6d::Zero();
   AdmittanceOutput candidate_output;
   if (!integrate) {
-    if (!buildOutput(config_, input, candidate_displacement,
-                     candidate_velocity, &candidate_output)) {
+    if (!buildOutput(config_, input, candidate_lambda_delta,
+                     candidate_lambda_delta_dot, &candidate_output)) {
       return false;
     }
     *output = candidate_output;
@@ -200,8 +201,9 @@ bool AdmittanceAlgorithm::update(const AdmittanceInput &input,
   }
 
   // 4. 将异常偏大的合法周期拆成固定上限的子步，按半隐式 Euler 积分：
-  //    v[k+1] = v[k] + a[k] * h
-  //    x[k+1] = x[k] + v[k+1] * h
+  //    dot(lambda_delta)[k+1] = dot(lambda_delta)[k] + a[k] * h
+  //    lambda_delta[k+1] = lambda_delta[k]
+  //                              + dot(lambda_delta)[k+1] * h
   const int substeps = std::max(
       1, static_cast<int>(std::ceil(input.dt / config_.integration_max_step)));
   const double integration_step = input.dt / static_cast<double>(substeps);
@@ -212,10 +214,9 @@ bool AdmittanceAlgorithm::update(const AdmittanceInput &input,
 
     if (config_.type == AdmittanceAlgorithmType::kSe3) {
       // SE(3) 模式把虚拟惯量、阻尼和 wrench 映射到指数坐标。
-      const math::Matrix6d dexp =
-          lie::dexpTransform(candidate_displacement);
-      const math::Matrix6d dexp_dot =
-          lie::dexpDotTransform(candidate_displacement, candidate_velocity);
+      const math::Matrix6d dexp = lie::dexpTransform(candidate_lambda_delta);
+      const math::Matrix6d dexp_dot = lie::dexpDotTransform(
+          candidate_lambda_delta, candidate_lambda_delta_dot);
       effective_inertia =
           dexp.transpose() * config_.virtual_inertia * dexp;
       effective_damping =
@@ -224,10 +225,11 @@ bool AdmittanceAlgorithm::update(const AdmittanceInput &input,
       generalized_wrench = dexp.transpose() * applied_wrench;
     }
 
-    // M(x) * a = F(x) - D(x,v) * v - K * x。
+    // M(lambda_delta) * ddot(lambda_delta)
+    //   = F - D * dot(lambda_delta) - K * lambda_delta。
     const math::Vector6d dynamics_rhs =
-        generalized_wrench - effective_damping * candidate_velocity -
-        config_.stiffness * candidate_displacement;
+        generalized_wrench - effective_damping * candidate_lambda_delta_dot -
+        config_.stiffness * candidate_lambda_delta;
     if (config_.type == AdmittanceAlgorithmType::kDecoupled) {
       candidate_acceleration = dynamics_rhs.cwiseQuotient(
           config_.virtual_inertia.diagonal());
@@ -236,23 +238,23 @@ bool AdmittanceAlgorithm::update(const AdmittanceInput &input,
       return false;
     }
 
-    candidate_velocity += integration_step * candidate_acceleration;
-    candidate_displacement += integration_step * candidate_velocity;
-    if (!candidate_displacement.allFinite() ||
-        !candidate_velocity.allFinite() ||
+    candidate_lambda_delta_dot += integration_step * candidate_acceleration;
+    candidate_lambda_delta += integration_step * candidate_lambda_delta_dot;
+    if (!candidate_lambda_delta.allFinite() ||
+        !candidate_lambda_delta_dot.allFinite() ||
         !candidate_acceleration.allFinite()) {
       return false;
     }
   }
 
   // 5. 状态可完整重建为虚拟 TCP 后，才一次性提交本周期结果。
-  if (!buildOutput(config_, input, candidate_displacement,
-                   candidate_velocity, &candidate_output)) {
+  if (!buildOutput(config_, input, candidate_lambda_delta,
+                   candidate_lambda_delta_dot, &candidate_output)) {
     return false;
   }
 
-  displacement_ = candidate_displacement;
-  velocity_ = candidate_velocity;
+  lambda_delta_ = candidate_lambda_delta;
+  lambda_delta_dot_ = candidate_lambda_delta_dot;
   last_applied_wrench_ = applied_wrench;
   *output = candidate_output;
   return true;
