@@ -119,9 +119,9 @@ private:
     ros::NodeHandle experiment_node(experiment_config_root);
     int schema_version = 0;
     if (!experiment_node.getParam("schema_version", schema_version) ||
-        schema_version != 1) {
+        schema_version != 2) {
       throw std::runtime_error("experiment_recorder requires "
-                               "experiment.yaml schema_version=1");
+                               "experiment.yaml schema_version=2");
     }
     ros::NodeHandle recorder_nh(experiment_node, "recording/experiment");
 
@@ -152,10 +152,10 @@ private:
     if (!docking_interface_.complete()) {
       throw std::runtime_error(
           "contact manifold collection requires measured "
-          "robot.yaml/docking_interface/position_attachment_peg");
+          "robot.yaml/docking_interface/position_attachment_male");
     }
     if (!contact_manifold::loadOfflineContactManifoldConfig(
-            experiment_node, docking_interface_.peg_frame_id,
+            experiment_node, docking_interface_.male_frame_id,
             &contact_manifold_config_, &detail)) {
       throw std::runtime_error("experiment_recorder: " + detail);
     }
@@ -170,17 +170,17 @@ private:
           "contact manifold collection requires a finite contact on "
           "threshold and max sample force not below it");
     }
-    Eigen::Matrix4d transform_base_attachment_target =
+    Eigen::Matrix4d transform_base_aligned_attachment =
         Eigen::Matrix4d::Identity();
-    if (!contact_manifold::loadApprovedAttachmentTarget(
+    if (!contact_manifold::loadAlignedAttachmentPose(
             experiment_node, robot_profile_.base_frame_id,
-            robot_profile_.tcp.frame_id, &transform_base_attachment_target,
+            robot_profile_.tcp.frame_id, &transform_base_aligned_attachment,
             &detail)) {
       throw std::runtime_error("experiment_recorder: " + detail);
     }
-    transform_base_hole_ = contact_manifold::deriveBaseHoleTransform(
-        transform_base_attachment_target,
-        docking_interface_.transform_attachment_peg);
+    transform_base_female_ = contact_manifold::deriveBaseFemaleTransform(
+        transform_base_aligned_attachment,
+        docking_interface_.transform_attachment_male);
 
     for (const std::string &profile_name :
          {"spiral_collection_debug", "spiral_collection_experiment"}) {
@@ -300,7 +300,8 @@ private:
                      << '\n';
     if (collect_contact_manifold_) {
       metadata_stream_ << "offline_data: offline_data.csv\n";
-      metadata_stream_ << "offline_coordinates: Log(H_T_P)\n";
+      metadata_stream_ << "offline_coordinates: lambda_fm\n";
+      metadata_stream_ << "offline_csv_columns: legacy_xi_alias_lambda_fm\n";
       metadata_stream_ << "offline_coordinate_convention: "
                           "taught_alignment_is_identity\n";
       metadata_stream_
@@ -324,14 +325,15 @@ private:
         metadata_stream_ << "    settle_duration: "
                          << entry.second.settle_duration << '\n';
       }
-      metadata_stream_ << "hole_frame_id: "
-                       << contact_manifold_config_.hole_frame_id << '\n';
-      metadata_stream_ << "peg_frame_id: " << docking_interface_.peg_frame_id
+      metadata_stream_ << "female_frame_id: "
+                       << contact_manifold_config_.female_frame_id << '\n';
+      metadata_stream_ << "male_frame_id: " << docking_interface_.male_frame_id
                        << '\n';
-      writeTransformYaml(metadata_stream_, "O_T_H", transform_base_hole_);
-      writeTransformYaml(metadata_stream_, "attachment_T_P",
-                         docking_interface_.transform_attachment_peg);
-      writeTransformYaml(metadata_stream_, "aligned_H_T_P",
+      writeTransformYaml(metadata_stream_, "transform_base_female",
+                         transform_base_female_);
+      writeTransformYaml(metadata_stream_, "transform_attachment_male",
+                         docking_interface_.transform_attachment_male);
+      writeTransformYaml(metadata_stream_, "aligned_transform_female_male",
                          Eigen::Matrix4d::Identity());
     }
     metadata_stream_.flush();
@@ -351,7 +353,7 @@ private:
     robot_stream_ << ",contact_source_time,contact_source_frame_number,contact_"
                      "source_age";
     robot_stream_
-        << ",contact_fx,contact_fy,contact_fz,contact_tx,contact_ty,contact_tz";
+        << ",contact_fx,contact_fy,contact_fz,contact_nx,contact_ny,contact_nz";
     robot_stream_ << ",force_norm,in_contact\n";
 
     if (collect_contact_manifold_) {
@@ -565,9 +567,9 @@ private:
       return;
     }
     const space_assembly_common::lie_group::Vector6d coordinates =
-        contact_manifold::offlineCoordinates(
-            sample.transform, transform_base_hole_,
-            docking_interface_.transform_attachment_peg);
+        contact_manifold::offlineMaleInFemaleCoordinates(
+            sample.transform, transform_base_female_,
+            docking_interface_.transform_attachment_male);
     offline_stream_ << contact_sample_index_;
     for (Eigen::Index index = 0; index < coordinates.size(); ++index) {
       offline_stream_ << ',' << coordinates[index];
@@ -635,7 +637,7 @@ private:
 
   contact_manifold::DockingInterfaceConfig docking_interface_;
   contact_manifold::OfflineContactManifoldConfig contact_manifold_config_;
-  Eigen::Matrix4d transform_base_hole_ = Eigen::Matrix4d::Identity();
+  Eigen::Matrix4d transform_base_female_ = Eigen::Matrix4d::Identity();
 
   bool has_contact_state_{false};
   space_assembly_msgs::ContactState latest_contact_state_;

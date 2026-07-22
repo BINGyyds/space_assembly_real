@@ -10,7 +10,7 @@ from pathlib import Path
 
 POSE_FIELDS = ("t", "x", "y", "z", "roll", "pitch", "yaw")
 TARGET_FIELDS = ("frame_id", "x", "y", "z", "qx", "qy", "qz", "qw")
-WRENCH_FIELDS = (
+WRENCH_COMMON_FIELDS = (
     "t",
     "source_time",
     "source_frame_number",
@@ -18,10 +18,9 @@ WRENCH_FIELDS = (
     "fx",
     "fy",
     "fz",
-    "tx",
-    "ty",
-    "tz",
 )
+MOMENT_FIELDS = ("nx", "ny", "nz")
+LEGACY_MOMENT_FIELDS = ("tx", "ty", "tz")
 FIGURE_SIZE_IN = (7.16, 4.65)
 PLOT_DPI = 600
 COLORS = ("#0072B2", "#D55E00", "#009E73", "#222222")
@@ -73,15 +72,16 @@ def default_output_root():
 def latest_run(output_root):
     if not output_root.is_dir():
         raise FileNotFoundError(f"output root does not exist: {output_root}")
-    required = (
-        "actual_trajectory.csv",
-        "ground_truth_target.csv",
-        "contact_wrench.csv",
-    )
     candidates = [
         path
         for path in output_root.iterdir()
-        if path.is_dir() and all((path / name).is_file() for name in required)
+        if path.is_dir()
+        and (path / "actual_trajectory.csv").is_file()
+        and (path / "contact_wrench.csv").is_file()
+        and (
+            (path / "aligned_attachment_pose.csv").is_file()
+            or (path / "ground_truth_target.csv").is_file()
+        )
     ]
     if not candidates:
         raise FileNotFoundError(
@@ -151,15 +151,40 @@ def read_target(path):
 
 
 def read_wrench(path):
-    raw_rows = read_rows(path, WRENCH_FIELDS)
+    with path.open(newline="") as stream:
+        reader = csv.DictReader(stream)
+        fieldnames = tuple(reader.fieldnames or ())
+        missing = [
+            field for field in WRENCH_COMMON_FIELDS if field not in fieldnames
+        ]
+        if missing:
+            raise ValueError(f"{path} missing columns: {', '.join(missing)}")
+        if all(field in fieldnames for field in MOMENT_FIELDS):
+            source_moment_fields = MOMENT_FIELDS
+        elif all(field in fieldnames for field in LEGACY_MOMENT_FIELDS):
+            source_moment_fields = LEGACY_MOMENT_FIELDS
+        else:
+            raise ValueError(
+                f"{path} must contain nx,ny,nz or legacy tx,ty,tz columns"
+            )
+        raw_rows = list(reader)
+    if not raw_rows:
+        raise ValueError(f"{path} has no data rows")
     rows = []
     for row in raw_rows:
         time = finite_float(row["t"], path, "t")
         valid = int(float(row["valid"])) == 1
         values = {}
-        for field in ("fx", "fy", "fz", "tx", "ty", "tz"):
+        for field in ("fx", "fy", "fz"):
             value = float(row[field])
             values[field] = value if valid and math.isfinite(value) else math.nan
+        for target_field, source_field in zip(
+            MOMENT_FIELDS, source_moment_fields
+        ):
+            value = float(row[source_field])
+            values[target_field] = (
+                value if valid and math.isfinite(value) else math.nan
+            )
         valid = valid and all(math.isfinite(value) for value in values.values())
         rows.append({"t": time, "valid": valid, **values})
     if not any(row["valid"] for row in rows):
@@ -305,9 +330,11 @@ def summarize(deviations, wrench_rows):
         vector_norm(row, ("erx", "ery", "erz")) for row in deviations
     ]
     force_norms = [vector_norm(row, ("fx", "fy", "fz")) for row in wrench_rows]
-    torque_norms = [vector_norm(row, ("tx", "ty", "tz")) for row in wrench_rows]
+    moment_norms = [vector_norm(row, MOMENT_FIELDS) for row in wrench_rows]
     valid_force_norms = [value for value in force_norms if math.isfinite(value)]
-    valid_torque_norms = [value for value in torque_norms if math.isfinite(value)]
+    valid_moment_norms = [
+        value for value in moment_norms if math.isfinite(value)
+    ]
     return {
         "samples": len(deviations),
         "duration_s": deviations[-1]["t"] - deviations[0]["t"],
@@ -318,7 +345,7 @@ def summarize(deviations, wrench_rows):
         "valid_wrench_samples": len(valid_force_norms),
         "valid_wrench_fraction": len(valid_force_norms) / len(wrench_rows),
         "force_norm_max_n": max(valid_force_norms),
-        "torque_norm_max_nm": max(valid_torque_norms),
+        "moment_norm_max_nm": max(valid_moment_norms),
     }
 
 
@@ -328,7 +355,7 @@ def write_summary(summary, run_dir, analysis_dir, target):
     csv_path = analysis_dir / "benchmark_summary.csv"
     lines = [
         f"run_dir: {run_dir}",
-        f"target_frame: {target['frame_id']}",
+        f"aligned_attachment_frame: {target['frame_id']}",
         f"samples: {summary['samples']}",
         f"duration: {summary['duration_s']:.3f} s",
         f"translation deviation RMS: {summary['translation_deviation_rms_mm']:.3f} mm",
@@ -338,7 +365,7 @@ def write_summary(summary, run_dir, analysis_dir, target):
         f"valid wrench samples: {summary['valid_wrench_samples']} "
         f"({100.0 * summary['valid_wrench_fraction']:.1f}%)",
         f"maximum force norm: {summary['force_norm_max_n']:.3f} N",
-        f"maximum torque norm: {summary['torque_norm_max_nm']:.4f} N m",
+        f"maximum moment norm: {summary['moment_norm_max_nm']:.4f} N m",
     ]
     text_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     with csv_path.open("w", newline="") as stream:
@@ -413,18 +440,18 @@ def plot_pose_deviation(
 def plot_contact_wrench(plt, wrench_rows, analysis_dir):
     time = [row["t"] for row in wrench_rows]
     force_labels = (("fx", r"$F_x$"), ("fy", r"$F_y$"), ("fz", r"$F_z$"))
-    torque_labels = (("tx", r"$M_x$"), ("ty", r"$M_y$"), ("tz", r"$M_z$"))
+    moment_labels = (("nx", r"$n_x$"), ("ny", r"$n_y$"), ("nz", r"$n_z$"))
     force_norms = [vector_norm(row, ("fx", "fy", "fz")) for row in wrench_rows]
-    torque_norms = [vector_norm(row, ("tx", "ty", "tz")) for row in wrench_rows]
+    moment_norms = [vector_norm(row, MOMENT_FIELDS) for row in wrench_rows]
     figure, axes = plt.subplots(2, 1, figsize=FIGURE_SIZE_IN, sharex=True)
     for color, (field, label) in zip(COLORS, force_labels):
         axes[0].plot(time, [row[field] for row in wrench_rows], color=color, label=label)
     axes[0].plot(time, force_norms, color=COLORS[3], linewidth=1.15, label=r"$\|F\|$")
-    for color, (field, label) in zip(COLORS, torque_labels):
+    for color, (field, label) in zip(COLORS, moment_labels):
         axes[1].plot(time, [row[field] for row in wrench_rows], color=color, label=label)
-    axes[1].plot(time, torque_norms, color=COLORS[3], linewidth=1.15, label=r"$\|M\|$")
+    axes[1].plot(time, moment_norms, color=COLORS[3], linewidth=1.15, label=r"$\|n\|$")
     axes[0].set_ylabel("Contact force (N)")
-    axes[1].set_ylabel("Contact torque (N m)")
+    axes[1].set_ylabel("Contact moment (N m)")
     axes[1].set_xlabel("Time (s)")
     for axis in axes:
         configure_axis(axis)
@@ -475,7 +502,10 @@ def main(argv):
     analysis_dir = (args.analysis_dir or (run_dir / "analysis")).resolve()
 
     actual_rows = read_actual_pose(run_dir / "actual_trajectory.csv")
-    target = read_target(run_dir / "ground_truth_target.csv")
+    aligned_pose_path = run_dir / "aligned_attachment_pose.csv"
+    if not aligned_pose_path.is_file():
+        aligned_pose_path = run_dir / "ground_truth_target.csv"
+    target = read_target(aligned_pose_path)
     wrench_rows = read_wrench(run_dir / "contact_wrench.csv")
     deviations = target_deviations(actual_rows, target)
     summary = summarize(deviations, wrench_rows)

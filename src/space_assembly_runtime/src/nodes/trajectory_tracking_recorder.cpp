@@ -102,10 +102,9 @@ private:
     ros::NodeHandle experiment_node(experiment_config_root);
     int schema_version = 0;
     if (!experiment_node.getParam("schema_version", schema_version) ||
-        schema_version != 1) {
-      throw std::runtime_error(
-          "trajectory_tracking_recorder requires "
-                                     "experiment.yaml schema_version=1");
+        schema_version != 2) {
+      throw std::runtime_error("trajectory_tracking_recorder requires "
+                               "experiment.yaml schema_version=2");
     }
     ros::NodeHandle recorder_nh(experiment_node,
                                 "recording/trajectory_tracking");
@@ -119,50 +118,52 @@ private:
     record_interval_ = std::max(0.001, record_interval_);
     post_record_duration_ = std::max(0.0, post_record_duration_);
 
-    ros::NodeHandle target_nh(experiment_node,
-                              "benchmark/ground_truth_target");
+    ros::NodeHandle aligned_pose_nh(experiment_node,
+                                    "benchmark/aligned_attachment_pose");
     bool approved = false;
-    target_nh.param("approved", approved, approved);
+    aligned_pose_nh.param("approved", approved, approved);
     if (!approved) {
       throw std::runtime_error(
           "trajectory_tracking_recorder requires an approved "
-          "benchmark/ground_truth_target");
+          "benchmark/aligned_attachment_pose");
     }
-    if (!target_nh.getParam("frame_id", target_frame_id_) ||
-        target_frame_id_ != robot_profile_.base_frame_id) {
+    if (!aligned_pose_nh.getParam("frame_id", aligned_pose_frame_id_) ||
+        aligned_pose_frame_id_ != robot_profile_.base_frame_id) {
       throw std::runtime_error(
-          "benchmark ground_truth_target.frame_id must match robot "
+          "benchmark aligned_attachment_pose.frame_id must match robot "
           "base_frame_id");
     }
     std::vector<double> position;
     std::vector<double> orientation_rotation_vector;
-    if (!target_nh.getParam("position", position) || position.size() != 3U ||
-        !target_nh.getParam("orientation_rotation_vector",
-                            orientation_rotation_vector) ||
+    if (!aligned_pose_nh.getParam("position", position) ||
+        position.size() != 3U ||
+        !aligned_pose_nh.getParam("orientation_rotation_vector",
+                                  orientation_rotation_vector) ||
         orientation_rotation_vector.size() != 3U) {
       throw std::runtime_error(
-          "benchmark ground_truth_target requires three-element position "
+          "benchmark aligned_attachment_pose requires three-element position "
           "and orientation_rotation_vector");
     }
     for (double value : position) {
       if (!std::isfinite(value)) {
         throw std::runtime_error(
-            "benchmark ground_truth_target.position must be finite");
+            "benchmark aligned_attachment_pose.position must be finite");
       }
     }
     for (double value : orientation_rotation_vector) {
       if (!std::isfinite(value)) {
         throw std::runtime_error(
-            "benchmark ground_truth_target.orientation_rotation_vector "
+            "benchmark aligned_attachment_pose.orientation_rotation_vector "
             "must be finite");
       }
     }
-    target_transform_.setIdentity();
-    target_transform_.block<3, 1>(0, 3) =
+    transform_base_aligned_attachment_.setIdentity();
+    transform_base_aligned_attachment_.block<3, 1>(0, 3) =
         Eigen::Vector3d(position[0], position[1], position[2]);
-    target_transform_.block<3, 3>(0, 0) = lie::expRotation(Eigen::Vector3d(
-        orientation_rotation_vector[0], orientation_rotation_vector[1],
-        orientation_rotation_vector[2]));
+    transform_base_aligned_attachment_.block<3, 3>(0, 0) =
+        lie::expRotation(Eigen::Vector3d(orientation_rotation_vector[0],
+                                         orientation_rotation_vector[1],
+                                         orientation_rotation_vector[2]));
   }
 
   void trajectoryCallback(
@@ -268,12 +269,13 @@ private:
                        std::ios::out | std::ios::trunc);
     contact_wrench_stream_.open(directory + "/contact_wrench.csv",
                                 std::ios::out | std::ios::trunc);
-    std::ofstream target_stream(directory + "/ground_truth_target.csv",
-                                std::ios::out | std::ios::trunc);
+    std::ofstream aligned_pose_stream(directory +
+                                          "/aligned_attachment_pose.csv",
+                                      std::ios::out | std::ios::trunc);
     std::ofstream metadata_stream(directory + "/metadata.yaml",
                                   std::ios::out | std::ios::trunc);
     if (!desired_stream_ || !actual_stream_ || !error_stream_ ||
-        !joint_stream_ || !contact_wrench_stream_ || !target_stream ||
+        !joint_stream_ || !contact_wrench_stream_ || !aligned_pose_stream ||
         !metadata_stream) {
       closeFiles();
       return false;
@@ -284,22 +286,25 @@ private:
       recording::writePoseCsvHeader(error_stream_);
       recording::writeJointStateTorqueCsvHeader(joint_stream_);
       contact_wrench_stream_
-          << "t,source_time,source_frame_number,valid,fx,fy,fz,tx,ty,tz\n";
-      target_stream << "frame_id,x,y,z,qx,qy,qz,qw\n";
+          << "t,source_time,source_frame_number,valid,fx,fy,fz,nx,ny,nz\n";
+      aligned_pose_stream << "frame_id,x,y,z,qx,qy,qz,qw\n";
     }
-    const Eigen::Quaterniond target_orientation(
-        target_transform_.block<3, 3>(0, 0));
-    target_stream << std::fixed << std::setprecision(9) << target_frame_id_
-                  << ',' << target_transform_(0, 3) << ','
-                  << target_transform_(1, 3) << ',' << target_transform_(2, 3)
-                  << ',' << target_orientation.x() << ','
-                  << target_orientation.y() << ',' << target_orientation.z()
-                  << ',' << target_orientation.w() << '\n';
+    const Eigen::Quaterniond aligned_orientation(
+        transform_base_aligned_attachment_.block<3, 3>(0, 0));
+    aligned_pose_stream << std::fixed << std::setprecision(9)
+                        << aligned_pose_frame_id_ << ','
+                        << transform_base_aligned_attachment_(0, 3) << ','
+                        << transform_base_aligned_attachment_(1, 3) << ','
+                        << transform_base_aligned_attachment_(2, 3) << ','
+                        << aligned_orientation.x() << ','
+                        << aligned_orientation.y() << ','
+                        << aligned_orientation.z() << ','
+                        << aligned_orientation.w() << '\n';
     metadata_stream << "base_frame_id: " << robot_profile_.base_frame_id
                     << '\n';
     metadata_stream << "tcp_frame_id: " << robot_profile_.tcp.frame_id << '\n';
-    metadata_stream << "ground_truth_target_frame_id: " << target_frame_id_
-                    << '\n';
+    metadata_stream << "aligned_attachment_pose_frame_id: "
+                    << aligned_pose_frame_id_ << '\n';
     metadata_stream << "contact_wrench_frame_id: "
                     << robot_profile_.tcp.frame_id << '\n';
     metadata_stream << "contact_wrench_topic: "
@@ -409,8 +414,9 @@ private:
   double record_interval_{0.01};
   double post_record_duration_{0.0};
   bool write_header_{true};
-  std::string target_frame_id_;
-  Eigen::Matrix4d target_transform_ = Eigen::Matrix4d::Identity();
+  std::string aligned_pose_frame_id_;
+  Eigen::Matrix4d transform_base_aligned_attachment_ =
+      Eigen::Matrix4d::Identity();
 
   ActiveTrajectory active_trajectory_;
   std::uint64_t sample_index_{0U};

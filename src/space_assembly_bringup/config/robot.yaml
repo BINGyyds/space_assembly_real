@@ -1,4 +1,4 @@
-schema_version: 1
+schema_version: 2
 profile_name: panda_attachment_v1
 arm_id: panda
 joint_names:
@@ -23,16 +23,16 @@ tcp:
                      0.0, 0.0, 1.0]
   position_ee_tcp: [0.0, 0.0, 0.107]
 
-# attachment 控制坐标系到真机物理 pig 对接坐标系的固定安装外参；pig 的原点和
-# 坐标轴语义必须与仿真 father_dock31_frame 一致。
+# attachment {A} 到真机物理 male interface {M} 的固定安装外参；当前 male
+# frame id 为 pig，其原点和坐标轴语义必须与仿真 father_dock31_frame 一致。
 # 已确认两坐标系相差绕 attachment X 轴 180 deg；平移测量完成后填入三元素米制向量。
 docking_interface:
-  parent_frame_id: attachment
-  peg_frame_id: pig
-  rotation_attachment_peg: [1.0, 0.0, 0.0,
-                            0.0, -1.0, 0.0,
-                            0.0, 0.0, -1.0]
-  position_attachment_peg: []
+  attachment_frame_id: attachment
+  male_frame_id: pig
+  rotation_attachment_male: [1.0, 0.0, 0.0,
+                             0.0, -1.0, 0.0,
+                             0.0, 0.0, -1.0]
+  position_attachment_male: []
 
 home_joint_position: [0.0, -0.7853981633974483, 0.0,
                       -2.356194490192345, 0.0, 1.5707963267948966,
@@ -51,7 +51,7 @@ sensor_extrinsics:
 gravity:
   base: [0.0, 0.0, -9.80665]
 
-# Franka load 均表达在 {E} 坐标系中。 注：{E}与 {F} 坐标系在 Franka 末端完全重合，所以这个load配置没有问题。
+# Franka load 均表达在 {E} 坐标系中；不要与表示 female interface 的 {F} 混淆。
 franka_load:
   mass: 0.609
   center_of_mass_ee: [0.0, 0.0, 0.132]

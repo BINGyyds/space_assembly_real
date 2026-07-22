@@ -164,61 +164,61 @@ bool loadDockingInterfaceConfig(const ros::NodeHandle &robot_config_root,
   XmlValue value;
   if (!readRoot(node, &value, detail) ||
       !hasOnlyKeys(value,
-                   {"parent_frame_id", "peg_frame_id",
-                    "rotation_attachment_peg", "position_attachment_peg"},
+                   {"attachment_frame_id", "male_frame_id",
+                    "rotation_attachment_male", "position_attachment_male"},
                    path, detail)) {
     return false;
   }
   for (const char *key :
-       {"parent_frame_id", "peg_frame_id", "rotation_attachment_peg",
-        "position_attachment_peg"}) {
+       {"attachment_frame_id", "male_frame_id", "rotation_attachment_male",
+        "position_attachment_male"}) {
     if (!requireMember(value, key, path, detail)) {
       return false;
     }
   }
 
   DockingInterfaceConfig candidate;
-  if (!parseString(value["parent_frame_id"], path + ".parent_frame_id",
+  if (!parseString(value["attachment_frame_id"], path + ".attachment_frame_id",
                    &candidate.attachment_frame_id, detail) ||
-      !parseString(value["peg_frame_id"], path + ".peg_frame_id",
-                   &candidate.peg_frame_id, detail)) {
+      !parseString(value["male_frame_id"], path + ".male_frame_id",
+                   &candidate.male_frame_id, detail)) {
     return false;
   }
   if (candidate.attachment_frame_id != expected_attachment_frame) {
-    return fail(detail, path + ".parent_frame_id must match tcp_frame_id " +
+    return fail(detail, path + ".attachment_frame_id must match tcp_frame_id " +
                             expected_attachment_frame);
   }
-  if (candidate.peg_frame_id == candidate.attachment_frame_id) {
-    return fail(detail, path + ": attachment and peg frames must be distinct");
+  if (candidate.male_frame_id == candidate.attachment_frame_id) {
+    return fail(detail, path + ": attachment and male frames must be distinct");
   }
 
   Eigen::Matrix3d rotation;
-  if (!parseRotation(value["rotation_attachment_peg"],
-                     path + ".rotation_attachment_peg", &rotation, detail)) {
+  if (!parseRotation(value["rotation_attachment_male"],
+                     path + ".rotation_attachment_male", &rotation, detail)) {
     return false;
   }
-  candidate.transform_attachment_peg.block<3, 3>(0, 0) = rotation;
+  candidate.transform_attachment_male.block<3, 3>(0, 0) = rotation;
 
-  const XmlValue &position = value["position_attachment_peg"];
+  const XmlValue &position = value["position_attachment_male"];
   if (position.getType() != XmlValue::TypeArray) {
     return fail(
         detail,
         path +
-            ".position_attachment_peg: expected [] or numeric array length 3");
+            ".position_attachment_male: expected [] or numeric array length 3");
   }
   if (position.size() == 3) {
     Eigen::Vector3d translation;
-    if (!parseVector3(position, path + ".position_attachment_peg", &translation,
-                      detail)) {
+    if (!parseVector3(position, path + ".position_attachment_male",
+                      &translation, detail)) {
       return false;
     }
-    candidate.transform_attachment_peg.block<3, 1>(0, 3) = translation;
+    candidate.transform_attachment_male.block<3, 1>(0, 3) = translation;
     candidate.translation_configured = true;
   } else if (position.size() != 0) {
     return fail(
         detail,
         path +
-            ".position_attachment_peg: expected [] or numeric array length 3");
+            ".position_attachment_male: expected [] or numeric array length 3");
   }
 
   *config = std::move(candidate);
@@ -230,8 +230,8 @@ bool loadDockingInterfaceConfig(const ros::NodeHandle &robot_config_root,
 
 bool loadOfflineContactManifoldConfig(
     const ros::NodeHandle &experiment_config_root,
-    const std::string &expected_peg_frame, OfflineContactManifoldConfig *config,
-    std::string *detail) {
+    const std::string &expected_male_frame,
+    OfflineContactManifoldConfig *config, std::string *detail) {
   if (config == nullptr) {
     return fail(detail, "offline_contact_manifold output pointer is null");
   }
@@ -240,24 +240,23 @@ bool loadOfflineContactManifoldConfig(
   const std::string path = "experiment.offline_contact_manifold";
   XmlValue value;
   if (!readRoot(node, &value, detail) ||
-      !hasOnlyKeys(value,
-                   {"hole_frame_id", "peg_frame_id",
-                    "max_sample_force_norm"},
-                   path, detail)) {
+      !hasOnlyKeys(
+          value, {"female_frame_id", "male_frame_id", "max_sample_force_norm"},
+          path, detail)) {
     return false;
   }
   for (const char *key :
-       {"hole_frame_id", "peg_frame_id", "max_sample_force_norm"}) {
+       {"female_frame_id", "male_frame_id", "max_sample_force_norm"}) {
     if (!requireMember(value, key, path, detail)) {
       return false;
     }
   }
 
   OfflineContactManifoldConfig candidate;
-  if (!parseString(value["hole_frame_id"], path + ".hole_frame_id",
-                   &candidate.hole_frame_id, detail) ||
-      !parseString(value["peg_frame_id"], path + ".peg_frame_id",
-                   &candidate.peg_frame_id, detail) ||
+  if (!parseString(value["female_frame_id"], path + ".female_frame_id",
+                   &candidate.female_frame_id, detail) ||
+      !parseString(value["male_frame_id"], path + ".male_frame_id",
+                   &candidate.male_frame_id, detail) ||
       !parseNumber(value["max_sample_force_norm"],
                    path + ".max_sample_force_norm",
                    &candidate.max_sample_force_norm, detail)) {
@@ -266,12 +265,12 @@ bool loadOfflineContactManifoldConfig(
   if (candidate.max_sample_force_norm <= 0.0) {
     return fail(detail, path + ".max_sample_force_norm must be positive");
   }
-  if (candidate.peg_frame_id != expected_peg_frame) {
-    return fail(detail, path + ".peg_frame_id must match docking_interface " +
-                            expected_peg_frame);
+  if (candidate.male_frame_id != expected_male_frame) {
+    return fail(detail, path + ".male_frame_id must match docking_interface " +
+                            expected_male_frame);
   }
-  if (candidate.hole_frame_id == candidate.peg_frame_id) {
-    return fail(detail, path + ": hole and peg frames must be distinct");
+  if (candidate.female_frame_id == candidate.male_frame_id) {
+    return fail(detail, path + ": female and male frames must be distinct");
   }
 
   *config = std::move(candidate);
@@ -281,17 +280,17 @@ bool loadOfflineContactManifoldConfig(
   return true;
 }
 
-bool loadApprovedAttachmentTarget(
+bool loadAlignedAttachmentPose(
     const ros::NodeHandle &experiment_config_root,
     const std::string &expected_base_frame,
     const std::string &expected_attachment_frame,
-    Eigen::Matrix4d *transform_base_attachment_target, std::string *detail) {
-  if (transform_base_attachment_target == nullptr) {
-    return fail(detail, "ground_truth_target output pointer is null");
+    Eigen::Matrix4d *transform_base_aligned_attachment, std::string *detail) {
+  if (transform_base_aligned_attachment == nullptr) {
+    return fail(detail, "aligned_attachment_pose output pointer is null");
   }
   const ros::NodeHandle node(experiment_config_root,
-                             "benchmark/ground_truth_target");
-  const std::string path = "experiment.benchmark.ground_truth_target";
+                             "benchmark/aligned_attachment_pose");
+  const std::string path = "experiment.benchmark.aligned_attachment_pose";
   XmlValue value;
   if (!readRoot(node, &value, detail) ||
       !hasOnlyKeys(value,
@@ -338,27 +337,27 @@ bool loadApprovedAttachmentTarget(
   candidate.block<3, 3>(0, 0) =
       space_assembly_common::lie_group::expRotation(rotation_vector);
   candidate.block<3, 1>(0, 3) = position;
-  *transform_base_attachment_target = candidate;
+  *transform_base_aligned_attachment = candidate;
   if (detail != nullptr) {
     detail->clear();
   }
   return true;
 }
 
-Eigen::Matrix4d
-deriveBaseHoleTransform(const Eigen::Matrix4d &transform_base_attachment_target,
-                        const Eigen::Matrix4d &transform_attachment_peg) {
-  return transform_base_attachment_target * transform_attachment_peg;
+Eigen::Matrix4d deriveBaseFemaleTransform(
+    const Eigen::Matrix4d &transform_base_aligned_attachment,
+    const Eigen::Matrix4d &transform_attachment_male) {
+  return transform_base_aligned_attachment * transform_attachment_male;
 }
 
-space_assembly_common::lie_group::Vector6d
-offlineCoordinates(const Eigen::Matrix4d &transform_base_attachment,
-                   const Eigen::Matrix4d &transform_base_hole,
-                   const Eigen::Matrix4d &transform_attachment_peg) {
-  const Eigen::Matrix4d transform_hole_peg = transform_base_hole.inverse() *
-                                             transform_base_attachment *
-                                             transform_attachment_peg;
-  return space_assembly_common::lie_group::logTransform(transform_hole_peg);
+space_assembly_common::lie_group::Vector6d offlineMaleInFemaleCoordinates(
+    const Eigen::Matrix4d &transform_base_attachment,
+    const Eigen::Matrix4d &transform_base_female,
+    const Eigen::Matrix4d &transform_attachment_male) {
+  const Eigen::Matrix4d transform_female_male =
+      transform_base_female.inverse() * transform_base_attachment *
+      transform_attachment_male;
+  return space_assembly_common::lie_group::logTransform(transform_female_male);
 }
 
 } // namespace contact_manifold

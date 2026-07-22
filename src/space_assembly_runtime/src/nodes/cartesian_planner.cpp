@@ -152,9 +152,9 @@ private:
     ros::NodeHandle experiment_node(kExperimentConfigRoot);
     int schema_version = 0;
     if (!experiment_node.getParam("schema_version", schema_version) ||
-        schema_version != 1) {
+        schema_version != 2) {
       throw std::runtime_error(
-          "cartesian_planner requires experiment.yaml schema_version=1");
+          "cartesian_planner requires experiment.yaml schema_version=2");
     }
 
     ros::NodeHandle trajectory_node(experiment_node, "trajectory");
@@ -203,13 +203,13 @@ private:
       throw std::runtime_error("cartesian_planner: " + detail);
     }
     if (!contact_manifold::loadOfflineContactManifoldConfig(
-            experiment_node, docking_interface_.peg_frame_id,
+            experiment_node, docking_interface_.male_frame_id,
             &contact_manifold_config_, &detail)) {
       throw std::runtime_error("cartesian_planner: " + detail);
     }
-    if (!contact_manifold::loadApprovedAttachmentTarget(
+    if (!contact_manifold::loadAlignedAttachmentPose(
             experiment_node, robot_profile_.base_frame_id,
-            robot_profile_.tcp.frame_id, &transform_base_attachment_target_,
+            robot_profile_.tcp.frame_id, &transform_base_aligned_attachment_,
             &detail)) {
       throw std::runtime_error("cartesian_planner: " + detail);
     }
@@ -284,7 +284,7 @@ private:
       throw std::runtime_error("benchmark virtual_camera must be finite");
     }
     Eigen::Vector3d camera_position =
-        transform_base_attachment_target_.block<3, 1>(0, 3);
+        transform_base_aligned_attachment_.block<3, 1>(0, 3);
     camera_position.z() += observation_height;
     const Eigen::Matrix4d transform_base_camera =
         transformFromPositionRpyDegrees(camera_position, camera_rpy_degrees);
@@ -314,18 +314,18 @@ private:
     }
     const Eigen::Matrix4d transform_camera_bias =
         transformFromPositionRpyDegrees(bias_translation, bias_rpy_degrees);
-    // 虚拟相机固定在真实 attachment 目标原点的世界 +z 上方，光轴方向由配置
-    // 给定。在相机 frame 左乘视线偏差，先得到唯一的估计 attachment 目标。
+    // 虚拟相机固定在示教对准 attachment 原点的世界 +z 上方，光轴方向由配置
+    // 给定。在相机 frame 左乘视线偏差，得到估计的对准 attachment 位姿。
     const Eigen::Matrix4d transform_base_observation_bias =
         transform_base_camera * transform_camera_bias *
         transform_base_camera.inverse();
-    const Eigen::Matrix4d transform_base_estimated_target =
-        transform_base_observation_bias * transform_base_attachment_target_;
+    const Eigen::Matrix4d transform_base_estimated_aligned_attachment =
+        transform_base_observation_bias * transform_base_aligned_attachment_;
 
     // 预接近点只由本轮 bias 对应的估计目标生成：世界 +z
     // 上方固定距离，姿态与估计目标相同。
     Eigen::Matrix4d transform_base_preapproach =
-        transform_base_estimated_target;
+        transform_base_estimated_aligned_attachment;
     transform_base_preapproach(2, 3) += preapproach_distance;
 
     YAML::Node cartesian_profile(YAML::NodeType::Map);
@@ -343,7 +343,8 @@ private:
           profile["trajectory_dt"].as<double>();
     }
     for (const Eigen::Matrix4d &waypoint :
-         {transform_base_preapproach, transform_base_estimated_target}) {
+         {transform_base_preapproach,
+          transform_base_estimated_aligned_attachment}) {
       YAML::Node waypoint_node(YAML::NodeType::Map);
       waypoint_node["position"] =
           math_utils::vectorToStd(waypoint.block<3, 1>(0, 3));
@@ -417,15 +418,15 @@ private:
             throw std::runtime_error(
                 profile_name +
                 " requires measured "
-                "robot.yaml/docking_interface/position_attachment_peg");
+                "robot.yaml/docking_interface/position_attachment_male");
           }
           request.spiral_interface_frames_configured = true;
-          request.transform_attachment_peg =
-              docking_interface_.transform_attachment_peg;
-          request.spiral_reference_transform =
-              contact_manifold::deriveBaseHoleTransform(
-                  transform_base_attachment_target_,
-                  docking_interface_.transform_attachment_peg);
+          request.transform_attachment_male =
+              docking_interface_.transform_attachment_male;
+          request.transform_base_female =
+              contact_manifold::deriveBaseFemaleTransform(
+                  transform_base_aligned_attachment_,
+                  docking_interface_.transform_attachment_male);
         }
       } else if (!message->bias_id.empty()) {
         throw std::runtime_error(
@@ -526,7 +527,7 @@ private:
   contact_manifold::DockingInterfaceConfig docking_interface_;
   contact_manifold::OfflineContactManifoldConfig contact_manifold_config_;
   std::unique_ptr<space_assembly_runtime::JointPtpPlanner> joint_ptp_planner_;
-  Eigen::Matrix4d transform_base_attachment_target_ =
+  Eigen::Matrix4d transform_base_aligned_attachment_ =
       Eigen::Matrix4d::Identity();
   franka_msgs::FrankaState latest_state_;
   bool has_state_ = false;

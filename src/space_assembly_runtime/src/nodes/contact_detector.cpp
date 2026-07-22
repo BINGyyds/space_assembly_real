@@ -69,9 +69,9 @@ private:
     ros::NodeHandle experiment_node(experiment_config_root);
     int schema_version = 0;
     if (!experiment_node.getParam("schema_version", schema_version) ||
-        schema_version != 1) {
+        schema_version != 2) {
       throw std::runtime_error(
-          "contact_detector requires experiment.yaml schema_version=1");
+          "contact_detector requires experiment.yaml schema_version=2");
     }
     ros::NodeHandle detector_nh(experiment_node, "contact_detector");
 

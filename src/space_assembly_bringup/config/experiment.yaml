@@ -1,8 +1,8 @@
-schema_version: 1
+schema_version: 2
 
 benchmark:
   # 论文 benchmark 的真实装配目标，位姿均表达在 Franka base link 下。
-  ground_truth_target:
+  aligned_attachment_pose:
     approved: true
     frame_id: panda_link0
     tcp_frame_id: attachment
@@ -11,7 +11,7 @@ benchmark:
 
   # 假设粗导航已将虚拟相机置于真实 attachment 目标原点的世界 +z 上方。
   # 相机在此执行一次观测且不再更新；Rx(180 deg) 令光轴 +z 指向世界 -z。
-  # 暂无真实视觉标记外参，故虚拟视觉目标中心与 ground_truth_target 原点重合。
+  # 暂无真实视觉标记外参，故虚拟视觉目标中心与示教对准的 attachment 原点重合。
   virtual_camera:
     frame_id: panda_link0
     observation_height: 0.5
@@ -132,13 +132,13 @@ trajectory:
         settle_duration: 1.0
         random_phase: false
 
-# 离线接触流形始终采用物理接口 H_T_P。
-# 真机 hole/pig 分别对应仿真的 mother_dock11_frame/father_dock31_frame。
-# hole 定义为示教对准状态下的 pig 坐标系，因此 H_T_P*=I；O_T_H 由
-# benchmark 的 attachment 对准目标与 attachment_T_P 自动推导。
+# 离线接触流形采用物理接口 ^F_M T；当前 female/male frame id 分别为
+# hole/pig，对应仿真的 mother_dock11_frame/father_dock31_frame。
+# female frame 定义为示教对准状态下的 male frame，因此 ^F_M T*=I；
+# ^B_F T 由 aligned_attachment_pose 与 ^A_M T 自动推导。
 offline_contact_manifold:
-  hole_frame_id: hole
-  peg_frame_id: pig
+  female_frame_id: hole
+  male_frame_id: pig
   # 仅记录低载接触样本；下限复用 contact_on_threshold。
   max_sample_force_norm: 3.0
 

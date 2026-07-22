@@ -232,13 +232,13 @@ bool parseRobotKinematicsProfile(const XmlRpc::XmlRpcValue &value,
 
   const XmlValue &schema_value = value["schema_version"];
   if (schema_value.getType() != XmlValue::TypeInt ||
-      static_cast<int>(schema_value) != 1) {
+      static_cast<int>(schema_value) != 2) {
     return fail(detail,
-                "robot_profile.schema_version: expected exact integer 1");
+                "robot_profile.schema_version: expected exact integer 2");
   }
 
   RobotKinematicsProfile candidate;
-  candidate.schema_version = 1;
+  candidate.schema_version = 2;
   if (!parseNonEmptyString(value["profile_name"], "robot_profile.profile_name",
                            &candidate.profile_name, detail) ||
       !parseNonEmptyString(value["arm_id"], "robot_profile.arm_id",

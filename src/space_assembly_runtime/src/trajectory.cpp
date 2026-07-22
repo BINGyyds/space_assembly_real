@@ -836,7 +836,7 @@ SpiralOptions parseOptions(const CartesianTrajectoryBuilderConfig &config,
   return output;
 }
 
-Eigen::Matrix4d sampleTransform(const Eigen::Matrix4d &reference,
+Eigen::Matrix4d sampleTransform(const Eigen::Matrix4d &transform_base_female,
                                 const SpiralOptions &options, double elapsed,
                                 double phase_offset) {
   const double exploration_duration =
@@ -876,7 +876,7 @@ Eigen::Matrix4d sampleTransform(const Eigen::Matrix4d &reference,
   relative.block<3, 3>(0, 0) = rotationFromRollPitchYaw(rpy);
   relative.block<3, 1>(0, 3) =
       Eigen::Vector3d(radius * std::cos(phase), radius * std::sin(phase), z);
-  return reference * relative;
+  return transform_base_female * relative;
 }
 
 } // namespace spiral_trajectory_primitive_detail
@@ -884,20 +884,21 @@ Eigen::Matrix4d sampleTransform(const Eigen::Matrix4d &reference,
 void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
                   const YAML::Node &profile,
                   const Eigen::Matrix4d &start_transform,
-                  const Eigen::Matrix4d &reference_transform,
-                  const Eigen::Matrix4d &transform_attachment_peg,
+                  const Eigen::Matrix4d &transform_base_female,
+                  const Eigen::Matrix4d &transform_attachment_male,
                   space_assembly_msgs::ReferenceTrajectory *trajectory) {
   using namespace spiral_trajectory_primitive_detail;
 
   const SpiralOptions options = parseOptions(config, profile);
   const double exploration_duration =
       options.stage1_duration + options.stage2_duration;
-  const Eigen::Matrix4d transform_peg_attachment =
-      transform_attachment_peg.inverse();
+  const Eigen::Matrix4d transform_male_attachment =
+      transform_attachment_male.inverse();
   const auto centeredAttachmentTransform = [&](double z) -> Eigen::Matrix4d {
     Eigen::Matrix4d relative = Eigen::Matrix4d::Identity();
     relative(2, 3) = z;
-    return (reference_transform * relative * transform_peg_attachment).eval();
+    return (transform_base_female * relative * transform_male_attachment)
+        .eval();
   };
 
   const Eigen::Matrix4d preapproach_transform =
@@ -935,9 +936,9 @@ void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
               : std::min(exploration_duration,
                          static_cast<double>(index) * options.dt);
       times.push_back(time);
-      const Eigen::Matrix4d transform_base_peg =
-          sampleTransform(reference_transform, options, time, episode_phase);
-      transforms.push_back(transform_base_peg * transform_peg_attachment);
+      const Eigen::Matrix4d transform_base_male =
+          sampleTransform(transform_base_female, options, time, episode_phase);
+      transforms.push_back(transform_base_male * transform_male_attachment);
     }
 
     std::vector<lie::Vector6d> world_twists(times.size(),
@@ -978,13 +979,13 @@ void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
     }
     trajectory_time += exploration_duration;
 
-    const Eigen::Matrix4d terminal_peg = sampleTransform(
-        reference_transform, options, exploration_duration, episode_phase);
+    const Eigen::Matrix4d terminal_male = sampleTransform(
+        transform_base_female, options, exploration_duration, episode_phase);
     Eigen::Matrix4d retracted_relative =
-        reference_transform.inverse() * terminal_peg;
+        transform_base_female.inverse() * terminal_male;
     retracted_relative(2, 3) = options.sample_start_z;
     const Eigen::Matrix4d retracted_transform =
-        reference_transform * retracted_relative * transform_peg_attachment;
+        transform_base_female * retracted_relative * transform_male_attachment;
     const DecoupledTrajectory recovery_trajectory(
         {transforms.back(), retracted_transform, sample_start_transform},
         {options.retract_duration, options.recenter_duration});
@@ -1091,16 +1092,16 @@ space_assembly_msgs::ReferenceTrajectory CartesianTrajectoryBuilder::build(
     primitive::appendCircle(config_, profile, request.start_transform,
                             &trajectory);
   } else if (mode == "spiral_exploration") {
-    const Eigen::Matrix4d reference_transform =
+    const Eigen::Matrix4d transform_base_female =
         request.spiral_interface_frames_configured
-            ? request.spiral_reference_transform
+            ? request.transform_base_female
             : request.start_transform;
-    const Eigen::Matrix4d transform_attachment_peg =
+    const Eigen::Matrix4d transform_attachment_male =
         request.spiral_interface_frames_configured
-            ? request.transform_attachment_peg
+            ? request.transform_attachment_male
             : Eigen::Matrix4d::Identity();
     primitive::appendSpiral(config_, profile, request.start_transform,
-                            reference_transform, transform_attachment_peg,
+                            transform_base_female, transform_attachment_male,
                             &trajectory);
   } else {
     throw std::runtime_error("unsupported planner mode: " + mode);
