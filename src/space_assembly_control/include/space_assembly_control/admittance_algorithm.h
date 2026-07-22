@@ -26,7 +26,7 @@ struct AdmittanceAlgorithmConfig {
   math::Vector6d wrench_sign = math::Vector6d::Ones();
   math::Vector6d wrench_reference = math::Vector6d::Zero();
   math::Vector6d wrench_deadzone = math::Vector6d::Zero();
-  double wrench_filter_cutoff_hz = 20.0;
+  double wrench_loss_decay_time_constant = 0.008;
   double integration_max_step = 0.001;
   double freeze_period = 0.02;
 };
@@ -73,7 +73,7 @@ private:
   AdmittanceAlgorithmConfig config_;
   math::Vector6d displacement_ = math::Vector6d::Zero();
   math::Vector6d velocity_ = math::Vector6d::Zero();
-  math::Vector6d filtered_wrench_ = math::Vector6d::Zero();
+  math::Vector6d last_applied_wrench_ = math::Vector6d::Zero();
   bool config_valid_ = false;
 };
 

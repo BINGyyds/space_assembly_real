@@ -40,9 +40,11 @@ src/                             与头文件同名的扁平化实现
 
 - 只读取 TCP pose、body Jacobian 和 body twist。
 - 微分 IK 使用固定阻尼 `6x6 LDLT`，不在每周期执行 SVD。
-- wrench 依次经过 frame 校验、时效门控、符号、参考值、轴选择、死区和一阶低通。
+- wrench 依次经过 frame 校验、时效门控、符号、参考值、轴选择和死区；有效
+  输入不在控制器内二次低通。
 - 启动时从 `q_d` 连续接管，软件只保留合法关节位置范围，导数连续性交给 Franka `limit_rate`。
-- wrench 超时会平滑衰减为零，虚拟 TCP 回到启动平衡点。
+- wrench 超时后才按 `loss_decay_time_constant` 平滑衰减为零，虚拟 TCP 回到
+  启动平衡点。
 - 周期、模型、算法或 IK 异常时，清零 limiter 内部速度并保持上一条合法位置命令。
 - 控制器订阅轨迹与 cancel，不发布额外的实时状态或诊断；Franka collision/reflex 保护不受影响。
 

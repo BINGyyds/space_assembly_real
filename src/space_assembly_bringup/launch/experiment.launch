@@ -1,6 +1,7 @@
 <launch>
   <arg name="recording" default="experiment" />
   <arg name="run_id" default="experiment" />
+  <arg name="contact_manifold_collection" default="false" />
   <arg name="franka_state_topic"
        default="/franka_state_controller/franka_states" />
   <arg name="robot_config_file"
@@ -37,6 +38,8 @@
         clear_params="true"
         output="screen">
     <param name="run_id" value="$(arg run_id)" />
+    <param name="contact_manifold_collection"
+           value="$(arg contact_manifold_collection)" />
     <param name="interface_namespace" value="/space_assembly" />
     <param name="robot_config_root"
            value="/space_assembly/recording_config/robot" />

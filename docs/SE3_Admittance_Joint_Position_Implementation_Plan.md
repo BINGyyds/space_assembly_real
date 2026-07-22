@@ -45,7 +45,7 @@ T_{DB}=T_D^{-1}T_B,\qquad
 F_D=\operatorname{Ad}_{T_{DB}}^{-T}F_B
 \]
 
-随后按顺序应用测量符号、配置参考值、轴选择、死区、绝对值限幅和一阶低通：
+随后按顺序应用测量符号、配置参考值、轴选择和死区：
 
 \[
 F_{in}=S\,\operatorname{DZ}\!\left(
@@ -53,7 +53,7 @@ F_{in}=S\,\operatorname{DZ}\!\left(
 \right)
 \]
 
-其中 \(\rho(t)\) 是由 wrench 新鲜度决定的 0/1 门控，连续回零由后续一阶低通完成。消息 frame 必须严格等于 `robot.yaml` 中的 attachment frame，否则样本被拒绝。
+其中 \(\rho(t)\) 是由 wrench 新鲜度决定的 0/1 门控。有效输入直接进入导纳方程；输入失效后，上一次输入按独立时间常数连续衰减到零。消息 frame 必须严格等于 `robot.yaml` 中的 attachment frame，否则样本被拒绝。
 
 ## 3. 两种导纳算法
 
@@ -104,9 +104,9 @@ A_\lambda\ddot\lambda+D_\lambda\dot\lambda+K\lambda=\gamma
 
 ## 4. 固定平衡点
 
-控制器 `starting()` 时锁存当前 attachment 位姿为静态 \(T_D\)，并将导纳位移、速度和 wrench 滤波状态清零。当前实现可用 `ReferenceTrajectory` 的 pose/twist 替换该 nominal，虚拟目标由时变 \(T_D(t)\) 和导纳偏移重建。
+控制器 `starting()` 时锁存当前 attachment 位姿为静态 \(T_D\)，并将导纳位移、速度和上一 wrench 输入清零。当前实现可用 `ReferenceTrajectory` 的 pose/twist 替换该 nominal，虚拟目标由时变 \(T_D(t)\) 和导纳偏移重建。
 
-wrench 超过 `fresh_timeout` 后，输入目标切换为零并通过同一个一阶低通衰减。虚拟目标随后回到 \(T_D\)。
+wrench 超过 `fresh_timeout` 后，上一次有效输入按 `loss_decay_time_constant` 衰减到零。虚拟目标随后回到 \(T_D\)。
 
 ## 5. body-frame 微分 IK
 
@@ -192,7 +192,7 @@ tools/start_control_stack.sh admittance_algorithm:=se3
 公共参数根为 `/space_assembly/config/control/admittance`：
 
 - `dynamics`：虚拟惯量、阻尼、刚度、方向选择、状态限幅和积分周期；
-- `wrench`：符号、参考、死区、幅值、滤波和新鲜度；
+- `wrench`：符号、参考、死区、失效衰减时间常数和新鲜度；
 - `differential_ik`：误差增益、任务速度限制和固定 DLS 阻尼；
 - `joint_reference`：关节位置、速度、加速度、单步和跟踪误差限制。
 

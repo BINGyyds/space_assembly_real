@@ -5,16 +5,19 @@ benchmark:
   ground_truth_target:
     approved: true
     frame_id: panda_link0
+    tcp_frame_id: attachment
     position: [0.581180002, -0.104851829, 0.446591633]
     orientation_rotation_vector: [0.010821573, 3.117058778, 0.050268018]
 
-  # 在命令到达时冻结一次虚拟手眼相机位姿；相机固定安装在 attachment 上。
+  # 假设粗导航已将虚拟相机置于真实 attachment 目标原点的世界 +z 上方。
+  # 相机在此执行一次观测且不再更新；Rx(180 deg) 令光轴 +z 指向世界 -z。
+  # 暂无真实视觉标记外参，故虚拟视觉目标中心与 ground_truth_target 原点重合。
   virtual_camera:
-    parent_frame_id: attachment
-    position: [-0.08, 0.0, 0.10]
-    rpy_deg: [0.0, 0.0, 0.0]
+    frame_id: panda_link0
+    observation_height: 0.5
+    orientation_rpy_deg: [180.0, 0.0, 0.0]
 
-  # 未传入 bias_id 时使用零偏置。偏置均表达在冻结的相机 frame 中：
+  # 未传入 bias_id 时使用零偏置。偏置均表达在固定的观测相机 frame 中：
   # translation_camera 单位 m，rpy_camera_deg 使用 ZYX roll/pitch/yaw、单位 deg。
   default_bias_id: B00
   bias_profiles:
@@ -73,14 +76,19 @@ trajectory:
         revolutions: 1.0
         direction: cw
         start_phase: 0.0
-    spiral_collection:
+    # 单轮保守调试：Home/当前位置 -> H系高位预接近点 -> 10 mm采样锚点；
+    # 探索后先沿H系+z退出，再在安全高度回到采样锚点。
+    spiral_collection_debug:
       mode: spiral_exploration
       spiral:
-        approach_z: 0.005
-        approach_duration: 4.0
+        preapproach_z: 0.10
+        sample_start_z: 0.01
+        transfer_duration: 20.0
+        approach_duration: 5.0
+        episodes: 1
+        episode_phase_step: 0.0
         stage1_duration: 4.0
         stage2_duration: 6.0
-        return_duration: 4.0
         stage1_z: 0.001
         stage2_z: 0.0
         stage1_radius: 0.01
@@ -89,12 +97,54 @@ trajectory:
         stage1_rotation_amplitude: [0.0, 0.0, 0.0]
         stage2_rotation_amplitude: [0.0, 0.0, 0.0]
         rotation_frequency: [0.4, 0.4, 0.5]
+        retract_duration: 3.0
+        recenter_duration: 3.0
+        settle_duration: 1.0
+        random_phase: false
+    # 正式采集：5个确定性相位episode，总时长110 s、22001个轨迹点，低于
+    # controller的120 s/25000点限制；小角度姿态幅值后续按真机结果再调整。
+    spiral_collection_experiment:
+      mode: spiral_exploration
+      spiral:
+        preapproach_z: 0.10
+        sample_start_z: 0.01
+        transfer_duration: 20.0
+        approach_duration: 5.0
+        episodes: 5
+        episode_phase_step: 1.2566370614359172
+        stage1_duration: 4.0
+        stage2_duration: 6.0
+        stage1_z: 0.001
+        stage2_z: 0.0
+        stage1_radius: 0.01
+        stage2_radius: 0.005
+        spiral_frequency: 0.2
+        stage1_rotation_amplitude: [0.0174532925199433,
+                                    0.0174532925199433,
+                                    0.0349065850398866]
+        stage2_rotation_amplitude: [0.00872664625997165,
+                                    0.00872664625997165,
+                                    0.0174532925199433]
+        rotation_frequency: [0.4, 0.4, 0.5]
+        retract_duration: 3.0
+        recenter_duration: 3.0
+        settle_duration: 1.0
         random_phase: false
 
+# 离线接触流形始终采用物理接口 H_T_P。
+# 真机 hole/pig 分别对应仿真的 mother_dock11_frame/father_dock31_frame。
+# hole 定义为示教对准状态下的 pig 坐标系，因此 H_T_P*=I；O_T_H 由
+# benchmark 的 attachment 对准目标与 attachment_T_P 自动推导。
+offline_contact_manifold:
+  hole_frame_id: hole
+  peg_frame_id: pig
+  # 仅记录低载接触样本；下限复用 contact_on_threshold。
+  max_sample_force_norm: 3.0
+
 contact_detector:
-  contact_on_threshold: 5.0
-  contact_off_threshold: 3.0
-  contact_on_duration: 0.02
+  contact_on_threshold: 1.0
+  contact_off_threshold: 0.8
+  contact_on_duration: 0.03
   contact_off_duration: 0.05
 
 ft_contact:

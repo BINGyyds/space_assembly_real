@@ -19,12 +19,12 @@ admittance:
   # wrench 参数：
   # - 输入为 /space_assembly/ft_sensor/contact_wrench，消息 frame 必须是 attachment。
   # - sign 用于统一传感器正方向；reference 是无接触零点或期望接触 wrench。
-  # - 超过 fresh_timeout 后将外力输入平滑衰减为零，TCP 回到启动平衡点。
+  # - 有效输入不再二次滤波；超过 fresh_timeout 后才按时间常数平滑衰减到零。
   wrench:
     sign: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
     reference: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     deadzone: [1.0, 1.0, 1.0, 0.10, 0.10, 0.10]
-    filter_cutoff_hz: 20.0
+    loss_decay_time_constant: 0.008
     fresh_timeout: 0.20
 
   # 微分 IK 参数：

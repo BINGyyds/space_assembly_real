@@ -135,18 +135,59 @@ tools/start_control_stack.sh admittance_algorithm:=se3
 # 终端 4：启动记录器；run_id 建议写入本轮 bias，便于结果追溯
 tools/record_trajectory_tracking.sh run_id:=benchmark_B03
 
-# 终端 5：冻结当前虚拟相机观测，并在相机 Y 轴加入 +4 mm 偏置
+# 终端 5：使用固定的目标上方虚拟相机观测，并在相机 Y 轴加入 +4 mm 偏置
 tools/send_trajectory_command.sh trajectory:=benchmark bias_id:=B03
 ```
 
 `bias_id` 省略时使用 `experiment.yaml/benchmark/default_bias_id`，当前为零偏置`B00`。
-相机外参与 `B00`～`B12` 偏置组统一配置在`experiment.yaml/benchmark`
+固定虚拟观测位姿与 `B00`～`B12` 偏置组统一配置在`experiment.yaml/benchmark`。
 
 实验结果绘图分析 宿主机执行：
 ```bash
 conda activate sim_env
 python tools/plot_benchmark_results.py --show
 ```
+
+## Offline Contact Manifold Collection
+
+真机与仿真统一使用物理接口相对位姿 `H_T_P`：真机中 `H` 的 frame id 为
+`hole`，`P` 的 frame id 为 `pig`，控制器仍只接收
+`attachment` 轨迹。规划器会在 `H/P` 中生成螺旋，再用固定的
+`attachment_T_P` 换算成控制目标；记录器用实际 Franka FK 做相反换算并写出
+`Log(H_T_P)`。
+
+真机不独立测量物理 hole 位姿，而把示教对准状态下的 pig 坐标系定义为 `hole`，
+因此对准状态恒有 `H_T_P=I`。仿真原始 site 坐标先用模型中读出的对准
+`H_T_P*` 规范化，再生成同一坐标约定下的离线数据。
+
+当前 `robot.yaml/docking_interface/position_attachment_peg` 有意保留为空。测量并填入
+三元素米制平移前，两个 `spiral_collection_*` profile 和正式流形记录都会明确拒绝启动，
+普通 benchmark、circle 和实验时序记录不受影响。
+
+外参补齐后的正式采集命令为：
+
+```bash
+# 终端 4：0.01 s 周期记录 stage1/stage2 内的有效接触样本
+tools/record_experiment.sh \
+  contact_manifold_collection:=true run_id:=offline_collection_001
+
+# 终端 5：先执行单episode保守调试
+tools/send_trajectory_command.sh trajectory:=spiral_collection_debug
+
+# 调试通过后执行5个确定性相位episode的正式采集
+tools/send_trajectory_command.sh trajectory:=spiral_collection_experiment
+```
+
+每轮输出只包含 `robot_timeseries.csv`、仿真兼容的 `offline_data.csv` 和
+`metadata.yaml`。`offline_data.csv` 只采集两个螺旋profile每个episode的stage1/stage2
+内接触力绝对范数处于 `[1.0, 3.0] N` 的有效接触样本，列固定为
+`index,xi_x,xi_y,xi_z,xi_rx,xi_ry,xi_rz`，不做位姿去重，也不再把 rising edge
+插值点作为流形主数据。
+
+两个profile都先经过H系100 mm预接近点到达10 mm采样锚点。每个episode结束后
+先保持末端XY/姿态沿H系+z退出到10 mm，再在该高度回中并稳定1 s；恢复段不写入
+`offline_data.csv`。调试版为42 s/8401点/1个episode，正式版为110 s/22001点/5个episode。
+命令结束后保持在10 mm采样锚点，不自动返回Home。
 
 ## Reset Home
 

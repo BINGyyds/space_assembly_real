@@ -89,8 +89,10 @@ tools/send_trajectory_command.sh trajectory:=circle_test \
 
 论文 benchmark 使用 `experiment.yaml/trajectory/profiles/benchmark`。其中
 `frame_id: panda_link0` 令 waypoint 按 Franka base link 下的绝对 TCP 位姿解析。
-planner 在命令到达时冻结 `experiment.yaml/benchmark/virtual_camera` 的 base 位姿，
-并在该相机 frame 中左乘所选观测偏差：
+虚拟视觉目标中心假定与 `ground_truth_target` 原点重合；planner 将观测相机固定在
+该点世界 +z 上方 0.5 m、光轴指向世界 -z，并在该相机 frame 中左乘所选视线
+偏差。偏差先生成唯一的估计目标，再由估计目标生成世界 z 接近点，因此结果不再
+依赖发送命令时的 home 位姿：
 
 ```bash
 tools/record_trajectory_tracking.sh run_id:=benchmark_B03
@@ -132,6 +134,22 @@ tools/record_experiment.sh run_id:=experiment_001
 ```
 
 轨迹记录生成 `ground_truth_target.csv`、`contact_wrench.csv`、`actual_trajectory.csv`，并保留 `desired_trajectory.csv`、`tracking_error.csv` 和 `joint_state_torque.csv` 作为诊断数据。输出目录由 `experiment.yaml/recording` 管理。错坐标系、超时或未收到的 contact wrench 会写成 `valid=0`，绘图时不会沿用旧样本。
+
+离线接触流形采集在测得 `robot.yaml/docking_interface/position_attachment_peg`
+后显式开启：
+
+```bash
+tools/record_experiment.sh \
+  contact_manifold_collection:=true run_id:=offline_collection_001
+tools/send_trajectory_command.sh trajectory:=spiral_collection_debug
+```
+
+调试通过后把轨迹改为 `spiral_collection_experiment`。记录器按 0.01 s timer
+采样两个螺旋profile每个episode的stage1/stage2内所有
+`contact_state.valid && in_contact && 1.0 N <= force_norm <= 3.0 N` 的实际 FK，
+输出 `offline_data.csv` 中连续的 `index + Log(H_T_P)`；完整时序仍保存在
+`robot_timeseries.csv`。这里的 hole 由示教对准 pig 位姿定义，所以对准状态为
+`H_T_P=I`。未填写安装平移时这两个命令会报出明确配置错误，这是预期行为。
 
 ```bash
 # 论文 benchmark：目标位姿偏差、接触力和接触力矩

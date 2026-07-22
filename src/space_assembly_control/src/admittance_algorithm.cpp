@@ -11,8 +11,6 @@ namespace {
 
 namespace lie = space_assembly_common::lie_group;
 
-constexpr double kTwoPi = 6.28318530717958647692;
-
 bool diagonalNonnegative(const math::Matrix6d &matrix,
                          bool strictly_positive) noexcept {
   const math::Matrix6d diagonal = matrix.diagonal().asDiagonal();
@@ -57,8 +55,8 @@ bool isConfigValid(const AdmittanceAlgorithmConfig &config) noexcept {
          config.wrench_sign.allFinite() &&
          config.wrench_reference.allFinite() &&
          positiveVector(config.wrench_deadzone, false) &&
-         std::isfinite(config.wrench_filter_cutoff_hz) &&
-         config.wrench_filter_cutoff_hz > 0.0 &&
+         std::isfinite(config.wrench_loss_decay_time_constant) &&
+         config.wrench_loss_decay_time_constant > 0.0 &&
          std::isfinite(config.integration_max_step) &&
          config.integration_max_step > 0.0 &&
          std::isfinite(config.freeze_period) &&
@@ -149,7 +147,7 @@ AdmittanceAlgorithmType AdmittanceAlgorithm::type() const noexcept {
 void AdmittanceAlgorithm::reset() noexcept {
   displacement_.setZero();
   velocity_.setZero();
-  filtered_wrench_.setZero();
+  last_applied_wrench_.setZero();
 }
 
 bool AdmittanceAlgorithm::update(const AdmittanceInput &input,
@@ -164,7 +162,7 @@ bool AdmittanceAlgorithm::update(const AdmittanceInput &input,
   }
 
   // 2. 生成导纳方程使用的 wrench：符号/参考值 -> 轴选择 -> 死区。
-  // wrench 无效时目标明确置零，使已滤波 wrench 平滑衰减而不是突变。
+  // wrench 无效时目标明确置零，后续从上一次输入平滑衰减而不是突变。
   math::Vector6d processed_wrench = math::Vector6d::Zero();
   if (input.wrench_valid) {
     processed_wrench =
@@ -178,14 +176,14 @@ bool AdmittanceAlgorithm::update(const AdmittanceInput &input,
         deadzone(processed_wrench[index], config_.wrench_deadzone[index]);
   }
 
-  // 3. 只有合法控制周期才推进低通和动力学；超时周期保持上一状态。
+  // 3. 有效 wrench 直接进入动力学。输入失效时才从上一输入平滑衰减到零；
+  //    只有合法控制周期才推进衰减和动力学，异常周期保持上一状态。
   const bool integrate = input.dt > 0.0 && input.dt <= config_.freeze_period;
   math::Vector6d applied_wrench = processed_wrench;
-  if (integrate) {
-    const double alpha =
-        1.0 - std::exp(-kTwoPi * config_.wrench_filter_cutoff_hz * input.dt);
-    applied_wrench =
-        filtered_wrench_ + alpha * (processed_wrench - filtered_wrench_);
+  if (integrate && !input.wrench_valid) {
+    const double decay = std::exp(
+        -input.dt / config_.wrench_loss_decay_time_constant);
+    applied_wrench = decay * last_applied_wrench_;
   }
 
   math::Vector6d candidate_displacement = displacement_;
@@ -255,7 +253,7 @@ bool AdmittanceAlgorithm::update(const AdmittanceInput &input,
 
   displacement_ = candidate_displacement;
   velocity_ = candidate_velocity;
-  filtered_wrench_ = applied_wrench;
+  last_applied_wrench_ = applied_wrench;
   *output = candidate_output;
   return true;
 }

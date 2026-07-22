@@ -36,6 +36,7 @@ bool hasOnlyKnownRootKeys(const XmlValue &value, std::string *detail) {
       "tcp",
       // 这些同级配置由各自的专用读取器负责校验。
       "sensor_extrinsics",
+      "docking_interface",
       "gravity",
       "franka_load",
       "ft_compensation_calibration",
