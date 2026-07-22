@@ -215,6 +215,21 @@ def quaternion_product(left, right):
     )
 
 
+def quaternion_rpy(quaternion):
+    x, y, z, w = quaternion
+    roll = math.atan2(
+        2.0 * (w * x + y * z),
+        1.0 - 2.0 * (x * x + y * y),
+    )
+    pitch_sine = max(-1.0, min(1.0, 2.0 * (w * y - z * x)))
+    pitch = math.asin(pitch_sine)
+    yaw = math.atan2(
+        2.0 * (w * z + x * y),
+        1.0 - 2.0 * (y * y + z * z),
+    )
+    return (roll, pitch, yaw)
+
+
 def rotation_vector(quaternion):
     x, y, z, w = quaternion
     if w < 0.0:
@@ -245,9 +260,12 @@ def target_deviations(actual_rows, target):
         )
         translation = transpose_matrix_vector(target_rotation, base_delta)
         actual_quaternion = rpy_quaternion(row["roll"], row["pitch"], row["yaw"])
-        orientation = rotation_vector(
-            quaternion_product(target_inverse_quaternion, actual_quaternion)
+        relative_orientation = quaternion_product(
+            target_inverse_quaternion,
+            actual_quaternion,
         )
+        orientation = rotation_vector(relative_orientation)
+        relative_rpy = quaternion_rpy(relative_orientation)
         deviations.append(
             {
                 "t": row["t"],
@@ -257,6 +275,9 @@ def target_deviations(actual_rows, target):
                 "erx": orientation[0],
                 "ery": orientation[1],
                 "erz": orientation[2],
+                "eroll": relative_rpy[0],
+                "epitch": relative_rpy[1],
+                "eyaw": relative_rpy[2],
             }
         )
     return deviations
@@ -358,10 +379,10 @@ def plot_pose_deviation(
 
     time = [row["t"] for row in plotted_deviations]
     labels = (("ex", r"$e_x$"), ("ey", r"$e_y$"), ("ez", r"$e_z$"))
-    rotation_labels = (
-        ("erx", r"$e_{r,x}$"),
-        ("ery", r"$e_{r,y}$"),
-        ("erz", r"$e_{r,z}$"),
+    rpy_labels = (
+        ("eroll", r"$e_{roll}$"),
+        ("epitch", r"$e_{pitch}$"),
+        ("eyaw", r"$e_{yaw}$"),
     )
     figure, axes = plt.subplots(2, 1, figsize=FIGURE_SIZE_IN, sharex=True)
     for color, (field, label) in zip(COLORS, labels):
@@ -371,7 +392,7 @@ def plot_pose_deviation(
             color=color,
             label=label,
         )
-    for color, (field, label) in zip(COLORS, rotation_labels):
+    for color, (field, label) in zip(COLORS, rpy_labels):
         axes[1].plot(
             time,
             [math.degrees(row[field]) for row in plotted_deviations],
@@ -379,7 +400,7 @@ def plot_pose_deviation(
             label=label,
         )
     axes[0].set_ylabel("Translation deviation (mm)")
-    axes[1].set_ylabel("Rotation deviation (deg)")
+    axes[1].set_ylabel("Relative RPY deviation (deg)")
     axes[1].set_xlabel("Time (s)")
     for axis in axes:
         configure_axis(axis)
