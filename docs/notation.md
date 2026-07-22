@@ -1,0 +1,920 @@
+# 坐标系与符号约定
+
+> 状态：统一符号基线。本文规定论文、设计文档和后续实现应采用的记号；
+> 当前代码、配置和历史 CSV 中仍可能存在 `O`、`H_T_P`、`pig`、`hole`
+> 等兼容名称，不代表迁移已经完成。
+
+## 1. 参考体系与取舍
+
+本文综合以下资料，但不直接混用彼此冲突的记号：
+
+1. John J. Craig，《机器人学导论：机构与控制》：坐标系描述、齐次变换的
+   上下标方向、变换复合与求逆。
+2. Kevin M. Lynch 和 Frank C. Park，*Modern Robotics: Mechanics,
+   Planning, and Control*：`SE(3)`、伴随变换、空间/本体运动旋量和任务空间
+   跟踪误差。
+3. Kim 等，*Impedance Control Design Framework Using Commutative Map
+   Between SE(3) and se(3)*：指数坐标、`dexp` 以及 `SE(3)` 与 `se(3)`
+   之间的阻抗参数映射。
+4. 任启明，《面向空间在轨装配的几何柔顺控制与轨迹规划方法研究》：线分量
+   在前的六维排列、几何导纳离散实现、参考轨迹与柔顺参考的区分。
+
+冲突按以下规则处理：
+
+- 齐次变换采用 Craig 的上下标语义；
+- 六维运动和广义力采用仓库现有的“线在前、角在后”排列，不采用
+  *Modern Robotics* 的“角在前、线在后”排列；
+- `dexp` 公式采用 Kim 等论文，但必须先核对本文定义的误差方向；
+- 规划参考、柔顺参考和实际状态采用三个不同符号，不复用“目标位姿”。
+
+## 2. 排版约定
+
+- 具体坐标系使用花括号和直立体：$\{\mathrm B\}$、$\{\mathrm A\}$。
+- 旋转矩阵、齐次变换和参数矩阵分别使用 $R$、$T$、$M,D,K$。
+- 三维向量使用小写字母，如 $p,v,\omega,f,n,\eta,\xi$。
+- 六维运动旋量和广义力分别使用 $V$ 和 $F$。
+- 六维位姿指数坐标通用符号使用 $\lambda$；$\eta$、$\xi$ 分别表示其三维平移、
+  旋转指数分量。同一控制链路出现多组指数坐标时使用语义下标，例如导纳偏移
+  $\lambda_\Delta$ 和 DLS 跟踪误差 $\lambda_{\mathrm{trk}}$。
+- $(\cdot)^\wedge$ 和 $(\cdot)^\vee$ 分别表示帽算子和逆帽算子。
+- 下标 $s$、$b$ 表示空间表示和本体表示，不表示物理坐标系
+  $\{\mathrm S\}$、$\{\mathrm B\}$。
+- 上标 $(\cdot)^\star$ 表示标定或定义得到的对准真值，帽号
+  $\widehat{(\cdot)}$ 表示估计量。
+
+坐标系字母与普通物理量依靠排版区分。例如：
+
+- $\{\mathrm M\}$：male-interface frame；
+- $M$：虚拟惯量矩阵；
+- $\{\mathrm F\}$：female-interface frame；
+- $F$：六维 wrench。
+
+代码和配置字段不使用单字母 `M`、`F` 指代接口，而使用完整单词
+`male`、`female`。
+
+## 3. 物理坐标系
+
+| 符号 | 名称 | 当前系统对象 |
+| --- | --- | --- |
+| $\{\mathrm B\}$ | robot Base frame | `panda_link0` |
+| $\{\mathrm E\}$ | Franka end-effector/flange frame | Franka `EE` |
+| $\{\mathrm A\}$ | attachment/TCP/compliance-center frame | `attachment` |
+| $\{\mathrm S\}$ | force/torque sensor frame | `sensor_frame_id` |
+| $\{\mathrm C\}$ | virtual camera frame | 虚拟手眼相机 |
+| $\{\mathrm M\}$ | male-interface frame | 当前 `pig`/peg 端 |
+| $\{\mathrm F\}$ | female-interface frame | 当前 `hole` 端 |
+
+male/female 描述接口几何属性，不与 active/passive 混用。当前系统中机械臂携带
+male 端、目标模块携带 female 端；如果后续机构角色改变，应分别说明几何属性和
+主动/被动角色。
+
+## 4. Craig 齐次变换记号
+
+齐次变换
+
+$$
+{}^{X}_{Y}T
+$$
+
+表示坐标系 $\{Y\}$ 相对于坐标系 $\{X\}$ 的位姿，也表示把 $Y$ 系坐标
+转换到 $X$ 系的映射。对于点 $p$，有
+
+$$
+{}^{X}p = {}^{X}_{Y}T\,{}^{Y}p.
+$$
+
+变换复合遵循中间坐标系消去规则：
+
+$$
+{}^{X}_{Z}T
+=
+{}^{X}_{Y}T\,{}^{Y}_{Z}T.
+$$
+
+逆变换满足
+
+$$
+\left({}^{X}_{Y}T\right)^{-1}
+=
+{}^{Y}_{X}T.
+$$
+
+例如，实际 attachment 位姿为
+
+$$
+{}^{\mathrm B}_{\mathrm A}T
+=
+{}^{\mathrm B}_{\mathrm E}T
+{}^{\mathrm E}_{\mathrm A}T.
+$$
+
+libfranka 的 `O_T_EE` 在本文中解释为
+
+$$
+\texttt{O\_T\_EE}
+\equiv
+{}^{\mathrm B}_{\mathrm E}T.
+$$
+
+`O` 仅保留在厂商 API 边界，不作为仓库理论层的机器人基座符号。
+
+C++ 变量使用 `transform_<reference>_<body>`，例如：
+
+```text
+transform_base_attachment       <=>  ^B_A T
+transform_attachment_sensor     <=>  ^A_S T
+transform_attachment_male       <=>  ^A_M T
+```
+
+这里的 `<reference>_<body>` 顺序与 Craig 记号的上标、下标顺序一致。
+
+## 5. `SE(3)`、运动旋量和广义力
+
+位姿写成
+
+$$
+T=
+\begin{bmatrix}
+R & p\\
+0 & 1
+\end{bmatrix}
+\in SE(3).
+$$
+
+仓库统一使用“线分量在前、角分量在后”的六维排列：
+
+$$
+V=
+\begin{bmatrix}
+v\\
+\omega
+\end{bmatrix},
+\qquad
+F=
+\begin{bmatrix}
+f\\
+n
+\end{bmatrix}.
+$$
+
+六维位姿指数坐标统一写成
+
+$$
+\lambda
+=
+\begin{bmatrix}
+\eta\\
+\xi
+\end{bmatrix}
+=
+\operatorname{Log}(T)^\vee.
+$$
+
+其中 $\eta\in\mathbb R^3$ 是平移指数分量，不应直接等同于齐次变换中的平移列
+$p$；$\xi\in\mathbb R^3$ 是旋转指数分量。本文不再使用 $\xi$ 表示六维 twist。
+
+对应的李代数矩阵为
+
+$$
+V^\wedge=
+\begin{bmatrix}
+\omega^\wedge & v\\
+0 & 0
+\end{bmatrix}.
+$$
+
+空间运动旋量与本体运动旋量定义为
+
+$$
+V_s=\left(\dot T T^{-1}\right)^\vee,
+\qquad
+V_b=\left(T^{-1}\dot T\right)^\vee.
+$$
+
+对 $T=(R,p)$，与本文排列一致的伴随矩阵为
+
+$$
+\operatorname{Ad}_T=
+\begin{bmatrix}
+R & p^\wedge R\\
+0 & R
+\end{bmatrix},
+\qquad
+V_s=\operatorname{Ad}_T V_b.
+$$
+
+广义力按对偶伴随变换，并保持机械功率不变：
+
+$$
+F_s=\operatorname{Ad}_T^{-\top}F_b,
+\qquad
+F_s^\top V_s=F_b^\top V_b.
+$$
+
+### 5.1 与 *Modern Robotics* 的排列差异
+
+*Modern Robotics* 使用
+
+$$
+V_{\mathrm{MR}}=
+\begin{bmatrix}
+\omega\\
+v
+\end{bmatrix},
+\qquad
+F_{\mathrm{MR}}=
+\begin{bmatrix}
+m\\
+f
+\end{bmatrix}.
+$$
+
+其中 *Modern Robotics* 使用 $m$ 表示力矩分量；本文为对齐 Kim 等论文和
+当前仓库约定，统一改用 $n$，但物理含义相同。
+
+定义交换矩阵
+
+$$
+\Pi=
+\begin{bmatrix}
+0&I_3\\
+I_3&0
+\end{bmatrix},
+$$
+
+则
+
+$$
+V=\Pi V_{\mathrm{MR}},
+\qquad
+F=\Pi F_{\mathrm{MR}},
+\qquad
+\operatorname{Ad}_T
+=
+\Pi\operatorname{Ad}^{\mathrm{MR}}_T\Pi^\top.
+$$
+
+在 *Modern Robotics* 的刚体位姿指数坐标定义中，统一的六维量不记作
+$\lambda$、$\zeta$ 或 $\xi$，而是写成
+
+$$
+[S]\theta=\log(T),
+\qquad
+S\theta=
+\begin{bmatrix}
+\omega\theta\\
+v\theta
+\end{bmatrix},
+$$
+
+其中 $S=[\omega;v]$ 是单位螺旋轴；$\theta$ 是标量运动量，在转动情形下为
+转角，在纯平移情形下为移动距离。转换到本文的“线在前、角在后”排列后，有
+
+$$
+\lambda
+=
+\Pi(S\theta)
+=
+\begin{bmatrix}
+v\theta\\
+\omega\theta
+\end{bmatrix}
+=
+\begin{bmatrix}
+\eta\\
+\xi
+\end{bmatrix}.
+$$
+
+因此，本文的 $\lambda$ 与 *Modern Robotics* 的 $S\theta$ 表示同一个李代数
+元素，只是总符号与分量排列不同。采用 $\lambda=[\eta;\xi]$ 是为了对齐 Kim 等
+论文的 `dexp` 推导，同时保留仓库的线分量在前约定。从该书引用六维矩阵公式时
+必须执行上述排列转换，不能直接复制矩阵块。
+
+### 5.2 Kim 等论文图 2 的交换映射
+
+Kim 等论文图 2 描述的是同一个时变位姿 $T(t)\in SE(3)$ 在三种表示之间的
+对应关系：
+
+1. $SE(3)$ 上的位姿 $T$；
+2. $se(3)$ 的指数坐标 $\lambda=\operatorname{Log}(T)^\vee$；
+3. 分别由左平移和右平移得到的 body twist $V_b$ 与 spatial twist $V_s$。
+
+图中的 $T$ 是任意相对变换，不必是机器人相对于 Base 的绝对位姿。对于当前
+导纳实现，取
+
+$$
+T_\Delta
+\triangleq
+{}^{\mathrm A_r}_{\mathrm A_c}T
+=
+T_r^{-1}T_c
+=
+\operatorname{Exp}(\lambda_\Delta^\wedge).
+$$
+
+其中 $T_\Delta$ 表示从规划参考到柔顺参考的导纳偏移变换。因此，图中的通用
+$T$、$\lambda$ 在当前导纳实现中分别对应 $T_\Delta$、$\lambda_\Delta$：
+
+$$
+T\longleftrightarrow T_\Delta,
+\qquad
+\lambda\longleftrightarrow\lambda_\Delta.
+$$
+
+#### 5.2.1 中间列：位姿与指数坐标
+
+中间列给出
+
+$$
+\lambda=\operatorname{Log}(T)^\vee,
+\qquad
+T=\operatorname{Exp}(\lambda^\wedge).
+$$
+
+在当前实现中对应
+
+$$
+\lambda_\Delta
+=
+\operatorname{Log}(T_\Delta)^\vee
+=
+\operatorname{Log}(T_r^{-1}T_c)^\vee,
+\qquad
+T_c
+=
+T_rT_\Delta
+=
+T_r\operatorname{Exp}(\lambda_\Delta^\wedge).
+$$
+
+这里的 $\dot\lambda_\Delta$ 和 $\ddot\lambda_\Delta$ 分别是指数坐标的一阶、二阶时间导数，
+不是 twist 和 twist derivative。对应到代码：
+
+| 图中符号 | 本文符号 | 当前实现 |
+| --- | --- | --- |
+| $T$ | $T_\Delta=T_r^{-1}T_c$ | `offset` |
+| $\lambda$ | $\lambda_\Delta$ | `displacement_` |
+| $\dot\lambda$ | $\dot\lambda_\Delta$ | `velocity_` |
+| $\ddot\lambda$ | $\ddot\lambda_\Delta$ | `candidate_acceleration` |
+
+#### 5.2.2 左侧：left translation 与 body twist
+
+图左侧通过 left translation 把 $T$ 上的切向量搬运到单位元：
+
+$$
+V_b^\wedge=T^{-1}\dot T.
+$$
+
+body twist 与指数坐标导数之间满足
+
+$$
+V_b
+=
+\operatorname{dexp}_{-\lambda}\dot\lambda,
+\qquad
+\dot\lambda
+=
+\operatorname{dexp}_{-\lambda}^{-1} V_b.
+$$
+
+对时间求导得到
+
+$$
+\dot V_b
+=
+\operatorname{dexp}_{-\lambda}\ddot\lambda
++
+\left(
+\frac{d}{dt}\operatorname{dexp}_{-\lambda}
+\right)\dot\lambda,
+$$
+
+反过来有
+
+$$
+\ddot\lambda
+=
+\operatorname{dexp}_{-\lambda}^{-1}
+\left[
+\dot V_b
+-
+\left(
+\frac{d}{dt}\operatorname{dexp}_{-\lambda}
+\right)\dot\lambda
+\right].
+$$
+
+代入当前导纳相对变换后：
+
+$$
+V_{c/r,b}
+=
+\operatorname{dexp}_{-\lambda_\Delta}\dot\lambda_\Delta.
+$$
+
+该量是 $T_\Delta$ 的 body twist，表达在 compliant/admitted frame
+$\{\mathrm A_c\}$。当前代码在构造 admitted body twist 时执行
+`dexpTransform(-displacement) * velocity`，正是图左侧的映射。
+
+#### 5.2.3 右侧：right translation 与 spatial twist
+
+图右侧通过 right translation 得到
+
+$$
+V_s^\wedge=\dot T T^{-1}.
+$$
+
+spatial twist 与指数坐标导数之间满足
+
+$$
+V_s
+=
+\operatorname{dexp}_{\lambda}\dot\lambda,
+\qquad
+\dot\lambda
+=
+\operatorname{dexp}_{\lambda}^{-1} V_s.
+$$
+
+对时间求导得到
+
+$$
+\dot V_s
+=
+\operatorname{dexp}_{\lambda}\ddot\lambda
++
+\left(
+\frac{d}{dt}\operatorname{dexp}_{\lambda}
+\right)\dot\lambda,
+$$
+
+反过来有
+
+$$
+\ddot\lambda
+=
+\operatorname{dexp}_{\lambda}^{-1}
+\left[
+\dot V_s
+-
+\left(
+\frac{d}{dt}\operatorname{dexp}_{\lambda}
+\right)\dot\lambda
+\right].
+$$
+
+代入当前导纳相对变换后：
+
+$$
+V_{c/r,s}
+=
+\operatorname{dexp}_{\lambda_\Delta}\dot\lambda_\Delta.
+$$
+
+该量是 $T_\Delta$ 的 spatial twist，表达在 nominal/reference frame
+$\{\mathrm A_r\}$。当前导纳输入 wrench 也表达在 nominal frame，因此导纳
+动力学采用图右侧的 $\operatorname{dexp}_{\lambda_\Delta}$ 映射。
+
+#### 5.2.4 两侧之间的关系
+
+body 与 spatial 描述表示同一个相对运动，满足
+
+$$
+V_s=\operatorname{Ad}_T V_b.
+$$
+
+由此可得图中两个 `dexp` 的关系：
+
+$$
+\operatorname{dexp}_{\lambda}
+=
+\operatorname{Ad}_T
+\operatorname{dexp}_{-\lambda}.
+$$
+
+对应当前实现：
+
+$$
+V_{c/r,s}
+=
+\operatorname{Ad}_{T_\Delta} V_{c/r,b},
+$$
+
+$$
+\operatorname{dexp}_{\lambda_\Delta}
+=
+\operatorname{Ad}_{T_\Delta}
+\operatorname{dexp}_{-\lambda_\Delta}.
+$$
+
+#### 5.2.5 为什么当前代码同时使用正、负 `dexp`
+
+当前导纳动力学的参数和输入 wrench 都定义在 nominal frame
+$\{\mathrm A_r\}$。与该 wrench 功率配对的是图右侧的 relative spatial twist：
+
+$$
+V_{c/r,s}
+=
+\operatorname{dexp}_{\lambda_\Delta}\dot\lambda_\Delta.
+$$
+
+根据虚功不变性，指数坐标对应的等效广义力为
+
+$$
+\gamma
+=
+\operatorname{dexp}_{\lambda_\Delta}^{\top}F_{r,\mathrm{ext}},
+$$
+
+因为
+
+$$
+F_{r,\mathrm{ext}}^\top V_{c/r,s}
+=
+F_{r,\mathrm{ext}}^\top
+\operatorname{dexp}_{\lambda_\Delta}\dot\lambda_\Delta
+=
+\gamma^\top\dot\lambda_\Delta.
+$$
+
+相应的指数坐标等效惯量和阻尼为
+
+$$
+M_{\lambda_\Delta}
+=
+\operatorname{dexp}_{\lambda_\Delta}^{\top}
+M
+\operatorname{dexp}_{\lambda_\Delta},
+$$
+
+$$
+D_{\lambda_\Delta}
+=
+\operatorname{dexp}_{\lambda_\Delta}^{\top}
+\left(
+D\operatorname{dexp}_{\lambda_\Delta}
++
+M\frac{d}{dt}\operatorname{dexp}_{\lambda_\Delta}
+\right).
+$$
+
+因此，当前 `se3` 导纳动力学中使用：
+
+```text
+dexpTransform(displacement)
+dexpDotTransform(displacement, velocity)
+```
+
+即图右侧的 $\operatorname{dexp}_{\lambda_\Delta}$ 和
+$\frac{d}{dt}\operatorname{dexp}_{\lambda_\Delta}$。
+
+另一方面，DLS 接口需要 compliant frame 下的 admitted body twist，因此重建
+输出时使用：
+
+```text
+dexpTransform(-displacement) * velocity
+```
+
+即图左侧的 $\operatorname{dexp}_{-\lambda_\Delta}\dot\lambda_\Delta$。两处正负号对应的是同一
+相对运动在 nominal frame 和 compliant frame 下的两种表达，不是重复计算，也
+不是符号冲突。
+
+#### 5.2.6 “translation”与离散更新方向不要混淆
+
+图中的 left/right translation 表示如何把 $T$ 处的切向量搬运到单位元；它与
+离散积分时指数增量乘在位姿左边还是右边不是同一个术语：
+
+| 切向量表示 | 图中的平移操作 | 速度定义 | 与之匹配的离散更新 |
+| --- | --- | --- | --- |
+| body | left translation | $T^{-1}\dot T$ | $T_{k+1}=T_k\operatorname{Exp}((V_b\Delta t)^\wedge)$ |
+| spatial | right translation | $\dot T T^{-1}$ | $T_{k+1}=\operatorname{Exp}((V_s\Delta t)^\wedge)T_k$ |
+
+因此，“left translation 得到 body twist”与“body twist 使用右乘更新”同时
+成立，并不矛盾。
+
+## 6. 规划参考、柔顺参考与实际状态
+
+控制链路包含三个不同的 attachment frame：
+
+| 符号 | 含义 |
+| --- | --- |
+| $\{\mathrm A_r\}$ | 规划器给出的 reference attachment frame |
+| $\{\mathrm A_c\}$ | 导纳生成的 compliant attachment frame |
+| $\{\mathrm A\}$ | Franka 正运动学得到的实际 attachment frame |
+
+为简化公式，定义
+
+$$
+T_r(t)\equiv{}^{\mathrm B}_{\mathrm A_r}T(t),
+\qquad
+T_c(t)\equiv{}^{\mathrm B}_{\mathrm A_c}T(t),
+\qquad
+T(t)\equiv{}^{\mathrm B}_{\mathrm A}T(t).
+$$
+
+### 6.1 导纳偏移
+
+导纳偏移采用任启明论文的当前相对参考方向：
+
+$$
+T_\Delta
+\triangleq
+{}^{\mathrm A_r}_{\mathrm A_c}T
+=
+T_r^{-1}T_c
+=
+\operatorname{Exp}(\lambda_\Delta^\wedge),
+$$
+
+即
+
+$$
+T_c=T_rT_\Delta
+=T_r\operatorname{Exp}(\lambda_\Delta^\wedge),
+\qquad
+\lambda_\Delta=
+\operatorname{Log}(T_\Delta)^\vee
+=
+\begin{bmatrix}
+\eta_\Delta\\
+\xi_\Delta
+\end{bmatrix}.
+$$
+
+$\dot\lambda_\Delta$ 是指数坐标的时间导数，不是 body twist。对应的相对 body
+twist 为
+
+$$
+V_{c/r,b}
+=
+\operatorname{dexp}_{-\lambda_\Delta}\dot\lambda_\Delta.
+$$
+
+柔顺参考的完整 body twist 为
+
+$$
+V_{c,b}
+=
+\operatorname{Ad}_{T_\Delta^{-1}} V_{r,b}
++
+\operatorname{dexp}_{-\lambda_\Delta}\dot\lambda_\Delta.
+$$
+
+### 6.2 DLS 跟踪误差
+
+DLS 使用从实际 attachment 到柔顺参考的跟踪变换：
+
+$$
+T_{\mathrm{trk}}
+\triangleq
+{}^{\mathrm A}_{\mathrm A_c}T
+=
+T^{-1}T_c
+=
+\operatorname{Exp}(\lambda_{\mathrm{trk}}^\wedge),
+$$
+
+其指数坐标为
+
+$$
+\lambda_{\mathrm{trk}}
+=
+\operatorname{Log}(T_{\mathrm{trk}})^\vee
+=
+\operatorname{Log}(T^{-1}T_c)^\vee.
+$$
+
+交给 DLS 的 body-frame 末端速度为
+
+$$
+V_{\mathrm{cmd},b}
+=
+\operatorname{Ad}_{T_{\mathrm{trk}}} V_{c,b}
++
+K_{\mathrm{IK}}\lambda_{\mathrm{trk}}.
+$$
+
+必须区分：
+
+- $\lambda_\Delta=\operatorname{Log}(T_\Delta)^\vee$：导纳内部柔顺偏移；
+- $\lambda_{\mathrm{trk}}=\operatorname{Log}(T_{\mathrm{trk}})^\vee$：实际机器人跟踪误差。
+
+二者都是六维位姿指数坐标，但来自不同的相对变换，不能共用同一个无下标的
+$\lambda$。在无导纳偏移但存在跟踪滞后时，可以有 $\lambda_\Delta=0$ 而
+$\lambda_{\mathrm{trk}}\ne0$；在机器人准确跟踪已经偏移的柔顺目标时，则可以有
+$\lambda_\Delta\ne0$ 而 $\lambda_{\mathrm{trk}}=0$。
+
+### 6.3 与 Kim 等论文阻抗模型的误差方向
+
+第 5.2 节令图 2 中的通用位姿 $T$ 对应
+$T_\Delta=T_r^{-1}T_c$，所以图中的 $\lambda$ 对应本文 $\lambda_\Delta$。
+下面比较的是 Kim 等论文进入阻抗模型后对“当前 frame—期望平衡 frame”的
+特定定义，两者不是同一层次的符号代入。
+
+Kim 等定义
+
+$$
+\widetilde T=T^{-1}T_d,
+\qquad
+\lambda_{\mathrm{Kim}}=\log(\widetilde T).
+$$
+
+若将论文中的当前位姿对应为 $T_c$、平衡位姿对应为 $T_r$，则
+
+$$
+\lambda_{\mathrm{Kim}}
+=
+\operatorname{Log}(T_c^{-1}T_r)^\vee
+=
+-\lambda_\Delta.
+$$
+
+因此，涉及 `dexp`、等效惯量、阻尼和 wrench 的公式必须先完成
+$\lambda_{\mathrm{Kim}}=-\lambda_\Delta$ 的变量替换与符号核对，不能直接把论文
+阻抗模型中的 $\lambda_{\mathrm{Kim}}$ 与本文导纳偏移 $\lambda_\Delta$ 当成同一变量。
+
+## 7. Wrench 链路
+
+FT 传感器读数首先在 $\{\mathrm S\}$ 中表达，经过零偏、工具重力和安装外参
+补偿后，转换为作用在 attachment 柔顺中心、并在 $\{\mathrm A\}$ 中表达的外部
+wrench：
+
+$$
+F_{\mathrm A,\mathrm{ext}}
+=
+\operatorname{Ad}_{{}^{\mathrm A}_{\mathrm S}T}^{-\top}
+F_{\mathrm S,\mathrm{ext}}.
+$$
+
+该变换同时改变力和力矩的表达方向，并把力矩参考点从传感器原点换到
+attachment 原点；不能简称为“只旋转 wrench”。
+
+数据阶段名称统一为：
+
+- `raw`：厂商传感器原始读数；
+- `contact` 或 `ext`：完成标定补偿的外部接触 wrench；
+- `ref`：期望或参考 wrench；
+- `in`：经过符号、参考值、轴选择和死区后的导纳输入。
+
+## 8. 轨迹与估计量
+
+离散路径点和连续参考轨迹沿用
+
+$$
+\{T_i\}_{i=0}^{N-1},
+\qquad
+T_r(t),
+\qquad
+V_{r,b}(t),
+\qquad
+\dot V_{r,b}(t).
+$$
+
+其中 $T_i$ 和 $T_r(t)$ 均为 Base 下的 attachment 参考位姿。路径参数及其
+导数使用
+
+$$
+s(t),\qquad\dot s(t),\qquad\ddot s(t).
+$$
+
+标定得到的真实对准 attachment 目标写为
+
+$$
+{}^{\mathrm B}_{\mathrm A}T^\star,
+$$
+
+虚拟相机产生的估计目标写为
+
+$$
+{}^{\mathrm B}_{\mathrm A}\widehat{T}^{\star}.
+$$
+
+所有基于视觉估计生成的 benchmark 或接近轨迹，应明确由
+${}^{\mathrm B}_{\mathrm A}\widehat{T}^{\star}$ 构造，而不能把估计目标继续命名为
+`ground_truth_target`。
+
+## 9. Male/Female 接口与接触流形
+
+male interface 固连在 attachment 上，其安装外参为
+
+$$
+{}^{\mathrm A}_{\mathrm M}T.
+$$
+
+female interface 固连在目标模块上。离线接触流形统一描述 male interface 相对
+female interface 的位姿：
+
+$$
+{}^{\mathrm F}_{\mathrm M}T.
+$$
+
+示教对准状态定义为
+
+$$
+{}^{\mathrm F}_{\mathrm M}T^\star=I.
+$$
+
+因此，可由示教对准 attachment 位姿定义固定 female interface 位姿：
+
+$$
+{}^{\mathrm B}_{\mathrm F}T
+=
+{}^{\mathrm B}_{\mathrm A}T^\star
+{}^{\mathrm A}_{\mathrm M}T.
+$$
+
+实际采样时，male interface 位姿为
+
+$$
+{}^{\mathrm B}_{\mathrm M}T(t)
+=
+{}^{\mathrm B}_{\mathrm A}T(t)
+{}^{\mathrm A}_{\mathrm M}T,
+$$
+
+从而
+
+$$
+{}^{\mathrm F}_{\mathrm M}T(t)
+=
+\left({}^{\mathrm B}_{\mathrm F}T\right)^{-1}
+{}^{\mathrm B}_{\mathrm M}T(t).
+$$
+
+离线接触流形坐标定义为
+
+$$
+\lambda_{\mathrm{FM}}(t)
+=
+\operatorname{Log}
+\left({}^{\mathrm F}_{\mathrm M}T(t)\right)^\vee
+\in\mathbb R^6.
+$$
+
+### 9.1 现有名称的兼容关系
+
+当前仿真、代码和数据中的名称按下表解释：
+
+| 现有名称 | 统一语义 |
+| --- | --- |
+| `P`、`peg`、`pig` | $\{\mathrm M\}$，male-interface frame |
+| `H`、`hole` | $\{\mathrm F\}$，female-interface frame |
+| `H_T_P` | ${}^{\mathrm F}_{\mathrm M}T$ |
+| `aligned_h_T_p` | 对准状态 ${}^{\mathrm F}_{\mathrm M}T^\star$ |
+
+在 `contact_manifold_builder`、仿真数据和历史 CSV 完成兼容迁移之前，不直接删除
+这些旧字段。新文档优先使用 male/female 术语，并在首次出现时给出旧名称映射。
+
+## 10. 实施检查项
+
+后续修改代码、配置或数据格式时，至少检查以下恒等关系：
+
+1. 坐标变换闭合：
+
+   $$
+   {}^{X}_{Z}T
+   =
+   {}^{X}_{Y}T\,{}^{Y}_{Z}T.
+   $$
+
+2. 导纳零偏移：
+
+   $$
+   \lambda_\Delta=0
+   \Longleftrightarrow T_\Delta=I
+   \Longleftrightarrow T_c=T_r.
+   $$
+
+3. 跟踪零误差：
+
+   $$
+   \lambda_{\mathrm{trk}}=0
+   \Longleftrightarrow T_{\mathrm{trk}}=I
+   \Longleftrightarrow T=T_c.
+   $$
+
+4. 接口对准：
+
+   $$
+   {}^{\mathrm F}_{\mathrm M}T=I.
+   $$
+
+5. wrench/twist 功率不变：
+
+   $$
+   F_s^\top V_s=F_b^\top V_b.
+   $$
+
+6. 所有六维数组均明确声明采用
+   `[x, y, z, rx, ry, rz]` 或 `[fx, fy, fz, nx, ny, nz]` 顺序。
+
+## 11. 参考资料
+
+- John J. Craig, [*Introduction to Robotics: Mechanics and Control*](https://www.pearson.com/en-us/subject-catalog/p/nonlinear-systems/P200000003304/9780130673893),
+  Pearson.
+- Kevin M. Lynch and Frank C. Park, [*Modern Robotics: Mechanics, Planning,
+  and Control*](https://hades.mech.northwestern.edu/images/0/0c/MR-tablet-v2.pdf).
+- [Kim 等，*Impedance Control Design Framework Using Commutative Map Between
+  SE(3) and se(3)*](<../ref/Kim 等 - Impedance Control Design Framework Using Commutative Map Between SE(3) and se(3).pdf>).
+- [任启明，《面向空间在轨装配的几何柔顺控制与轨迹规划方法研究》](<../ref/任启明论文终稿.pdf>).
