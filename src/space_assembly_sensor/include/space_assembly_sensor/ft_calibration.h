@@ -73,8 +73,8 @@ bool summarizeFtSensorStaticWindow(
 /**
  * @brief 标定时固定的几何参数。
  *
- * R_T_S 表示将传感器坐标系 {S} 中的向量转到 TCP 坐标系 {T}=attachment；
- * p_T_S 表示传感器测量原点相对 {T} 原点的位置，表达在 {T} 中。
+ * R_A_S 表示将传感器坐标系 {S} 中的向量转到 TCP 坐标系 {A}=attachment；
+ * p_A_S 表示传感器测量原点相对 {A} 原点的位置，表达在 {A} 中。
  */
 struct FtSensorCalibrationConfig
 {
@@ -100,7 +100,7 @@ struct FtSensorCalibrationDatasetIdentity
 /**
  * @brief 多姿态静态标定结果。
  *
- * 质量、质心和等效 wrench 零偏均表达在 TCP 坐标系 {T}=attachment。
+ * 质量、质心和等效 wrench 零偏均表达在 TCP 坐标系 {A}=attachment。
  */
 struct FtSensorCalibrationResult
 {
@@ -122,7 +122,7 @@ struct FtSensorCalibrationResult
 };
 
 /**
- * @brief 表达在 TCP 坐标系 {T}=attachment 的六维力。
+ * @brief 表达在 TCP 坐标系 {A}=attachment 的六维力。
  */
 struct FtSensorWrenchTcp
 {
@@ -130,7 +130,7 @@ struct FtSensorWrenchTcp
     Eigen::Vector3d torque = Eigen::Vector3d::Zero();
 };
 
-// 将传感器原始 wrench 从 {S} 转换到 {T}=attachment。
+// 将传感器原始 wrench 从 {S} 转换到 {A}=attachment。
 FtSensorWrenchTcp transformFtSensorWrenchToTcp(const FtSensorCalibrationConfig& config,
                                                const Eigen::Vector3d& force_sensor,
                                                const Eigen::Vector3d& torque_sensor);
@@ -152,7 +152,7 @@ bool writeFtSensorCalibrationResultYaml(
     const FtSensorCalibrationResult& result,
     std::string* detail);
 
-// 扣除零偏和工具重力，返回表达在 {T} 中的接触 wrench。
+// 扣除零偏和工具重力，返回表达在 {A} 中的接触 wrench。
 FtSensorWrenchTcp compensateFtSensorWrench(const FtSensorCalibrationConfig& config,
                                            const FtSensorCalibrationResult& calibration,
                                            const Eigen::Matrix3d& rotation_base_tcp,

@@ -39,8 +39,8 @@ planner_command_sender
 控制器每周期执行：
 
 1. 读取 `q_d`、TCP pose、body Jacobian 和 body twist。
-2. 采样当前 nominal 轨迹；无轨迹时使用锁存的静态 TCP。
-3. 将补偿后的 contact wrench 转换到当前 nominal frame。
+2. 采样当前 reference 轨迹；无轨迹时使用锁存的静态 attachment 位姿作为参考。
+3. 将补偿后的 contact wrench 转换到当前 reference attachment frame。
 4. 执行启动时选定的 `decoupled` 或 `se3` 导纳算法。
 5. 用固定阻尼 DLS 计算关节速度并积分关节位置参考。
 6. 通过 `PositionJointInterface` 下发位置命令。
@@ -54,43 +54,58 @@ tools/start_control_stack.sh admittance_algorithm:=se3
 
 ## 轨迹语义
 
-业务 TCP 默认为 `attachment`：
+业务 TCP 默认为 attachment frame $\{\mathrm A\}$：
 
 ```text
-T_O_attachment = T_O_EE * T_EE_attachment
+transform_base_attachment
+  = transform_base_ee * transform_ee_attachment
 ```
 
-controller、planner、FT 补偿和 recorder 都读取 `robot.yaml/tcp`。轨迹点包含 TCP pose、body twist 和 body acceleration；这些运动学量表达在 TCP 坐标系。导纳把轨迹作为时变 nominal：
+controller、planner、FT 补偿和 recorder 都读取 `robot.yaml/tcp`。轨迹点包含 TCP pose、body twist 和 body acceleration；这些运动学量表达在 TCP 坐标系。导纳把轨迹作为时变 reference：
 
 ```text
-T_admitted = T_trajectory * T_compliance
+transform_base_compliant_attachment
+  = transform_base_reference_attachment * transform_reference_compliant
 ```
 
-柔顺偏移只由补偿后的 FT contact wrench 驱动。未收到轨迹、轨迹取消或不保持末点的轨迹结束后，当前实际 TCP 会成为新的静态 nominal。
+即 $T_c=T_rT_\Delta$。柔顺偏移只由补偿后的 FT contact wrench 驱动。
+未收到轨迹、轨迹取消或不保持末点的轨迹结束后，当前实际 attachment 位姿会成为
+新的静态 reference。
 
 benchmark 是唯一带有前置 `joint_ptp` 元数据的混合轨迹。该阶段由 controller
-直接采样七关节五次时间律，不计算导纳或 DLS；达到预接近点后重锦定关节
+直接采样七关节五次时间律，不计算导纳或 DLS；达到预接近点后重新锚定关节
 参考积分器，再切回上述笛卡尔导纳链路。`ReferenceTrajectory.points` 始终覆盖
 完整时间轴，因此 recorder 仍能记录前后两段的期望 TCP 位姿。
 
 离线接触流形使用独立的物理接口坐标：
 
 ```text
-O = panda_link0
-T = attachment
-P = pig
-H = hole
+B = panda_link0
+A = attachment
+M = male interface，当前 frame id 为 pig
+F = female interface，当前 frame id 为 hole
 
-O_T_P(t) = O_T_attachment(t) attachment_T_P
-H_T_P(t) = inverse(O_T_H) O_T_P(t)
+transform_base_male(t)
+  = transform_base_attachment(t) * transform_attachment_male
+transform_female_male(t)
+  = inverse(transform_base_female) * transform_base_male(t)
 ```
 
-`benchmark.ground_truth_target` 是对准状态下的 `O_T_attachment*`，不是 hole
-位姿。真机把示教对准状态定义为 `H_T_P*=I`，因此系统通过
-`O_T_H = O_T_attachment* attachment_T_P` 定义固定 hole 位姿。
-两个 `spiral_collection_*` profile 在 `H/P` 中规划后换算为 attachment 轨迹；
-`experiment_recorder` 则从实际 attachment FK 恢复 `H_T_P`，保证 CSV 与仿真采集
-程序规范化后的离线输出使用同一坐标语义。安装平移外参为空时，仅这两条正式采集路径 fail closed。
+`benchmark.aligned_attachment_pose` 是对准状态下的
+$^{\mathrm B}_{\mathrm A}T^\star$，不是 female interface 位姿。真机把示教对准
+状态定义为 $^{\mathrm F}_{\mathrm M}T^\star=I$，因此系统通过
+
+$$
+{}^{\mathrm B}_{\mathrm F}T
+=
+{}^{\mathrm B}_{\mathrm A}T^\star
+{}^{\mathrm A}_{\mathrm M}T
+$$
+
+定义固定 female frame。两个 `spiral_collection_*` profile 在 female/male frame
+中规划后换算为 attachment 轨迹；`experiment_recorder` 则从实际 attachment FK
+恢复 $^{\mathrm F}_{\mathrm M}T$，保证 CSV 与仿真采集程序规范化后的离线输出
+使用同一坐标语义。安装平移外参为空时，仅这两条正式采集路径 fail closed。
 
 ## 实时边界
 
@@ -145,6 +160,7 @@ sensor、command 和 recorder 使用各自命名空间下的只读配置快照�
 `experiment.launch` 默认只写实验时序。传入
 `contact_manifold_collection:=true` 后额外按 0.01 s 记录两个螺旋profile每个episode
 的stage1/stage2内接触力绝对范数处于 `[1.0, 3.0] N` 的有效接触状态下的
-`Log(H_T_P)` 到 `offline_data.csv`；
-其中示教对准状态固定为 `H_T_P=I`。该文件直接兼容 `ref/pose_estimation`，流形构建
-仍由参考仓库负责。
+$\lambda_{\mathrm{FM}}=\operatorname{Log}({}^{\mathrm F}_{\mathrm M}T)^\vee$
+到 `offline_data.csv`；其中示教对准状态固定为
+$^{\mathrm F}_{\mathrm M}T=I$。CSV 为直接兼容 `ref/pose_estimation`，继续使用
+`xi_*` 历史列名；其数值就是本文的 $\lambda_{\mathrm{FM}}$。流形构建仍由参考仓库负责。

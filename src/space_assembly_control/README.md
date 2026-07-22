@@ -70,4 +70,4 @@ roslaunch space_assembly_bringup control.launch \
 
 未知键、缺失键或非法数值会使初始化失败。初始化还会等待 `/space_assembly/hardware/safety_status` 并校验机器人身份与 load ready；这些检查均不进入实时周期。
 
-所有导纳参数顺序为 `[x, y, z, rx, ry, rz]`。静态导纳沿锁存的 TCP frame 定义；轨迹导纳沿当前 nominal TCP frame 定义。FT contact wrench 只驱动导纳外环。
+所有导纳参数顺序为 `[x, y, z, rx, ry, rz]`。静态导纳沿锁存的 attachment reference frame 定义；轨迹导纳沿当前时变 reference frame 定义。FT contact wrench 只驱动导纳外环。

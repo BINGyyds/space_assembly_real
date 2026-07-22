@@ -15,7 +15,7 @@ feedback 开关。两种算法都保持 measured/contact wrench 与 torque 路�
 
 - `ft_sensor_raw_publisher` 使用厂商 SDK 读取 HPS74B 数据，并发布为 `space_assembly_msgs/FtWrenchStamped`。
 - SDK 原始数据按手册视为 `kgf / kgf*m`，节点内部使用 `g = 9.80665` 转换为 `N / N*m`。
-- 传感器相对正式 TCP `{T}=attachment` 的安装变换由 CAD 给出并固定。
+- 传感器相对正式 TCP `{A}=attachment` 的安装变换由 CAD 给出并固定。
 - 标定只求解负载质量、质心、力零偏和力矩零偏。
 - 补偿后的接触 wrench 发布到 topic，用于 Foxglove、接触检测和实验记录；控制器不订阅该 measured wrench。
 
@@ -26,21 +26,23 @@ feedback 开关。两种算法都保持 measured/contact wrench 与 torque 路�
 ```text
 {S}  六维力传感器坐标系
 {E}  Franka O_T_EE，对应 Franka 硬件接口直接提供的末端坐标系
-{T}  attachment，后续姿态采集、柔顺和 FT sensor 补偿统一使用的 TCP 坐标系
-{O}  Franka base/world 坐标系
+{A}  attachment，后续姿态采集、柔顺和 FT sensor 补偿统一使用的 TCP 坐标系
+{B}  Franka Base 坐标系
 ```
 
 配置参数：
 
 ```text
-frames.tcp.rotation_ee_tcp          R_E_T，将 TCP {T} 中的向量转到 Franka O_T_EE {E}
-frames.tcp.position_ee_tcp          p_E_T，TCP 原点相对 {E} 原点的位置，表达在 {E}
-frames.sensor.rotation_tcp_sensor   R_T_S，将 {S} 中的向量转到 {T}
-frames.sensor.position_tcp_sensor   p_T_S，传感器测量原点相对 {T} 原点的位置，表达在 {T}
-gravity.base                        {O} 中的重力向量，默认 [0, 0, -9.80665]
+frames.tcp.rotation_ee_tcp          R_E_A，将 attachment {A} 中的向量转到 {E}
+frames.tcp.position_ee_tcp          p_E_A，{A} 原点相对 {E} 原点的位置，表达在 {E}
+frames.sensor.rotation_tcp_sensor   R_A_S，将 {S} 中的向量转到 {A}
+frames.sensor.position_tcp_sensor   p_A_S，传感器测量原点相对 {A} 原点的位置，表达在 {A}
+gravity.base                        {B} 中的重力向量，默认 [0, 0, -9.80665]
 ```
 
-默认 `T_E_T` 来自 MuJoCo 模型中的 `attachment`：相对 `O_T_EE` 沿 z 平移 `0.107 m`，并绕 z 旋转约 `135 deg`。如果 CAD 给的是传感器相对法兰或其他工具系的安装值，需要先统一到 `{T}=attachment`。
+默认 $^{\mathrm E}_{\mathrm A}T$ 来自 MuJoCo 模型中的 `attachment`：相对
+`O_T_EE` 沿 z 平移 `0.107 m`，并绕 z 旋转约 `135 deg`。如果 CAD 给的是传感器
+相对法兰或其他工具系的安装值，需要先统一到 `{A}=attachment`。
 
 ## Topic 接口
 
@@ -185,10 +187,12 @@ tools/start_ft_contact_publisher.sh
 补偿公式为：
 
 ```text
-wrench_contact_T = wrench_raw_T - wrench_bias_T - wrench_gravity_T
+wrench_contact_A = wrench_raw_A - wrench_bias_A - wrench_gravity_A
 ```
 
-其中重力 wrench 根据当前 `O_T_EE * T_EE_attachment`、标定质量和 `{T}` 中的质心实时计算。
+其中重力 wrench 根据当前
+$^{\mathrm B}_{\mathrm E}T{}^{\mathrm E}_{\mathrm A}T$、标定质量和 `{A}` 中的
+质心实时计算。`O_T_EE` 只保留为 libfranka API 字段名。
 
 补偿后的 contact wrench 会做一阶低通滤波，参数在 `experiment.yaml` 中配置：
 
@@ -217,7 +221,7 @@ Franka 位姿同样使用 50 ms source/receipt TTL，并在 FT source stamp 两�
 容量受限的两级 pending 队列最多等待 50 ms；硬件 epoch/时钟/gap 变化会清除
 旧 pending，边界点不会跨断流或 source frame 跳变插值。
 
-轨迹消息只包含 pose、body twist 和 body acceleration，不携带力命令。轨迹激活时，contact wrench 会转换到当前 nominal TCP frame 后驱动柔顺偏移。
+轨迹消息只包含 pose、body twist 和 body acceleration，不携带力命令。轨迹激活时，contact wrench 会转换到当前 reference attachment frame 后驱动柔顺偏移。
 
 ## 验证
 

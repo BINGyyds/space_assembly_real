@@ -701,10 +701,10 @@ bool readRequiredTcpFrameParameters(const ros::NodeHandle &node_handle,
 }
 
 /**
- * @brief 将 Franka O_T_EE 位姿转换为 TCP 位姿。
- * @param transform_base_ee base/world 到 Franka O_T_EE 的齐次变换 T_O_E。
- * @param transform_ee_tcp Franka O_T_EE 到 TCP 的固定齐次变换 T_E_T。
- * @return base/world 到 TCP 的齐次变换 T_O_T = T_O_E * T_E_T。
+ * @brief 将 Franka ^B_E T 位姿转换为 attachment 位姿。
+ * @param transform_base_ee Franka Base 到 {E} 的齐次变换。
+ * @param transform_ee_tcp {E} 到 attachment {A} 的固定齐次变换。
+ * @return ^B_A T = ^B_E T * ^E_A T。
  */
 Eigen::Matrix4d transformBaseTcp(const Eigen::Matrix4d &transform_base_ee,
                                  const Eigen::Matrix4d &transform_ee_tcp) {
@@ -811,8 +811,8 @@ lie_group::Vector6d vectorFromAccel(const geometry_msgs::Accel &acceleration) {
 /**
  * @brief 将 ROS Wrench 转换为内部 6 维向量。
  * @param wrench ROS Wrench 消息字段。
- * @return 顺序为 [force_x, force_y, force_z, torque_x, torque_y, torque_z]
- * 的向量。
+ * @return 内部顺序为 [f_x, f_y, f_z, n_x, n_y, n_z]；ROS 固定字段
+ * torque 对应本文力矩分量 n。
  */
 lie_group::Vector6d vectorFromWrench(const geometry_msgs::Wrench &wrench) {
   lie_group::Vector6d output = lie_group::Vector6d::Zero();

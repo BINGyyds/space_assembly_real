@@ -1,8 +1,8 @@
 # 坐标系与符号约定
 
 > 状态：统一符号基线。本文规定论文、设计文档和后续实现应采用的记号；
-> 当前代码、配置和历史 CSV 中仍可能存在 `O`、`H_T_P`、`pig`、`hole`
-> 等兼容名称，不代表迁移已经完成。
+> `O_T_EE`、ROS `Wrench.torque`、`pig`/`hole` frame id 及历史 CSV 的
+> `H_T_P`/`xi_*` 属于明确保留的外部兼容名称；仓库内部语义使用本文约定。
 
 ## 1. 参考体系与取舍
 
@@ -357,9 +357,9 @@ $$
 
 | 图中符号 | 本文符号 | 当前实现 |
 | --- | --- | --- |
-| $T$ | $T_\Delta=T_r^{-1}T_c$ | `offset` |
-| $\lambda$ | $\lambda_\Delta$ | `displacement_` |
-| $\dot\lambda$ | $\dot\lambda_\Delta$ | `velocity_` |
+| $T$ | $T_\Delta=T_r^{-1}T_c$ | `transform_reference_compliant` |
+| $\lambda$ | $\lambda_\Delta$ | `lambda_delta_` |
+| $\dot\lambda$ | $\dot\lambda_\Delta$ | `lambda_delta_dot_` |
 | $\ddot\lambda$ | $\ddot\lambda_\Delta$ | `candidate_acceleration` |
 
 #### 5.2.2 左侧：left translation 与 body twist
@@ -417,9 +417,9 @@ V_{c/r,b}
 \operatorname{dexp}_{-\lambda_\Delta}\dot\lambda_\Delta.
 $$
 
-该量是 $T_\Delta$ 的 body twist，表达在 compliant/admitted frame
-$\{\mathrm A_c\}$。当前代码在构造 admitted body twist 时执行
-`dexpTransform(-displacement) * velocity`，正是图左侧的映射。
+该量是 $T_\Delta$ 的 body twist，表达在 compliant frame
+$\{\mathrm A_c\}$。当前代码在构造 compliant body twist 时执行
+`dexpTransform(-lambda_delta) * lambda_delta_dot`，正是图左侧的映射。
 
 #### 5.2.3 右侧：right translation 与 spatial twist
 
@@ -476,8 +476,8 @@ V_{c/r,s}
 \operatorname{dexp}_{\lambda_\Delta}\dot\lambda_\Delta.
 $$
 
-该量是 $T_\Delta$ 的 spatial twist，表达在 nominal/reference frame
-$\{\mathrm A_r\}$。当前导纳输入 wrench 也表达在 nominal frame，因此导纳
+该量是 $T_\Delta$ 的 spatial twist，表达在 reference frame
+$\{\mathrm A_r\}$。当前导纳输入 wrench 也表达在 reference frame，因此导纳
 动力学采用图右侧的 $\operatorname{dexp}_{\lambda_\Delta}$ 映射。
 
 #### 5.2.4 两侧之间的关系
@@ -514,7 +514,7 @@ $$
 
 #### 5.2.5 为什么当前代码同时使用正、负 `dexp`
 
-当前导纳动力学的参数和输入 wrench 都定义在 nominal frame
+当前导纳动力学的参数和输入 wrench 都定义在 reference frame
 $\{\mathrm A_r\}$。与该 wrench 功率配对的是图右侧的 relative spatial twist：
 
 $$
@@ -566,22 +566,22 @@ $$
 因此，当前 `se3` 导纳动力学中使用：
 
 ```text
-dexpTransform(displacement)
-dexpDotTransform(displacement, velocity)
+dexpTransform(lambda_delta)
+dexpDotTransform(lambda_delta, lambda_delta_dot)
 ```
 
 即图右侧的 $\operatorname{dexp}_{\lambda_\Delta}$ 和
 $\frac{d}{dt}\operatorname{dexp}_{\lambda_\Delta}$。
 
-另一方面，DLS 接口需要 compliant frame 下的 admitted body twist，因此重建
+另一方面，DLS 接口需要 compliant frame 下的 body twist，因此重建
 输出时使用：
 
 ```text
-dexpTransform(-displacement) * velocity
+dexpTransform(-lambda_delta) * lambda_delta_dot
 ```
 
 即图左侧的 $\operatorname{dexp}_{-\lambda_\Delta}\dot\lambda_\Delta$。两处正负号对应的是同一
-相对运动在 nominal frame 和 compliant frame 下的两种表达，不是重复计算，也
+相对运动在 reference frame 和 compliant frame 下的两种表达，不是重复计算，也
 不是符号冲突。
 
 #### 5.2.6 “translation”与离散更新方向不要混淆
@@ -782,7 +782,7 @@ $$
 s(t),\qquad\dot s(t),\qquad\ddot s(t).
 $$
 
-标定得到的真实对准 attachment 目标写为
+示教标定并批准使用的对准 attachment 位姿写为
 
 $$
 {}^{\mathrm B}_{\mathrm A}T^\star,
@@ -796,7 +796,9 @@ $$
 
 所有基于视觉估计生成的 benchmark 或接近轨迹，应明确由
 ${}^{\mathrm B}_{\mathrm A}\widehat{T}^{\star}$ 构造，而不能把估计目标继续命名为
-`ground_truth_target`。
+`ground_truth_target`。配置字段使用 `aligned_attachment_pose`，代码变量使用
+`transform_base_aligned_attachment` 和
+`transform_base_estimated_aligned_attachment`。
 
 ## 9. Male/Female 接口与接触流形
 
@@ -858,7 +860,7 @@ $$
 
 ### 9.1 现有名称的兼容关系
 
-当前仿真、代码和数据中的名称按下表解释：
+当前仿真和历史数据中的名称按下表解释：
 
 | 现有名称 | 统一语义 |
 | --- | --- |
@@ -867,8 +869,36 @@ $$
 | `H_T_P` | ${}^{\mathrm F}_{\mathrm M}T$ |
 | `aligned_h_T_p` | 对准状态 ${}^{\mathrm F}_{\mathrm M}T^\star$ |
 
-在 `contact_manifold_builder`、仿真数据和历史 CSV 完成兼容迁移之前，不直接删除
-这些旧字段。新文档优先使用 male/female 术语，并在首次出现时给出旧名称映射。
+真机 `offline_data.csv` 为直接兼容 `ref/pose_estimation`，仍写出
+`index,xi_x,...,xi_rz`；这里整组六维 `xi_*` 数值就是
+$\lambda_{\mathrm{FM}}$。`metadata.yaml` 使用 canonical male/female 名称说明该
+别名。在 `contact_manifold_builder`、仿真数据和历史 CSV 完成兼容迁移之前，不
+删除这些外部字段。
+
+### 9.2 代码与接口边界
+
+- C++ 变换变量统一使用 `transform_<reference>_<body>`；局部上下文不足时不得只写
+  `target_transform` 或 `error_transform`。
+- 配置字段使用 `attachment`、`male`、`female` 完整名称；实际 frame id 继续为
+  `attachment`、`pig`、`hole`。
+- `O_T_EE` 只在 libfranka 消息/API 边界出现，进入仓库后解释为
+  `transform_base_ee`。
+- ROS `geometry_msgs/Wrench.torque` 是固定消息字段；进入六维向量和新 CSV 后解释为
+  $n$，顺序为 `[fx, fy, fz, nx, ny, nz]`。
+- 旧 benchmark 的 `ground_truth_target.csv` 只读兼容；新记录写
+  `aligned_attachment_pose.csv`。
+
+schema v2 的配置迁移如下：
+
+| schema v1 | schema v2 |
+| --- | --- |
+| `pose_error_gain` | `tracking_error_gain` |
+| `ground_truth_target` | `aligned_attachment_pose` |
+| `parent_frame_id` | `attachment_frame_id` |
+| `peg_frame_id` | `male_frame_id` |
+| `hole_frame_id` | `female_frame_id` |
+| `rotation_attachment_peg` | `rotation_attachment_male` |
+| `position_attachment_peg` | `position_attachment_male` |
 
 ## 10. 实施检查项
 

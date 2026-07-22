@@ -178,7 +178,7 @@ namespace tcp_frame {
  * @brief TCP 坐标系配置。
  *
  * 本仓库约定 Franka 硬件接口直接给出的末端坐标系为 {E}=O_T_EE，
- * 实际任务 TCP 为 {T}=attachment。transform_ee_tcp 表示 T_E_T。
+ * 实际任务 TCP 为 {A}=attachment。transform_ee_tcp 表示 ^E_A T。
  */
 struct TcpFrameConfig {
   std::string frame_id = "attachment";
@@ -202,10 +202,10 @@ bool readRequiredTcpFrameParameters(const ros::NodeHandle &node_handle,
                                     std::string *detail);
 
 /**
- * @brief 将 O_T_EE 转换为 O_T_TCP。
- * @param transform_base_ee Franka base/world 到 O_T_EE 的齐次变换。
- * @param transform_ee_tcp O_T_EE 到 TCP 的固定齐次变换。
- * @return Franka base/world 到 TCP 的齐次变换。
+ * @brief 将 ^B_E T 转换为 ^B_A T。
+ * @param transform_base_ee Franka Base 到 {E} 的齐次变换。
+ * @param transform_ee_tcp {E} 到 attachment {A} 的固定齐次变换。
+ * @return Franka Base 到 attachment {A} 的齐次变换。
  */
 Eigen::Matrix4d transformBaseTcp(const Eigen::Matrix4d &transform_base_ee,
                                  const Eigen::Matrix4d &transform_ee_tcp);

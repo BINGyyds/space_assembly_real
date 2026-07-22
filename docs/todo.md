@@ -1,7 +1,7 @@
 1. [x] FT sensor 示教/关节目标标定，并发布补偿后的 contact wrench。
 2. [x] 完成六包重构、类型化轨迹命令、固定配置根和统一 trajectory sampler。
 3. [x] 修正 body/world 几何 twist 语义、轨迹启动延迟和螺旋首末连续性。
-4. [ ] 测量并填写 `attachment_T_P` 平移，随后执行真机离线流形采集。
+4. [ ] 测量并填写 `position_attachment_male`，随后执行真机离线流形采集。
 
 
 ## 真机离线接触流形采集
@@ -9,7 +9,7 @@
 数据采集节点已经统一放入 C++ 包 `space_assembly_runtime`；当前先记录论文实验所需的最小数据，不做在线 estimator 闭环：
 
 - `contact_detector`：订阅 `/space_assembly/ft_sensor/contact_wrench`，基于补偿后的 force norm 输出接触状态。
-- `experiment_recorder`：订阅 Franka state、reference trajectory、contact wrench 和 contact state，按 0.01 s 写时序；正式采集时额外写 `Log(H_T_P)`。
+- `experiment_recorder`：订阅 Franka state、reference trajectory、contact wrench 和 contact state，按 0.01 s 写时序；正式采集时额外写 $\lambda_{\mathrm{FM}}=\operatorname{Log}({}^{\mathrm F}_{\mathrm M}T)^\vee$。
 - `contact_manifold_builder` 不在本仓库重复实现，继续使用已通过仿真验证的 `ref/pose_estimation`。
 
 第一版接触判断策略：
@@ -22,8 +22,8 @@
 数据输出：
 
 - `robot_timeseries.csv`：实际/期望/误差 attachment 位姿、contact wrench、force norm 和 contact flag。
-- `offline_data.csv`：stage1/stage2 接触期间按 0.01 s 保存 `index + Log(H_T_P)`，列与仿真采集程序一致。
-- `metadata.yaml`：保存 run id、H/P frame、`O_T_H`、`attachment_T_P`、对准 `H_T_P*` 和记录周期。
+- `offline_data.csv`：stage1/stage2 接触期间按 0.01 s 保存 `index + lambda_fm`；为兼容仿真采集程序，列名仍使用 `xi_*`。
+- `metadata.yaml`：保存 run id、female/male frame、$^{\mathrm B}_{\mathrm F}T$、$^{\mathrm A}_{\mathrm M}T$、对准 $^{\mathrm F}_{\mathrm M}T^\star=I$ 和记录周期。
 
 现场流程：
 
@@ -71,7 +71,7 @@ C++ 优先原则：
 - 无接触时 `contact=false`。
 - 手动推力超过阈值后 `contact=true`。
 - 运行轨迹时 `robot_timeseries.csv` 连续记录。
-- stage1/stage2 接触期间 `offline_data.csv` 按记录周期追加有效 `H_T_P` 样本。
+- stage1/stage2 接触期间 `offline_data.csv` 按记录周期追加有效 $\lambda_{\mathrm{FM}}$ 样本。
 - 所有数据采集节点不连接 FCI，不影响 `franka_control` 和导纳控制器。
 
 
@@ -134,14 +134,14 @@ SE(3) 导纳控制放在最底层，作为所有方法共享的执行层。它�
 
 ## 3. 实验对象与坐标定义
 
-实验对象只做一个特定对接接口是可以的，但这个接口必须被做深。你需要把它定义成一个真实任务接口，而不是一个随手设计的 peg-in-hole 样件。
+实验对象只做一个特定对接接口是可以的，但这个接口必须被做深。你需要把它定义成一个真实任务接口，而不是一个随手设计的插接样件。
 
 建议在实验开始前固定以下内容：
 
 | 项目 | 要求 |
 |---|---|
 | 接口几何 | 使用空间望远镜模块化装配背景下的等效接口，例如异形导向销、限位槽、防错键、定位凸台等 |
-| CAD 模型 | 仿真和论文中使用同一套 CAD，明确 peg frame、hole frame、TCP frame |
+| CAD 模型 | 仿真和论文中使用同一套 CAD，明确 male、female、attachment frame |
 | 间隙 | 尽量给出名义 clearance；如果能做不同间隙样件更好，但不是必须 |
 | 倒角/导向结构 | 保持真实装配接口合理性，避免无倒角导致完全不可插 |
 | 真机夹具 | 保证孔端固定可靠，同时允许“重新装夹”实验来验证校准作用 |
@@ -170,19 +170,19 @@ runs/
 
 | 文件 | 内容 |
 |---|---|
-| `metadata.yaml` | H/P frame、`O_T_H`、`attachment_T_P`、`H_T_P*=I` 坐标约定和记录周期 |
+| `metadata.yaml` | female/male frame、$^{\mathrm B}_{\mathrm F}T$、$^{\mathrm A}_{\mathrm M}T$、$^{\mathrm F}_{\mathrm M}T^\star=I$ 坐标约定和记录周期 |
 | `robot_timeseries.csv` | 时间戳、实际 TCP 位姿、期望 TCP 位姿、跟踪误差、compensated wrench、force norm、contact flag |
-| `offline_data.csv` | 与仿真一致的 `index + Log(H_T_P)`，直接交给 `ref/pose_estimation` |
+| `offline_data.csv` | 与仿真兼容的 `index + xi_*`；其数值是 $\lambda_{\mathrm{FM}}$，可直接交给 `ref/pose_estimation` |
 
 采样规则与 `ref/space_assembly_contact_collection` 对齐：记录器在两个螺旋
 profile 每个 episode 的 stage1/stage2 内每 0.01 s 检查一次接触状态。实际
 FK、contact state 和对应 wrench 均有效、`in_contact=true` 且接触力绝对范数
-处于 `[1.0, 3.0] N` 时，记录当前实际 `H_T_P`。入场、轴向退出、回中和稳定
+处于 `[1.0, 3.0] N` 时，记录当前实际 $^{\mathrm F}_{\mathrm M}T$。入场、轴向退出、回中和稳定
 等待不进入离线流形；不再只取 rising edge，也不做位姿去重。真机没有直接的
 penetration 测量，因此用接触力上限排除加载过大的样本。
 
-坐标约定固定为示教对准状态 `H_T_P=I`。仿真采集程序以模型中读取的原始
-`H_T_P*` 建立规范化 hole 坐标系，规划和离线记录都在该规范坐标系中执行；
+坐标约定固定为示教对准状态 $^{\mathrm F}_{\mathrm M}T=I$。仿真采集程序以模型中读取的原始
+$^{\mathrm F}_{\mathrm M}T^\star$ 建立规范化 female frame，规划和离线记录都在该规范坐标系中执行；
 旧的未规范化仿真 CSV 不能直接与新真机数据混用。
 
 ---
