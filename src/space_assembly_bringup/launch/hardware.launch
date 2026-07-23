@@ -4,6 +4,7 @@
   <arg name="arm_id" default="$(arg robot)" />
   <arg name="load_gripper" default="false" />
   <arg name="xacro_args" default="" />
+  <arg name="franka_state_publish_rate" default="100.0" />
 
   <!-- 机器人与负载配置只有一个正式来源。 -->
   <group ns="/space_assembly/config/robot" clear_params="true">
@@ -17,6 +18,11 @@
     <arg name="load_gripper" value="$(arg load_gripper)" />
     <arg name="xacro_args" value="$(arg xacro_args)" />
   </include>
+
+  <!-- 覆盖 franka_control 的 30 Hz 默认值，供轨迹记录获得 100 Hz 实际状态。 -->
+  <param name="/franka_state_controller/publish_rate"
+         value="$(arg franka_state_publish_rate)"
+         type="double" />
 
   <!-- 仅写入末端负载；不覆盖 Franka 当前的原生碰撞行为。 -->
   <node pkg="space_assembly_runtime"
