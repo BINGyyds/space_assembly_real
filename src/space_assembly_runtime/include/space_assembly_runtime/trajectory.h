@@ -54,6 +54,12 @@ private:
   double total_duration_ = 0.0;
 };
 
+// 按笛卡尔平移/转动距离和五次时间律峰值斜率计算运动时长。
+double adaptiveQuinticDuration(
+    const Eigen::Matrix4d &start, const Eigen::Matrix4d &target,
+    double minimum_duration, double maximum_duration,
+    double maximum_translation_speed, double maximum_rotation_speed);
+
 } // namespace space_assembly_runtime
 // 笛卡尔轨迹构建器
 

@@ -21,6 +21,7 @@
 
 #include "space_assembly_runtime/contact_manifold.h"
 #include "space_assembly_runtime/recording.h"
+#include "space_assembly_runtime/trajectory.h"
 
 namespace {
 
@@ -36,6 +37,12 @@ constexpr const char *kExperimentConfigRoot =
 
 struct CollectionProfileTiming {
   double entry_duration = 0.0;
+  double preapproach_z = 0.0;
+  double approach_duration = 0.0;
+  double transfer_min_duration = 0.0;
+  double transfer_max_duration = 0.0;
+  double transfer_max_translation_speed = 0.0;
+  double transfer_max_rotation_speed = 0.0;
   double exploration_duration = 0.0;
   double recovery_duration = 0.0;
   double settle_duration = 0.0;
@@ -186,7 +193,11 @@ private:
          {"spiral_collection_debug", "spiral_collection_experiment"}) {
       ros::NodeHandle spiral_node(
           experiment_node, "trajectory/profiles/" + profile_name + "/spiral");
-      double transfer_duration = 0.0;
+      double preapproach_z = 0.0;
+      double transfer_min_duration = 0.0;
+      double transfer_max_duration = 0.0;
+      double transfer_max_translation_speed = 0.0;
+      double transfer_max_rotation_speed = 0.0;
       double approach_duration = 0.0;
       double stage1_duration = 0.0;
       double stage2_duration = 0.0;
@@ -194,7 +205,15 @@ private:
       double recenter_duration = 0.0;
       double settle_duration = 0.0;
       int episodes = 0;
-      if (!spiral_node.getParam("transfer_duration", transfer_duration) ||
+      if (!spiral_node.getParam("preapproach_z", preapproach_z) ||
+          !spiral_node.getParam("transfer_min_duration",
+                                transfer_min_duration) ||
+          !spiral_node.getParam("transfer_max_duration",
+                                transfer_max_duration) ||
+          !spiral_node.getParam("transfer_max_translation_speed",
+                                transfer_max_translation_speed) ||
+          !spiral_node.getParam("transfer_max_rotation_speed",
+                                transfer_max_rotation_speed) ||
           !spiral_node.getParam("approach_duration", approach_duration) ||
           !spiral_node.getParam("stage1_duration", stage1_duration) ||
           !spiral_node.getParam("stage2_duration", stage2_duration) ||
@@ -202,7 +221,15 @@ private:
           !spiral_node.getParam("recenter_duration", recenter_duration) ||
           !spiral_node.getParam("settle_duration", settle_duration) ||
           !spiral_node.getParam("episodes", episodes) ||
-          !std::isfinite(transfer_duration) || transfer_duration <= 0.0 ||
+          !std::isfinite(preapproach_z) || preapproach_z <= 0.0 ||
+          !std::isfinite(transfer_min_duration) ||
+          transfer_min_duration <= 0.0 ||
+          !std::isfinite(transfer_max_duration) ||
+          transfer_max_duration < transfer_min_duration ||
+          !std::isfinite(transfer_max_translation_speed) ||
+          transfer_max_translation_speed <= 0.0 ||
+          !std::isfinite(transfer_max_rotation_speed) ||
+          transfer_max_rotation_speed <= 0.0 ||
           !std::isfinite(approach_duration) || approach_duration <= 0.0 ||
           !std::isfinite(stage1_duration) || stage1_duration <= 0.0 ||
           !std::isfinite(stage2_duration) || stage2_duration <= 0.0 ||
@@ -214,7 +241,13 @@ private:
                                  profile_name + " has invalid timing");
       }
       CollectionProfileTiming timing;
-      timing.entry_duration = transfer_duration + approach_duration;
+      timing.preapproach_z = preapproach_z;
+      timing.approach_duration = approach_duration;
+      timing.transfer_min_duration = transfer_min_duration;
+      timing.transfer_max_duration = transfer_max_duration;
+      timing.transfer_max_translation_speed =
+          transfer_max_translation_speed;
+      timing.transfer_max_rotation_speed = transfer_max_rotation_speed;
       timing.exploration_duration = stage1_duration + stage2_duration;
       timing.recovery_duration = retract_duration + recenter_duration;
       timing.settle_duration = settle_duration;
@@ -316,8 +349,13 @@ private:
       for (const auto &entry : collection_profile_timings_) {
         metadata_stream_ << "  " << entry.first << ":\n";
         metadata_stream_ << "    episodes: " << entry.second.episodes << '\n';
-        metadata_stream_ << "    entry_duration: "
-                         << entry.second.entry_duration << '\n';
+        metadata_stream_ << "    entry_duration: adaptive\n";
+        metadata_stream_ << "    transfer_duration_min: "
+                         << entry.second.transfer_min_duration << '\n';
+        metadata_stream_ << "    transfer_duration_max: "
+                         << entry.second.transfer_max_duration << '\n';
+        metadata_stream_ << "    approach_duration: "
+                         << entry.second.approach_duration << '\n';
         metadata_stream_ << "    exploration_duration: "
                          << entry.second.exploration_duration << '\n';
         metadata_stream_ << "    recovery_duration: "
@@ -423,6 +461,39 @@ private:
     active_trajectory_ = *message;
     if (active_trajectory_.header.stamp.isZero()) {
       active_trajectory_.header.stamp = ros::Time::now();
+    }
+    const auto timing_iterator =
+        collection_profile_timings_.find(active_trajectory_.trajectory_id);
+    if (timing_iterator != collection_profile_timings_.end()) {
+      CollectionProfileTiming &timing = timing_iterator->second;
+      Eigen::Matrix4d preapproach_relative = Eigen::Matrix4d::Identity();
+      preapproach_relative(2, 3) = timing.preapproach_z;
+      const Eigen::Matrix4d transform_male_attachment =
+          docking_interface_.transform_attachment_male.inverse();
+      const Eigen::Matrix4d preapproach_transform =
+          transform_base_female_ * preapproach_relative *
+          transform_male_attachment;
+      try {
+        const double transfer_duration =
+            space_assembly_runtime::adaptiveQuinticDuration(
+                transformations::transformFromPose(
+                    active_trajectory_.points.front().pose),
+                preapproach_transform, timing.transfer_min_duration,
+                timing.transfer_max_duration,
+                timing.transfer_max_translation_speed,
+                timing.transfer_max_rotation_speed);
+        timing.entry_duration = transfer_duration + timing.approach_duration;
+        ROS_INFO_STREAM("experiment_recorder: "
+                        << active_trajectory_.trajectory_id
+                        << " adaptive transfer duration = "
+                        << transfer_duration << " s");
+      } catch (const std::exception &error) {
+        ROS_ERROR_STREAM("experiment_recorder: failed to resolve adaptive "
+                         "transfer duration: "
+                         << error.what());
+        active_trajectory_valid_ = false;
+        return;
+      }
     }
     active_trajectory_valid_ = true;
   }

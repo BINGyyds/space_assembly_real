@@ -61,8 +61,14 @@ catkin build
 先检查补偿后的读数：
 
 ```bash
-sudo chmod 666 /dev/ttyUSB0
+# 终端 1：启动foxglove
+tools/start_foxglove.sh
+
+# 终端 2：启动 franka_control、设置末端负载并发布硬件 ready
 tools/start_hardware.sh
+
+# 终端 3：打开串口并发布标定补偿后的 attachment wrench
+sudo chmod 666 /dev/ttyUSB0
 tools/start_ft_contact_publisher.sh
 ```
 
@@ -77,16 +83,13 @@ tools/calibrate_ft_joint_poses.sh
 * 控制器调试
 
 ```bash
-# 终端 1：启动foxglove
-tools/start_foxglove.sh
-
-# 终端 2：启动 franka_control、设置末端负载并发布硬件 ready
+# 终端 1：启动 franka_control、设置末端负载并发布硬件 ready
 tools/start_hardware.sh
 
-# 终端 3：发布标定补偿后的 attachment wrench
+# 终端 2：发布标定补偿后的 attachment wrench
 tools/start_ft_contact_publisher.sh
 
-# 终端 4：启动导纳控制器和 Cartesian planner
+# 终端 3：启动导纳控制器和 Cartesian planner
 tools/start_control_stack.sh admittance_algorithm:=se3
 ```
 
@@ -163,17 +166,6 @@ $^{\mathrm F}_{\mathrm M}T$：真机中 female frame id 为 `hole`，male frame 
 实际 Franka FK 做相反换算并写出
 $\lambda_{\mathrm{FM}}=\operatorname{Log}({}^{\mathrm F}_{\mathrm M}T)^\vee$。
 
-真机不独立测量物理 female 位姿，而把示教对准状态下的 male frame 定义为
-`hole`，因此对准状态恒有 $^{\mathrm F}_{\mathrm M}T=I$。仿真原始 site 坐标
-先用模型中读出的对准 $^{\mathrm F}_{\mathrm M}T^\star$ 规范化，再生成同一
-坐标约定下的离线数据。`H_T_P` 与 `xi_*` 只作为参考仓库和历史 CSV 的兼容名称。
-
-当前 `robot.yaml/docking_interface/position_attachment_male` 有意保留为空。测量并填入
-三元素米制平移前，两个 `spiral_collection_*` profile 和正式流形记录都会明确拒绝启动，
-普通 benchmark、circle 和实验时序记录不受影响。
-
-外参补齐后的正式采集命令为：
-
 ```bash
 # 终端 4：0.01 s 周期记录 stage1/stage2 内的有效接触样本
 tools/record_experiment.sh \
@@ -194,8 +186,9 @@ tools/send_trajectory_command.sh trajectory:=spiral_collection_experiment
 
 两个profile都先经过H系100 mm预接近点到达10 mm采样锚点。每个episode结束后
 先保持末端XY/姿态沿H系+z退出到10 mm，再在该高度回中并稳定1 s；恢复段不写入
-`offline_data.csv`。调试版为42 s/8401点/1个episode，正式版为110 s/22001点/5个episode。
-命令结束后保持在10 mm采样锚点，不自动返回Home。
+`offline_data.csv`。当前位置到预接近点按距离自适应为2--20 s，随后固定用5 s到达
+采样锚点。调试版探索20 s、1个episode；正式版探索12 s/episode、5个episode，
+最坏总时长120 s。命令结束后保持在10 mm采样锚点，不自动返回Home。
 
 ## Reset Home
 

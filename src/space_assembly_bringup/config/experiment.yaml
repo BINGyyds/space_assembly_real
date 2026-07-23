@@ -74,23 +74,27 @@ trajectory:
         direction: cw
         start_phase: 0.0
     # 单轮保守调试：Home/当前位置 -> H系高位预接近点 -> 10 mm采样锚点；
+    # 首段按笛卡尔距离自适应为2--20 s；探索减半速度且保持两圈覆盖。
     # 探索后先沿H系+z退出，再在安全高度回到采样锚点。
     spiral_collection_debug:
       mode: spiral_exploration
       spiral:
         preapproach_z: 0.10
         sample_start_z: 0.01
-        transfer_duration: 20.0
+        transfer_min_duration: 2.0
+        transfer_max_duration: 20.0
+        transfer_max_translation_speed: 0.03
+        transfer_max_rotation_speed: 0.30
         approach_duration: 5.0
         episodes: 1
         episode_phase_step: 0.0
-        stage1_duration: 4.0
-        stage2_duration: 6.0
+        stage1_duration: 8.0
+        stage2_duration: 12.0
         stage1_z: 0.001
         stage2_z: 0.0
         stage1_radius: 0.01
         stage2_radius: 0.005
-        spiral_frequency: 0.2
+        spiral_frequency: 0.1
         stage1_rotation_amplitude: [0.0, 0.0, 0.0]
         stage2_rotation_amplitude: [0.0, 0.0, 0.0]
         rotation_frequency: [0.4, 0.4, 0.5]
@@ -98,31 +102,36 @@ trajectory:
         recenter_duration: 3.0
         settle_duration: 1.0
         random_phase: false
-    # 正式采集：5个确定性相位episode，总时长110 s、22001个轨迹点，低于
-    # controller的120 s/25000点限制；小角度姿态幅值后续按真机结果再调整。
+    # 正式采集：5个确定性相位episode；探索减速20%且保持每轮两圈。
+    # 最长总时长120 s、约24001个轨迹点，不超过controller限制。
     spiral_collection_experiment:
       mode: spiral_exploration
       spiral:
         preapproach_z: 0.10
         sample_start_z: 0.01
-        transfer_duration: 20.0
+        transfer_min_duration: 2.0
+        transfer_max_duration: 20.0
+        transfer_max_translation_speed: 0.03
+        transfer_max_rotation_speed: 0.30
         approach_duration: 5.0
         episodes: 5
         episode_phase_step: 1.2566370614359172
-        stage1_duration: 4.0
-        stage2_duration: 6.0
+        stage1_duration: 4.8
+        stage2_duration: 7.2
         stage1_z: 0.001
         stage2_z: 0.0
         stage1_radius: 0.01
         stage2_radius: 0.005
-        spiral_frequency: 0.2
+        spiral_frequency: 0.1666666666666667
         stage1_rotation_amplitude: [0.0174532925199433,
                                     0.0174532925199433,
                                     0.0349065850398866]
         stage2_rotation_amplitude: [0.00872664625997165,
                                     0.00872664625997165,
                                     0.0174532925199433]
-        rotation_frequency: [0.4, 0.4, 0.5]
+        rotation_frequency: [0.3333333333333333,
+                             0.3333333333333333,
+                             0.4166666666666667]
         retract_duration: 3.0
         recenter_duration: 3.0
         settle_duration: 1.0

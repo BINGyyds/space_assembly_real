@@ -130,6 +130,36 @@ DecoupledTrajectorySample DecoupledTrajectory::sample(double time) const {
   return sample;
 }
 
+double adaptiveQuinticDuration(
+    const Eigen::Matrix4d &start, const Eigen::Matrix4d &target,
+    double minimum_duration, double maximum_duration,
+    double maximum_translation_speed, double maximum_rotation_speed) {
+  if (!start.allFinite() || !target.allFinite() ||
+      !std::isfinite(minimum_duration) || minimum_duration <= 0.0 ||
+      !std::isfinite(maximum_duration) ||
+      maximum_duration < minimum_duration ||
+      !std::isfinite(maximum_translation_speed) ||
+      maximum_translation_speed <= 0.0 ||
+      !std::isfinite(maximum_rotation_speed) ||
+      maximum_rotation_speed <= 0.0) {
+    throw std::runtime_error("adaptive Cartesian timing parameters are invalid");
+  }
+
+  constexpr double kQuinticMaximumSlope = 1.875;
+  const double translation_distance =
+      (target.block<3, 1>(0, 3) - start.block<3, 1>(0, 3)).norm();
+  const double rotation_distance =
+      lie::logRotation(start.block<3, 3>(0, 0).transpose() *
+                       target.block<3, 3>(0, 0))
+          .norm();
+  const double required_duration =
+      std::max(kQuinticMaximumSlope * translation_distance /
+                   maximum_translation_speed,
+               kQuinticMaximumSlope * rotation_distance /
+                   maximum_rotation_speed);
+  return std::clamp(required_duration, minimum_duration, maximum_duration);
+}
+
 } // namespace space_assembly_runtime
 // 轨迹基元公共实现
 
@@ -706,7 +736,10 @@ constexpr double kPi = 3.14159265358979323846;
 struct SpiralOptions {
   double preapproach_z = 0.10;
   double sample_start_z = 0.01;
-  double transfer_duration = 20.0;
+  double transfer_min_duration = 2.0;
+  double transfer_max_duration = 20.0;
+  double transfer_max_translation_speed = 0.03;
+  double transfer_max_rotation_speed = 0.30;
   double approach_duration = 5.0;
   double stage1_duration = 4.0;
   double stage2_duration = 6.0;
@@ -747,8 +780,16 @@ SpiralOptions parseOptions(const CartesianTrajectoryBuilderConfig &config,
       yamlDoubleOrDefault(spiral, "preapproach_z", output.preapproach_z);
   output.sample_start_z =
       yamlDoubleOrDefault(spiral, "sample_start_z", output.sample_start_z);
-  output.transfer_duration = yamlDoubleOrDefault(spiral, "transfer_duration",
-                                                 output.transfer_duration);
+  output.transfer_min_duration = yamlDoubleOrDefault(
+      spiral, "transfer_min_duration", output.transfer_min_duration);
+  output.transfer_max_duration = yamlDoubleOrDefault(
+      spiral, "transfer_max_duration", output.transfer_max_duration);
+  output.transfer_max_translation_speed = yamlDoubleOrDefault(
+      spiral, "transfer_max_translation_speed",
+      output.transfer_max_translation_speed);
+  output.transfer_max_rotation_speed = yamlDoubleOrDefault(
+      spiral, "transfer_max_rotation_speed",
+      output.transfer_max_rotation_speed);
   output.approach_duration = yamlDoubleOrDefault(spiral, "approach_duration",
                                                  output.approach_duration);
   output.stage1_duration =
@@ -799,8 +840,14 @@ SpiralOptions parseOptions(const CartesianTrajectoryBuilderConfig &config,
         yamlVector3(spiral["rotation_phase"], "spiral.rotation_phase");
   }
 
-  if (!std::isfinite(output.transfer_duration) ||
-      output.transfer_duration <= 0.0 ||
+  if (!std::isfinite(output.transfer_min_duration) ||
+      output.transfer_min_duration <= 0.0 ||
+      !std::isfinite(output.transfer_max_duration) ||
+      output.transfer_max_duration < output.transfer_min_duration ||
+      !std::isfinite(output.transfer_max_translation_speed) ||
+      output.transfer_max_translation_speed <= 0.0 ||
+      !std::isfinite(output.transfer_max_rotation_speed) ||
+      output.transfer_max_rotation_speed <= 0.0 ||
       !std::isfinite(output.approach_duration) ||
       output.approach_duration <= 0.0 ||
       !std::isfinite(output.stage1_duration) || output.stage1_duration <= 0.0 ||
@@ -905,9 +952,13 @@ void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
       centeredAttachmentTransform(options.preapproach_z);
   const Eigen::Matrix4d sample_start_transform =
       centeredAttachmentTransform(options.sample_start_z);
+  const double transfer_duration = adaptiveQuinticDuration(
+      start_transform, preapproach_transform, options.transfer_min_duration,
+      options.transfer_max_duration, options.transfer_max_translation_speed,
+      options.transfer_max_rotation_speed);
   const DecoupledTrajectory entry_trajectory(
       {start_transform, preapproach_transform, sample_start_transform},
-      {options.transfer_duration, options.approach_duration});
+      {transfer_duration, options.approach_duration});
   const double entry_duration = entry_trajectory.duration();
   const std::size_t entry_steps =
       static_cast<std::size_t>(std::ceil(entry_duration / options.dt));

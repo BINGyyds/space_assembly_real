@@ -126,6 +126,7 @@ target_link_libraries(contact_detector
 )
 target_link_libraries(robot_profile_static_tf_publisher ${catkin_LIBRARIES})
 target_link_libraries(experiment_recorder
+  space_assembly_runtime_trajectory
   space_assembly_runtime_recording
   space_assembly_runtime_contact_manifold
   ${catkin_LIBRARIES}
