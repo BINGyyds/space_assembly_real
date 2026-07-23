@@ -15,7 +15,6 @@
   <depend>controller_manager_msgs</depend>
   <depend>franka_msgs</depend>
   <depend>geometry_msgs</depend>
-  <depend>kdl_parser</depend>
   <depend>libfranka</depend>
   <depend>roscpp</depend>
   <depend>sensor_msgs</depend>
@@ -24,7 +23,6 @@
   <depend>space_assembly_sensor</depend>
   <depend>std_msgs</depend>
   <depend>tf2_ros</depend>
-  <depend>urdf</depend>
   <depend>xmlrpcpp</depend>
 
   <build_depend>yaml-cpp</build_depend>

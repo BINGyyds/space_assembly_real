@@ -10,8 +10,6 @@
 #include <ros/time.h>
 #include <space_assembly_msgs/ReferenceTrajectory.h>
 
-#include "space_assembly_control/control_types.h"
-
 namespace space_assembly_control {
 
 using TrajectorySteadyClock = std::chrono::steady_clock;
@@ -33,7 +31,6 @@ struct TrajectoryContinuityLimits {
   double max_orientation_jump = 0.20;
   double max_linear_twist_jump = 0.20;
   double max_angular_twist_jump = 0.50;
-  double max_joint_position_jump = 0.10;
 };
 
 struct ValidatedTrajectoryCommand {
@@ -55,7 +52,6 @@ bool validateTrajectory(const space_assembly_msgs::ReferenceTrajectory &message,
 bool isTrajectoryStartContinuous(const ValidatedTrajectoryCommand &candidate,
                                  const geometry_msgs::Pose &current_pose,
                                  const geometry_msgs::Twist &current_body_twist,
-                                 const math::Vector7d &current_joint_position,
                                  const TrajectoryContinuityLimits &limits,
                                  std::string *detail);
 

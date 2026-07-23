@@ -88,14 +88,12 @@ tools/send_trajectory_command.sh trajectory:=circle_test \
 ```
 
 论文 benchmark 使用 `experiment.yaml/trajectory/profiles/benchmark`。该 profile 只配置
-预接近距离、两段时长和 7-DoF IK 冗余分支 seed，不再重复手写绝对
-waypoint。
+预接近距离和两段笛卡尔轨迹时长，不再重复手写绝对 waypoint。
 虚拟视觉目标中心假定与 `aligned_attachment_pose` 原点重合；planner 将观测相机固定在
 该点世界 +z 上方 0.5 m、光轴指向世界 -z，并在该相机 frame 中左乘所选视线
 偏差。偏差先生成唯一的估计目标，再由估计目标生成世界 +z 上方
-0.10 m 的预接近点。planner 用 `robot_description` 求解该点：第一段用关节
-PTP 生成并经 FK 转成 TCP 参考，第二段执行笛卡尔直线插入；两段均通过
-导纳+DLS执行：
+0.10 m 的预接近点。当前 TCP 到预接近点、预接近点到估计目标均使用
+笛卡尔五次时间律，并通过导纳+DLS执行：
 
 ```bash
 tools/record_trajectory_tracking.sh run_id:=benchmark_B03
@@ -104,9 +102,8 @@ tools/send_trajectory_command.sh trajectory:=benchmark \
 ```
 
 省略 `bias_id` 时使用零偏置 `B00`。未知 bias、在非 benchmark profile 上传入
-`bias_id`、未批准的对准位姿、KDL/Franka frame 不一致或 IK 不收敛时，planner
-均拒绝生成轨迹。`ik_seed_joint_position` 只固定冗余解分支；关节 PTP 的起点
-每次仍从当前 `q_d` 读取。
+`bias_id` 或未批准的对准位姿时，planner 均拒绝生成轨迹。对比不同 bias 时
+应从同一初始 TCP 位姿发送命令。
 
 ## 5. FT 传感器
 

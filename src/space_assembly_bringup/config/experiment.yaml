@@ -55,19 +55,14 @@ trajectory:
     result_timeout: 10.0
   profiles:
     # benchmark 的预接近点由本轮 bias 后的估计目标自动生成：
-    # 位于世界 +z 上方 0.10 m，姿态与估计目标相同。第一段先用七关节
-    # 五次时间律 PTP 生成路径，再经 FK 转成 TCP 参考；前后两段统一由
-    # 导纳+DLS和关节参考积分执行。
+    # 位于世界 +z 上方 0.10 m，姿态与估计目标相同。当前 TCP 到预接近点、
+    # 预接近点到估计目标均使用笛卡尔五次时间律，并统一由导纳、DLS 和
+    # 关节参考积分执行。
     benchmark:
       mode: benchmark
       preapproach_distance: 0.10
-      joint_ptp_duration: 30.0
+      approach_duration: 30.0
       insertion_duration: 10.0
-      # 2026-07-22 B00 真机到达预接近点时的构型，只用于固定 7-DoF
-      # IK 的冗余解分支；每次 PTP 的实际起点仍从当前 q_d 读取。
-      ik_seed_joint_position: [-0.060263240, 0.143091383, -0.149073861,
-                               -1.317583687, 0.057935509, 1.476401563,
-                               0.590591024]
     circle_test:
       mode: circle_xy
       circle:

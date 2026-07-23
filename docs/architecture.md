@@ -72,10 +72,9 @@ transform_base_compliant_attachment
 未收到轨迹、轨迹取消或不保持末点的轨迹结束后，当前实际 attachment 位姿会成为
 新的静态 reference。
 
-benchmark 第一段在 planner 中由七关节五次 PTP 生成，再通过 FK 转成 TCP
-pose、body twist 和 body acceleration；第二段为笛卡尔直线插入。两段都作为
-普通 `ReferenceTrajectory.points`，统一经过导纳、DLS 和关节参考积分，避免
-在预接近点切换关节位置与笛卡尔导纳两套执行链路。
+benchmark 由两段笛卡尔五次轨迹组成：当前 attachment 位姿到世界 +z 高位
+预接近点，以及预接近点到估计目标。两段都作为普通
+`ReferenceTrajectory.points`，统一经过导纳、DLS 和关节参考积分。
 
 离线接触流形使用独立的物理接口坐标：
 

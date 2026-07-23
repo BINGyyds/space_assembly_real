@@ -67,13 +67,6 @@ Eigen::Matrix4d rigidInverse(const Eigen::Matrix4d &transform) noexcept {
   return inverse;
 }
 
-bool withinPositionLimits(const math::Vector7d &position,
-                          const JointReferenceLimiterConfig &limits) noexcept {
-  return position.allFinite() &&
-         (position.array() >= limits.position_lower.array()).all() &&
-         (position.array() <= limits.position_upper.array()).all();
-}
-
 } // namespace
 
 bool AdmittanceController::init(hardware_interface::RobotHW *robot_hw,
@@ -141,7 +134,6 @@ void AdmittanceController::starting(const ros::Time & /*time*/) {
   }
 
   static_reference_transform_ = model_data.transform_base_attachment;
-  joint_ptp_active_ = false;
   trajectory_runtime_.starting();
   admittance_algorithm_->reset();
   AdmittanceInput initial_input;
@@ -179,11 +171,8 @@ void AdmittanceController::update(const ros::Time & /*time*/,
     return;
   }
 
-  const math::Vector7d current_joint_position = commandedPosition(robot_state);
   AdmittanceTrajectorySelection trajectory = trajectory_runtime_.select(
-      TrajectorySteadyClock::now(), model_data, current_joint_position,
-      static_reference_transform_);
-  const bool was_joint_ptp_active = joint_ptp_active_;
+      TrajectorySteadyClock::now(), model_data, static_reference_transform_);
   if (trajectory.event == AdmittanceTrajectoryEvent::kFreshTrajectory ||
       trajectory.event == AdmittanceTrajectoryEvent::kPreempt) {
     // 新轨迹接管时清零相对柔顺偏移。
@@ -197,32 +186,6 @@ void AdmittanceController::update(const ros::Time & /*time*/,
         static_reference_transform_;
     trajectory.reference_body_twist.setZero();
     trajectory.active = false;
-    admittance_algorithm_->reset();
-  }
-
-  if (trajectory.joint_position_control) {
-    if (!withinPositionLimits(trajectory.joint_position,
-                              configuration_.joint_reference)) {
-      joint_ptp_active_ = false;
-      freezeJointReference();
-      return;
-    }
-    // 前置 PTP 直接跟踪七关节五次时间律；该阶段明确绕过导纳和 DLS。
-    last_joint_command_ = trajectory.joint_position;
-    static_reference_transform_ = model_data.transform_base_attachment;
-    joint_ptp_active_ = true;
-    writeLastCommand();
-    return;
-  }
-
-  joint_ptp_active_ = false;
-  if (was_joint_ptp_active) {
-    // PTP 末端速度为零。从最后一条关节命令重新锚定积分器，
-    // 然后才让导纳+DLS 接管预接近位姿。
-    if (!joint_reference_limiter_->reset(last_joint_command_)) {
-      freezeJointReference();
-      return;
-    }
     admittance_algorithm_->reset();
   }
 

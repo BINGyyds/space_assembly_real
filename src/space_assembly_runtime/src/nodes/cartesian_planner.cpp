@@ -1,10 +1,8 @@
 #include <algorithm>
 #include <cmath>
-#include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
-#include <vector>
 
 #include <franka_msgs/FrankaState.h>
 #include <ros/ros.h>
@@ -17,7 +15,6 @@
 #include <xmlrpcpp/XmlRpcValue.h>
 
 #include "space_assembly_runtime/contact_manifold.h"
-#include "space_assembly_runtime/joint_ptp.h"
 #include "space_assembly_runtime/trajectory.h"
 
 namespace tcp_frame = space_assembly_common::tcp_frame;
@@ -31,60 +28,14 @@ namespace {
 constexpr const char *kRobotConfigRoot = "/space_assembly/config/robot";
 constexpr const char *kExperimentConfigRoot =
     "/space_assembly/config/experiment";
-constexpr const char *kAdmittanceConfigRoot =
-    "/space_assembly/config/control/admittance";
 constexpr double kDegreesToRadians = 3.14159265358979323846 / 180.0;
 
 struct BenchmarkTrajectoryPlan {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
   YAML::Node cartesian_profile;
-  Eigen::Matrix4d preapproach_transform = Eigen::Matrix4d::Identity();
-  space_assembly_runtime::JointVector7d ik_seed =
-      space_assembly_runtime::JointVector7d::Zero();
-  double joint_ptp_duration = 0.0;
   std::string bias_id;
 };
-
-template <typename ArrayLike>
-space_assembly_runtime::JointVector7d jointVector(const ArrayLike &values) {
-  space_assembly_runtime::JointVector7d result;
-  for (std::size_t index = 0; index < 7U; ++index) {
-    result[static_cast<Eigen::Index>(index)] = values[index];
-  }
-  return result;
-}
-
-space_assembly_runtime::JointVector7d
-jointVectorParameter(const ros::NodeHandle &node_handle,
-                     const std::string &name) {
-  std::vector<double> values;
-  if (!node_handle.getParam(name, values) || values.size() != 7U) {
-    throw std::runtime_error(node_handle.getNamespace() + "/" + name +
-                             " must contain seven values");
-  }
-  const auto result = jointVector(values);
-  if (!result.allFinite()) {
-    throw std::runtime_error(node_handle.getNamespace() + "/" + name +
-                             " must be finite");
-  }
-  return result;
-}
-
-space_assembly_runtime::JointVector7d
-yamlJointVector(const YAML::Node &node, const std::string &field_name) {
-  if (!node || !node.IsSequence() || node.size() != 7U) {
-    throw std::runtime_error(field_name + " must contain seven values");
-  }
-  space_assembly_runtime::JointVector7d result;
-  for (std::size_t index = 0; index < 7U; ++index) {
-    result[static_cast<Eigen::Index>(index)] = node[index].as<double>();
-  }
-  if (!result.allFinite()) {
-    throw std::runtime_error(field_name + " must be finite");
-  }
-  return result;
-}
 
 Eigen::Matrix4d
 transformFromPositionRpyDegrees(const Eigen::Vector3d &position,
@@ -213,28 +164,6 @@ private:
             &detail)) {
       throw std::runtime_error("cartesian_planner: " + detail);
     }
-
-    std::string robot_description;
-    if (!node_handle_.getParam("/robot_description", robot_description) ||
-        robot_description.empty()) {
-      throw std::runtime_error(
-          "cartesian_planner requires /robot_description for benchmark IK");
-    }
-    ros::NodeHandle joint_reference_node(kAdmittanceConfigRoot);
-    space_assembly_runtime::JointPtpPlannerConfig joint_ptp_config;
-    joint_ptp_config.base_frame_id = robot_profile_.base_frame_id;
-    joint_ptp_config.kinematic_tip_frame_id =
-        robot_profile_.kinematic_tip_frame_id;
-    joint_ptp_config.joint_names.assign(robot_profile_.joint_names.begin(),
-                                        robot_profile_.joint_names.end());
-    joint_ptp_config.transform_ee_tcp = robot_profile_.tcp.transform_ee_tcp;
-    joint_ptp_config.position_lower = jointVectorParameter(
-        joint_reference_node, "joint_reference/position_lower");
-    joint_ptp_config.position_upper = jointVectorParameter(
-        joint_reference_node, "joint_reference/position_upper");
-    joint_ptp_planner_ =
-        std::make_unique<space_assembly_runtime::JointPtpPlanner>(
-            robot_description, std::move(joint_ptp_config));
   }
 
   BenchmarkTrajectoryPlan
@@ -245,23 +174,19 @@ private:
     }
     if (!profile || !profile.IsMap() || !profile["mode"] ||
         profile["mode"].as<std::string>() != "benchmark" ||
-        !profile["preapproach_distance"] || !profile["joint_ptp_duration"] ||
-        !profile["insertion_duration"] || !profile["ik_seed_joint_position"]) {
+        !profile["preapproach_distance"] || !profile["approach_duration"] ||
+        !profile["insertion_duration"]) {
       throw std::runtime_error(
           "benchmark profile requires preapproach_distance, "
-          "joint_ptp_duration, insertion_duration and "
-          "ik_seed_joint_position");
+          "approach_duration and insertion_duration");
     }
     const double preapproach_distance =
         profile["preapproach_distance"].as<double>();
-    const double joint_ptp_duration =
-        profile["joint_ptp_duration"].as<double>();
+    const double approach_duration = profile["approach_duration"].as<double>();
     const double insertion_duration =
         profile["insertion_duration"].as<double>();
-    const auto ik_seed = yamlJointVector(profile["ik_seed_joint_position"],
-                                         "benchmark.ik_seed_joint_position");
     if (!std::isfinite(preapproach_distance) || preapproach_distance <= 0.0 ||
-        !std::isfinite(joint_ptp_duration) || joint_ptp_duration <= 0.0 ||
+        !std::isfinite(approach_duration) || approach_duration <= 0.0 ||
         !std::isfinite(insertion_duration) || insertion_duration <= 0.0) {
       throw std::runtime_error(
           "benchmark motion durations and preapproach distance must be "
@@ -332,7 +257,8 @@ private:
     cartesian_profile["mode"] = "multi_cartesian";
     cartesian_profile["frame_id"] = robot_profile_.base_frame_id;
     cartesian_profile["orientation_type"] = "rotation_vector";
-    cartesian_profile["prepend_current_pose"] = false;
+    cartesian_profile["prepend_current_pose"] = true;
+    cartesian_profile["segment_durations"].push_back(approach_duration);
     cartesian_profile["segment_durations"].push_back(insertion_duration);
     if (profile["hold_last_point"]) {
       cartesian_profile["hold_last_point"] =
@@ -355,9 +281,6 @@ private:
 
     BenchmarkTrajectoryPlan plan;
     plan.cartesian_profile = cartesian_profile;
-    plan.preapproach_transform = transform_base_preapproach;
-    plan.ik_seed = ik_seed;
-    plan.joint_ptp_duration = joint_ptp_duration;
     plan.bias_id = bias_id;
     return plan;
   }
@@ -383,8 +306,6 @@ private:
       request.start_transform = currentTcpTransform();
       std::string resolved_profile_name;
       bool spiral_collection_profile = false;
-      bool benchmark_profile = false;
-      BenchmarkTrajectoryPlan benchmark_plan;
       if (message->mode ==
           space_assembly_msgs::TrajectoryCommand::MODE_PROFILE) {
         const std::string profile_name = message->profile_name.empty()
@@ -402,8 +323,7 @@ private:
                 "spiral_exploration";
         request.profile = YAML::Clone(configured_profile);
         if (profile_name == "benchmark") {
-          benchmark_profile = true;
-          benchmark_plan =
+          const BenchmarkTrajectoryPlan benchmark_plan =
               benchmarkTrajectoryPlan(request.profile, message->bias_id);
           request.profile = benchmark_plan.cartesian_profile;
           ROS_INFO_STREAM("cartesian_planner: applied fixed benchmark camera "
@@ -436,47 +356,6 @@ private:
       const space_assembly_runtime::CartesianTrajectoryBuilder builder(
           builder_config_);
       auto trajectory = builder.build(request);
-      if (benchmark_profile) {
-        if (joint_ptp_planner_ == nullptr) {
-          throw std::runtime_error(
-              "benchmark joint PTP planner is unavailable");
-        }
-
-        std::string detail;
-        const auto measured_joint_position = jointVector(latest_state_.q);
-        if (!joint_ptp_planner_->modelMatches(
-                measured_joint_position, request.start_transform, &detail)) {
-          throw std::runtime_error(detail);
-        }
-        const auto joint_start = jointVector(latest_state_.q_d);
-        space_assembly_runtime::JointVector7d joint_goal;
-        if (!joint_ptp_planner_->solve(benchmark_plan.ik_seed,
-                                       benchmark_plan.preapproach_transform,
-                                       &joint_goal, &detail)) {
-          throw std::runtime_error(detail);
-        }
-
-        auto cartesian_points = std::move(trajectory.points);
-        trajectory.points.clear();
-        const double trajectory_dt = trajectory_internal::resolveTrajectoryDt(
-            builder_config_, request.profile);
-        if (!joint_ptp_planner_->appendReference(
-                joint_start, joint_goal, benchmark_plan.joint_ptp_duration,
-                trajectory_dt, &trajectory, &detail)) {
-          throw std::runtime_error(detail);
-        }
-        for (std::size_t index = 1; index < cartesian_points.size(); ++index) {
-          auto point = std::move(cartesian_points[index]);
-          point.time_from_start +=
-              ros::Duration(benchmark_plan.joint_ptp_duration);
-          trajectory.points.push_back(std::move(point));
-        }
-        ROS_INFO_STREAM(
-            "cartesian_planner: benchmark joint-PTP-derived TCP goal = ["
-            << joint_goal.transpose() << "], duration="
-            << benchmark_plan.joint_ptp_duration
-            << " s, execution=admittance_dls");
-      }
       if (spiral_collection_profile) {
         trajectory.trajectory_id = resolved_profile_name;
       }
@@ -528,7 +407,6 @@ private:
   YAML::Node benchmark_config_;
   contact_manifold::DockingInterfaceConfig docking_interface_;
   contact_manifold::OfflineContactManifoldConfig contact_manifold_config_;
-  std::unique_ptr<space_assembly_runtime::JointPtpPlanner> joint_ptp_planner_;
   Eigen::Matrix4d transform_base_aligned_attachment_ =
       Eigen::Matrix4d::Identity();
   franka_msgs::FrankaState latest_state_;

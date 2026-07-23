@@ -49,7 +49,6 @@ RUN set -eux; \
       iputils-ping \
       libeigen3-dev \
       libfmt-dev \
-      liborocos-kdl-dev \
       libpoco-dev \
       libyaml-cpp-dev \
       lsb-release \
@@ -73,7 +72,6 @@ RUN set -eux; \
       ros-noetic-hardware-interface \
       ros-noetic-joint-state-publisher \
       ros-noetic-joint-trajectory-controller \
-      ros-noetic-kdl-parser \
       ros-noetic-libfranka=${ROS_LIBFRANKA_VERSION} \
       ros-noetic-realtime-tools \
       ros-noetic-robot-state-publisher \
@@ -81,7 +79,6 @@ RUN set -eux; \
       ros-noetic-ros-controllers \
       ros-noetic-foxglove-bridge \
       ros-noetic-tf \
-      ros-noetic-urdf \
       ros-noetic-xacro \
       software-properties-common \
       sudo \

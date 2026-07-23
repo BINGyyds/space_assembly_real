@@ -26,8 +26,6 @@ struct RobotKinematicsProfile {
   std::string arm_id;
   std::string base_frame_id;
   std::string ee_frame_id;
-  // robot_description 中与 libfranka O_T_EE 物理重合的链末端 link。
-  std::string kinematic_tip_frame_id;
   std::array<std::string, 7> joint_names{};
   JointVector7d home_joint_position = JointVector7d::Zero();
   tcp_frame::TcpFrameConfig tcp;
