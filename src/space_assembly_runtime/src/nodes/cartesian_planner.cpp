@@ -471,9 +471,11 @@ private:
               ros::Duration(benchmark_plan.joint_ptp_duration);
           trajectory.points.push_back(std::move(point));
         }
-        ROS_INFO_STREAM("cartesian_planner: benchmark joint PTP goal = ["
-                        << joint_goal.transpose() << "], duration="
-                        << benchmark_plan.joint_ptp_duration << " s");
+        ROS_INFO_STREAM(
+            "cartesian_planner: benchmark joint-PTP-derived TCP goal = ["
+            << joint_goal.transpose() << "], duration="
+            << benchmark_plan.joint_ptp_duration
+            << " s, execution=admittance_dls");
       }
       if (spiral_collection_profile) {
         trajectory.trajectory_id = resolved_profile_name;

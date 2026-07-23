@@ -72,10 +72,10 @@ transform_base_compliant_attachment
 未收到轨迹、轨迹取消或不保持末点的轨迹结束后，当前实际 attachment 位姿会成为
 新的静态 reference。
 
-benchmark 是唯一带有前置 `joint_ptp` 元数据的混合轨迹。该阶段由 controller
-直接采样七关节五次时间律，不计算导纳或 DLS；达到预接近点后重新锚定关节
-参考积分器，再切回上述笛卡尔导纳链路。`ReferenceTrajectory.points` 始终覆盖
-完整时间轴，因此 recorder 仍能记录前后两段的期望 TCP 位姿。
+benchmark 第一段在 planner 中由七关节五次 PTP 生成，再通过 FK 转成 TCP
+pose、body twist 和 body acceleration；第二段为笛卡尔直线插入。两段都作为
+普通 `ReferenceTrajectory.points`，统一经过导纳、DLS 和关节参考积分，避免
+在预接近点切换关节位置与笛卡尔导纳两套执行链路。
 
 离线接触流形使用独立的物理接口坐标：
 

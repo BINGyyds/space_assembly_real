@@ -93,8 +93,9 @@ waypoint。
 虚拟视觉目标中心假定与 `aligned_attachment_pose` 原点重合；planner 将观测相机固定在
 该点世界 +z 上方 0.5 m、光轴指向世界 -z，并在该相机 frame 中左乘所选视线
 偏差。偏差先生成唯一的估计目标，再由估计目标生成世界 +z 上方
-0.10 m 的预接近点。planner 用 `robot_description` 求解该点：前 30 s 执行关节
-PTP，后 10 s 再执行笛卡尔直线插入：
+0.10 m 的预接近点。planner 用 `robot_description` 求解该点：第一段用关节
+PTP 生成并经 FK 转成 TCP 参考，第二段执行笛卡尔直线插入；两段均通过
+导纳+DLS执行：
 
 ```bash
 tools/record_trajectory_tracking.sh run_id:=benchmark_B03
