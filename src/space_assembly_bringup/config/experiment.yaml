@@ -55,8 +55,9 @@ trajectory:
     result_timeout: 10.0
   profiles:
     # benchmark 的预接近点由本轮 bias 后的估计目标自动生成：
-    # 位于世界 +z 上方 0.10 m，姿态与估计目标相同。第一段为
-    # 七关节五次时间律 PTP，第二段才进入导纳+DLS的笛卡尔直线插入。
+    # 位于世界 +z 上方 0.10 m，姿态与估计目标相同。第一段先用七关节
+    # 五次时间律 PTP 生成路径，再经 FK 转成 TCP 参考；前后两段统一由
+    # 导纳+DLS和关节参考积分执行。
     benchmark:
       mode: benchmark
       preapproach_distance: 0.10

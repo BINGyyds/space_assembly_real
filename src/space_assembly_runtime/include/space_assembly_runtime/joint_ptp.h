@@ -49,9 +49,9 @@ public:
              std::string *detail) const;
 
   /**
-   * 将 q_start -> q_goal 的五次时间律追加到完整 TCP 参考时间轴。
-   * 输出包含 t=0 和 t=duration，并填写 ReferenceTrajectory 的 joint_ptp
-   * 元数据。
+   * 将 q_start -> q_goal 的五次时间律经 FK 转成完整 TCP 参考时间轴。
+   * 输出包含 t=0 和 t=duration；controller 将其作为普通 TCP 轨迹，经
+   * 导纳、DLS 和关节参考积分执行。
    */
   bool appendReference(const JointVector7d &q_start,
                        const JointVector7d &q_goal, double duration,

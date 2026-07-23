@@ -343,14 +343,6 @@ bool JointPtpPlanner::appendReference(
         (twists[index + 1U] - twists[index - 1U]) / time_span;
   }
 
-  trajectory->has_leading_joint_ptp = true;
-  trajectory->joint_ptp_duration = ros::Duration(duration);
-  for (std::size_t index = 0; index < kJointCount; ++index) {
-    trajectory->joint_ptp_start[index] =
-        q_start[static_cast<Eigen::Index>(index)];
-    trajectory->joint_ptp_goal[index] =
-        q_goal[static_cast<Eigen::Index>(index)];
-  }
   trajectory->points.reserve(steps + 1U);
   for (std::size_t index = 0; index <= steps; ++index) {
     trajectory->points.push_back(makePoint(

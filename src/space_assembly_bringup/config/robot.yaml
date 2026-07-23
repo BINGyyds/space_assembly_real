@@ -32,7 +32,7 @@ docking_interface:
   rotation_attachment_peg: [1.0, 0.0, 0.0,
                             0.0, -1.0, 0.0,
                             0.0, 0.0, -1.0]
-  position_attachment_peg: []
+  position_attachment_peg: [0.0, 0.0, 0.06455]
 
 home_joint_position: [0.0, -0.7853981633974483, 0.0,
                       -2.356194490192345, 0.0, 1.5707963267948966,
