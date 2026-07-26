@@ -6,8 +6,8 @@ benchmark:
     approved: true
     frame_id: panda_link0
     tcp_frame_id: attachment
-    position: [0.581180002, -0.104851829, 0.446591633]
-    orientation_rotation_vector: [0.010821573, 3.117058778, 0.050268018]
+    position: [0.582898488, -0.105758546, 0.445459685]
+    orientation_rotation_vector: [0.012008732, 3.124249269, 0.078644725]
 
   # 假设粗导航已将虚拟相机置于真实 attachment 目标原点的世界 +z 上方。
   # 相机在此执行一次观测且不再更新；Rx(180 deg) 令光轴 +z 指向世界 -z。
@@ -30,8 +30,8 @@ benchmark:
     B06: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [-1.0, 0.0, 0.0]}
     B07: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 1.0, 0.0]}
     B08: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, -1.0, 0.0]}
-    B09: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 2.0]}
-    B10: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, -2.0]}
+    B09: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 1.0]}
+    B10: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, -1.0]}
     B11: {translation_camera: [0.002, -0.002, 0.0], rpy_camera_deg: [0.5, -0.5, 1.0]}
     B12: {translation_camera: [-0.002, 0.002, 0.0], rpy_camera_deg: [-0.5, 0.5, -1.0]}
 
@@ -60,6 +60,8 @@ trajectory:
     # 关节参考积分执行。
     benchmark:
       mode: benchmark
+      # 仅偏移实际下发目标，不改变 aligned_attachment_pose 和绘图真值；表达在 base 下，单位 m。
+      command_offset_base: [0.0, 0.0, -0.01]
       preapproach_distance: 0.10
       approach_duration: 30.0
       insertion_duration: 10.0
@@ -166,5 +168,5 @@ recording:
     output_root: /home/developer/catkin_ws/output/trajectory_tracking
     record_interval: 0.01
     # 轨迹结束后继续记录一段收敛过程，单位 s。
-    post_record_duration: 5.0
+    post_record_duration: 10.0
     write_header: true

@@ -92,7 +92,9 @@ tools/send_trajectory_command.sh trajectory:=circle_test \
 虚拟视觉目标中心假定与 `aligned_attachment_pose` 原点重合；planner 将观测相机固定在
 该点世界 +z 上方 0.5 m、光轴指向世界 -z，并在该相机 frame 中左乘所选视线
 偏差。偏差先生成唯一的估计目标，再由估计目标生成世界 +z 上方
-0.10 m 的预接近点。当前 TCP 到预接近点、预接近点到估计目标均使用
+`command_offset_base` 只叠加到下发目标，不修改供记录和绘图使用的
+`aligned_attachment_pose`。planner 再生成控制目标世界 +z 上方 0.10 m 的
+预接近点。当前 TCP 到预接近点、预接近点到控制目标均使用
 笛卡尔五次时间律，并通过导纳+DLS执行：
 
 ```bash

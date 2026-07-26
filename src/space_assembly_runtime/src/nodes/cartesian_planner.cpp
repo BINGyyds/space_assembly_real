@@ -35,6 +35,7 @@ struct BenchmarkTrajectoryPlan {
 
   YAML::Node cartesian_profile;
   std::string bias_id;
+  Eigen::Vector3d command_offset_base = Eigen::Vector3d::Zero();
 };
 
 Eigen::Matrix4d
@@ -185,12 +186,19 @@ private:
     const double approach_duration = profile["approach_duration"].as<double>();
     const double insertion_duration =
         profile["insertion_duration"].as<double>();
+    const Eigen::Vector3d command_offset_base =
+        profile["command_offset_base"]
+            ? trajectory_internal::yamlVector3(
+                  profile["command_offset_base"],
+                  "benchmark profile command_offset_base")
+            : Eigen::Vector3d::Zero();
     if (!std::isfinite(preapproach_distance) || preapproach_distance <= 0.0 ||
         !std::isfinite(approach_duration) || approach_duration <= 0.0 ||
-        !std::isfinite(insertion_duration) || insertion_duration <= 0.0) {
+        !std::isfinite(insertion_duration) || insertion_duration <= 0.0 ||
+        !command_offset_base.allFinite()) {
       throw std::runtime_error(
-          "benchmark motion durations and preapproach distance must be "
-          "finite and positive");
+          "benchmark motion durations, preapproach distance and command "
+          "offset must be finite, with durations and distance positive");
     }
 
     const YAML::Node camera = benchmark_config_["virtual_camera"];
@@ -247,10 +255,17 @@ private:
     const Eigen::Matrix4d transform_base_estimated_aligned_attachment =
         transform_base_observation_bias * transform_base_aligned_attachment_;
 
+    // Keep aligned_attachment_pose as the physical/evaluation target. This
+    // base-frame offset affects only the command trajectory.
+    Eigen::Matrix4d transform_base_commanded_attachment =
+        transform_base_estimated_aligned_attachment;
+    transform_base_commanded_attachment.block<3, 1>(0, 3) +=
+        command_offset_base;
+
     // 预接近点只由本轮 bias 对应的估计目标生成：世界 +z
     // 上方固定距离，姿态与估计目标相同。
     Eigen::Matrix4d transform_base_preapproach =
-        transform_base_estimated_aligned_attachment;
+        transform_base_commanded_attachment;
     transform_base_preapproach(2, 3) += preapproach_distance;
 
     YAML::Node cartesian_profile(YAML::NodeType::Map);
@@ -269,8 +284,7 @@ private:
           profile["trajectory_dt"].as<double>();
     }
     for (const Eigen::Matrix4d &waypoint :
-         {transform_base_preapproach,
-          transform_base_estimated_aligned_attachment}) {
+         {transform_base_preapproach, transform_base_commanded_attachment}) {
       YAML::Node waypoint_node(YAML::NodeType::Map);
       waypoint_node["position"] =
           math_utils::vectorToStd(waypoint.block<3, 1>(0, 3));
@@ -282,6 +296,7 @@ private:
     BenchmarkTrajectoryPlan plan;
     plan.cartesian_profile = cartesian_profile;
     plan.bias_id = bias_id;
+    plan.command_offset_base = command_offset_base;
     return plan;
   }
 
@@ -328,7 +343,9 @@ private:
           request.profile = benchmark_plan.cartesian_profile;
           ROS_INFO_STREAM("cartesian_planner: applied fixed benchmark camera "
                           "observation, bias="
-                          << benchmark_plan.bias_id);
+                          << benchmark_plan.bias_id << ", command_offset_base=["
+                          << benchmark_plan.command_offset_base.transpose()
+                          << "] m");
         } else if (!message->bias_id.empty()) {
           throw std::runtime_error(
               "bias_id is only supported by the benchmark profile");

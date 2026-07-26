@@ -92,7 +92,8 @@ transform_female_male(t)
 
 `benchmark.aligned_attachment_pose` 是对准状态下的
 $^{\mathrm B}_{\mathrm A}T^\star$，不是 female interface 位姿。真机把示教对准
-状态定义为 $^{\mathrm F}_{\mathrm M}T^\star=I$，因此系统通过
+状态定义为 $^{\mathrm F}_{\mathrm M}T^\star=I$。benchmark profile 的
+`command_offset_base` 只修改控制目标，不修改这个真实位姿或绘图基准，因此系统通过
 
 $$
 {}^{\mathrm B}_{\mathrm F}T

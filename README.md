@@ -147,7 +147,9 @@ tools/send_trajectory_command.sh trajectory:=benchmark bias_id:=B03
 `bias_id` 省略时使用 `experiment.yaml/benchmark/default_bias_id`，当前为零偏置`B00`。
 固定虚拟观测位姿与 `B00`～`B12` 偏置组统一配置在`experiment.yaml/benchmark`。
 benchmark 不再手写两个 waypoint：planner 从本轮 bias 后的估计目标自动
-生成世界 `+z` 上方 0.10 m 的预接近点。当前 TCP 到预接近点用 30 s、
+叠加 `trajectory/profiles/benchmark/command_offset_base` 作为仅用于下发的偏移；
+`aligned_attachment_pose` 始终保留真实目标并供绘图评估。planner 再生成控制目标
+世界 `+z` 上方 0.10 m 的预接近点。当前 TCP 到预接近点用 30 s、
 预接近点到估计目标用 10 s，两段均为笛卡尔五次轨迹，并统一经过导纳、
 DLS 和关节参考积分后下发。
 
