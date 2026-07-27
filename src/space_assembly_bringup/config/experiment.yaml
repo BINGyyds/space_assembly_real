@@ -61,7 +61,7 @@ trajectory:
     benchmark:
       mode: benchmark
       # 仅偏移实际下发目标，不改变 aligned_attachment_pose 和绘图真值；表达在 base 下，单位 m。
-      command_offset_base: [0.0, 0.0, -0.01]
+      command_offset_base: [0.0, 0.0, -0.03]
       preapproach_distance: 0.10
       approach_duration: 30.0
       insertion_duration: 10.0
@@ -164,6 +164,8 @@ contact_detector:
 
 ft_contact:
   filter_cutoff_hz: 3.5514399210736487
+  # Contact 输出先缓存配对结果，再以 Franka state 的实测周期均匀释放；单位 Hz。
+  output_rate_hz: 94.0
 
 recording:
   experiment:

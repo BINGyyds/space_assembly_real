@@ -17,6 +17,7 @@ struct FtPairingLimits {
   double max_source_skew_s = 0.020;
   double receipt_ttl_s = 0.050;
   double max_future_offset_s = 0.005;
+  std::size_t max_raw_samples = 64U;
   std::size_t max_state_samples = 256U;
 };
 
@@ -72,8 +73,8 @@ class FtSamplePairer {
       const franka_msgs::FrankaState &sample,
       std::chrono::steady_clock::time_point receipt);
 
-  // 仅当已接收状态的源时间水位达到原始力时间戳后才输出，这样才能确定
-  // 时间戳两侧的最近状态；较早的临时候选会继续等待，并在 50 ms 后失效。
+  // 以 Franka state 为输出节拍。仅当 raw 源时间水位达到待配对 state
+  // 时间戳后，才从 raw 历史中选择最近且未使用的样本。
   FtPairStatus takeNext(
       const ros::Time &ros_now,
       std::chrono::steady_clock::time_point steady_now,
@@ -95,7 +96,6 @@ class FtSamplePairer {
     SteadyTime receipt;
     std::uint64_t receipt_id = 0U;
     std::uint64_t source_epoch = 0U;
-    std::optional<SourceOrder> previous_order;
   };
 
   struct StateEntry {
@@ -127,7 +127,6 @@ class FtSamplePairer {
   bool reserveReceiptId(std::uint64_t *receipt_id) noexcept;
   bool advanceSourceEpoch(bool clear_clock_history) noexcept;
   void clearSourceData() noexcept;
-  void discardPendingRawAsStale() noexcept;
   FtIngressStatus orderStatusToIngress(SourceOrderStatus status) const noexcept;
 
   FtPairingLimits limits_;
@@ -139,7 +138,7 @@ class FtSamplePairer {
 
   std::optional<SourceOrder> last_raw_order_;
   std::optional<SourceOrder> last_state_order_;
-  std::optional<RawEntry> pending_raw_;
+  std::deque<RawEntry> raws_;
   std::deque<StateEntry> states_;
 
   std::optional<SteadyTime> last_delivery_receipt_;

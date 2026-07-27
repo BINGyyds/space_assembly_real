@@ -1,6 +1,7 @@
 #include "space_assembly_sensor/ft_sensor.h"
 
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <utility>
 
@@ -10,6 +11,7 @@ namespace space_assembly_sensor {
 namespace {
 
 constexpr std::uint64_t kNanosecondsPerSecond = 1000000000ULL;
+constexpr std::size_t kMaximumRawSamples = 4096U;
 constexpr std::size_t kMaximumStateSamples = 256U;
 
 std::uint64_t stampNanoseconds(const ros::Time &stamp) noexcept {
@@ -75,7 +77,9 @@ bool FtSamplePairer::validLimits(const FtPairingLimits &limits) noexcept {
          limits.max_source_skew_s > 0.0 &&
          std::isfinite(limits.receipt_ttl_s) && limits.receipt_ttl_s > 0.0 &&
          std::isfinite(limits.max_future_offset_s) &&
-         limits.max_future_offset_s > 0.0 && limits.max_state_samples >= 1U &&
+         limits.max_future_offset_s > 0.0 && limits.max_raw_samples >= 1U &&
+         limits.max_raw_samples <= kMaximumRawSamples &&
+         limits.max_state_samples >= 1U &&
          limits.max_state_samples <= kMaximumStateSamples;
 }
 
@@ -167,17 +171,9 @@ bool FtSamplePairer::reserveReceiptId(std::uint64_t *receipt_id) noexcept {
 void FtSamplePairer::clearSourceData() noexcept {
   last_raw_order_.reset();
   last_state_order_.reset();
-  pending_raw_.reset();
+  raws_.clear();
   states_.clear();
   last_delivery_receipt_.reset();
-  reset_filter_pending_ = true;
-}
-
-void FtSamplePairer::discardPendingRawAsStale() noexcept {
-  if (pending_raw_.has_value()) {
-    last_raw_order_ = pending_raw_->previous_order;
-    pending_raw_.reset();
-  }
   reset_filter_pending_ = true;
 }
 
@@ -225,9 +221,12 @@ FtIngressStatus FtSamplePairer::addRaw(
   if (!reserveReceiptId(&receipt_id)) {
     return FtIngressStatus::kGenerationOverflow;
   }
-  const bool replaced = pending_raw_.has_value();
-  pending_raw_ =
-      RawEntry{sample, receipt, receipt_id, source_epoch_, last_raw_order_};
+  raws_.push_back(RawEntry{sample, receipt, receipt_id, source_epoch_});
+  const bool replaced = raws_.size() > limits_.max_raw_samples;
+  while (raws_.size() > limits_.max_raw_samples) {
+    raws_.pop_front();
+    reset_filter_pending_ = true;
+  }
   last_raw_order_ =
       SourceOrder{sample.source_frame_number, sample.header.stamp, receipt};
 
@@ -290,9 +289,9 @@ FtPairStatus FtSamplePairer::takeNext(const ros::Time &ros_now,
 
   bool steady_regression =
       last_steady_now_.has_value() && steady_now < *last_steady_now_;
-  steady_regression =
-      steady_regression ||
-      (pending_raw_.has_value() && steady_now < pending_raw_->receipt);
+  for (const RawEntry &raw : raws_) {
+    steady_regression = steady_regression || steady_now < raw.receipt;
+  }
   for (const StateEntry &state : states_) {
     steady_regression = steady_regression || steady_now < state.receipt;
   }
@@ -317,133 +316,117 @@ FtPairStatus FtSamplePairer::takeNext(const ros::Time &ros_now,
   last_ros_now_ = ros_now;
   last_steady_now_ = steady_now;
 
-  if (!pending_raw_.has_value()) {
-    return FtPairStatus::kNoPendingRaw;
-  }
-
-  const RawEntry &raw = *pending_raw_;
-  if (exceedsFutureLimit(raw.sample.header.stamp, ros_now,
+  if (!raws_.empty() &&
+      exceedsFutureLimit(raws_.back().sample.header.stamp, ros_now,
                          limits_.max_future_offset_s)) {
     if (!advanceSourceEpoch(false)) {
       return FtPairStatus::kGenerationOverflow;
     }
     return FtPairStatus::kRawFuture;
   }
-  if (exceedsPastLimit(raw.sample.header.stamp, ros_now,
-                       limits_.receipt_ttl_s) ||
-      steadyDifferenceSeconds(steady_now, raw.receipt) >
-          limits_.receipt_ttl_s) {
-    discardPendingRawAsStale();
-    return FtPairStatus::kRawStale;
+  if (!states_.empty() &&
+      exceedsFutureLimit(states_.back().sample.header.stamp, ros_now,
+                         limits_.max_future_offset_s)) {
+    if (!advanceSourceEpoch(false)) {
+      return FtPairStatus::kGenerationOverflow;
+    }
+    return FtPairStatus::kStateFuture;
   }
 
-  bool saw_stale_in_window = false;
-  bool removed_future_state = false;
-  bool removed_stale_state = false;
-  std::optional<SourceOrder> newest_eligible_state_order;
-  for (auto state = states_.begin(); state != states_.end();) {
-    const double skew = absoluteStampDifferenceSeconds(
-        state->sample.header.stamp, raw.sample.header.stamp);
-    const bool in_window = skew <= limits_.max_source_skew_s;
-    if (exceedsFutureLimit(state->sample.header.stamp, ros_now,
-                           limits_.max_future_offset_s)) {
-      removed_future_state = true;
-      state = states_.erase(state);
-      continue;
-    }
-    if (state->source_epoch != source_epoch_ ||
-        exceedsPastLimit(state->sample.header.stamp, ros_now,
-                         limits_.receipt_ttl_s) ||
-        steadyDifferenceSeconds(steady_now, state->receipt) >
+  bool removed_stale_raw = false;
+  while (!raws_.empty()) {
+    const RawEntry &raw = raws_.front();
+    if (raw.source_epoch == source_epoch_ &&
+        !exceedsPastLimit(raw.sample.header.stamp, ros_now,
+                          limits_.receipt_ttl_s) &&
+        steadyDifferenceSeconds(steady_now, raw.receipt) <=
             limits_.receipt_ttl_s) {
-      saw_stale_in_window = saw_stale_in_window || in_window;
-      removed_stale_state = true;
-      state = states_.erase(state);
-      continue;
+      break;
     }
-    newest_eligible_state_order = SourceOrder{state->sample.header.seq,
-                                              state->sample.header.stamp,
-                                              state->receipt};
-    ++state;
+    raws_.pop_front();
+    removed_stale_raw = true;
   }
-  if (removed_future_state || removed_stale_state) {
-    last_state_order_ = newest_eligible_state_order;
+  if (removed_stale_raw) {
     reset_filter_pending_ = true;
   }
 
-  // 同一源纪元内状态时间戳严格递增。剔除过期和未来样本后，只有有效水位
-  // 到达原始力时间戳，才能确认后续回调不会再补入另一侧的更近状态；
-  // 在此之前，时间窗内较早的状态只作为临时候选。
-  const bool state_watermark_reached =
-      last_state_order_.has_value() &&
-      stampNanoseconds(last_state_order_->stamp) >=
-          stampNanoseconds(raw.sample.header.stamp);
-
-  const StateEntry *best_state = nullptr;
-  double best_absolute_skew = std::numeric_limits<double>::infinity();
-  for (const StateEntry &state : states_) {
-    const double absolute_skew = absoluteStampDifferenceSeconds(
-        state.sample.header.stamp, raw.sample.header.stamp);
-    if (absolute_skew > limits_.max_source_skew_s) {
-      continue;
+  bool removed_stale_state = false;
+  while (!states_.empty()) {
+    const StateEntry &state = states_.front();
+    if (state.source_epoch == source_epoch_ &&
+        !exceedsPastLimit(state.sample.header.stamp, ros_now,
+                          limits_.receipt_ttl_s) &&
+        steadyDifferenceSeconds(steady_now, state.receipt) <=
+            limits_.receipt_ttl_s) {
+      break;
     }
-    if (best_state == nullptr || absolute_skew < best_absolute_skew ||
-        (absolute_skew == best_absolute_skew &&
-         stampNanoseconds(state.sample.header.stamp) >
-             stampNanoseconds(best_state->sample.header.stamp))) {
-      best_state = &state;
-      best_absolute_skew = absolute_skew;
-    }
+    states_.pop_front();
+    removed_stale_state = true;
+  }
+  if (removed_stale_state) {
+    reset_filter_pending_ = true;
   }
 
-  if (best_state == nullptr) {
-    if (removed_future_state) {
-      if (!advanceSourceEpoch(false)) {
-        return FtPairStatus::kGenerationOverflow;
-      }
-      return FtPairStatus::kStateFuture;
-    }
-
-    if (saw_stale_in_window) {
+  if (raws_.empty()) {
+    return removed_stale_raw ? FtPairStatus::kRawStale
+                             : FtPairStatus::kNoPendingRaw;
+  }
+  if (states_.empty()) {
+    if (removed_stale_state) {
       return FtPairStatus::kStateStale;
     }
-
-    const bool watermark_exceeded =
-        last_state_order_.has_value() &&
-        stampNanoseconds(last_state_order_->stamp) >
-            stampNanoseconds(raw.sample.header.stamp) &&
-        absoluteStampDifferenceSeconds(last_state_order_->stamp,
-                                       raw.sample.header.stamp) >
-            limits_.max_source_skew_s;
-    if (!watermark_exceeded) {
-      return FtPairStatus::kWaitingForState;
-    }
-
-    pending_raw_.reset();
-    return saw_stale_in_window ? FtPairStatus::kStateStale
-                               : FtPairStatus::kSourceSkewExceeded;
-  }
-
-  if (!state_watermark_reached) {
     return FtPairStatus::kWaitingForState;
   }
 
+  const StateEntry &state = states_.front();
+  if (stampNanoseconds(raws_.back().sample.header.stamp) <
+      stampNanoseconds(state.sample.header.stamp)) {
+    return FtPairStatus::kWaitingForState;
+  }
+
+  auto best_raw = raws_.end();
+  double best_absolute_skew = std::numeric_limits<double>::infinity();
+  for (auto raw = raws_.begin(); raw != raws_.end(); ++raw) {
+    const double absolute_skew = absoluteStampDifferenceSeconds(
+        state.sample.header.stamp, raw->sample.header.stamp);
+    if (absolute_skew <= limits_.max_source_skew_s &&
+        (best_raw == raws_.end() || absolute_skew < best_absolute_skew ||
+         (absolute_skew == best_absolute_skew &&
+          stampNanoseconds(raw->sample.header.stamp) >
+              stampNanoseconds(best_raw->sample.header.stamp)))) {
+      best_raw = raw;
+      best_absolute_skew = absolute_skew;
+    }
+    if (stampNanoseconds(raw->sample.header.stamp) >
+            stampNanoseconds(state.sample.header.stamp) &&
+        absolute_skew > best_absolute_skew) {
+      break;
+    }
+  }
+
+  if (best_raw == raws_.end()) {
+    states_.pop_front();
+    reset_filter_pending_ = true;
+    return FtPairStatus::kSourceSkewExceeded;
+  }
+
   FtSamplePair candidate;
-  candidate.raw = raw.sample;
-  candidate.state = best_state->sample;
+  candidate.raw = best_raw->sample;
+  candidate.state = state.sample;
   candidate.source_epoch = source_epoch_;
   candidate.source_skew_s = signedStampDifferenceSeconds(
-      best_state->sample.header.stamp, raw.sample.header.stamp);
+      state.sample.header.stamp, best_raw->sample.header.stamp);
   candidate.reset_filter = reset_filter_pending_;
   if (last_delivery_receipt_.has_value() &&
-      steadyDifferenceSeconds(raw.receipt, *last_delivery_receipt_) >
+      steadyDifferenceSeconds(best_raw->receipt, *last_delivery_receipt_) >
           limits_.receipt_ttl_s) {
     candidate.reset_filter = true;
   }
 
-  last_delivery_receipt_ = raw.receipt;
+  last_delivery_receipt_ = best_raw->receipt;
   reset_filter_pending_ = false;
-  pending_raw_.reset();
+  raws_.erase(raws_.begin(), std::next(best_raw));
+  states_.pop_front();
   *output = std::move(candidate);
   return FtPairStatus::kReady;
 }
