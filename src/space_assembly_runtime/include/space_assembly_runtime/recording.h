@@ -7,7 +7,9 @@
 #include <deque>
 #include <limits>
 #include <ostream>
+#include <set>
 #include <string>
+#include <tuple>
 
 #include <Eigen/Core>
 #include <franka_msgs/FrankaState.h>
@@ -85,6 +87,26 @@ struct ContactSourceIdentity {
   std::uint64_t source_frame_number = 0U;
 };
 
+/** 只允许每个力源身份写入一次，并在达到目标数量后关闭采集。 */
+class UniqueContactSampleCounter {
+public:
+  explicit UniqueContactSampleCounter(std::uint64_t max_samples = 0U) noexcept;
+
+  bool accept(const ros::Time &source_stamp,
+              std::uint64_t source_frame_number) noexcept;
+  bool targetReached() const noexcept;
+  std::uint64_t acceptedCount() const noexcept { return accepted_count_; }
+  std::uint64_t duplicateCount() const noexcept { return duplicate_count_; }
+  std::uint64_t maxSamples() const noexcept { return max_samples_; }
+
+private:
+  std::uint64_t max_samples_ = 0U;
+  std::uint64_t accepted_count_ = 0U;
+  std::uint64_t duplicate_count_ = 0U;
+  std::set<std::tuple<std::uint32_t, std::uint32_t, std::uint64_t>>
+      accepted_identities_;
+};
+
 struct ContactObservation {
   bool wrench_valid = false;
   bool state_valid = false;
@@ -105,7 +127,7 @@ evaluateContactObservation(const ContactWrenchSnapshot &wrench,
                            const ros::Time &ros_now, double steady_now_seconds);
 
 class ContactWrenchHistory {
- public:
+public:
   // 新样本触发不连续源 epoch 复位时返回 true。
   bool add(const ContactWrenchSnapshot &snapshot);
   ContactObservation latest(const ContactStateSnapshot *state,
@@ -121,7 +143,7 @@ class ContactWrenchHistory {
   // 清除活动样本，但保留有界的 fail-closed 身份墓碑。
   void clear() noexcept;
 
- private:
+private:
   bool prepareEvaluation(double steady_now_seconds);
   std::deque<ContactWrenchSnapshot> snapshots_;
   std::deque<ContactSourceIdentity> rejected_identities_;
@@ -145,7 +167,7 @@ struct RobotPoseObservation {
 };
 
 class RobotPoseHistory {
- public:
+public:
   void add(const RobotPoseSnapshot &snapshot);
   RobotPoseObservation latest(const ros::Time &ros_now,
                               double steady_now_seconds);
@@ -155,7 +177,7 @@ class RobotPoseHistory {
   std::size_t size() const noexcept { return snapshots_.size(); }
   void clear() noexcept;
 
- private:
+private:
   bool prepareEvaluation(double steady_now_seconds);
   std::deque<RobotPoseSnapshot> snapshots_;
   ros::Time last_source_stamp_;

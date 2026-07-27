@@ -4,9 +4,59 @@
 
 #include <algorithm>
 #include <cmath>
+#include <random>
 #include <stdexcept>
 
 namespace space_assembly_runtime {
+
+SpiralEpisodeParameterVector
+generateSpiralEpisodeParameters(const SpiralEpisodeRandomization &config) {
+  constexpr double kTwoPi = 6.28318530717958647692;
+  if (config.episodes == 0U || !std::isfinite(config.amplitude_jitter_ratio) ||
+      config.amplitude_jitter_ratio < 0.0 ||
+      config.amplitude_jitter_ratio >= 1.0 ||
+      !std::isfinite(config.stage2_radius) || config.stage2_radius < 0.0 ||
+      !std::isfinite(config.spiral_phase) ||
+      !std::isfinite(config.episode_phase_step) ||
+      !config.rotation_phase.allFinite()) {
+    throw std::runtime_error("spiral episode randomization is invalid");
+  }
+
+  std::mt19937_64 generator(config.seed);
+  std::uniform_real_distribution<double> unit_distribution(0.0, 1.0);
+  const auto symmetric_sample = [&]() {
+    return config.amplitude_jitter_ratio *
+           (2.0 * unit_distribution(generator) - 1.0);
+  };
+
+  SpiralEpisodeParameterVector parameters;
+  parameters.reserve(config.episodes);
+  for (std::size_t episode = 0; episode < config.episodes; ++episode) {
+    SpiralEpisodeParameters value;
+    value.radius_scale = 1.0 + symmetric_sample();
+    for (Eigen::Index axis = 0; axis < 3; ++axis) {
+      value.rotation_scale[axis] = 1.0 + symmetric_sample();
+    }
+    value.spiral_phase =
+        config.spiral_phase +
+        (config.random_phase
+             ? kTwoPi * unit_distribution(generator)
+             : static_cast<double>(episode) * config.episode_phase_step);
+    for (Eigen::Index axis = 0; axis < 3; ++axis) {
+      value.rotation_phase[axis] =
+          config.rotation_phase[axis] +
+          (config.random_phase ? kTwoPi * unit_distribution(generator) : 0.0);
+    }
+    const double center_jitter =
+        config.stage2_radius * config.amplitude_jitter_ratio;
+    for (Eigen::Index axis = 0; axis < 2; ++axis) {
+      value.center_offset_xy[axis] =
+          center_jitter * (2.0 * unit_distribution(generator) - 1.0);
+    }
+    parameters.push_back(value);
+  }
+  return parameters;
+}
 
 namespace lie = space_assembly_common::lie_group;
 
@@ -130,19 +180,19 @@ DecoupledTrajectorySample DecoupledTrajectory::sample(double time) const {
   return sample;
 }
 
-double adaptiveQuinticDuration(
-    const Eigen::Matrix4d &start, const Eigen::Matrix4d &target,
-    double minimum_duration, double maximum_duration,
-    double maximum_translation_speed, double maximum_rotation_speed) {
+double adaptiveQuinticDuration(const Eigen::Matrix4d &start,
+                               const Eigen::Matrix4d &target,
+                               double minimum_duration, double maximum_duration,
+                               double maximum_translation_speed,
+                               double maximum_rotation_speed) {
   if (!start.allFinite() || !target.allFinite() ||
       !std::isfinite(minimum_duration) || minimum_duration <= 0.0 ||
-      !std::isfinite(maximum_duration) ||
-      maximum_duration < minimum_duration ||
+      !std::isfinite(maximum_duration) || maximum_duration < minimum_duration ||
       !std::isfinite(maximum_translation_speed) ||
       maximum_translation_speed <= 0.0 ||
-      !std::isfinite(maximum_rotation_speed) ||
-      maximum_rotation_speed <= 0.0) {
-    throw std::runtime_error("adaptive Cartesian timing parameters are invalid");
+      !std::isfinite(maximum_rotation_speed) || maximum_rotation_speed <= 0.0) {
+    throw std::runtime_error(
+        "adaptive Cartesian timing parameters are invalid");
   }
 
   constexpr double kQuinticMaximumSlope = 1.875;
@@ -152,11 +202,9 @@ double adaptiveQuinticDuration(
       lie::logRotation(start.block<3, 3>(0, 0).transpose() *
                        target.block<3, 3>(0, 0))
           .norm();
-  const double required_duration =
-      std::max(kQuinticMaximumSlope * translation_distance /
-                   maximum_translation_speed,
-               kQuinticMaximumSlope * rotation_distance /
-                   maximum_rotation_speed);
+  const double required_duration = std::max(
+      kQuinticMaximumSlope * translation_distance / maximum_translation_speed,
+      kQuinticMaximumSlope * rotation_distance / maximum_rotation_speed);
   return std::clamp(required_duration, minimum_duration, maximum_duration);
 }
 
@@ -756,6 +804,9 @@ struct SpiralOptions {
   Eigen::Vector3d rotation_phase = Eigen::Vector3d::Zero();
   double phase = 0.0;
   double episode_phase_step = 0.0;
+  bool random_phase = false;
+  std::uint64_t episode_seed = 0U;
+  double amplitude_jitter_ratio = 0.0;
   double retract_duration = 3.0;
   double recenter_duration = 3.0;
   double settle_duration = 1.0;
@@ -770,11 +821,6 @@ SpiralOptions parseOptions(const CartesianTrajectoryBuilderConfig &config,
     throw std::runtime_error(
         "spiral_exploration profile requires a `spiral` map");
   }
-  if (yamlBoolOrDefault(spiral, "random_phase", false)) {
-    throw std::runtime_error("spiral.random_phase=true is not supported for "
-                             "reproducible real-robot runs");
-  }
-
   SpiralOptions output;
   output.preapproach_z =
       yamlDoubleOrDefault(spiral, "preapproach_z", output.preapproach_z);
@@ -784,12 +830,12 @@ SpiralOptions parseOptions(const CartesianTrajectoryBuilderConfig &config,
       spiral, "transfer_min_duration", output.transfer_min_duration);
   output.transfer_max_duration = yamlDoubleOrDefault(
       spiral, "transfer_max_duration", output.transfer_max_duration);
-  output.transfer_max_translation_speed = yamlDoubleOrDefault(
-      spiral, "transfer_max_translation_speed",
-      output.transfer_max_translation_speed);
-  output.transfer_max_rotation_speed = yamlDoubleOrDefault(
-      spiral, "transfer_max_rotation_speed",
-      output.transfer_max_rotation_speed);
+  output.transfer_max_translation_speed =
+      yamlDoubleOrDefault(spiral, "transfer_max_translation_speed",
+                          output.transfer_max_translation_speed);
+  output.transfer_max_rotation_speed =
+      yamlDoubleOrDefault(spiral, "transfer_max_rotation_speed",
+                          output.transfer_max_rotation_speed);
   output.approach_duration = yamlDoubleOrDefault(spiral, "approach_duration",
                                                  output.approach_duration);
   output.stage1_duration =
@@ -807,6 +853,13 @@ SpiralOptions parseOptions(const CartesianTrajectoryBuilderConfig &config,
   output.phase = yamlDoubleOrDefault(spiral, "spiral_phase", output.phase);
   output.episode_phase_step = yamlDoubleOrDefault(spiral, "episode_phase_step",
                                                   output.episode_phase_step);
+  output.random_phase =
+      yamlBoolOrDefault(spiral, "random_phase", output.random_phase);
+  output.episode_seed = spiral["episode_seed"]
+                            ? spiral["episode_seed"].as<std::uint64_t>()
+                            : output.episode_seed;
+  output.amplitude_jitter_ratio = yamlDoubleOrDefault(
+      spiral, "amplitude_jitter_ratio", output.amplitude_jitter_ratio);
   output.retract_duration =
       yamlDoubleOrDefault(spiral, "retract_duration", output.retract_duration);
   output.recenter_duration = yamlDoubleOrDefault(spiral, "recenter_duration",
@@ -873,6 +926,9 @@ SpiralOptions parseOptions(const CartesianTrajectoryBuilderConfig &config,
       !std::isfinite(output.stage2_radius) || output.stage2_radius < 0.0 ||
       !std::isfinite(output.frequency) || !std::isfinite(output.phase) ||
       !std::isfinite(output.episode_phase_step) ||
+      !std::isfinite(output.amplitude_jitter_ratio) ||
+      output.amplitude_jitter_ratio < 0.0 ||
+      output.amplitude_jitter_ratio >= 1.0 ||
       !output.stage1_rotation_amplitude.allFinite() ||
       !output.stage2_rotation_amplitude.allFinite() ||
       !output.rotation_frequency.allFinite() ||
@@ -883,38 +939,45 @@ SpiralOptions parseOptions(const CartesianTrajectoryBuilderConfig &config,
   return output;
 }
 
-Eigen::Matrix4d sampleTransform(const Eigen::Matrix4d &transform_base_female,
-                                const SpiralOptions &options, double elapsed,
-                                double phase_offset) {
+Eigen::Matrix4d
+sampleTransform(const Eigen::Matrix4d &transform_base_female,
+                const SpiralOptions &options, double elapsed,
+                const SpiralEpisodeParameters &episode_parameters) {
   const double exploration_duration =
       options.stage1_duration + options.stage2_duration;
   double radius = 0.0;
   double z = 0.0;
+  double center_blend = 1.0;
   Eigen::Vector3d amplitude = Eigen::Vector3d::Zero();
   if (elapsed < options.stage1_duration) {
     const double blend = quinticBlend(elapsed / options.stage1_duration);
-    radius = options.stage1_radius * blend;
+    center_blend = blend;
+    radius = options.stage1_radius * episode_parameters.radius_scale * blend;
     z = options.sample_start_z +
         blend * (options.stage1_z - options.sample_start_z);
-    amplitude = options.stage1_rotation_amplitude * blend;
+    amplitude = options.stage1_rotation_amplitude.cwiseProduct(
+                    episode_parameters.rotation_scale) *
+                blend;
   } else {
     const double blend = quinticBlend((elapsed - options.stage1_duration) /
                                       options.stage2_duration);
-    radius = options.stage1_radius +
-             blend * (options.stage2_radius - options.stage1_radius);
+    radius = episode_parameters.radius_scale *
+             (options.stage1_radius +
+              blend * (options.stage2_radius - options.stage1_radius));
     z = options.stage1_z + blend * (options.stage2_z - options.stage1_z);
-    amplitude = options.stage1_rotation_amplitude +
-                blend * (options.stage2_rotation_amplitude -
-                         options.stage1_rotation_amplitude);
+    amplitude = (options.stage1_rotation_amplitude +
+                 blend * (options.stage2_rotation_amplitude -
+                          options.stage1_rotation_amplitude))
+                    .cwiseProduct(episode_parameters.rotation_scale);
   }
 
   const double phase_time =
       exploration_duration * quinticBlend(elapsed / exploration_duration);
-  const double phase =
-      phase_offset + 2.0 * kPi * options.frequency * phase_time;
+  const double phase = episode_parameters.spiral_phase +
+                       2.0 * kPi * options.frequency * phase_time;
   const Eigen::Vector3d rotation_phase =
       2.0 * kPi * options.rotation_frequency * phase_time +
-      options.rotation_phase;
+      episode_parameters.rotation_phase;
   const Eigen::Vector3d rpy(amplitude.x() * std::sin(rotation_phase.x()),
                             amplitude.y() * std::sin(rotation_phase.y()),
                             amplitude.z() * std::sin(rotation_phase.z()));
@@ -922,7 +985,11 @@ Eigen::Matrix4d sampleTransform(const Eigen::Matrix4d &transform_base_female,
   Eigen::Matrix4d relative = Eigen::Matrix4d::Identity();
   relative.block<3, 3>(0, 0) = rotationFromRollPitchYaw(rpy);
   relative.block<3, 1>(0, 3) =
-      Eigen::Vector3d(radius * std::cos(phase), radius * std::sin(phase), z);
+      Eigen::Vector3d(center_blend * episode_parameters.center_offset_xy.x() +
+                          radius * std::cos(phase),
+                      center_blend * episode_parameters.center_offset_xy.y() +
+                          radius * std::sin(phase),
+                      z);
   return transform_base_female * relative;
 }
 
@@ -937,6 +1004,17 @@ void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
   using namespace spiral_trajectory_primitive_detail;
 
   const SpiralOptions options = parseOptions(config, profile);
+  SpiralEpisodeRandomization randomization;
+  randomization.episodes = options.episodes;
+  randomization.random_phase = options.random_phase;
+  randomization.seed = options.episode_seed;
+  randomization.amplitude_jitter_ratio = options.amplitude_jitter_ratio;
+  randomization.stage2_radius = options.stage2_radius;
+  randomization.spiral_phase = options.phase;
+  randomization.episode_phase_step = options.episode_phase_step;
+  randomization.rotation_phase = options.rotation_phase;
+  const SpiralEpisodeParameterVector episode_parameters =
+      generateSpiralEpisodeParameters(randomization);
   const double exploration_duration =
       options.stage1_duration + options.stage2_duration;
   const Eigen::Matrix4d transform_male_attachment =
@@ -973,8 +1051,8 @@ void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
   const std::size_t exploration_steps =
       static_cast<std::size_t>(std::ceil(exploration_duration / options.dt));
   for (std::size_t episode = 0; episode < options.episodes; ++episode) {
-    const double episode_phase = options.phase + static_cast<double>(episode) *
-                                                     options.episode_phase_step;
+    const SpiralEpisodeParameters &episode_parameter =
+        episode_parameters[episode];
     std::vector<double> times;
     std::vector<Eigen::Matrix4d, Eigen::aligned_allocator<Eigen::Matrix4d>>
         transforms;
@@ -987,8 +1065,8 @@ void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
               : std::min(exploration_duration,
                          static_cast<double>(index) * options.dt);
       times.push_back(time);
-      const Eigen::Matrix4d transform_base_male =
-          sampleTransform(transform_base_female, options, time, episode_phase);
+      const Eigen::Matrix4d transform_base_male = sampleTransform(
+          transform_base_female, options, time, episode_parameter);
       transforms.push_back(transform_base_male * transform_male_attachment);
     }
 
@@ -1030,8 +1108,9 @@ void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
     }
     trajectory_time += exploration_duration;
 
-    const Eigen::Matrix4d terminal_male = sampleTransform(
-        transform_base_female, options, exploration_duration, episode_phase);
+    const Eigen::Matrix4d terminal_male =
+        sampleTransform(transform_base_female, options, exploration_duration,
+                        episode_parameter);
     Eigen::Matrix4d retracted_relative =
         transform_base_female.inverse() * terminal_male;
     retracted_relative(2, 3) = options.sample_start_z;

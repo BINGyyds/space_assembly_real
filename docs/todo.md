@@ -43,7 +43,7 @@ C++ 优先原则：
 
 真机多轮采集 reset 约束：
 
-- `spiral_collection_experiment` 内部的5个episode只在10 mm采样锚点之间循环，
+- `spiral_collection_experiment` 内部的16个episode只在10 mm采样锚点之间循环，
   不做仿真式状态reset；整个实验run结束后再按需停止控制并回Home。
 - `tools/reset_home.sh` 是 libfranka 直连工具，必须在 `franka_control` 停止后单独运行，避免抢 FCI。
 - recorder / planner / estimator 不自动调用 reset，回位作为人工确认后的独立步骤。
@@ -60,7 +60,8 @@ C++ 优先原则：
 螺旋探索轨迹：
 
 - `spiral_collection_debug` 执行1个零姿态振荡episode；
-  `spiral_collection_experiment` 执行5个确定性相位、小角度姿态episode。
+  `spiral_collection_experiment` 用固定seed生成16个随机相位、小角度姿态episode，
+  并施加20%幅值与中心jitter。
 - 两者都由Home/当前位置经100 mm预接近点进入10 mm采样锚点；每个episode结束后
   先轴向退出、再高位回中并稳定1 s，不做接触自动触发状态机。
 - `spiral_exploration` 参考仿真 `PegSpiralPoseTrajectory`：stage1/stage2 两段半径和 z 深度变化，并叠加 roll/pitch/yaw 正弦姿态振荡。

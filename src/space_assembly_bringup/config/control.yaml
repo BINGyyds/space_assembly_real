@@ -34,6 +34,11 @@ admittance:
     tracking_error_gain: [2.0, 2.0, 2.0, 1.0, 1.0, 1.0]
     damping: 0.02
 
+  # 正式接触采集约23k点、最长约457 s；控制周期仍由控制器插值到1 kHz。
+  trajectory_validation:
+    max_points: 25000
+    max_duration: 500.0
+
   # 关节位置参考：
   # - 启动时从 q_d 接管，运行中只积分关节速度并保留合法位置范围。
   # - 关节速度、加速度、jerk 和单步连续性由 Franka 原生 limit_rate 处理。

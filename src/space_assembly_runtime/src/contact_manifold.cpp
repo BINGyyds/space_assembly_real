@@ -84,6 +84,19 @@ bool parseNumber(const XmlValue &value, const std::string &path, double *output,
   return true;
 }
 
+bool parsePositiveInteger(const XmlValue &value, const std::string &path,
+                          std::uint64_t *output, std::string *detail) {
+  if (value.getType() != XmlValue::TypeInt) {
+    return fail(detail, path + ": expected positive integer");
+  }
+  const int candidate = static_cast<int>(value);
+  if (candidate <= 0) {
+    return fail(detail, path + ": expected positive integer");
+  }
+  *output = static_cast<std::uint64_t>(candidate);
+  return true;
+}
+
 bool parseNumberArray(const XmlValue &value, int expected_size,
                       const std::string &path, std::vector<double> *output,
                       std::string *detail) {
@@ -240,13 +253,14 @@ bool loadOfflineContactManifoldConfig(
   const std::string path = "experiment.offline_contact_manifold";
   XmlValue value;
   if (!readRoot(node, &value, detail) ||
-      !hasOnlyKeys(
-          value, {"female_frame_id", "male_frame_id", "max_sample_force_norm"},
-          path, detail)) {
+      !hasOnlyKeys(value,
+                   {"female_frame_id", "male_frame_id", "max_sample_force_norm",
+                    "max_contact_samples"},
+                   path, detail)) {
     return false;
   }
-  for (const char *key :
-       {"female_frame_id", "male_frame_id", "max_sample_force_norm"}) {
+  for (const char *key : {"female_frame_id", "male_frame_id",
+                          "max_sample_force_norm", "max_contact_samples"}) {
     if (!requireMember(value, key, path, detail)) {
       return false;
     }
@@ -259,7 +273,10 @@ bool loadOfflineContactManifoldConfig(
                    &candidate.male_frame_id, detail) ||
       !parseNumber(value["max_sample_force_norm"],
                    path + ".max_sample_force_norm",
-                   &candidate.max_sample_force_norm, detail)) {
+                   &candidate.max_sample_force_norm, detail) ||
+      !parsePositiveInteger(value["max_contact_samples"],
+                            path + ".max_contact_samples",
+                            &candidate.max_contact_samples, detail)) {
     return false;
   }
   if (candidate.max_sample_force_norm <= 0.0) {

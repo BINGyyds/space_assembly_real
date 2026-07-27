@@ -1,6 +1,7 @@
 #include "space_assembly_control/trajectory_runtime.h"
 
 #include <chrono>
+#include <cmath>
 #include <limits>
 #include <utility>
 
@@ -14,14 +15,20 @@ namespace transformations = space_assembly_common::transformations;
 
 bool AdmittanceTrajectoryRuntime::init(
     ros::NodeHandle &public_node_handle, const std::string &base_frame_id,
-    const space_assembly_common::InterfaceNames &interface_names) {
+    const space_assembly_common::InterfaceNames &interface_names,
+    const TrajectoryValidationLimits &validation_limits) {
   if (base_frame_id.empty() || interface_names.trajectory.empty() ||
-      interface_names.controller_cancel.empty()) {
-    ROS_ERROR("AdmittanceTrajectoryRuntime: invalid fixed interface names");
+      interface_names.controller_cancel.empty() ||
+      validation_limits.max_points == 0U ||
+      !std::isfinite(validation_limits.max_duration) ||
+      validation_limits.max_duration <= 0.0) {
+    ROS_ERROR("AdmittanceTrajectoryRuntime: invalid fixed interface names or "
+              "trajectory validation limits");
     return false;
   }
   base_frame_id_ = base_frame_id;
   interface_names_ = interface_names;
+  validation_limits_ = validation_limits;
   trajectory_subscriber_ = public_node_handle.subscribe(
       interface_names_.trajectory, 1,
       &AdmittanceTrajectoryRuntime::trajectoryCallback, this,

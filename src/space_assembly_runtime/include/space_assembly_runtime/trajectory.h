@@ -2,6 +2,7 @@
 
 // 解耦轨迹
 
+#include <cstdint>
 #include <vector>
 
 #include <Eigen/Core>
@@ -9,6 +10,35 @@
 #include "space_assembly_common/geometry.h"
 
 namespace space_assembly_runtime {
+
+struct SpiralEpisodeParameters {
+  EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+
+  double spiral_phase = 0.0;
+  Eigen::Vector3d rotation_phase = Eigen::Vector3d::Zero();
+  double radius_scale = 1.0;
+  Eigen::Vector3d rotation_scale = Eigen::Vector3d::Ones();
+  Eigen::Vector2d center_offset_xy = Eigen::Vector2d::Zero();
+};
+
+struct SpiralEpisodeRandomization {
+  std::size_t episodes = 1U;
+  bool random_phase = false;
+  std::uint64_t seed = 0U;
+  double amplitude_jitter_ratio = 0.0;
+  double stage2_radius = 0.0;
+  double spiral_phase = 0.0;
+  double episode_phase_step = 0.0;
+  Eigen::Vector3d rotation_phase = Eigen::Vector3d::Zero();
+};
+
+using SpiralEpisodeParameterVector =
+    std::vector<SpiralEpisodeParameters,
+                Eigen::aligned_allocator<SpiralEpisodeParameters>>;
+
+/** 生成与仿真采集一致、由固定 seed 完全复现的 episode 扰动参数。 */
+SpiralEpisodeParameterVector
+generateSpiralEpisodeParameters(const SpiralEpisodeRandomization &config);
 
 struct DecoupledTrajectorySample {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
@@ -55,10 +85,11 @@ private:
 };
 
 // 按笛卡尔平移/转动距离和五次时间律峰值斜率计算运动时长。
-double adaptiveQuinticDuration(
-    const Eigen::Matrix4d &start, const Eigen::Matrix4d &target,
-    double minimum_duration, double maximum_duration,
-    double maximum_translation_speed, double maximum_rotation_speed);
+double adaptiveQuinticDuration(const Eigen::Matrix4d &start,
+                               const Eigen::Matrix4d &target,
+                               double minimum_duration, double maximum_duration,
+                               double maximum_translation_speed,
+                               double maximum_rotation_speed);
 
 } // namespace space_assembly_runtime
 // 笛卡尔轨迹构建器

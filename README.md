@@ -176,21 +176,24 @@ tools/record_experiment.sh \
 # 终端 5：先执行单episode保守调试
 tools/send_trajectory_command.sh trajectory:=spiral_collection_debug
 
-# 调试通过后执行5个确定性相位episode的正式采集
+# 调试通过后执行固定seed随机化的正式采集
 tools/send_trajectory_command.sh trajectory:=spiral_collection_experiment
 ```
 
 每轮输出只包含 `robot_timeseries.csv`、仿真兼容的 `offline_data.csv` 和
 `metadata.yaml`。`offline_data.csv` 只采集两个螺旋profile每个episode的stage1/stage2
 内接触力绝对范数处于 `[1.0, 3.0] N` 的有效接触样本，列固定为
-`index,xi_x,xi_y,xi_z,xi_rx,xi_ry,xi_rz`，不做位姿去重，也不再把 rising edge
-插值点作为流形主数据。
+`index,xi_x,xi_y,xi_z,xi_rx,xi_ry,xi_rz`。记录器按力传感器源时间戳和
+`source_frame_number` 去重，不做位姿去重，也不再把 rising edge 插值点作为流形
+主数据。
 
 两个profile都先经过H系100 mm预接近点到达10 mm采样锚点。每个episode结束后
 先保持末端XY/姿态沿H系+z退出到10 mm，再在该高度回中并稳定1 s；恢复段不写入
 `offline_data.csv`。当前位置到预接近点按距离自适应为2--20 s，随后固定用5 s到达
-采样锚点。调试版探索20 s、1个episode；正式版探索12 s/episode、5个episode，
-最坏总时长120 s。命令结束后保持在10 mm采样锚点，不自动返回Home。
+采样锚点。调试版探索20 s、1个episode；正式版以固定 seed 生成16个随机相位
+episode，每个探索20 s，并对平移/旋转幅值及XY中心施加20% jitter。达到20,000个
+唯一接触源帧后停止写入，待当前episode退出、回中和稳定完成后自动取消控制轨迹；
+若16轮结束仍不足20,000个，保留实际样本并在metadata中体现，不自动返回Home。
 
 ## Reset Home
 

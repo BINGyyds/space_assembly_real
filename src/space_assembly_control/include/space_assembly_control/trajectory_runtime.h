@@ -48,7 +48,8 @@ public:
 
   bool init(ros::NodeHandle &public_node_handle,
             const std::string &base_frame_id,
-            const space_assembly_common::InterfaceNames &interface_names);
+            const space_assembly_common::InterfaceNames &interface_names,
+            const TrajectoryValidationLimits &validation_limits);
   void starting() noexcept;
 
   AdmittanceTrajectorySelection

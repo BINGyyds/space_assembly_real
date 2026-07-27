@@ -89,6 +89,7 @@ trajectory:
         transfer_max_rotation_speed: 0.30
         approach_duration: 5.0
         episodes: 1
+        episode_seed: 0
         episode_phase_step: 0.0
         stage1_duration: 8.0
         stage2_duration: 12.0
@@ -104,11 +105,13 @@ trajectory:
         recenter_duration: 3.0
         settle_duration: 1.0
         random_phase: false
-    # 正式采集：5个确定性相位episode；探索减速20%且保持每轮两圈。
-    # 最长总时长120 s、约24001个轨迹点，不超过controller限制。
+        amplitude_jitter_ratio: 0.0
+    # 正式采集：仿真同款固定种子随机相位、幅值jitter和中心jitter。
+    # 初始预算16轮、每轮探索20 s；每轮结束仍执行退出、回中和稳定段。
     spiral_collection_experiment:
       mode: spiral_exploration
       spiral:
+        trajectory_dt: 0.02
         preapproach_z: 0.10
         sample_start_z: 0.01
         transfer_min_duration: 2.0
@@ -116,10 +119,11 @@ trajectory:
         transfer_max_translation_speed: 0.03
         transfer_max_rotation_speed: 0.30
         approach_duration: 5.0
-        episodes: 5
-        episode_phase_step: 1.2566370614359172
-        stage1_duration: 4.8
-        stage2_duration: 7.2
+        episodes: 16
+        episode_seed: 0
+        episode_phase_step: 0.0
+        stage1_duration: 10.0
+        stage2_duration: 10.0
         stage1_z: 0.001
         stage2_z: 0.0
         stage1_radius: 0.01
@@ -137,7 +141,8 @@ trajectory:
         retract_duration: 3.0
         recenter_duration: 3.0
         settle_duration: 1.0
-        random_phase: false
+        random_phase: true
+        amplitude_jitter_ratio: 0.2
 
 # 离线接触流形采用物理接口 ^F_M T；当前 female/male frame id 分别为
 # hole/pig，对应仿真的 mother_dock11_frame/father_dock31_frame。
@@ -148,6 +153,8 @@ offline_contact_manifold:
   male_frame_id: pig
   # 仅记录低载接触样本；下限复用 contact_on_threshold。
   max_sample_force_norm: 3.0
+  # 以(source timestamp, source frame number)去重，达到目标后安全收尾。
+  max_contact_samples: 20000
 
 contact_detector:
   contact_on_threshold: 1.0

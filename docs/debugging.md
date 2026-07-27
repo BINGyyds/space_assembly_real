@@ -147,8 +147,9 @@ tools/record_experiment.sh \
 tools/send_trajectory_command.sh trajectory:=spiral_collection_debug
 ```
 
-调试通过后把轨迹改为 `spiral_collection_experiment`。记录器按 0.01 s timer
-采样两个螺旋profile每个episode的stage1/stage2内所有
+调试通过后把轨迹改为 `spiral_collection_experiment`。正式profile使用固定seed
+生成16个随机相位episode，每个探索20 s，并加入20%幅值与XY中心jitter。记录器
+按 0.01 s timer采样两个螺旋profile每个episode的stage1/stage2内所有
 `contact_state.valid && in_contact && 1.0 N <= force_norm <= 3.0 N` 的实际 FK，
 输出 `offline_data.csv` 中连续的
 `index + lambda_fm`；完整时序仍保存在 `robot_timeseries.csv`。为兼容
@@ -157,6 +158,11 @@ $\lambda_{\mathrm{FM}}=\operatorname{Log}({}^{\mathrm F}_{\mathrm M}T)^\vee$。
 这里的 female frame `hole` 由示教对准的 male frame `pig` 定义，所以对准状态为
 $^{\mathrm F}_{\mathrm M}T=I$。未填写安装平移时这两个命令会报出明确配置错误，
 这是预期行为。
+
+同一个力源帧只写一次。累计达到20,000个唯一
+`(source_stamp, source_frame_number)` 后不再写样本，并在当前episode完成轴向退出、
+回中和稳定后自动向控制器发cancel；若16轮用尽仍未达到目标，则正常结束并保留不足
+20,000个的结果。FT新源帧频率的专项排查见 [problems.md](problems.md)。
 
 ```bash
 # 论文 benchmark：目标位姿偏差、接触力和接触力矩

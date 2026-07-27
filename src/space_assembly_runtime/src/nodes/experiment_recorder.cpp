@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <franka_msgs/FrankaState.h>
 #include <ros/ros.h>
@@ -18,6 +19,7 @@
 #include <space_assembly_msgs/ContactState.h>
 #include <space_assembly_msgs/FtWrenchStamped.h>
 #include <space_assembly_msgs/ReferenceTrajectory.h>
+#include <std_msgs/Empty.h>
 
 #include "space_assembly_runtime/contact_manifold.h"
 #include "space_assembly_runtime/recording.h"
@@ -47,6 +49,10 @@ struct CollectionProfileTiming {
   double recovery_duration = 0.0;
   double settle_duration = 0.0;
   std::size_t episodes = 0U;
+  bool random_phase = false;
+  std::uint64_t episode_seed = 0U;
+  double amplitude_jitter_ratio = 0.0;
+  space_assembly_runtime::SpiralEpisodeParameterVector episode_parameters;
 
   double episodeDuration() const {
     return exploration_duration + recovery_duration + settle_duration;
@@ -76,6 +82,9 @@ public:
     trajectory_subscriber_ = public_node_handle.subscribe(
         interface_names_.trajectory, 1, &ExperimentRecorder::trajectoryCallback,
         this);
+    controller_cancel_publisher_ =
+        public_node_handle.advertise<std_msgs::Empty>(
+            interface_names_.controller_cancel, 1, false);
     writeMetadata();
     record_timer_ = node_handle_.createTimer(
         ros::Duration(record_interval_),
@@ -86,8 +95,10 @@ public:
 
   ~ExperimentRecorder() {
     if (collect_contact_manifold_ && metadata_stream_) {
-      metadata_stream_ << "accepted_contact_samples: " << contact_sample_index_
-                       << '\n';
+      metadata_stream_ << "accepted_contact_samples: "
+                       << contact_sample_counter_.acceptedCount() << '\n';
+      metadata_stream_ << "duplicate_source_samples_rejected: "
+                       << contact_sample_counter_.duplicateCount() << '\n';
       metadata_stream_.flush();
     }
   }
@@ -166,6 +177,8 @@ private:
             &contact_manifold_config_, &detail)) {
       throw std::runtime_error("experiment_recorder: " + detail);
     }
+    contact_sample_counter_ = recording::UniqueContactSampleCounter(
+        contact_manifold_config_.max_contact_samples);
     ros::NodeHandle contact_detector_node(experiment_node, "contact_detector");
     if (!contact_detector_node.getParam("contact_on_threshold",
                                         min_sample_force_norm_) ||
@@ -204,7 +217,14 @@ private:
       double retract_duration = 0.0;
       double recenter_duration = 0.0;
       double settle_duration = 0.0;
+      double stage2_radius = 0.0;
+      double spiral_phase = 0.0;
+      double episode_phase_step = 0.0;
+      double amplitude_jitter_ratio = 0.0;
+      bool random_phase = false;
+      int episode_seed = 0;
       int episodes = 0;
+      std::vector<double> rotation_phase{0.0, 0.0, 0.0};
       if (!spiral_node.getParam("preapproach_z", preapproach_z) ||
           !spiral_node.getParam("transfer_min_duration",
                                 transfer_min_duration) ||
@@ -220,6 +240,12 @@ private:
           !spiral_node.getParam("retract_duration", retract_duration) ||
           !spiral_node.getParam("recenter_duration", recenter_duration) ||
           !spiral_node.getParam("settle_duration", settle_duration) ||
+          !spiral_node.getParam("stage2_radius", stage2_radius) ||
+          !spiral_node.getParam("episode_phase_step", episode_phase_step) ||
+          !spiral_node.getParam("amplitude_jitter_ratio",
+                                amplitude_jitter_ratio) ||
+          !spiral_node.getParam("random_phase", random_phase) ||
+          !spiral_node.getParam("episode_seed", episode_seed) ||
           !spiral_node.getParam("episodes", episodes) ||
           !std::isfinite(preapproach_z) || preapproach_z <= 0.0 ||
           !std::isfinite(transfer_min_duration) ||
@@ -236,22 +262,50 @@ private:
           !std::isfinite(retract_duration) || retract_duration <= 0.0 ||
           !std::isfinite(recenter_duration) || recenter_duration <= 0.0 ||
           !std::isfinite(settle_duration) || settle_duration < 0.0 ||
-          episodes <= 0) {
+          !std::isfinite(stage2_radius) || stage2_radius < 0.0 ||
+          !std::isfinite(episode_phase_step) ||
+          !std::isfinite(amplitude_jitter_ratio) ||
+          amplitude_jitter_ratio < 0.0 || amplitude_jitter_ratio >= 1.0 ||
+          episode_seed < 0 || episodes <= 0) {
         throw std::runtime_error("contact manifold collection profile " +
                                  profile_name + " has invalid timing");
+      }
+      spiral_node.param("spiral_phase", spiral_phase, spiral_phase);
+      spiral_node.param("rotation_phase", rotation_phase, rotation_phase);
+      if (!std::isfinite(spiral_phase) || rotation_phase.size() != 3U ||
+          !std::all_of(rotation_phase.begin(), rotation_phase.end(),
+                       [](double value) { return std::isfinite(value); })) {
+        throw std::runtime_error("contact manifold collection profile " +
+                                 profile_name +
+                                 " has invalid phase parameters");
       }
       CollectionProfileTiming timing;
       timing.preapproach_z = preapproach_z;
       timing.approach_duration = approach_duration;
       timing.transfer_min_duration = transfer_min_duration;
       timing.transfer_max_duration = transfer_max_duration;
-      timing.transfer_max_translation_speed =
-          transfer_max_translation_speed;
+      timing.transfer_max_translation_speed = transfer_max_translation_speed;
       timing.transfer_max_rotation_speed = transfer_max_rotation_speed;
       timing.exploration_duration = stage1_duration + stage2_duration;
       timing.recovery_duration = retract_duration + recenter_duration;
       timing.settle_duration = settle_duration;
       timing.episodes = static_cast<std::size_t>(episodes);
+      timing.random_phase = random_phase;
+      timing.episode_seed = static_cast<std::uint64_t>(episode_seed);
+      timing.amplitude_jitter_ratio = amplitude_jitter_ratio;
+      space_assembly_runtime::SpiralEpisodeRandomization randomization;
+      randomization.episodes = timing.episodes;
+      randomization.random_phase = random_phase;
+      randomization.seed = timing.episode_seed;
+      randomization.amplitude_jitter_ratio = amplitude_jitter_ratio;
+      randomization.stage2_radius = stage2_radius;
+      randomization.spiral_phase = spiral_phase;
+      randomization.episode_phase_step = episode_phase_step;
+      randomization.rotation_phase = Eigen::Vector3d(
+          rotation_phase[0], rotation_phase[1], rotation_phase[2]);
+      timing.episode_parameters =
+          space_assembly_runtime::generateSpiralEpisodeParameters(
+              randomization);
       collection_profile_timings_.emplace(profile_name, timing);
     }
   }
@@ -331,6 +385,8 @@ private:
                      << contact_state_subscriber_.getTopic() << '\n';
     metadata_stream_ << "  trajectory: " << trajectory_subscriber_.getTopic()
                      << '\n';
+    metadata_stream_ << "  controller_cancel: "
+                     << controller_cancel_publisher_.getTopic() << '\n';
     if (collect_contact_manifold_) {
       metadata_stream_ << "offline_data: offline_data.csv\n";
       metadata_stream_ << "offline_coordinates: lambda_fm\n";
@@ -338,7 +394,10 @@ private:
       metadata_stream_ << "offline_coordinate_convention: "
                           "taught_alignment_is_identity\n";
       metadata_stream_
-          << "contact_sample_rule: valid_in_contact_and_force_norm_range\n";
+          << "contact_sample_rule: unique_source_frame_valid_in_contact_and_"
+             "force_norm_range\n";
+      metadata_stream_ << "max_contact_samples: "
+                       << contact_manifold_config_.max_contact_samples << '\n';
       metadata_stream_ << "contact_sample_force_norm_min: "
                        << min_sample_force_norm_ << '\n';
       metadata_stream_ << "contact_sample_force_norm_max: "
@@ -349,6 +408,13 @@ private:
       for (const auto &entry : collection_profile_timings_) {
         metadata_stream_ << "  " << entry.first << ":\n";
         metadata_stream_ << "    episodes: " << entry.second.episodes << '\n';
+        metadata_stream_ << "    random_phase: "
+                         << (entry.second.random_phase ? "true" : "false")
+                         << '\n';
+        metadata_stream_ << "    episode_seed: " << entry.second.episode_seed
+                         << '\n';
+        metadata_stream_ << "    amplitude_jitter_ratio: "
+                         << entry.second.amplitude_jitter_ratio << '\n';
         metadata_stream_ << "    entry_duration: adaptive\n";
         metadata_stream_ << "    transfer_duration_min: "
                          << entry.second.transfer_min_duration << '\n';
@@ -362,6 +428,24 @@ private:
                          << entry.second.recovery_duration << '\n';
         metadata_stream_ << "    settle_duration: "
                          << entry.second.settle_duration << '\n';
+        metadata_stream_ << "    episode_parameters:\n";
+        for (const auto &parameters : entry.second.episode_parameters) {
+          metadata_stream_ << "      - spiral_phase: "
+                           << parameters.spiral_phase << '\n';
+          metadata_stream_ << "        rotation_phase: ["
+                           << parameters.rotation_phase.x() << ", "
+                           << parameters.rotation_phase.y() << ", "
+                           << parameters.rotation_phase.z() << "]\n";
+          metadata_stream_ << "        radius_scale: "
+                           << parameters.radius_scale << '\n';
+          metadata_stream_ << "        rotation_scale: ["
+                           << parameters.rotation_scale.x() << ", "
+                           << parameters.rotation_scale.y() << ", "
+                           << parameters.rotation_scale.z() << "]\n";
+          metadata_stream_ << "        center_offset_xy: ["
+                           << parameters.center_offset_xy.x() << ", "
+                           << parameters.center_offset_xy.y() << "]\n";
+        }
       }
       metadata_stream_ << "female_frame_id: "
                        << contact_manifold_config_.female_frame_id << '\n';
@@ -470,9 +554,9 @@ private:
       preapproach_relative(2, 3) = timing.preapproach_z;
       const Eigen::Matrix4d transform_male_attachment =
           docking_interface_.transform_attachment_male.inverse();
-      const Eigen::Matrix4d preapproach_transform =
-          transform_base_female_ * preapproach_relative *
-          transform_male_attachment;
+      const Eigen::Matrix4d preapproach_transform = transform_base_female_ *
+                                                    preapproach_relative *
+                                                    transform_male_attachment;
       try {
         const double transfer_duration =
             space_assembly_runtime::adaptiveQuinticDuration(
@@ -485,8 +569,8 @@ private:
         timing.entry_duration = transfer_duration + timing.approach_duration;
         ROS_INFO_STREAM("experiment_recorder: "
                         << active_trajectory_.trajectory_id
-                        << " adaptive transfer duration = "
-                        << transfer_duration << " s");
+                        << " adaptive transfer duration = " << transfer_duration
+                        << " s");
       } catch (const std::exception &error) {
         ROS_ERROR_STREAM("experiment_recorder: failed to resolve adaptive "
                          "transfer duration: "
@@ -508,6 +592,7 @@ private:
         makeCurrentSample(event.current_real, ros_now, steady_now_seconds);
     writeRobotTimeseries(sample, sample_time);
     writeOfflineContactSample(sample);
+    maybeCancelCompletedCollection(ros_now);
     ++sample_index_;
   }
 
@@ -637,17 +722,73 @@ private:
         !collectionWindowActive(sample.contact_source_stamp)) {
       return;
     }
+    if (!contact_sample_counter_.accept(sample.contact_source_stamp,
+                                        sample.contact_source_frame_number)) {
+      return;
+    }
     const space_assembly_common::lie_group::Vector6d coordinates =
         contact_manifold::offlineMaleInFemaleCoordinates(
             sample.transform, transform_base_female_,
             docking_interface_.transform_attachment_male);
-    offline_stream_ << contact_sample_index_;
+    offline_stream_ << contact_sample_counter_.acceptedCount() - 1U;
     for (Eigen::Index index = 0; index < coordinates.size(); ++index) {
       offline_stream_ << ',' << coordinates[index];
     }
     offline_stream_ << '\n';
     offline_stream_.flush();
-    ++contact_sample_index_;
+    if (contact_sample_counter_.targetReached()) {
+      scheduleSafeCollectionStop(sample.contact_source_stamp);
+    }
+  }
+
+  void scheduleSafeCollectionStop(const ros::Time &source_stamp) {
+    if (collection_target_reached_) {
+      return;
+    }
+    collection_target_reached_ = true;
+    const auto timing_iterator =
+        collection_profile_timings_.find(active_trajectory_.trajectory_id);
+    if (timing_iterator == collection_profile_timings_.end()) {
+      ROS_ERROR("experiment_recorder: target reached but active collection "
+                "profile timing is unavailable; cancel manually");
+      return;
+    }
+    const CollectionProfileTiming &timing = timing_iterator->second;
+    const double elapsed =
+        (source_stamp - active_trajectory_.header.stamp).toSec();
+    const double episode_time = timing.episodeDuration();
+    if (!std::isfinite(elapsed) || episode_time <= 0.0 ||
+        elapsed < timing.entry_duration) {
+      ROS_ERROR("experiment_recorder: target reached but safe episode stop "
+                "could not be resolved; cancel manually");
+      return;
+    }
+    const double collection_elapsed = elapsed - timing.entry_duration;
+    const std::size_t episode =
+        static_cast<std::size_t>(std::floor(collection_elapsed / episode_time));
+    safe_cancel_stamp_ =
+        active_trajectory_.header.stamp +
+        ros::Duration(timing.entry_duration +
+                      static_cast<double>(episode + 1U) * episode_time);
+    ROS_INFO_STREAM("experiment_recorder: collected "
+                    << contact_sample_counter_.acceptedCount()
+                    << " unique contact source frames; controller cancel is "
+                       "scheduled after episode "
+                    << episode << " recovery/recenter/settle at "
+                    << safe_cancel_stamp_.toSec());
+  }
+
+  void maybeCancelCompletedCollection(const ros::Time &ros_now) {
+    if (!collection_target_reached_ || collection_cancel_published_ ||
+        safe_cancel_stamp_.isZero() || ros_now < safe_cancel_stamp_) {
+      return;
+    }
+    controller_cancel_publisher_.publish(std_msgs::Empty{});
+    collection_cancel_published_ = true;
+    active_trajectory_valid_ = false;
+    ROS_INFO_STREAM("experiment_recorder: collection stopped safely at "
+                    << contact_sample_counter_.acceptedCount()
+                    << " unique contact source frames");
   }
 
   bool collectionWindowActive(const ros::Time &stamp) const {
@@ -687,6 +828,7 @@ private:
   ros::Subscriber contact_wrench_subscriber_;
   ros::Subscriber contact_state_subscriber_;
   ros::Subscriber trajectory_subscriber_;
+  ros::Publisher controller_cancel_publisher_;
   ros::Timer record_timer_;
 
   space_assembly_common::InterfaceNames interface_names_;
@@ -700,7 +842,10 @@ private:
   double min_sample_force_norm_{0.0};
   std::map<std::string, CollectionProfileTiming> collection_profile_timings_;
   std::uint64_t sample_index_{0U};
-  std::uint64_t contact_sample_index_{0U};
+  recording::UniqueContactSampleCounter contact_sample_counter_;
+  bool collection_target_reached_{false};
+  bool collection_cancel_published_{false};
+  ros::Time safe_cancel_stamp_;
 
   std::ofstream robot_stream_;
   std::ofstream offline_stream_;

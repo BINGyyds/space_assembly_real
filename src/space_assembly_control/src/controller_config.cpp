@@ -78,6 +78,19 @@ bool parsePositive(const XmlValue &value, const std::string &path,
   return *output > 0.0 || fail(detail, path + ": value must be positive");
 }
 
+bool parsePositiveSize(const XmlValue &value, const std::string &path,
+                       std::size_t *output, std::string *detail) {
+  if (output == nullptr || value.getType() != XmlValue::TypeInt) {
+    return fail(detail, path + ": expected positive integer");
+  }
+  const int candidate = static_cast<int>(value);
+  if (candidate <= 0) {
+    return fail(detail, path + ": value must be positive");
+  }
+  *output = static_cast<std::size_t>(candidate);
+  return true;
+}
+
 template <int Size>
 bool parseVector(const XmlValue &value, const std::string &path,
                  Eigen::Matrix<double, Size, 1> *output, std::string *detail) {
@@ -147,12 +160,12 @@ bool parseWrench(const XmlValue &value,
                  std::string *detail) {
   const std::string path = "admittance.wrench";
   if (!hasOnlyKeys(value,
-                   {"sign", "reference", "deadzone",
-                    "loss_decay_time_constant", "fresh_timeout"},
+                   {"sign", "reference", "deadzone", "loss_decay_time_constant",
+                    "fresh_timeout"},
                    path, detail) ||
       !requireKeys(value,
-                   {"sign", "reference", "deadzone",
-                    "loss_decay_time_constant", "fresh_timeout"},
+                   {"sign", "reference", "deadzone", "loss_decay_time_constant",
+                    "fresh_timeout"},
                    path, detail)) {
     return false;
   }
@@ -162,10 +175,9 @@ bool parseWrench(const XmlValue &value,
                       &output->algorithm.wrench_reference, detail) ||
       !parseVector<6>(value["deadzone"], path + ".deadzone",
                       &output->algorithm.wrench_deadzone, detail) ||
-      !parsePositive(value["loss_decay_time_constant"],
-                     path + ".loss_decay_time_constant",
-                     &output->algorithm.wrench_loss_decay_time_constant,
-                     detail) ||
+      !parsePositive(
+          value["loss_decay_time_constant"], path + ".loss_decay_time_constant",
+          &output->algorithm.wrench_loss_decay_time_constant, detail) ||
       !parsePositive(value["fresh_timeout"], path + ".fresh_timeout",
                      &output->wrench_fresh_timeout, detail)) {
     return false;
@@ -197,10 +209,8 @@ bool parseJointReference(const XmlValue &value,
                          JointReferenceLimiterConfig *output,
                          std::string *detail) {
   const std::string path = "admittance.joint_reference";
-  if (!hasOnlyKeys(value, {"position_lower", "position_upper"}, path,
-                   detail) ||
-      !requireKeys(value, {"position_lower", "position_upper"}, path,
-                   detail)) {
+  if (!hasOnlyKeys(value, {"position_lower", "position_upper"}, path, detail) ||
+      !requireKeys(value, {"position_lower", "position_upper"}, path, detail)) {
     return false;
   }
   return parseVector<7>(value["position_lower"], path + ".position_lower",
@@ -209,20 +219,35 @@ bool parseJointReference(const XmlValue &value,
                         &output->position_upper, detail);
 }
 
+bool parseTrajectoryValidation(const XmlValue &value,
+                               TrajectoryValidationLimits *output,
+                               std::string *detail) {
+  const std::string path = "admittance.trajectory_validation";
+  if (!hasOnlyKeys(value, {"max_points", "max_duration"}, path, detail) ||
+      !requireKeys(value, {"max_points", "max_duration"}, path, detail)) {
+    return false;
+  }
+  return parsePositiveSize(value["max_points"], path + ".max_points",
+                           &output->max_points, detail) &&
+         parsePositive(value["max_duration"], path + ".max_duration",
+                       &output->max_duration, detail);
+}
+
 } // namespace
 
 bool parseAdmittanceControllerConfiguration(
-    const XmlRpc::XmlRpcValue &root,
-    AdmittanceAlgorithmType algorithm_type,
+    const XmlRpc::XmlRpcValue &root, AdmittanceAlgorithmType algorithm_type,
     AdmittanceControllerConfiguration *output, std::string *detail) {
   if (output == nullptr) {
     return fail(detail, "admittance: output is null");
   }
   if (!hasOnlyKeys(root,
-                   {"dynamics", "wrench", "differential_ik", "joint_reference"},
+                   {"dynamics", "wrench", "differential_ik", "joint_reference",
+                    "trajectory_validation"},
                    "admittance", detail) ||
       !requireKeys(root,
-                   {"dynamics", "wrench", "differential_ik", "joint_reference"},
+                   {"dynamics", "wrench", "differential_ik", "joint_reference",
+                    "trajectory_validation"},
                    "admittance", detail)) {
     return false;
   }
@@ -233,7 +258,9 @@ bool parseAdmittanceControllerConfiguration(
       !parseWrench(root["wrench"], &candidate, detail) ||
       !parseIk(root["differential_ik"], &candidate.ik, detail) ||
       !parseJointReference(root["joint_reference"], &candidate.joint_reference,
-                           detail)) {
+                           detail) ||
+      !parseTrajectoryValidation(root["trajectory_validation"],
+                                 &candidate.trajectory_validation, detail)) {
     return false;
   }
 

@@ -20,6 +20,29 @@ namespace recording {
 namespace math_utils = space_assembly_common::math_utils;
 namespace transformations = space_assembly_common::transformations;
 
+UniqueContactSampleCounter::UniqueContactSampleCounter(
+    std::uint64_t max_samples) noexcept
+    : max_samples_(max_samples) {}
+
+bool UniqueContactSampleCounter::accept(
+    const ros::Time &source_stamp, std::uint64_t source_frame_number) noexcept {
+  if (source_stamp.isZero() || targetReached()) {
+    return false;
+  }
+  const auto identity =
+      std::make_tuple(source_stamp.sec, source_stamp.nsec, source_frame_number);
+  if (!accepted_identities_.insert(identity).second) {
+    ++duplicate_count_;
+    return false;
+  }
+  ++accepted_count_;
+  return true;
+}
+
+bool UniqueContactSampleCounter::targetReached() const noexcept {
+  return max_samples_ > 0U && accepted_count_ >= max_samples_;
+}
+
 std::string sanitizePathToken(const std::string &value) {
   std::string output;
   output.reserve(value.size());

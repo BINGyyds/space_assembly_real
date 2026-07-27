@@ -2,6 +2,7 @@
 
 // 真机接触流形采集所需的固定坐标变换。
 
+#include <cstdint>
 #include <string>
 
 #include <Eigen/Core>
@@ -29,6 +30,7 @@ struct OfflineContactManifoldConfig {
   std::string female_frame_id;
   std::string male_frame_id;
   double max_sample_force_norm = 0.0;
+  std::uint64_t max_contact_samples = 0U;
 };
 
 /**

@@ -91,8 +91,9 @@ bool AdmittanceController::init(hardware_interface::RobotHW *robot_hw,
   }
 
   ros::NodeHandle public_node_handle(interface_namespace_);
-  if (!trajectory_runtime_.init(
-          public_node_handle, robot_profile_.base_frame_id, interface_names_)) {
+  if (!trajectory_runtime_.init(public_node_handle,
+                                robot_profile_.base_frame_id, interface_names_,
+                                configuration_.trajectory_validation)) {
     return false;
   }
   if (wrench_required_) {
