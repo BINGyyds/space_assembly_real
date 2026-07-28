@@ -35,8 +35,9 @@ estimateFemalePose(const TransformVector &observations_base_male,
                    const RegistrationOptions &options = RegistrationOptions{});
 
 struct CorrectionOptions {
+  // 平移限幅作用于 xy；z 方向估计只保留在 raw_delta 中，不下发修正。
   double alpha = 1.0;
-  double max_translation = 0.005;
+  double max_translation = 0.012;
   double max_rotation = 0.03490658503988659;
 };
 

@@ -28,7 +28,6 @@ namespace {
 constexpr const char *kRobotConfigRoot = "/space_assembly/config/robot";
 constexpr const char *kExperimentConfigRoot =
     "/space_assembly/config/experiment";
-constexpr double kDegreesToRadians = 3.14159265358979323846 / 180.0;
 
 struct BenchmarkTrajectoryPlan {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
@@ -37,16 +36,6 @@ struct BenchmarkTrajectoryPlan {
   std::string bias_id;
   Eigen::Vector3d command_offset_base = Eigen::Vector3d::Zero();
 };
-
-Eigen::Matrix4d
-transformFromPositionRpyDegrees(const Eigen::Vector3d &position,
-                                const Eigen::Vector3d &rpy_degrees) {
-  Eigen::Matrix4d transform = Eigen::Matrix4d::Identity();
-  transform.block<3, 3>(0, 0) = trajectory_internal::rotationFromRollPitchYaw(
-      rpy_degrees * kDegreesToRadians);
-  transform.block<3, 1>(0, 3) = position;
-  return transform;
-}
 } // namespace
 
 class CartesianPlannerNode {
@@ -145,9 +134,6 @@ private:
           "cartesian_planner selected trajectory config requires a `profiles` "
           "map");
     }
-    benchmark_config_ =
-        space_assembly_runtime::readYamlParameter(experiment_node, "benchmark");
-
     ros::NodeHandle robot_node(kRobotConfigRoot);
     if (!contact_manifold::loadDockingInterfaceConfig(
             robot_node, robot_profile_.tcp.frame_id, &docking_interface_,
@@ -170,9 +156,6 @@ private:
   BenchmarkTrajectoryPlan
   benchmarkTrajectoryPlan(const YAML::Node &profile,
                           const std::string &requested_bias_id) const {
-    if (!benchmark_config_ || !benchmark_config_.IsMap()) {
-      throw std::runtime_error("benchmark configuration is missing");
-    }
     if (!profile || !profile.IsMap() || !profile["mode"] ||
         profile["mode"].as<std::string>() != "benchmark" ||
         !profile["preapproach_distance"] || !profile["approach_duration"] ||
@@ -201,57 +184,18 @@ private:
           "offset must be finite, with durations and distance positive");
     }
 
-    const YAML::Node camera = benchmark_config_["virtual_camera"];
-    if (!camera || !camera.IsMap() || !camera["frame_id"] ||
-        camera["frame_id"].as<std::string>() != robot_profile_.base_frame_id ||
-        !camera["observation_height"] || !camera["orientation_rpy_deg"]) {
-      throw std::runtime_error(
-          "benchmark virtual_camera must define a base-frame observation");
+    std::string bias_id;
+    Eigen::Matrix4d transform_base_observation_bias =
+        Eigen::Matrix4d::Identity();
+    std::string detail;
+    if (!contact_manifold::loadBenchmarkBiasTransform(
+            ros::NodeHandle(kExperimentConfigRoot),
+            robot_profile_.base_frame_id, transform_base_aligned_attachment_,
+            requested_bias_id, &bias_id, &transform_base_observation_bias,
+            &detail)) {
+      throw std::runtime_error("cartesian_planner: " + detail);
     }
-    const double observation_height = camera["observation_height"].as<double>();
-    const Eigen::Vector3d camera_rpy_degrees = trajectory_internal::yamlVector3(
-        camera["orientation_rpy_deg"],
-        "benchmark.virtual_camera.orientation_rpy_deg");
-    if (!std::isfinite(observation_height) || observation_height <= 0.0 ||
-        !camera_rpy_degrees.allFinite()) {
-      throw std::runtime_error("benchmark virtual_camera must be finite");
-    }
-    Eigen::Vector3d camera_position =
-        transform_base_aligned_attachment_.block<3, 1>(0, 3);
-    camera_position.z() += observation_height;
-    const Eigen::Matrix4d transform_base_camera =
-        transformFromPositionRpyDegrees(camera_position, camera_rpy_degrees);
-
-    const std::string default_bias_id =
-        benchmark_config_["default_bias_id"]
-            ? benchmark_config_["default_bias_id"].as<std::string>()
-            : std::string{"B00"};
-    const std::string bias_id =
-        requested_bias_id.empty() ? default_bias_id : requested_bias_id;
-    const YAML::Node bias_profiles = benchmark_config_["bias_profiles"];
-    if (!bias_profiles || !bias_profiles.IsMap()) {
-      throw std::runtime_error("benchmark bias_profiles map is missing");
-    }
-    const YAML::Node bias = bias_profiles[bias_id];
-    if (!bias || !bias.IsMap()) {
-      throw std::runtime_error("unknown benchmark bias profile: " + bias_id);
-    }
-    const Eigen::Vector3d bias_translation = trajectory_internal::yamlVector3(
-        bias["translation_camera"],
-        "benchmark.bias_profiles." + bias_id + ".translation_camera");
-    const Eigen::Vector3d bias_rpy_degrees = trajectory_internal::yamlVector3(
-        bias["rpy_camera_deg"],
-        "benchmark.bias_profiles." + bias_id + ".rpy_camera_deg");
-    if (!bias_translation.allFinite() || !bias_rpy_degrees.allFinite()) {
-      throw std::runtime_error("benchmark bias profile must be finite");
-    }
-    const Eigen::Matrix4d transform_camera_bias =
-        transformFromPositionRpyDegrees(bias_translation, bias_rpy_degrees);
-    // 虚拟相机固定在示教对准 attachment 原点的世界 +z 上方，光轴方向由配置
-    // 给定。在相机 frame 左乘视线偏差，得到估计的对准 attachment 位姿。
-    const Eigen::Matrix4d transform_base_observation_bias =
-        transform_base_camera * transform_camera_bias *
-        transform_base_camera.inverse();
+    // benchmark 与在线流形实验共用这一相机偏差到 base 左乘变换的定义。
     const Eigen::Matrix4d transform_base_estimated_aligned_attachment =
         transform_base_observation_bias * transform_base_aligned_attachment_;
 
@@ -421,7 +365,6 @@ private:
   double status_publish_rate_ = 2.0;
   space_assembly_runtime::CartesianTrajectoryBuilderConfig builder_config_;
   YAML::Node profiles_;
-  YAML::Node benchmark_config_;
   contact_manifold::DockingInterfaceConfig docking_interface_;
   contact_manifold::OfflineContactManifoldConfig contact_manifold_config_;
   Eigen::Matrix4d transform_base_aligned_attachment_ =

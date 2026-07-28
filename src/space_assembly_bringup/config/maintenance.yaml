@@ -11,7 +11,7 @@ ft_calibration:
   calibration_path: /tmp/space_assembly_ft_sensor_calibration.yaml
   samples_csv: /tmp/space_assembly_ft_sensor_samples.csv
 
-# 这些关节目标必须在真机运行前由现场人员再次确认安全。
+# 末端六维力传感器标定点位
 ft_joint_calibration:
   speed_factor: 0.10
   joint_targets:

@@ -107,6 +107,17 @@ tools/send_trajectory_command.sh trajectory:=benchmark \
 `bias_id` 或未批准的对准位姿时，planner 均拒绝生成轨迹。对比不同 bias 时
 应从同一初始 TCP 位姿发送命令。
 
+在线接触流形实验直接复用同一组 Bxx 相机偏差：
+
+```bash
+tools/record_trajectory_tracking.sh run_id:=experiment_B11
+tools/start_contact_manifold_task.sh bias_id:=B11
+```
+
+估计节点日志中的 `initial_female_error` 是该相机偏差换算到 female 局部坐标后的
+六维初值误差。B00--B12中的最大xy误差约9.86 mm，因此在线xy修正限幅为12 mm。
+`raw_delta` 保留完整配准结果，`applied_delta` 的 z 分量固定为0。
+
 ## 5. FT 传感器
 
 raw publisher 可独立运行；contact publisher 会同时启动 raw，并需要 hardware 提供 Franka state。

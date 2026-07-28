@@ -3,11 +3,14 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <numeric>
 #include <sstream>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace space_assembly_estimation {
 namespace {
@@ -16,6 +19,29 @@ namespace lie = space_assembly_common::lie_group;
 
 constexpr std::size_t kCsvColumns = 7U;
 constexpr double kDegreesToRadians = 3.14159265358979323846 / 180.0;
+constexpr double kCsvCoordinateResolution = 1.0e-9;
+
+using CoordinateKey = std::array<std::int64_t, lie::kTaskDof>;
+
+struct CoordinateKeyHash {
+  std::size_t operator()(const CoordinateKey &key) const noexcept {
+    std::size_t seed = 0U;
+    for (std::int64_t value : key) {
+      seed ^= std::hash<std::int64_t>{}(value) + 0x9e3779b9U + (seed << 6U) +
+              (seed >> 2U);
+    }
+    return seed;
+  }
+};
+
+CoordinateKey coordinateKey(const lie::Vector6d &coordinates) {
+  CoordinateKey key{};
+  for (Eigen::Index axis = 0; axis < coordinates.size(); ++axis) {
+    key[static_cast<std::size_t>(axis)] = static_cast<std::int64_t>(
+        std::llround(coordinates[axis] / kCsvCoordinateResolution));
+  }
+  return key;
+}
 
 lie::Vector6d parseCoordinates(const std::string &line,
                                std::size_t line_number) {
@@ -71,6 +97,7 @@ ContactManifold ContactManifold::loadCsv(const std::string &path) {
 
   ContactManifold manifold;
   FeatureVector features;
+  std::unordered_set<CoordinateKey, CoordinateKeyHash> unique_coordinates;
   std::size_t line_number = 1U;
   while (std::getline(input, line)) {
     ++line_number;
@@ -78,6 +105,10 @@ ContactManifold ContactManifold::loadCsv(const std::string &path) {
       continue;
     }
     const Vector6d coordinates = parseCoordinates(line, line_number);
+    ++manifold.source_sample_count_;
+    if (!unique_coordinates.insert(coordinateKey(coordinates)).second) {
+      continue;
+    }
     features.push_back(coordinates);
     manifold.transforms_.push_back(lie::expTransform(coordinates));
   }

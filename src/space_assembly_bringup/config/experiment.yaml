@@ -1,5 +1,8 @@
 schema_version: 2
 
+# =============================================================================
+# 1. Benchmark基准与共享观测偏差
+# =============================================================================
 benchmark:
   # 论文 benchmark 的真实装配目标，位姿均表达在 Franka base link 下。
   aligned_attachment_pose:
@@ -21,23 +24,35 @@ benchmark:
   # translation_camera 单位 m，rpy_camera_deg 使用 ZYX roll/pitch/yaw、单位 deg。
   default_bias_id: B00
   bias_profiles:
+    # 零偏置
     B00: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
+
+    # 单轴平移偏置
     B01: {translation_camera: [0.004, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
     B02: {translation_camera: [-0.004, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
     B03: {translation_camera: [0.0, 0.004, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
     B04: {translation_camera: [0.0, -0.004, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
+
+    # 单轴旋转偏置
     B05: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [1.0, 0.0, 0.0]}
     B06: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [-1.0, 0.0, 0.0]}
     B07: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 1.0, 0.0]}
     B08: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, -1.0, 0.0]}
     B09: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 1.0]}
     B10: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, -1.0]}
+
+    # 平移与旋转混合偏置
     B11: {translation_camera: [0.002, -0.002, 0.0], rpy_camera_deg: [0.5, -0.5, 1.0]}
     B12: {translation_camera: [-0.002, 0.002, 0.0], rpy_camera_deg: [-0.5, 0.5, -1.0]}
 
+# =============================================================================
+# 2. 轨迹规划、命令与运动profile
+# =============================================================================
 trajectory:
   # send_trajectory_command.sh 未指定 trajectory 时使用这里的 profile。
   default_profile: circle_test
+
+  # 2.1 Cartesian planner公共参数
   planner:
     backend: decoupled
     trajectory_dt: 0.005
@@ -48,11 +63,14 @@ trajectory:
     max_rotation_delta: 0.0
     status_publish_rate: 2.0
     default_segment_durations: [10.0]
-  # 命令发送器只保留通信/等待参数；轨迹形状统一由 profiles 定义。
+
+  # 2.2 命令发送器：只保留通信/等待参数，轨迹形状由profiles定义。
   command:
     command_id: trajectory_command
     wait_timeout: 30.0
     result_timeout: 10.0
+
+  # 2.3 具体运动profile
   profiles:
     # benchmark 的预接近点由本轮 bias 后的估计目标自动生成：
     # 位于世界 +z 上方 0.10 m，姿态与估计目标相同。当前 TCP 到预接近点、
@@ -60,11 +78,14 @@ trajectory:
     # 关节参考积分执行。
     benchmark:
       mode: benchmark
-      # 仅偏移实际下发目标，不改变 aligned_attachment_pose 和绘图真值；表达在 base 下，单位 m。
+      # 仅偏移实际下发目标，不改变aligned_attachment_pose和绘图真值；
+      # 表达在base下，单位m。
       command_offset_base: [0.0, 0.0, -0.03]
       preapproach_distance: 0.10
       approach_duration: 30.0
       insertion_duration: 10.0
+
+    # 基础笛卡尔轨迹跟踪测试
     circle_test:
       mode: circle_xy
       circle:
@@ -75,6 +96,8 @@ trajectory:
         revolutions: 1.0
         direction: cw
         start_phase: 0.0
+
+    # 离线接触流形采集profile
     # 单轮保守调试：Home/当前位置 -> H系高位预接近点 -> 10 mm采样锚点；
     # 首段按笛卡尔距离自适应为2--20 s；探索减半速度且保持两圈覆盖。
     # 探索后先沿H系+z退出，再在安全高度回到采样锚点。
@@ -107,7 +130,8 @@ trajectory:
         random_phase: false
         amplitude_jitter_ratio: 0.0
     # 正式采集：仿真同款固定种子随机相位、幅值jitter和中心jitter。
-    # 初始预算16轮、每轮探索20 s；每轮结束仍执行退出、回中和稳定段。
+    # 初始预算16轮、每轮探索20 s；增加stage1预算以补足下降/高Z接触覆盖，
+    # 每轮结束仍执行退出、回中和稳定段。
     spiral_collection_experiment:
       mode: spiral_exploration
       spiral:
@@ -122,8 +146,8 @@ trajectory:
         episodes: 16
         episode_seed: 0
         episode_phase_step: 0.0
-        stage1_duration: 10.0
-        stage2_duration: 10.0
+        stage1_duration: 12.0
+        stage2_duration: 8.0
         stage1_z: 0.001
         stage2_z: 0.0
         stage1_radius: 0.01
@@ -144,6 +168,10 @@ trajectory:
         random_phase: true
         amplitude_jitter_ratio: 0.2
 
+# =============================================================================
+# 3. 接触流形：离线采集与在线配准
+# =============================================================================
+# 3.1 离线采集输出规则
 # 离线接触流形采用物理接口 ^F_M T；当前 female/male frame id 分别为
 # hole/pig，对应仿真的 mother_dock11_frame/father_dock31_frame。
 # female frame 定义为示教对准状态下的 male frame，因此 ^F_M T*=I；
@@ -156,49 +184,74 @@ offline_contact_manifold:
   # 以(source timestamp, source frame number)去重，达到目标后安全收尾。
   max_contact_samples: 20000
 
-# 真机在线流形配准。初始 female 位姿由示教对准位姿加
-# initial_female_offset 得到；六维顺序为 [m, m, m, rad, rad, rad]，后续接入
-# 视觉时只需替换这一初值来源。首版任务链为 approach -> explore -> insert。
+# 3.2 在线配准任务
+# 真机在线流形配准。初始 female 位姿直接复用 benchmark 的 Bxx 相机偏差；
+# 首版任务链为 approach -> explore -> insert。
 online_contact_manifold:
+  # 离线流形数据源
+  # 在线估计始终使用一个离线流形；加载时去除文件内的精确重复位姿。
   manifold_path: /home/developer/catkin_ws/src/space_assembly_estimation/lib/offline_data.csv
-  initial_female_offset: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+  # 接近阶段：当前位置 -> 预接近点 -> 首次接触目标
   preapproach_z: 0.10
   contact_target_z: 0.001
   transfer_duration: 10.0
   approach_duration: 10.0
+
+  # 接触探索阶段
   exploration_z: 0.0
   exploration_radius: 0.005
   exploration_revolutions: 2.0
   exploration_rotation_amplitude_deg: [1.0, 1.0, 2.0]
-  exploration_duration: 10.0
-  exploration_waypoints: 40
-  registration_observations: 40
+  # 完整跑满探索轨迹后再配准，避免最先出现的局部接触点主导估计。
+  exploration_duration: 20.0
+  exploration_waypoints: 80
+
+  # 在线观测去重与配准求解
+  registration_observations: 120
   dedup_translation: 0.0002
   dedup_rotation_deg: 0.1
   registration_iterations: 50
+
+  # 配准结果应用
   correction_alpha: 1.0
-  max_translation_correction: 0.005
+  # z为插入轴：记录其估计值但不下发z位置修正；该限幅只作用于xy平移范数。
+  # B00--B12换算到female后的最大xy初值误差约9.86 mm。
+  max_translation_correction: 0.012
   max_rotation_correction_deg: 2.0
+
+  # 修正后的插入阶段
   insertion_z: -0.03
   insertion_duration: 5.0
 
+# =============================================================================
+# 4. 接触信号链
+# =============================================================================
+# 4.1 接触状态迟滞与去抖
 contact_detector:
   contact_on_threshold: 1.0
   contact_off_threshold: 0.8
   contact_on_duration: 0.03
   contact_off_duration: 0.05
 
+# 4.2 接触力滤波与输出频率
 ft_contact:
   filter_cutoff_hz: 3.5514399210736487
   # Contact 输出先缓存配对结果，再以 Franka state 的实测周期均匀释放；单位 Hz。
   output_rate_hz: 94.0
 
+# =============================================================================
+# 5. 数据记录
+# =============================================================================
 recording:
+  # 完整实验记录
   experiment:
     output_root: /home/developer/catkin_ws/output/runs
     run_id: experiment
     record_interval: 0.01
     write_header: true
+
+  # 轨迹跟踪专项记录
   trajectory_tracking:
     output_root: /home/developer/catkin_ws/output/trajectory_tracking
     record_interval: 0.01

@@ -1,8 +1,11 @@
 <launch>
   <arg name="manifold_path" default="" />
+  <arg name="bias_id" default="" />
   <arg name="start_contact_detector" default="true" />
   <arg name="franka_state_topic"
        default="/franka_state_controller/franka_states" />
+  <arg name="validated_bias_id"
+       value="$(eval arg('bias_id') if not arg('bias_id') or arg('bias_id').isascii() and arg('bias_id')[0].isalpha() and arg('bias_id').replace('_', '').isalnum() else 1 / 0)" />
 
   <!-- control.launch 已加载 robot/experiment 的正式只读快照。 -->
   <node if="$(arg start_contact_detector)"
@@ -29,6 +32,9 @@
     <param if="$(eval arg('manifold_path') != '')"
            name="manifold_path"
            value="$(arg manifold_path)" />
+    <param if="$(eval arg('validated_bias_id') != '')"
+           name="bias_id"
+           value="$(arg validated_bias_id)" />
     <remap from="franka_states" to="$(arg franka_state_topic)" />
   </node>
 </launch>

@@ -33,10 +33,6 @@ Franka Panda 真机实验仓库，基于 ROS1 Noetic，包含关节位置导纳�
 | `config/experiment.yaml` | 修改轨迹、接触判定、滤波或记录参数 |
 | `config/maintenance.yaml` | 修改回位或 FT 标定流程 |
 
-hardware/control 会话使用 `/space_assembly/config/...`；sensor、command 和 recorder 会从同一 YAML 加载各自的只读快照。
-robot、control 和 experiment 当前使用 schema v2；坐标系、变换方向、twist/wrench
-排列及旧数据兼容边界见 [坐标系与符号约定](docs/notation.md)。
-
 ## Build
 
 构建docker容器
@@ -139,10 +135,10 @@ tools/start_ft_contact_publisher.sh
 tools/start_control_stack.sh admittance_algorithm:=se3
 
 # 终端 4：启动记录器；run_id 建议写入本轮 bias，便于结果追溯
-tools/record_trajectory_tracking.sh run_id:=benchmark_B03
+tools/record_trajectory_tracking.sh run_id:=benchmark_B11
 
-# 终端 5：使用固定的目标上方虚拟相机观测，并在相机 Y 轴加入 +4 mm 偏置
-tools/send_trajectory_command.sh trajectory:=benchmark bias_id:=B03
+# 终端 5：发布基本轨迹
+tools/send_trajectory_command.sh trajectory:=benchmark bias_id:=B11
 ```
 
 实验结果绘图分析 宿主机执行：
@@ -153,13 +149,6 @@ python tools/plot_benchmark_results.py --show
 
 ## Offline Contact Manifold Collection
 
-真机与仿真统一使用物理接口相对位姿
-$^{\mathrm F}_{\mathrm M}T$：真机中 female frame id 为 `hole`，male frame id
-为 `pig`，控制器仍只接收 `attachment` 轨迹。规划器会在 female/male frame
-中生成螺旋，再用固定的 $^{\mathrm A}_{\mathrm M}T$ 换算成控制目标；记录器用
-实际 Franka FK 做相反换算并写出
-$\lambda_{\mathrm{FM}}=\operatorname{Log}({}^{\mathrm F}_{\mathrm M}T)^\vee$。
-
 ```bash
 # 终端 4：记录有效接触样本
 tools/record_experiment.sh contact_manifold_collection:=true run_id:=offline_collection_001
@@ -168,46 +157,23 @@ tools/record_experiment.sh contact_manifold_collection:=true run_id:=offline_col
 tools/send_trajectory_command.sh trajectory:=spiral_collection_experiment
 ```
 
-
 ## Experiment
 
-首版在线链路保持为一个 C++ 节点和三个运动阶段：
-
-```text
-approach -> first contact -> explore -> registration -> insert
-```
-
-节点从 `offline_data.csv` 构建六维 KDTree；探索期间只缓存接触状态下去重后的
-$^{\mathrm B}_{\mathrm M}T$。配准输出修正后的 $^{\mathrm B}_{\mathrm F}T$，
-再按
-
-```text
-B_T_A_goal = B_T_F_corrected * F_T_M_goal * inverse(A_T_M)
-```
-
-换算成 attachment 绝对目标，并通过现有
-`TrajectoryCommand -> cartesian_planner -> ReferenceTrajectory -> admittance/DLS`
-链路执行，不直接连接 1 kHz 控制器。
-
-当前流形路径、初始 female 偏差、探索轨迹和修正参数位于
-`experiment.yaml/online_contact_manifold`。默认路径指向 2026-07-27 的最新采集；
-更换离线流形时只需修改 `manifold_path`，或在启动时覆盖：
-
 ```bash
-# 已启动 hardware、contact wrench 和 control stack 后执行；启动即开始运动
-tools/start_contact_manifold_task.sh
+# 终端 1：启动 franka_control、设置末端负载并发布硬件 ready
+tools/start_hardware.sh
 
-# 临时覆盖流形文件
-tools/start_contact_manifold_task.sh \
-  manifold_path:=/home/developer/catkin_ws/output/<run>/offline_data.csv
-```
+# 终端 2：发布标定补偿后的 attachment wrench
+tools/start_ft_contact_publisher.sh
 
-`initial_female_offset` 是右乘在示教 $^{\mathrm B}_{\mathrm F}T$ 上的
-`[m, m, m, rad, rad, rad]` 初始估计偏差。当前用它做闭环调试；接入视觉后只替换
-这个初始位姿来源，流形配准和下游轨迹接口保持不变。运行阶段可查看：
+# 终端 3：启动导纳控制器和 Cartesian planner
+tools/start_control_stack.sh admittance_algorithm:=se3
 
-```bash
-rostopic echo /space_assembly/estimation/state
+# 终端4：记录本轮轨迹
+tools/record_trajectory_tracking.sh run_id:=experiment_B11
+
+# 终端5：发布基本轨迹，启动后续在线流形配准
+tools/start_contact_manifold_task.sh bias_id:=B11
 ```
 
 ## Reset Home
@@ -223,3 +189,4 @@ tools/reset_home.sh
 - [调试与排障](docs/debugging.md)
 - [末端六维力传感器标定](docs/ft_sensor_calibration.md)
 - [Remote SSH 与 Dev Container](docs/remote_ssh_devcontainer.md)
+- [坐标系与符号约定](docs/notation.md)

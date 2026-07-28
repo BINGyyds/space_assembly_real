@@ -109,9 +109,11 @@ $$
 恢复 $^{\mathrm F}_{\mathrm M}T$，保证 CSV 与仿真采集程序规范化后的离线输出
 使用同一坐标语义。安装平移外参为空时，仅这两条正式采集路径 fail closed。
 
-在线任务在接触探索期间缓存 $^{\mathrm B}_{\mathrm M}T$，用离线
-$^{\mathrm F}_{\mathrm M}T$ 流形估计并修正 $^{\mathrm B}_{\mathrm F}T$，再生成
-attachment 目标：
+在线任务只加载一个 $^{\mathrm F}_{\mathrm M}T$ 流形，并去除文件内的精确重复
+位姿。接触探索期间缓存 $^{\mathrm B}_{\mathrm M}T$，完整跑满探索轨迹且观测数
+达到下限后，估计并修正 $^{\mathrm B}_{\mathrm F}T$，再生成 attachment 目标。
+初值直接复用 benchmark 的 Bxx 相机偏差到 base 左乘变换；配准保留六维
+`raw_delta`，但应用修正时固定令插入轴 `applied_delta.z=0`：
 
 $$
 {}^{\mathrm B}_{\mathrm A}T_{goal}

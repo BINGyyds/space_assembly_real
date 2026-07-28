@@ -11,5 +11,6 @@ if [[ -f /home/developer/catkin_ws/devel/setup.bash ]]; then
   source /home/developer/catkin_ws/devel/setup.bash
 fi
 
-# 需先启动 hardware、contact wrench 和 control stack。启动本脚本即开始任务。
+# 需先启动 hardware、contact wrench 和 control stack。启动即开始任务；例如：
+# tools/start_contact_manifold_task.sh bias_id:=B11
 exec roslaunch space_assembly_bringup estimation.launch "$@"

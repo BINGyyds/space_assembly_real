@@ -25,6 +25,9 @@ public:
   static ContactManifold loadCsv(const std::string &path);
 
   std::size_t size() const noexcept { return transforms_.size(); }
+  std::size_t sourceSampleCount() const noexcept {
+    return source_sample_count_;
+  }
   const space_assembly_common::lie_group::Vector6d &featureScale() const {
     return feature_scale_;
   }
@@ -55,6 +58,7 @@ private:
   Vector6d feature_scale_ = Vector6d::Ones();
   std::vector<KdNode> tree_;
   int root_ = -1;
+  std::size_t source_sample_count_ = 0U;
 };
 
 } // namespace space_assembly_estimation

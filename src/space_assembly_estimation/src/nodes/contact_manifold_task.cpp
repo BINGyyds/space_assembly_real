@@ -36,7 +36,6 @@ constexpr double kDegreesToRadians = kPi / 180.0;
 
 struct TaskConfig {
   std::string manifold_path;
-  lie::Vector6d initial_female_offset = lie::Vector6d::Zero();
   double preapproach_z = 0.10;
   double contact_target_z = 0.001;
   double transfer_duration = 10.0;
@@ -46,9 +45,9 @@ struct TaskConfig {
   double exploration_revolutions = 2.0;
   Eigen::Vector3d exploration_rotation_amplitude =
       Eigen::Vector3d(1.0, 1.0, 2.0) * kDegreesToRadians;
-  double exploration_duration = 10.0;
-  std::size_t exploration_waypoints = 40U;
-  std::size_t registration_observations = 40U;
+  double exploration_duration = 20.0;
+  std::size_t exploration_waypoints = 80U;
+  std::size_t registration_observations = 120U;
   double dedup_translation = 0.0002;
   double dedup_rotation = 0.1 * kDegreesToRadians;
   estimation::RegistrationOptions registration;
@@ -83,14 +82,6 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
       !node.getParam("manifold_path", config.manifold_path)) {
     throw std::runtime_error(
         "online_contact_manifold/manifold_path is missing");
-  }
-
-  const std::vector<double> initial_offset =
-      requiredVector(node, "initial_female_offset", 6U);
-  for (Eigen::Index index = 0; index < config.initial_female_offset.size();
-       ++index) {
-    config.initial_female_offset[index] =
-        initial_offset[static_cast<std::size_t>(index)];
   }
 
   node.param("preapproach_z", config.preapproach_z, config.preapproach_z);
@@ -200,14 +191,15 @@ public:
             interface_names_.planner_command, 1, false);
     phase_publisher_ =
         public_node.advertise<std_msgs::String>("estimation/state", 1, true);
-    start_timer_ = node_handle_.createTimer(
-        ros::Duration(0.05), &ContactManifoldTaskNode::startTimerCallback,
+    task_timer_ = node_handle_.createWallTimer(
+        ros::WallDuration(0.05), &ContactManifoldTaskNode::taskTimerCallback,
         this);
 
     setPhase(Phase::kWaiting);
-    ROS_INFO_STREAM("contact_manifold_task: loaded " << manifold_->size()
-                                                     << " samples from "
-                                                     << config_.manifold_path);
+    ROS_INFO_STREAM("contact_manifold_task: loaded "
+                    << manifold_->size() << " unique poses from "
+                    << manifold_->sourceSampleCount() << " samples in "
+                    << config_.manifold_path);
   }
 
 private:
@@ -254,8 +246,23 @@ private:
             transform_base_aligned_attachment,
             docking_interface_.transform_attachment_male);
     config_ = loadTaskConfig(private_node_handle_, experiment_node);
-    transform_base_female_ = taught_transform_base_female *
-                             lie::expTransform(config_.initial_female_offset);
+    std::string requested_bias_id;
+    private_node_handle_.param<std::string>("bias_id", requested_bias_id, "");
+    std::string bias_id;
+    Eigen::Matrix4d transform_base_bias = Eigen::Matrix4d::Identity();
+    if (!runtime_manifold::loadBenchmarkBiasTransform(
+            experiment_node, robot_profile_.base_frame_id,
+            transform_base_aligned_attachment, requested_bias_id, &bias_id,
+            &transform_base_bias, &detail)) {
+      throw std::runtime_error("contact_manifold_task: " + detail);
+    }
+    transform_base_female_ =
+        transform_base_bias * taught_transform_base_female;
+    const lie::Vector6d initial_female_error = lie::logTransform(
+        taught_transform_base_female.inverse() * transform_base_female_);
+    ROS_INFO_STREAM("contact_manifold_task: benchmark bias="
+                    << bias_id << ", initial_female_error="
+                    << initial_female_error.transpose());
   }
 
   void stateCallback(const franka_msgs::FrankaStateConstPtr &message) {
@@ -266,12 +273,35 @@ private:
     has_state_ = true;
   }
 
-  void startTimerCallback(const ros::TimerEvent &) {
-    if (phase_ != Phase::kWaiting || !has_state_ ||
-        command_publisher_.getNumSubscribers() == 0U) {
+  void taskTimerCallback(const ros::WallTimerEvent &) {
+    if (phase_ == Phase::kWaiting) {
+      if (!has_state_ || command_publisher_.getNumSubscribers() == 0U) {
+        return;
+      }
+      startApproach();
       return;
     }
-    start_timer_.stop();
+    if (phase_ != Phase::kExplore || registration_started_) {
+      return;
+    }
+    const double elapsed =
+        (ros::WallTime::now() - exploration_start_time_).toSec();
+    if (elapsed < config_.exploration_duration) {
+      return;
+    }
+    if (observations_.size() < config_.registration_observations) {
+      ROS_WARN_STREAM_THROTTLE(
+          1.0, "contact_manifold_task: exploration finished with "
+                   << observations_.size() << "/"
+                   << config_.registration_observations
+                   << " required observations");
+      return;
+    }
+    registration_started_ = true;
+    runRegistration();
+  }
+
+  void startApproach() {
     const Eigen::Matrix4d preapproach = attachmentTarget(
         transform_base_female_, malePose(0.0, 0.0, config_.preapproach_z));
     const Eigen::Matrix4d contact_target = attachmentTarget(
@@ -312,14 +342,12 @@ private:
     ROS_INFO_STREAM_THROTTLE(1.0, "contact_manifold_task: observations "
                                       << observations_.size() << "/"
                                       << config_.registration_observations);
-    if (observations_.size() >= config_.registration_observations) {
-      runRegistration();
-    }
   }
 
   void startExploration() {
     observations_.clear();
     has_last_contact_source_frame_ = false;
+    registration_started_ = false;
     estimation::TransformVector targets;
     std::vector<double> durations;
     targets.reserve(config_.exploration_waypoints);
@@ -350,6 +378,7 @@ private:
       durations.push_back(segment_duration);
     }
     publishMotion("contact_manifold_explore", targets, durations);
+    exploration_start_time_ = ros::WallTime::now();
     setPhase(Phase::kExplore);
   }
 
@@ -441,13 +470,15 @@ private:
   estimation::TransformVector observations_;
   std::uint64_t last_contact_source_frame_ = 0U;
   bool has_last_contact_source_frame_ = false;
+  bool registration_started_ = false;
   bool has_state_ = false;
   Phase phase_ = Phase::kWaiting;
+  ros::WallTime exploration_start_time_;
   ros::Subscriber state_subscriber_;
   ros::Subscriber contact_subscriber_;
   ros::Publisher command_publisher_;
   ros::Publisher phase_publisher_;
-  ros::Timer start_timer_;
+  ros::WallTimer task_timer_;
 };
 
 int main(int argc, char **argv) {

@@ -103,6 +103,8 @@ correctFemalePose(const TransformVector &observations_base_male,
   result.raw_delta = lie::logTransform(current_transform_base_female.inverse() *
                                        result.estimated_transform_base_female);
   lie::Vector6d limited_delta = result.raw_delta;
+  // 接触流形只修正横向位置和姿态；插入轴 z 不参与目标位置修正。
+  limited_delta.z() = 0.0;
   limitNorm(limited_delta.head<3>(), correction_options.max_translation);
   limitNorm(limited_delta.tail<3>(), correction_options.max_rotation);
   result.applied_delta = correction_options.alpha * limited_delta;
