@@ -15,9 +15,10 @@ Franka Panda 真机实验仓库，基于 ROS1 Noetic，包含关节位置导纳�
 | `space_assembly_msgs` | 轨迹、接触和硬件就绪接口 |
 | `space_assembly_common` | 几何、机器人固定配置、ROS 工具和轨迹采样 |
 | `space_assembly_control` | 1 kHz `ros_control` 关节位置导纳控制器 |
+| `space_assembly_estimation` | C++ 接触流形加载、KDTree 配准和在线任务调度 |
 | `space_assembly_sensor` | HPS74B 驱动、FT 标定和接触力补偿 |
 | `space_assembly_runtime` | 规划、命令、记录和 libfranka 独立工具 |
-| `space_assembly_bringup` | 4 个 YAML 和 6 个 launch 入口 |
+| `space_assembly_bringup` | 4 个 YAML 和 7 个 launch 入口 |
 
 实时控制只位于 `space_assembly_control`。规划、记录、传感器处理和维护工具均在非实时进程中；正常控制时只有官方 `franka_control` 占用 FCI。
 
@@ -125,7 +126,7 @@ conda activate sim_env
 python tools/analyze_trajectory_tracking.py --show
 ```
 
-* benchmark
+## benchmark
 
 ```bash
 # 终端 1：启动 franka_control、设置末端负载并发布硬件 ready
@@ -144,15 +145,6 @@ tools/record_trajectory_tracking.sh run_id:=benchmark_B03
 tools/send_trajectory_command.sh trajectory:=benchmark bias_id:=B03
 ```
 
-`bias_id` 省略时使用 `experiment.yaml/benchmark/default_bias_id`，当前为零偏置`B00`。
-固定虚拟观测位姿与 `B00`～`B12` 偏置组统一配置在`experiment.yaml/benchmark`。
-benchmark 不再手写两个 waypoint：planner 从本轮 bias 后的估计目标自动
-叠加 `trajectory/profiles/benchmark/command_offset_base` 作为仅用于下发的偏移；
-`aligned_attachment_pose` 始终保留真实目标并供绘图评估。planner 再生成控制目标
-世界 `+z` 上方 0.10 m 的预接近点。当前 TCP 到预接近点用 30 s、
-预接近点到估计目标用 10 s，两段均为笛卡尔五次轨迹，并统一经过导纳、
-DLS 和关节参考积分后下发。
-
 实验结果绘图分析 宿主机执行：
 ```bash
 conda activate sim_env
@@ -169,31 +161,54 @@ $^{\mathrm F}_{\mathrm M}T$：真机中 female frame id 为 `hole`，male frame 
 $\lambda_{\mathrm{FM}}=\operatorname{Log}({}^{\mathrm F}_{\mathrm M}T)^\vee$。
 
 ```bash
-# 终端 4：0.01 s 周期记录 stage1/stage2 内的有效接触样本
-tools/record_experiment.sh \
-  contact_manifold_collection:=true run_id:=offline_collection_001
+# 终端 4：记录有效接触样本
+tools/record_experiment.sh contact_manifold_collection:=true run_id:=offline_collection_001
 
-# 终端 5：先执行单episode保守调试
-tools/send_trajectory_command.sh trajectory:=spiral_collection_debug
-
-# 调试通过后执行固定seed随机化的正式采集
+# 终端 5：执行固定seed随机化的正式采集
 tools/send_trajectory_command.sh trajectory:=spiral_collection_experiment
 ```
 
-每轮输出只包含 `robot_timeseries.csv`、仿真兼容的 `offline_data.csv` 和
-`metadata.yaml`。`offline_data.csv` 只采集两个螺旋profile每个episode的stage1/stage2
-内接触力绝对范数处于 `[1.0, 3.0] N` 的有效接触样本，列固定为
-`index,xi_x,xi_y,xi_z,xi_rx,xi_ry,xi_rz`。记录器按力传感器源时间戳和
-`source_frame_number` 去重，不做位姿去重，也不再把 rising edge 插值点作为流形
-主数据。
 
-两个profile都先经过H系100 mm预接近点到达10 mm采样锚点。每个episode结束后
-先保持末端XY/姿态沿H系+z退出到10 mm，再在该高度回中并稳定1 s；恢复段不写入
-`offline_data.csv`。当前位置到预接近点按距离自适应为2--20 s，随后固定用5 s到达
-采样锚点。调试版探索20 s、1个episode；正式版以固定 seed 生成16个随机相位
-episode，每个探索20 s，并对平移/旋转幅值及XY中心施加20% jitter。达到20,000个
-唯一接触源帧后停止写入，待当前episode退出、回中和稳定完成后自动取消控制轨迹；
-若16轮结束仍不足20,000个，保留实际样本并在metadata中体现，不自动返回Home。
+## Experiment
+
+首版在线链路保持为一个 C++ 节点和三个运动阶段：
+
+```text
+approach -> first contact -> explore -> registration -> insert
+```
+
+节点从 `offline_data.csv` 构建六维 KDTree；探索期间只缓存接触状态下去重后的
+$^{\mathrm B}_{\mathrm M}T$。配准输出修正后的 $^{\mathrm B}_{\mathrm F}T$，
+再按
+
+```text
+B_T_A_goal = B_T_F_corrected * F_T_M_goal * inverse(A_T_M)
+```
+
+换算成 attachment 绝对目标，并通过现有
+`TrajectoryCommand -> cartesian_planner -> ReferenceTrajectory -> admittance/DLS`
+链路执行，不直接连接 1 kHz 控制器。
+
+当前流形路径、初始 female 偏差、探索轨迹和修正参数位于
+`experiment.yaml/online_contact_manifold`。默认路径指向 2026-07-27 的最新采集；
+更换离线流形时只需修改 `manifold_path`，或在启动时覆盖：
+
+```bash
+# 已启动 hardware、contact wrench 和 control stack 后执行；启动即开始运动
+tools/start_contact_manifold_task.sh
+
+# 临时覆盖流形文件
+tools/start_contact_manifold_task.sh \
+  manifold_path:=/home/developer/catkin_ws/output/<run>/offline_data.csv
+```
+
+`initial_female_offset` 是右乘在示教 $^{\mathrm B}_{\mathrm F}T$ 上的
+`[m, m, m, rad, rad, rad]` 初始估计偏差。当前用它做闭环调试；接入视觉后只替换
+这个初始位姿来源，流形配准和下游轨迹接口保持不变。运行阶段可查看：
+
+```bash
+rostopic echo /space_assembly/estimation/state
+```
 
 ## Reset Home
 

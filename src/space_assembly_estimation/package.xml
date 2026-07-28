@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>space_assembly_estimation</name>
+  <version>0.1.0</version>
+  <description>Offline contact manifold projection and online target pose correction.</description>
+
+  <maintainer email="developer@todo.todo">developer</maintainer>
+  <license>BSD-3-Clause</license>
+
+  <buildtool_depend>catkin</buildtool_depend>
+
+  <build_depend>eigen</build_depend>
+  <build_export_depend>eigen</build_export_depend>
+
+  <depend>franka_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>roscpp</depend>
+  <depend>space_assembly_common</depend>
+  <depend>space_assembly_msgs</depend>
+  <depend>space_assembly_runtime</depend>
+  <depend>std_msgs</depend>
+</package>

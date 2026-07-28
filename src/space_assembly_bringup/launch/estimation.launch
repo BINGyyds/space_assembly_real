@@ -1,0 +1,34 @@
+<launch>
+  <arg name="manifold_path" default="" />
+  <arg name="start_contact_detector" default="true" />
+  <arg name="franka_state_topic"
+       default="/franka_state_controller/franka_states" />
+
+  <!-- control.launch 已加载 robot/experiment 的正式只读快照。 -->
+  <node if="$(arg start_contact_detector)"
+        pkg="space_assembly_runtime"
+        type="contact_detector"
+        name="contact_detector"
+        clear_params="true"
+        output="screen">
+    <param name="interface_namespace" value="/space_assembly" />
+    <param name="experiment_config_root"
+           value="/space_assembly/config/experiment" />
+  </node>
+
+  <node pkg="space_assembly_estimation"
+        type="contact_manifold_task"
+        name="contact_manifold_task"
+        clear_params="true"
+        output="screen"
+        required="true">
+    <param name="interface_namespace" value="/space_assembly" />
+    <param name="robot_config_root" value="/space_assembly/config/robot" />
+    <param name="experiment_config_root"
+           value="/space_assembly/config/experiment" />
+    <param if="$(eval arg('manifold_path') != '')"
+           name="manifold_path"
+           value="$(arg manifold_path)" />
+    <remap from="franka_states" to="$(arg franka_state_topic)" />
+  </node>
+</launch>

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ -f /opt/ros/noetic/setup.bash ]]; then
+  # shellcheck disable=SC1091
+  source /opt/ros/noetic/setup.bash
+fi
+
+if [[ -f /home/developer/catkin_ws/devel/setup.bash ]]; then
+  # shellcheck disable=SC1091
+  source /home/developer/catkin_ws/devel/setup.bash
+fi
+
+# 需先启动 hardware、contact wrench 和 control stack。启动本脚本即开始任务。
+exec roslaunch space_assembly_bringup estimation.launch "$@"

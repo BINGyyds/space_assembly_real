@@ -156,6 +156,32 @@ offline_contact_manifold:
   # 以(source timestamp, source frame number)去重，达到目标后安全收尾。
   max_contact_samples: 20000
 
+# 真机在线流形配准。初始 female 位姿由示教对准位姿加
+# initial_female_offset 得到；六维顺序为 [m, m, m, rad, rad, rad]，后续接入
+# 视觉时只需替换这一初值来源。首版任务链为 approach -> explore -> insert。
+online_contact_manifold:
+  manifold_path: /home/developer/catkin_ws/src/space_assembly_estimation/lib/offline_data.csv
+  initial_female_offset: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+  preapproach_z: 0.10
+  contact_target_z: 0.001
+  transfer_duration: 10.0
+  approach_duration: 10.0
+  exploration_z: 0.0
+  exploration_radius: 0.005
+  exploration_revolutions: 2.0
+  exploration_rotation_amplitude_deg: [1.0, 1.0, 2.0]
+  exploration_duration: 10.0
+  exploration_waypoints: 40
+  registration_observations: 40
+  dedup_translation: 0.0002
+  dedup_rotation_deg: 0.1
+  registration_iterations: 50
+  correction_alpha: 1.0
+  max_translation_correction: 0.005
+  max_rotation_correction_deg: 2.0
+  insertion_z: -0.03
+  insertion_duration: 5.0
+
 contact_detector:
   contact_on_threshold: 1.0
   contact_off_threshold: 0.8

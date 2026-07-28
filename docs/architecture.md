@@ -11,15 +11,17 @@ space_assembly_common
    +-- space_assembly_control
    +-- space_assembly_sensor
    +-- space_assembly_runtime
-              |
-     space_assembly_bringup
+              +-- space_assembly_estimation
+
+space_assembly_bringup -> 集成以上全部包
 ```
 
 - `space_assembly_common`：几何、机器人配置、公共 ROS 接口名和轨迹采样。
 - `space_assembly_control`：导纳控制器入口、两种导纳算法、参数校验、轨迹邮箱、关节参考和 Franka 运动学。
 - `space_assembly_sensor`：FT 采样、标定和补偿后的 contact wrench。
 - `space_assembly_runtime`：Cartesian planner、命令发送、记录、回位和负载设置。
-- `space_assembly_bringup`：4 个 YAML 和 6 个 launch 入口。
+- `space_assembly_estimation`：离线流形 KDTree、SE(3) 配准和在线任务状态机。
+- `space_assembly_bringup`：4 个 YAML 和 7 个 launch 入口。
 
 `space_assembly_control` 不依赖 runtime。planner、CSV 记录和 libfranka 维护工具不会进入控制器依赖链。
 
@@ -106,6 +108,21 @@ $$
 中规划后换算为 attachment 轨迹；`experiment_recorder` 则从实际 attachment FK
 恢复 $^{\mathrm F}_{\mathrm M}T$，保证 CSV 与仿真采集程序规范化后的离线输出
 使用同一坐标语义。安装平移外参为空时，仅这两条正式采集路径 fail closed。
+
+在线任务在接触探索期间缓存 $^{\mathrm B}_{\mathrm M}T$，用离线
+$^{\mathrm F}_{\mathrm M}T$ 流形估计并修正 $^{\mathrm B}_{\mathrm F}T$，再生成
+attachment 目标：
+
+$$
+{}^{\mathrm B}_{\mathrm A}T_{goal}
+=
+{}^{\mathrm B}_{\mathrm F}T_{corrected}
+{}^{\mathrm F}_{\mathrm M}T_{goal}
+({}^{\mathrm A}_{\mathrm M}T)^{-1}.
+$$
+
+该目标仍发布给 `cartesian_planner`，由普通五次轨迹、导纳和 DLS 执行；估计节点
+不直接进入 1 kHz 控制路径。
 
 ## 实时边界
 

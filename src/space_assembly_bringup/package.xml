@@ -15,6 +15,7 @@
   <exec_depend>franka_description</exec_depend>
   <exec_depend>franka_msgs</exec_depend>
   <exec_depend>space_assembly_control</exec_depend>
+  <exec_depend>space_assembly_estimation</exec_depend>
   <exec_depend>space_assembly_runtime</exec_depend>
   <exec_depend>space_assembly_sensor</exec_depend>
   <exec_depend>space_assembly_msgs</exec_depend>
