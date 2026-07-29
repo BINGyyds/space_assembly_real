@@ -22,7 +22,7 @@
 数据输出：
 
 - `robot_timeseries.csv`：实际/期望/误差 attachment 位姿、contact wrench、force norm 和 contact flag。
-- `offline_data.csv`：stage1/stage2 接触期间按 0.01 s 保存 `index + lambda_fm`；为兼容仿真采集程序，列名仍使用 `xi_*`。
+- `offline_data.csv`：stage1/stage2 接触期间按有效 contact 源帧事件保存 `index + lambda_fm`；为兼容仿真采集程序，列名仍使用 `xi_*`。
 - `metadata.yaml`：保存 run id、female/male frame、$^{\mathrm B}_{\mathrm F}T$、$^{\mathrm A}_{\mathrm M}T$、对准 $^{\mathrm F}_{\mathrm M}T^\star=I$ 和记录周期。
 
 现场流程：
@@ -72,7 +72,7 @@ C++ 优先原则：
 - 无接触时 `contact=false`。
 - 手动推力超过阈值后 `contact=true`。
 - 运行轨迹时 `robot_timeseries.csv` 连续记录。
-- stage1/stage2 接触期间 `offline_data.csv` 按记录周期追加有效 $\lambda_{\mathrm{FM}}$ 样本。
+- stage1/stage2 接触期间 `offline_data.csv` 按 wrench/contact-state 身份汇合事件追加有效 $\lambda_{\mathrm{FM}}$ 样本。
 - 所有数据采集节点不连接 FCI，不影响 `franka_control` 和导纳控制器。
 
 
@@ -176,11 +176,13 @@ runs/
 | `offline_data.csv` | 与仿真兼容的 `index + xi_*`；其数值是 $\lambda_{\mathrm{FM}}$，可直接交给 `ref/pose_estimation` |
 
 采样规则与 `ref/space_assembly_contact_collection` 对齐：记录器在两个螺旋
-profile 每个 episode 的 stage1/stage2 内每 0.01 s 检查一次接触状态。实际
-FK、contact state 和对应 wrench 均有效、`in_contact=true` 且接触力绝对范数
+profile 每个 episode 的 stage1/stage2 内，按同一源身份汇合 contact wrench 和
+contact state。contact message 携带配对 Franka state 的精确 attachment 位姿；
+该位姿、contact state 和对应 wrench 均有效、`in_contact=true` 且接触力绝对范数
 处于 `[1.0, 3.0] N` 时，记录当前实际 $^{\mathrm F}_{\mathrm M}T$。入场、轴向退出、回中和稳定
-等待不进入离线流形；不再只取 rising edge，也不做位姿去重。真机没有直接的
-penetration 测量，因此用接触力上限排除加载过大的样本。
+等待不进入离线流形；不再只取 rising edge，也不按浮点位姿数值判重。每个 FT
+源身份和 Franka state 源时间戳最多写入一次，避免多个力帧重复使用同一机器人
+状态。真机没有直接的 penetration 测量，因此用接触力上限排除加载过大的样本。
 
 坐标约定固定为示教对准状态 $^{\mathrm F}_{\mathrm M}T=I$。仿真采集程序以模型中读取的原始
 $^{\mathrm F}_{\mathrm M}T^\star$ 建立规范化 female frame，规划和离线记录都在该规范坐标系中执行；

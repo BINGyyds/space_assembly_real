@@ -7,6 +7,7 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -36,6 +37,22 @@ namespace contact_manifold = space_assembly_runtime::contact_manifold;
 constexpr const char *kRobotConfigRoot = "/space_assembly/config/robot";
 constexpr const char *kExperimentConfigRoot =
     "/space_assembly/config/experiment";
+constexpr std::size_t kPendingContactJoinCapacity = 256U;
+constexpr double kPendingContactJoinTimeoutSeconds = 0.250;
+constexpr std::size_t kOfflineFlushBatchSize = 100U;
+constexpr double kOfflineFlushIntervalSeconds = 1.0;
+
+using ContactIdentity = std::tuple<std::uint32_t, std::uint32_t, std::uint64_t>;
+
+struct PendingContactWrench {
+  recording::ContactSample sample;
+  double receipt_steady_seconds = recording::kNaN;
+};
+
+struct PendingContactState {
+  space_assembly_msgs::ContactState state;
+  double receipt_steady_seconds = recording::kNaN;
+};
 
 struct CollectionProfileTiming {
   double entry_duration = 0.0;
@@ -94,11 +111,27 @@ public:
   }
 
   ~ExperimentRecorder() {
+    flushOfflineSamples(steadyNowSeconds(), true);
     if (collect_contact_manifold_ && metadata_stream_) {
       metadata_stream_ << "accepted_contact_samples: "
                        << contact_sample_counter_.acceptedCount() << '\n';
       metadata_stream_ << "duplicate_source_samples_rejected: "
                        << contact_sample_counter_.duplicateCount() << '\n';
+      metadata_stream_ << "duplicate_robot_pose_samples_rejected: "
+                       << contact_sample_counter_.duplicateRobotPoseCount()
+                       << '\n';
+      metadata_stream_ << "expired_contact_wrench_joins: "
+                       << expired_contact_wrench_joins_ << '\n';
+      metadata_stream_ << "expired_contact_state_joins: "
+                       << expired_contact_state_joins_ << '\n';
+      metadata_stream_ << "pending_contact_join_evictions: "
+                       << pending_contact_join_evictions_ << '\n';
+      metadata_stream_ << "duplicate_pending_contact_messages: "
+                       << duplicate_pending_contact_messages_ << '\n';
+      metadata_stream_ << "pending_contact_wrenches_at_shutdown: "
+                       << pending_contact_wrenches_.size() << '\n';
+      metadata_stream_ << "pending_contact_states_at_shutdown: "
+                       << pending_contact_states_.size() << '\n';
       metadata_stream_.flush();
     }
   }
@@ -394,8 +427,14 @@ private:
       metadata_stream_ << "offline_coordinate_convention: "
                           "taught_alignment_is_identity\n";
       metadata_stream_
-          << "contact_sample_rule: unique_source_frame_valid_in_contact_and_"
-             "force_norm_range\n";
+          << "contact_sample_rule: event_joined_contact_source_and_exact_"
+             "paired_robot_pose_valid_in_contact_and_force_norm_range\n";
+      metadata_stream_ << "contact_sample_trigger: contact_wrench_and_contact_"
+                          "state_identity_join\n";
+      metadata_stream_ << "pending_contact_join_capacity: "
+                       << kPendingContactJoinCapacity << '\n';
+      metadata_stream_ << "pending_contact_join_timeout: "
+                       << kPendingContactJoinTimeoutSeconds << '\n';
       metadata_stream_ << "max_contact_samples: "
                        << contact_manifold_config_.max_contact_samples << '\n';
       metadata_stream_ << "contact_sample_force_norm_min: "
@@ -476,11 +515,13 @@ private:
                      "source_age";
     robot_stream_
         << ",contact_fx,contact_fy,contact_fz,contact_nx,contact_ny,contact_nz";
-    robot_stream_ << ",force_norm,in_contact\n";
+    robot_stream_ << ",force_norm,in_contact,robot_pose_source_time,robot_pose_"
+                     "contact_skew\n";
 
     if (collect_contact_manifold_) {
       offline_stream_ << "index,xi_x,xi_y,xi_z,xi_rx,xi_ry,xi_rz\n";
       offline_stream_.flush();
+      last_offline_flush_steady_seconds_ = steadyNowSeconds();
     }
   }
 
@@ -512,10 +553,20 @@ private:
     snapshot.source_frame_number = message->source_frame_number;
     snapshot.wrench = recording::wrenchRowFromWrench(message->wrench);
     snapshot.receipt_steady_seconds = receipt_steady_seconds;
+    const recording::ContactSample event_sample =
+        contactSampleFromMessage(*message, receipt_steady_seconds);
+    if (event_sample.valid) {
+      snapshot.paired_pose_received = true;
+      snapshot.paired_pose_source_stamp = event_sample.robot_pose_source_stamp;
+      snapshot.paired_pose = event_sample.transform;
+    }
     if (contact_wrench_history_.add(snapshot)) {
       latest_contact_state_ = space_assembly_msgs::ContactState{};
       latest_contact_state_receipt_steady_seconds_ = recording::kNaN;
       has_contact_state_ = false;
+    }
+    if (collect_contact_manifold_) {
+      enqueueContactWrench(event_sample, receipt_steady_seconds);
     }
   }
 
@@ -529,11 +580,14 @@ private:
       latest_contact_state_ = space_assembly_msgs::ContactState{};
       latest_contact_state_receipt_steady_seconds_ = recording::kNaN;
       has_contact_state_ = false;
-      return;
+    } else {
+      latest_contact_state_ = *message;
+      latest_contact_state_receipt_steady_seconds_ = steady_now_seconds;
+      has_contact_state_ = true;
     }
-    latest_contact_state_ = *message;
-    latest_contact_state_receipt_steady_seconds_ = steady_now_seconds;
-    has_contact_state_ = true;
+    if (collect_contact_manifold_ && message->valid) {
+      enqueueContactState(*message, steady_now_seconds);
+    }
   }
 
   void trajectoryCallback(
@@ -591,7 +645,8 @@ private:
     const recording::ContactSample sample =
         makeCurrentSample(event.current_real, ros_now, steady_now_seconds);
     writeRobotTimeseries(sample, sample_time);
-    writeOfflineContactSample(sample);
+    cleanupPendingContactJoins(steady_now_seconds);
+    flushOfflineSamples(steady_now_seconds, false);
     maybeCancelCompletedCollection(ros_now);
     ++sample_index_;
   }
@@ -600,6 +655,183 @@ private:
     return std::chrono::duration<double>(
                std::chrono::steady_clock::now().time_since_epoch())
         .count();
+  }
+
+  static ContactIdentity contactIdentity(const ros::Time &source_stamp,
+                                         std::uint64_t source_frame_number) {
+    return std::make_tuple(source_stamp.sec, source_stamp.nsec,
+                           source_frame_number);
+  }
+
+  recording::ContactSample
+  contactSampleFromMessage(const space_assembly_msgs::FtWrenchStamped &message,
+                           double receipt_steady_seconds) const {
+    recording::ContactSample sample;
+    sample.stamp = message.header.stamp;
+    sample.contact_source_stamp = message.header.stamp;
+    sample.contact_source_frame_number = message.source_frame_number;
+    sample.contact_source_age_seconds =
+        (ros::Time::now() - message.header.stamp).toSec();
+    sample.wrench = recording::wrenchRowFromWrench(message.wrench);
+    sample.force_norm = recording::forceNorm(sample.wrench);
+    sample.contact_wrench_valid =
+        !message.header.stamp.isZero() && std::isfinite(sample.force_norm);
+
+    const auto &paired_pose = message.paired_tcp_pose;
+    const auto &pose = paired_pose.pose;
+    const double quaternion_norm_squared =
+        pose.orientation.x * pose.orientation.x +
+        pose.orientation.y * pose.orientation.y +
+        pose.orientation.z * pose.orientation.z +
+        pose.orientation.w * pose.orientation.w;
+    const bool finite_pose = std::isfinite(pose.position.x) &&
+                             std::isfinite(pose.position.y) &&
+                             std::isfinite(pose.position.z) &&
+                             std::isfinite(quaternion_norm_squared) &&
+                             quaternion_norm_squared > 1.0e-18;
+    if (!sample.contact_wrench_valid || paired_pose.header.stamp.isZero() ||
+        paired_pose.header.frame_id != robot_profile_.base_frame_id ||
+        !finite_pose || !std::isfinite(receipt_steady_seconds)) {
+      ROS_WARN_STREAM_THROTTLE(
+          1.0, "experiment_recorder: contact wrench lacks an exact paired `"
+                   << robot_profile_.base_frame_id << " -> "
+                   << robot_profile_.tcp.frame_id
+                   << "` pose; offline sample rejected");
+      return sample;
+    }
+
+    sample.transform = transformations::transformFromPose(pose);
+    sample.robot_pose_source_stamp = paired_pose.header.stamp;
+    sample.robot_pose_contact_skew_seconds =
+        std::abs((paired_pose.header.stamp - message.header.stamp).toSec());
+    sample.valid = sample.transform.allFinite() &&
+                   std::isfinite(sample.robot_pose_contact_skew_seconds) &&
+                   sample.robot_pose_contact_skew_seconds <=
+                       recording::kRobotPoseContactSkewSeconds;
+    return sample;
+  }
+
+  void enqueueContactWrench(const recording::ContactSample &sample,
+                            double receipt_steady_seconds) {
+    if (sample.contact_source_stamp.isZero()) {
+      return;
+    }
+    cleanupPendingContactJoins(receipt_steady_seconds);
+    const ContactIdentity identity = contactIdentity(
+        sample.contact_source_stamp, sample.contact_source_frame_number);
+    const auto result = pending_contact_wrenches_.emplace(
+        identity, PendingContactWrench{sample, receipt_steady_seconds});
+    if (!result.second) {
+      ++duplicate_pending_contact_messages_;
+      return;
+    }
+    tryWriteJoinedContactSample(identity);
+    enforcePendingContactJoinCapacity();
+  }
+
+  void enqueueContactState(const space_assembly_msgs::ContactState &state,
+                           double receipt_steady_seconds) {
+    if (state.header.stamp.isZero()) {
+      return;
+    }
+    cleanupPendingContactJoins(receipt_steady_seconds);
+    const ContactIdentity identity =
+        contactIdentity(state.header.stamp, state.source_frame_number);
+    const auto result = pending_contact_states_.emplace(
+        identity, PendingContactState{state, receipt_steady_seconds});
+    if (!result.second) {
+      ++duplicate_pending_contact_messages_;
+      return;
+    }
+    tryWriteJoinedContactSample(identity);
+    enforcePendingContactJoinCapacity();
+  }
+
+  void tryWriteJoinedContactSample(const ContactIdentity &identity) {
+    const auto wrench_iterator = pending_contact_wrenches_.find(identity);
+    const auto state_iterator = pending_contact_states_.find(identity);
+    if (wrench_iterator == pending_contact_wrenches_.end() ||
+        state_iterator == pending_contact_states_.end()) {
+      return;
+    }
+
+    recording::ContactSample sample = wrench_iterator->second.sample;
+    sample.contact_state_valid = state_iterator->second.state.valid;
+    sample.in_contact = state_iterator->second.state.in_contact;
+    pending_contact_wrenches_.erase(wrench_iterator);
+    pending_contact_states_.erase(state_iterator);
+    writeOfflineContactSample(sample);
+  }
+
+  void cleanupPendingContactJoins(double steady_now_seconds) {
+    if (!std::isfinite(steady_now_seconds)) {
+      return;
+    }
+    for (auto iterator = pending_contact_wrenches_.begin();
+         iterator != pending_contact_wrenches_.end();) {
+      const double age =
+          steady_now_seconds - iterator->second.receipt_steady_seconds;
+      if (std::isfinite(age) && age > kPendingContactJoinTimeoutSeconds) {
+        iterator = pending_contact_wrenches_.erase(iterator);
+        ++expired_contact_wrench_joins_;
+      } else {
+        ++iterator;
+      }
+    }
+    for (auto iterator = pending_contact_states_.begin();
+         iterator != pending_contact_states_.end();) {
+      const double age =
+          steady_now_seconds - iterator->second.receipt_steady_seconds;
+      if (std::isfinite(age) && age > kPendingContactJoinTimeoutSeconds) {
+        iterator = pending_contact_states_.erase(iterator);
+        ++expired_contact_state_joins_;
+      } else {
+        ++iterator;
+      }
+    }
+  }
+
+  void enforcePendingContactJoinCapacity() {
+    while (pending_contact_wrenches_.size() > kPendingContactJoinCapacity) {
+      const auto oldest = std::min_element(
+          pending_contact_wrenches_.begin(), pending_contact_wrenches_.end(),
+          [](const auto &left, const auto &right) {
+            return left.second.receipt_steady_seconds <
+                   right.second.receipt_steady_seconds;
+          });
+      pending_contact_wrenches_.erase(oldest);
+      ++pending_contact_join_evictions_;
+    }
+    while (pending_contact_states_.size() > kPendingContactJoinCapacity) {
+      const auto oldest = std::min_element(
+          pending_contact_states_.begin(), pending_contact_states_.end(),
+          [](const auto &left, const auto &right) {
+            return left.second.receipt_steady_seconds <
+                   right.second.receipt_steady_seconds;
+          });
+      pending_contact_states_.erase(oldest);
+      ++pending_contact_join_evictions_;
+    }
+  }
+
+  void flushOfflineSamples(double steady_now_seconds, bool force) {
+    if (!collect_contact_manifold_ || !offline_stream_ ||
+        !offline_stream_dirty_) {
+      return;
+    }
+    const bool interval_elapsed =
+        std::isfinite(steady_now_seconds) &&
+        std::isfinite(last_offline_flush_steady_seconds_) &&
+        steady_now_seconds - last_offline_flush_steady_seconds_ >=
+            kOfflineFlushIntervalSeconds;
+    if (!force && offline_rows_since_flush_ < kOfflineFlushBatchSize &&
+        !interval_elapsed) {
+      return;
+    }
+    offline_stream_.flush();
+    offline_stream_dirty_ = false;
+    offline_rows_since_flush_ = 0U;
+    last_offline_flush_steady_seconds_ = steady_now_seconds;
   }
 
   recording::ContactStateSnapshot latestContactStateSnapshot() const {
@@ -652,6 +884,14 @@ private:
       sample.contact_state_valid = true;
       sample.in_contact = observation.in_contact;
     }
+    if (observation.paired_pose_valid) {
+      sample.transform = observation.paired_pose;
+      sample.robot_pose_source_stamp = observation.paired_pose_source_stamp;
+      sample.robot_pose_contact_skew_seconds =
+          observation.paired_pose_source_skew_seconds;
+      sample.valid = true;
+      return sample;
+    }
     const recording::RobotPoseObservation pose =
         observation.wrench_valid
             ? robot_pose_history_.matching(observation.source_stamp, ros_now,
@@ -661,6 +901,8 @@ private:
       return sample;
     }
     sample.transform = pose.transform;
+    sample.robot_pose_source_stamp = pose.source_stamp;
+    sample.robot_pose_contact_skew_seconds = pose.source_skew_seconds;
     sample.valid = true;
     return sample;
   }
@@ -711,6 +953,12 @@ private:
     }
 
     recording::writeContactColumns(robot_stream_, sample);
+    if (sample.valid && !sample.robot_pose_source_stamp.isZero()) {
+      robot_stream_ << ',' << sample.robot_pose_source_stamp.toSec() << ','
+                    << sample.robot_pose_contact_skew_seconds;
+    } else {
+      recording::writeNaNColumns(robot_stream_, 2);
+    }
     robot_stream_ << '\n';
   }
 
@@ -723,7 +971,8 @@ private:
       return;
     }
     if (!contact_sample_counter_.accept(sample.contact_source_stamp,
-                                        sample.contact_source_frame_number)) {
+                                        sample.contact_source_frame_number,
+                                        sample.robot_pose_source_stamp)) {
       return;
     }
     const space_assembly_common::lie_group::Vector6d coordinates =
@@ -735,7 +984,8 @@ private:
       offline_stream_ << ',' << coordinates[index];
     }
     offline_stream_ << '\n';
-    offline_stream_.flush();
+    offline_stream_dirty_ = true;
+    ++offline_rows_since_flush_;
     if (contact_sample_counter_.targetReached()) {
       scheduleSafeCollectionStop(sample.contact_source_stamp);
     }
@@ -850,6 +1100,9 @@ private:
   std::ofstream robot_stream_;
   std::ofstream offline_stream_;
   std::ofstream metadata_stream_;
+  bool offline_stream_dirty_{false};
+  std::size_t offline_rows_since_flush_{0U};
+  double last_offline_flush_steady_seconds_{recording::kNaN};
 
   contact_manifold::DockingInterfaceConfig docking_interface_;
   contact_manifold::OfflineContactManifoldConfig contact_manifold_config_;
@@ -860,6 +1113,12 @@ private:
   double latest_contact_state_receipt_steady_seconds_{recording::kNaN};
   recording::ContactWrenchHistory contact_wrench_history_;
   recording::RobotPoseHistory robot_pose_history_;
+  std::map<ContactIdentity, PendingContactWrench> pending_contact_wrenches_;
+  std::map<ContactIdentity, PendingContactState> pending_contact_states_;
+  std::uint64_t expired_contact_wrench_joins_{0U};
+  std::uint64_t expired_contact_state_joins_{0U};
+  std::uint64_t pending_contact_join_evictions_{0U};
+  std::uint64_t duplicate_pending_contact_messages_{0U};
   bool active_trajectory_valid_{false};
   space_assembly_msgs::ReferenceTrajectory active_trajectory_;
 };

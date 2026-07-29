@@ -10,6 +10,7 @@
 #include <set>
 #include <string>
 #include <tuple>
+#include <utility>
 
 #include <Eigen/Core>
 #include <franka_msgs/FrankaState.h>
@@ -68,6 +69,9 @@ struct ContactWrenchSnapshot {
   std::uint64_t source_frame_number = 0U;
   WrenchRow wrench;
   double receipt_steady_seconds = kNaN;
+  bool paired_pose_received = false;
+  ros::Time paired_pose_source_stamp;
+  Eigen::Matrix4d paired_pose = Eigen::Matrix4d::Identity();
 };
 
 struct ContactStateSnapshot {
@@ -87,32 +91,42 @@ struct ContactSourceIdentity {
   std::uint64_t source_frame_number = 0U;
 };
 
-/** 只允许每个力源身份写入一次，并在达到目标数量后关闭采集。 */
+/** 每个力源身份和机器人状态身份最多写入一次。 */
 class UniqueContactSampleCounter {
 public:
   explicit UniqueContactSampleCounter(std::uint64_t max_samples = 0U) noexcept;
 
-  bool accept(const ros::Time &source_stamp,
-              std::uint64_t source_frame_number) noexcept;
+  bool accept(const ros::Time &source_stamp, std::uint64_t source_frame_number,
+              const ros::Time &robot_pose_source_stamp) noexcept;
   bool targetReached() const noexcept;
   std::uint64_t acceptedCount() const noexcept { return accepted_count_; }
   std::uint64_t duplicateCount() const noexcept { return duplicate_count_; }
+  std::uint64_t duplicateRobotPoseCount() const noexcept {
+    return duplicate_robot_pose_count_;
+  }
   std::uint64_t maxSamples() const noexcept { return max_samples_; }
 
 private:
   std::uint64_t max_samples_ = 0U;
   std::uint64_t accepted_count_ = 0U;
   std::uint64_t duplicate_count_ = 0U;
+  std::uint64_t duplicate_robot_pose_count_ = 0U;
   std::set<std::tuple<std::uint32_t, std::uint32_t, std::uint64_t>>
-      accepted_identities_;
+      seen_contact_identities_;
+  std::set<std::pair<std::uint32_t, std::uint32_t>>
+      accepted_robot_pose_identities_;
 };
 
 struct ContactObservation {
   bool wrench_valid = false;
   bool state_valid = false;
+  bool paired_pose_valid = false;
   ros::Time source_stamp;
   std::uint64_t source_frame_number = 0U;
   double source_age_seconds = kNaN;
+  ros::Time paired_pose_source_stamp;
+  double paired_pose_source_skew_seconds = kNaN;
+  Eigen::Matrix4d paired_pose = Eigen::Matrix4d::Identity();
   WrenchRow wrench;
   double force_norm = kNaN;
   bool in_contact = false;
@@ -193,6 +207,8 @@ struct ContactSample {
   ros::Time contact_source_stamp;
   std::uint64_t contact_source_frame_number = 0U;
   double contact_source_age_seconds = kNaN;
+  ros::Time robot_pose_source_stamp;
+  double robot_pose_contact_skew_seconds = kNaN;
   Eigen::Matrix4d transform = Eigen::Matrix4d::Identity();
   WrenchRow wrench;
   double force_norm = kNaN;

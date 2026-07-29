@@ -46,15 +46,29 @@ rosparam get /franka_state_controller/publish_rate
 改成100不能修复配对丢帧。
 
 如果 state 保持95--105 Hz且延迟正常，但 contact 延迟接近或超过50 ms，优先检查
-contact发布器的两帧预缓存。可先比较一帧预缓存或直接按state节拍发布，避免额外的
-10--20 ms等待；不要先增大50 ms新鲜度阈值，否则会把陈旧力数据送入接触检测和
-导纳控制。
+contact发布器的预缓存。2026-07-29 已从两帧调整为一帧，以减少约10 ms等待并
+保留均匀释放队列；不要先增大50 ms新鲜度阈值，否则会把陈旧力数据送入接触检测
+和导纳控制。
+
+同日正式采集复测发现，32帧paced queue会在系统短时高负载后保留约4帧积压：
+topic频率仍约94 Hz，但源年龄平均44 ms并持续触发50 ms stale门限。输出队列现已
+限制为2帧，满队列时丢弃最旧帧，并在发布前丢弃源年龄超过40 ms的帧。该策略保留
+均匀输出，但以新鲜度优先；出现丢帧日志时应排查负载，不得重新加深队列。
+
+2026-07-29 已进一步取消 recorder 对离线样本的100 Hz“最新值轮询”：contact
+publisher 在 `FtWrenchStamped.paired_tcp_pose` 中携带实际参与补偿的 Franka state
+时间戳和 attachment 位姿；recorder 按 `(source stamp, source frame number)` 将
+wrench 与 `ContactState` 事件汇合后写入一次。`robot_timeseries.csv` 仍按100 Hz
+记录诊断数据，但不再决定 `offline_data.csv` 是否漏帧或复用姿态。离线CSV改为
+每100行或1 s批量刷新，避免逐帧同步刷盘阻塞单线程回调。
 
 修复后的验收条件：连续 60 s 内 raw 约 1000 Hz、state 约 100 Hz、contact
 保持 95--105 Hz；`source_frame_number` 与源时间戳严格递增，无成段 stale/skew
 拒绝，也没有相同源身份被重复当成新采样。正式采集前再跑一次
 `spiral_collection_debug`，检查 `metadata.yaml` 中的
-`duplicate_source_samples_rejected` 和 `offline_data.csv` 连续索引。
+`duplicate_source_samples_rejected`、`duplicate_robot_pose_samples_rejected`、
+`expired_contact_wrench_joins`、`expired_contact_state_joins` 和
+`pending_contact_join_evictions`；队列溢出应为0，`offline_data.csv` 索引应连续。
 
 ### 2026-07-27 正式采集复盘
 
@@ -86,9 +100,9 @@ contact发布器的两帧预缓存。可先比较一帧预缓存或直接按stat
    可以避免一次发送约40轮、超过当前25,000点和500 s控制器校验上限的大消息。
 4. recorder达到20,000点后不再写入新行，并复用现有安全取消逻辑，在本轮恢复、
    回中和稳定段完成后取消控制器轨迹。
-5. debug复测后若完全重复的流形坐标仍占较高比例，应给配对结果保留机器人状态
-   `source_stamp`，同一机器人状态最多接受一个接触样本；不要使用浮点位姿直接
-   判等作为主去重身份。
+5. 2026-07-29 已把配对结果的机器人状态时间戳和 TCP 位姿直接放入 contact
+   message；同一机器人状态最多接受一个接触样本。metadata记录重复身份、汇合超时
+   和队列溢出；继续用debug复测，不使用浮点位姿直接判等作为主去重身份。
 6. 下一批正式采集将每轮20 s探索从stage1/stage2的10/10 s调整为12/8 s；半径、
    姿态幅值和jitter上限不变。该调整把采样预算从重复较多的低Z区域移到当前单流形
    欠覆盖的下降/高Z接触区域，在线估计不再通过合并旧批次补覆盖。

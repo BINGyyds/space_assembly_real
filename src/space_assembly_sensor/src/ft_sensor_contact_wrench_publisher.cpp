@@ -33,12 +33,15 @@ using space_assembly_sensor::FtWrenchFilter;
 constexpr const char *kDefaultRobotConfigRoot = "/space_assembly/config/robot";
 constexpr const char *kDefaultExperimentConfigRoot =
     "/space_assembly/config/experiment";
-constexpr std::size_t kOutputQueueCapacity = 32U;
-constexpr std::size_t kOutputPrebufferSamples = 2U;
+// 仅吸收一个发布周期内的抖动。更深的队列会在负载升高后稳定地输出陈旧力数据。
+constexpr std::size_t kOutputQueueCapacity = 2U;
+constexpr std::size_t kOutputPrebufferSamples = 1U;
 constexpr double kPacingPollRateHz = 500.0;
 constexpr double kStatePeriodFilterAlpha = 0.05;
 constexpr double kMinimumStatePeriodSeconds = 0.005;
 constexpr double kMaximumStatePeriodSeconds = 0.025;
+// 给下游 50 ms 新鲜度门限预留 ROS 传输与回调调度余量。
+constexpr double kMaximumQueuedSourceAgeSeconds = 0.040;
 
 bool ingressAccepted(FtIngressStatus status) {
   return status == FtIngressStatus::kAccepted ||
@@ -53,12 +56,13 @@ public:
                       FtSensorCalibrationResult calibration,
                       tcp_frame::TcpFrameConfig tcp_config,
                       double filter_cutoff_hz, double output_rate_hz,
-                      std::string output_frame_id, std::string sensor_frame_id)
+                      std::string output_frame_id, std::string sensor_frame_id,
+                      std::string base_frame_id)
       : config_(std::move(config)), calibration_(std::move(calibration)),
         tcp_config_(std::move(tcp_config)),
         output_frame_id_(std::move(output_frame_id)),
         sensor_frame_id_(std::move(sensor_frame_id)),
-        filter_(filter_cutoff_hz),
+        base_frame_id_(std::move(base_frame_id)), filter_(filter_cutoff_hz),
         nominal_output_period_s_(1.0 / output_rate_hz),
         estimated_output_period_s_(nominal_output_period_s_) {}
 
@@ -94,6 +98,7 @@ public:
 
   void outputTimerCallback(const ros::WallTimerEvent &) {
     const ros::WallTime wall_now = ros::WallTime::now();
+    dropExpiredOutputs(ros::Time::now());
     if (!pacing_active_) {
       if (output_queue_.size() < kOutputPrebufferSamples) {
         return;
@@ -121,6 +126,24 @@ public:
   }
 
 private:
+  void dropExpiredOutputs(const ros::Time &ros_now) {
+    std::size_t dropped = 0U;
+    while (!output_queue_.empty()) {
+      const ros::Time &source_stamp = output_queue_.front().header.stamp;
+      if (source_stamp.isZero() || ros_now < source_stamp ||
+          (ros_now - source_stamp).toSec() <= kMaximumQueuedSourceAgeSeconds) {
+        break;
+      }
+      output_queue_.pop_front();
+      ++dropped;
+    }
+    if (dropped > 0U) {
+      ROS_WARN_STREAM_THROTTLE(
+          1.0, "ft_sensor_contact_wrench_publisher: dropped "
+                   << dropped << " expired paced output sample(s)");
+    }
+  }
+
   void reportIngress(const char *source, FtIngressStatus status) const {
     if (!ingressAccepted(status)) {
       ROS_WARN_STREAM_THROTTLE(
@@ -160,8 +183,8 @@ private:
     if (output_queue_.size() >= kOutputQueueCapacity) {
       output_queue_.pop_front();
       ROS_WARN_THROTTLE(
-          1.0, "ft_sensor_contact_wrench_publisher: paced output queue "
-               "overflow; dropped oldest contact sample");
+          1.0, "ft_sensor_contact_wrench_publisher: bounded paced output "
+               "queue full; dropped oldest contact sample");
     }
     output_queue_.push_back(std::move(output));
   }
@@ -182,10 +205,10 @@ private:
 
     const Eigen::Matrix4d transform_base_ee =
         transformations::transformFromFrankaArray(pair.state.O_T_EE);
+    const Eigen::Matrix4d transform_base_tcp = tcp_frame::transformBaseTcp(
+        transform_base_ee, tcp_config_.transform_ee_tcp);
     const Eigen::Matrix3d rotation_base_tcp =
-        tcp_frame::transformBaseTcp(transform_base_ee,
-                                    tcp_config_.transform_ee_tcp)
-            .block<3, 3>(0, 0);
+        transform_base_tcp.block<3, 3>(0, 0);
 
     // 使用当前 TCP 姿态计算工具重力项，再从原始六维力中扣除。
     const auto raw_wrench = transformations::vectorFromWrench(pair.raw.wrench);
@@ -222,6 +245,10 @@ private:
     output.header = pair.raw.header;
     output.header.frame_id = output_frame_id_;
     output.source_frame_number = pair.raw.source_frame_number;
+    output.paired_tcp_pose.header = pair.state.header;
+    output.paired_tcp_pose.header.frame_id = base_frame_id_;
+    output.paired_tcp_pose.pose =
+        transformations::poseFromTransform(transform_base_tcp);
     output.wrench.force.x = filtered_contact.force.x();
     output.wrench.force.y = filtered_contact.force.y();
     output.wrench.force.z = filtered_contact.force.z();
@@ -239,6 +266,7 @@ private:
   tcp_frame::TcpFrameConfig tcp_config_;
   std::string output_frame_id_;
   std::string sensor_frame_id_;
+  std::string base_frame_id_;
   ros::Publisher publisher_;
   FtSamplePairer pairer_;
   FtWrenchFilter filter_;
@@ -323,10 +351,10 @@ int main(int argc, char **argv) {
   config.gravity_base = sensor_profile.gravity_base;
   const FtSensorCalibrationResult calibration = sensor_profile.calibration;
 
-  FtSensorCompensator compensator(config, calibration, tcp_config,
-                                  filter_cutoff_hz, output_rate_hz,
-                                  output_frame_id,
-                                  sensor_profile.sensor_frame_id);
+  FtSensorCompensator compensator(
+      config, calibration, tcp_config, filter_cutoff_hz, output_rate_hz,
+      output_frame_id, sensor_profile.sensor_frame_id,
+      sensor_profile.robot.base_frame_id);
   if (!compensator.valid()) {
     ROS_FATAL_STREAM(
         "ft_sensor_contact_wrench_publisher: "

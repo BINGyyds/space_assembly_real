@@ -25,14 +25,22 @@ UniqueContactSampleCounter::UniqueContactSampleCounter(
     : max_samples_(max_samples) {}
 
 bool UniqueContactSampleCounter::accept(
-    const ros::Time &source_stamp, std::uint64_t source_frame_number) noexcept {
-  if (source_stamp.isZero() || targetReached()) {
+    const ros::Time &source_stamp, std::uint64_t source_frame_number,
+    const ros::Time &robot_pose_source_stamp) noexcept {
+  if (source_stamp.isZero() || robot_pose_source_stamp.isZero() ||
+      targetReached()) {
     return false;
   }
-  const auto identity =
+  const auto contact_identity =
       std::make_tuple(source_stamp.sec, source_stamp.nsec, source_frame_number);
-  if (!accepted_identities_.insert(identity).second) {
+  if (!seen_contact_identities_.insert(contact_identity).second) {
     ++duplicate_count_;
+    return false;
+  }
+  const auto robot_pose_identity =
+      std::make_pair(robot_pose_source_stamp.sec, robot_pose_source_stamp.nsec);
+  if (!accepted_robot_pose_identities_.insert(robot_pose_identity).second) {
+    ++duplicate_robot_pose_count_;
     return false;
   }
   ++accepted_count_;
@@ -269,6 +277,20 @@ ContactObservation evaluateContactObservation(
   observation.force_norm = forceNorm(wrench.wrench);
   if (!std::isfinite(observation.force_norm)) {
     return ContactObservation{};
+  }
+
+  if (wrench.paired_pose_received &&
+      !wrench.paired_pose_source_stamp.isZero() &&
+      wrench.paired_pose.allFinite()) {
+    const double source_skew_seconds = std::abs(
+        (wrench.paired_pose_source_stamp - wrench.source_stamp).toSec());
+    if (std::isfinite(source_skew_seconds) &&
+        source_skew_seconds <= kRobotPoseContactSkewSeconds) {
+      observation.paired_pose_valid = true;
+      observation.paired_pose_source_stamp = wrench.paired_pose_source_stamp;
+      observation.paired_pose_source_skew_seconds = source_skew_seconds;
+      observation.paired_pose = wrench.paired_pose;
+    }
   }
 
   if (state == nullptr || !state->received || !state->valid ||

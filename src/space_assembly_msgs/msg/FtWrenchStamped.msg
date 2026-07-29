@@ -7,3 +7,7 @@
 std_msgs/Header header
 uint64 source_frame_number
 geometry_msgs/Wrench wrench
+
+# Contact publisher 填写参与本次补偿的精确 TCP 位姿；raw publisher 保持零时间戳。
+# header.stamp 是配对 Franka state 的源时间，frame_id 是机器人 base frame。
+geometry_msgs/PoseStamped paired_tcp_pose
