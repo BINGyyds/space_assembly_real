@@ -19,4 +19,5 @@
   <depend>space_assembly_msgs</depend>
   <depend>space_assembly_runtime</depend>
   <depend>std_msgs</depend>
+  <depend>std_srvs</depend>
 </package>

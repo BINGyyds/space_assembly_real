@@ -172,9 +172,13 @@ tools/start_control_stack.sh admittance_algorithm:=se3
 # 终端4：记录本轮轨迹
 tools/record_trajectory_tracking.sh run_id:=experiment_B11
 
-# 终端5：发布基本轨迹，启动后续在线流形配准
+# 终端5：保持原工具安装、静止且无外界接触；任务先自动完成100帧session tare
 tools/start_contact_manifold_task.sh bias_id:=B11
 ```
+
+在线任务只有在 tare 后的接触状态连续 0.5 s 为 false 时才开始 approach；
+approach 期间只接受新产生的接触上升沿。终端显示 `session tare complete` 前不要
+触碰末端。
 
 ## Reset Home
 

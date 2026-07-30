@@ -63,6 +63,10 @@ bool makeInterfaceNames(const std::string &interface_namespace,
       joinInterface(canonical_namespace, "ft_sensor/raw");
   candidate.contact_wrench =
       joinInterface(canonical_namespace, "ft_sensor/contact_wrench");
+  candidate.contact_wrench_tare =
+      joinInterface(canonical_namespace, "ft_sensor/tare_contact_wrench");
+  candidate.contact_wrench_tare_ready =
+      joinInterface(canonical_namespace, "ft_sensor/session_tare_ready");
   candidate.contact_state =
       joinInterface(canonical_namespace, "data/contact_state");
   candidate.trajectory_error =

@@ -205,6 +205,23 @@ ft_contact:
 源时间戳间隔计算。示例值与 100 Hz 采样下的离散系数 0.2 等效。
 `/space_assembly/ft_sensor/raw` 始终保持原始发布，不做滤波。
 
+## 每轮实验 session tare
+
+多姿态标定不需要因数小时内的热零漂而反复重做。补偿发布器提供
+`/space_assembly/ft_sensor/tare_contact_wrench`：收到请求后保持原工具安装，重新采集
+`experiment.yaml/ft_contact/session_tare_samples` 个静止且无外界接触的新鲜帧，对
+多姿态补偿后的六维残差取均值，并只在本进程内作为 session bias 扣除。tare 不改写
+`robot.yaml`，也不会在实验过程中连续自适应。
+
+在线接触流形任务会自动请求该服务。手动调试时，保持原工具安装、机器人静止且
+无外界接触，然后执行：
+
+```bash
+rosservice call /space_assembly/ft_sensor/tare_contact_wrench "{}"
+```
+
+等待发布器输出 `session tare complete`，再确认 contact wrench 回到接近零。
+
 ## 接触监测与控制隔离
 
 确认补偿后的 contact wrench 在无接触时接近零、手动推力方向正确后，可将 `/space_assembly/ft_sensor/contact_wrench` 接入 Foxglove、`contact_detector`、实验 recorder 和位置导纳控制器。导纳控制器校验消息 frame 与新鲜度后，将它作为唯一的六维外力输入。

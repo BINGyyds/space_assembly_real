@@ -141,12 +141,16 @@ $$
 ```text
 HPS74B SDK
  -> /space_assembly/ft_sensor/raw
- -> 时间配对、标定补偿和连续时间低通滤波
+ -> 时间配对、标定补偿、每轮实验session tare和连续时间低通滤波
  -> /space_assembly/ft_sensor/contact_wrench
  -> AdmittanceController / contact_detector / recorder
 ```
 
 raw publisher 是唯一访问厂商 SDK 的进程。补偿加载采用 fail-closed：标定未批准、传感器身份不匹配或参数非法时不发布 contact wrench。
+多姿态标定固定质量、质心和长期零偏；在线接触流形任务启动时通过
+`/space_assembly/ft_sensor/tare_contact_wrench` 请求100个新的静止无接触帧，只更新
+本轮session bias。任务等待 tare 后连续0.5 s无接触，再发布 approach；进入 explore
+只接受 approach 后的新接触上升沿。
 
 ## 硬件就绪
 

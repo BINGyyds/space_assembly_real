@@ -232,6 +232,33 @@ bool validateFtSensorCompensationReadiness(
 
 namespace space_assembly_sensor {
 
+// 多姿态标定负责工具重力与长期零偏；本类只吸收每轮实验开始前的热零漂。
+class FtSessionTare {
+public:
+  explicit FtSessionTare(std::size_t sample_count) noexcept;
+
+  bool valid() const noexcept;
+  bool collecting() const noexcept;
+  bool ready() const noexcept;
+  std::size_t collectedSampleCount() const noexcept;
+  std::size_t requiredSampleCount() const noexcept;
+
+  void start() noexcept;
+  // 返回 true 表示本帧使本轮 tare 完成并更新了 session bias。
+  bool observe(const FtSensorWrenchTcp &wrench) noexcept;
+  FtSensorWrenchTcp correct(const FtSensorWrenchTcp &wrench) const noexcept;
+
+  const FtSensorWrenchTcp &bias() const noexcept;
+
+private:
+  const std::size_t sample_count_;
+  std::size_t collected_sample_count_ = 0U;
+  bool collecting_ = false;
+  bool ready_ = false;
+  FtSensorWrenchTcp sum_;
+  FtSensorWrenchTcp bias_;
+};
+
 // 按源时间间隔计算一阶低通；截止频率固定，首个样本用于初始化。
 class FtWrenchFilter {
 public:
