@@ -221,7 +221,9 @@ Franka 位姿同样使用 50 ms source/receipt TTL，并在 FT source stamp 两�
 容量受限的两级 pending 队列最多等待 50 ms；硬件 epoch/时钟/gap 变化会清除
 旧 pending，边界点不会跨断流或 source frame 跳变插值。
 
-轨迹消息只包含 pose、body twist 和 body acceleration，不携带力命令。轨迹激活时，contact wrench 会转换到当前 reference attachment frame 后驱动柔顺偏移。
+轨迹消息只包含 pose、body twist 和 body acceleration，不携带力命令。普通轨迹激活时，
+contact wrench 会转换到当前reference attachment frame后驱动柔顺偏移；在线流形参考
+激活后，外层另行消费Fx/Fy/Nx/Ny/Nz生成参考，控制器内层只保留Fz导纳通道。
 
 ## 验证
 

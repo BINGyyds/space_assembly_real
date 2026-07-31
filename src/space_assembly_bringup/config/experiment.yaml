@@ -168,6 +168,82 @@ trajectory:
         random_phase: true
         amplitude_jitter_ratio: 0.2
 
+    # 在线单次配准探测：沿用离线单轮的空间幅值、固定seed随机相位和jitter，
+    # 仅将有效探索窗口压缩为1.2 s + 1.8 s。任务节点在3 s末立即接管轨迹。
+    online_contact_probe:
+      mode: spiral_exploration
+      spiral:
+        trajectory_dt: 0.02
+        preapproach_z: 0.10
+        sample_start_z: 0.01
+        transfer_min_duration: 2.0
+        transfer_max_duration: 20.0
+        transfer_max_translation_speed: 0.03
+        transfer_max_rotation_speed: 0.30
+        approach_duration: 5.0
+        episodes: 1
+        episode_seed: 0
+        episode_phase_step: 0.0
+        stage1_duration: 1.2
+        stage2_duration: 1.8
+        stage1_z: 0.001
+        stage2_z: 0.0
+        stage1_radius: 0.01
+        stage2_radius: 0.005
+        spiral_frequency: 0.1666666666666667
+        stage1_rotation_amplitude: [0.0174532925199433,
+                                    0.0174532925199433,
+                                    0.0349065850398866]
+        stage2_rotation_amplitude: [0.00872664625997165,
+                                    0.00872664625997165,
+                                    0.0174532925199433]
+        rotation_frequency: [0.3333333333333333,
+                             0.3333333333333333,
+                             0.4166666666666667]
+        retract_duration: 3.0
+        recenter_duration: 3.0
+        settle_duration: 1.0
+        random_phase: true
+        amplitude_jitter_ratio: 0.2
+
+    # Negi et al.论文对照：三个时长模式共用同一条10 s轨迹前缀，4 s达到
+    # 较深插入层，之后用较小幅值继续探索；任务节点在6/8/10 s处接管。
+    paper_contact_probe:
+      mode: spiral_exploration
+      spiral:
+        trajectory_dt: 0.02
+        preapproach_z: 0.10
+        sample_start_z: 0.01
+        transfer_min_duration: 2.0
+        transfer_max_duration: 20.0
+        transfer_max_translation_speed: 0.03
+        transfer_max_rotation_speed: 0.30
+        approach_duration: 5.0
+        episodes: 1
+        episode_seed: 0
+        episode_phase_step: 0.0
+        stage1_duration: 4.0
+        stage2_duration: 6.0
+        stage1_z: 0.001
+        stage2_z: 0.0
+        stage1_radius: 0.01
+        stage2_radius: 0.005
+        spiral_frequency: 0.1666666666666667
+        stage1_rotation_amplitude: [0.0174532925199433,
+                                    0.0174532925199433,
+                                    0.0349065850398866]
+        stage2_rotation_amplitude: [0.00872664625997165,
+                                    0.00872664625997165,
+                                    0.0174532925199433]
+        rotation_frequency: [0.3333333333333333,
+                             0.3333333333333333,
+                             0.4166666666666667]
+        retract_duration: 3.0
+        recenter_duration: 3.0
+        settle_duration: 1.0
+        random_phase: true
+        amplitude_jitter_ratio: 0.2
+
 # =============================================================================
 # 3. 接触流形：离线采集与在线配准
 # =============================================================================
@@ -185,33 +261,49 @@ offline_contact_manifold:
   max_contact_samples: 20000
 
 # 3.2 在线配准任务
-# 真机在线流形配准。初始 female 位姿直接复用 benchmark 的 Bxx 相机偏差；
-# 首版任务链为 approach -> explore -> insert。
+# 初始female位姿直接复用benchmark的Bxx相机偏差。启动时以method选择：
+# proposed，或论文流程对照paper_6s / paper_8s / paper_10s。
 online_contact_manifold:
-  # 离线流形数据源
-  # 在线估计始终使用一个离线流形；加载时去除文件内的精确重复位姿。
-  manifold_path: /home/developer/catkin_ws/src/space_assembly_estimation/lib/offline_data.csv
+  common:
+    # 两种方法使用同一个离线流形、配准器和修正约束。
+    manifold_path: /home/developer/catkin_ws/src/space_assembly_estimation/lib/offline_data.csv
+    registration_iterations: 50
+    correction_alpha: 1.0
+    # z为插入轴：记录估计值，但不下发z位置修正。
+    max_translation_correction: 0.012
+    max_rotation_correction_deg: 2.0
+    insertion_z: -0.03
 
-  # 接近阶段直接复用 trajectory/profiles/benchmark；检测到首次接触后切换探索。
+  proposed:
+    # 3 s探索后，以6维最远点覆盖方式固定选择60个唯一观测。
+    exploration_profile: online_contact_probe
+    registration_observations: 60
+    coverage_translation_scale: 0.005
+    coverage_rotation_scale_deg: 2.0
 
-  # 接触探索阶段直接复用离线正式采集profile的固定seed第0个episode；
-  # 在线只覆盖episodes=1，不在这里重复维护半径、频率、Z和姿态参数。
-  exploration_profile: spiral_collection_experiment
+    # 单次修正后的纯wrench参考生成。Fz不进入外层，插入轴独立走时间律。
+    insertion_duration: 5.0
+    force_velocity_gain: [0.04, 0.04]
+    moment_velocity_gain: [5.0, 5.0, 5.0]
+    force_sign: -1.0
+    moment_sign: -1.0
+    wrench_deadzone: [0.05, 0.05, 0.0, 0.005, 0.005, 0.005]
+    wrench_limit: [5.0, 5.0, 0.0, 1.0, 1.0, 1.0]
+    max_lateral_speed: [0.001, 0.001]
+    max_angular_speed: [0.00872664625997165,
+                        0.00872664625997165,
+                        0.00872664625997165]
+    max_lateral_offset: [0.01, 0.01]
 
-  # 在线观测使用与离线相同的唯一源帧、接触判定和1--3 N力范围。
-  registration_observations: 120
-  registration_iterations: 50
-
-  # 配准结果应用
-  correction_alpha: 1.0
-  # z为插入轴：记录其估计值但不下发z位置修正；该限幅只作用于xy平移范数。
-  # B00--B12换算到female后的最大xy初值误差约9.86 mm。
-  max_translation_correction: 0.012
-  max_rotation_correction_deg: 2.0
-
-  # 修正后的插入阶段
-  insertion_z: -0.03
-  insertion_duration: 5.0
+  paper_baseline:
+    # 论文仅说明固定点数时间降采样但未公开点数；本平台统一取60点。
+    exploration_profile: paper_contact_probe
+    registration_observations: 60
+    # 配准后执行：小回撤 -> 恒定插入深度的平面对齐 -> 柔顺插入。
+    retract_distance: 0.003
+    retract_duration: 1.0
+    align_duration: 2.0
+    insertion_duration: 5.0
 
 # =============================================================================
 # 4. 接触信号链

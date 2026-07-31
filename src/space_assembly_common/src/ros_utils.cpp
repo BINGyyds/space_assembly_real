@@ -65,6 +65,8 @@ bool makeInterfaceNames(const std::string &interface_namespace,
       joinInterface(canonical_namespace, "ft_sensor/contact_wrench");
   candidate.contact_state =
       joinInterface(canonical_namespace, "data/contact_state");
+  candidate.contact_manifold_reference =
+      joinInterface(canonical_namespace, "estimation/contact_manifold_reference");
   candidate.trajectory_error =
       joinInterface(canonical_namespace, "data/trajectory_error");
   candidate.hardware_safety_status =

@@ -38,6 +38,7 @@ include_directories(
 add_library(${PROJECT_NAME}
   src/contact_manifold.cpp
   src/registration.cpp
+  src/wrench_reference.cpp
 )
 add_executable(contact_manifold_task src/nodes/contact_manifold_task.cpp)
 

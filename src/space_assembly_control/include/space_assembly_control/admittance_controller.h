@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -12,6 +13,7 @@
 #include <realtime_tools/realtime_buffer.h>
 #include <ros/node_handle.h>
 #include <ros/subscriber.h>
+#include <space_assembly_msgs/ContactManifoldReference.h>
 #include <space_assembly_msgs/FtWrenchStamped.h>
 
 #include "space_assembly_common/robot_config.h"
@@ -55,11 +57,24 @@ private:
     bool valid = false;
   };
 
+  struct OnlineReferenceSample {
+    EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+
+    Eigen::Matrix4d transform_base_reference_attachment =
+        Eigen::Matrix4d::Identity();
+    math::Vector6d reference_body_twist = math::Vector6d::Zero();
+    SteadyClock::time_point receipt_steady{};
+    std::uint32_t generation = 0U;
+    bool active = false;
+  };
+
   bool loadParameters(ros::NodeHandle &node_handle);
   bool verifyHardwareSafetyStatus(ros::NodeHandle &node_handle);
   bool initHandles(hardware_interface::RobotHW *robot_hw);
   void
   wrenchCallback(const space_assembly_msgs::FtWrenchStampedConstPtr &message);
+  void onlineReferenceCallback(
+      const space_assembly_msgs::ContactManifoldReferenceConstPtr &message);
   bool solveDifferentialIk(
       const math::KinematicData &model_data,
       const Eigen::Matrix4d &transform_base_compliant_attachment,
@@ -84,13 +99,20 @@ private:
 
   realtime_tools::RealtimeBuffer<WrenchSample> wrench_buffer_;
   ros::Subscriber wrench_subscriber_;
+  realtime_tools::RealtimeBuffer<OnlineReferenceSample>
+      online_reference_buffer_;
+  ros::Subscriber online_reference_subscriber_;
 
   Eigen::Matrix4d static_reference_transform_ = Eigen::Matrix4d::Identity();
+  Eigen::Matrix4d last_online_reference_transform_ =
+      Eigen::Matrix4d::Identity();
   AdmittanceOutput admittance_output_;
   math::Vector7d last_joint_command_ = math::Vector7d::Zero();
+  std::uint32_t online_reference_generation_ = 0U;
   bool initialized_ = false;
   bool wrench_required_ = false;
   bool joint_hold_only_ = false;
+  bool online_reference_active_ = false;
 };
 
 } // namespace space_assembly_control

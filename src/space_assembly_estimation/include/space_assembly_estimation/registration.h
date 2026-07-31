@@ -14,6 +14,16 @@ namespace space_assembly_estimation {
 using TransformVector =
     std::vector<Eigen::Matrix4d, Eigen::aligned_allocator<Eigen::Matrix4d>>;
 
+TransformVector deduplicateObservations(const TransformVector &observations);
+
+TransformVector selectTemporalObservations(const TransformVector &observations,
+                                           std::size_t requested_count);
+
+TransformVector selectCoverageObservations(const TransformVector &observations,
+                                           std::size_t requested_count,
+                                           double translation_scale,
+                                           double rotation_scale);
+
 struct RegistrationOptions {
   std::size_t iterations = 50U;
   double translation_tolerance = 1.0e-7;

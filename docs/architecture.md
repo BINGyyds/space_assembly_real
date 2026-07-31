@@ -42,7 +42,8 @@ planner_command_sender
 
 1. 读取 `q_d`、TCP pose、body Jacobian 和 body twist。
 2. 采样当前 reference 轨迹；无轨迹时使用锁存的静态 attachment 位姿作为参考。
-3. 将补偿后的 contact wrench 转换到当前 reference attachment frame。
+3. 选择规划轨迹参考或在线接触流形参考，并将补偿后的 contact wrench 转换到当前
+   reference attachment frame。
 4. 执行启动时选定的 `decoupled` 或 `se3` 导纳算法。
 5. 用固定阻尼 DLS 计算关节速度并积分关节位置参考。
 6. 通过 `PositionJointInterface` 下发位置命令。
@@ -109,11 +110,34 @@ $$
 恢复 $^{\mathrm F}_{\mathrm M}T$，保证 CSV 与仿真采集程序规范化后的离线输出
 使用同一坐标语义。安装平移外参为空时，仅这两条正式采集路径 fail closed。
 
-在线任务只加载一个 $^{\mathrm F}_{\mathrm M}T$ 流形，并去除文件内的精确重复
-位姿。接触探索期间缓存 $^{\mathrm B}_{\mathrm M}T$，完整跑满探索轨迹且观测数
-达到下限后，估计并修正 $^{\mathrm B}_{\mathrm F}T$，再生成 attachment 目标。
-初值直接复用 benchmark 的 Bxx 相机偏差到 base 左乘变换；配准保留六维
-`raw_delta`，但应用修正时固定令插入轴 `applied_delta.z=0`：
+在线任务只加载一个 $^{\mathrm F}_{\mathrm M}T$ 流形，并去除文件内的精确重复位姿。
+初值直接复用benchmark的Bxx相机偏差到base左乘变换；所有模式固定取60点完成一次
+配准，保留六维 `raw_delta`，但应用修正时固定令插入轴
+`applied_delta.z=0`。`proposed` 执行3 s probe并做六维最远点覆盖选择；
+`paper_6s/paper_8s/paper_10s` 共用同一10 s probe轨迹前缀，在对应时刻做时间均匀
+选择。少于60个唯一位姿则终止，不延长probe。
+
+`proposed` 单次修正后，估计节点从当前实际male位姿连续生成参考male位姿。
+attachment原点的补偿wrench先精确变换到实际male中心，再由当前实际male变换到
+参考male：
+
+```text
+wrench_A -> wrench_M -> wrench_Mr
+```
+
+外层只使用 $F_x,F_y,N_x,N_y,N_z$ 生成有界横向/姿态body rate；z参考由独立5 s
+五次轨迹给出，$F_z$ 不参与外层。参考male再通过固定安装外参换回在线attachment
+参考，并发布到 `/space_assembly/estimation/contact_manifold_reference`。
+
+控制器收到新generation时只清零一次导纳状态。在线阶段x/y/姿态由外层参考负责，
+内层导纳动态屏蔽这些wrench通道、只保留z；DLS和关节位置积分保持不变。在线消息
+间隔内控制器按body twist外推，超过100 ms则保持最近参考。任务结束后保持最终参考。
+
+论文流程对照不发布活动在线参考。它在单次配准后生成“小回撤、恒定z的平面内对齐、
+固定深度插入”三路点轨迹，并继续使用共享的六轴内层导纳。该分支复现论文动作顺序，
+但没有复现其法向量对称点到面、多初值配准或动态高阻抗/柔顺参数切换。
+
+配准后的目标构型仍定义为：
 
 $$
 {}^{\mathrm B}_{\mathrm A}T_{goal}
@@ -123,8 +147,8 @@ $$
 ({}^{\mathrm A}_{\mathrm M}T)^{-1}.
 $$
 
-该目标仍发布给 `cartesian_planner`，由普通五次轨迹、导纳和 DLS 执行；估计节点
-不直接进入 1 kHz 控制路径。
+`proposed` 由在线参考消息接入1 kHz控制器；论文流程对照则发布普通多路点插入轨迹。
+ROS回调、配准和wrench参考生成均位于非实时路径。
 
 ## 实时边界
 

@@ -19,6 +19,7 @@ namespace lie = space_assembly_common::lie_group;
 namespace transformations = space_assembly_common::transformations;
 
 constexpr double kHardwareSafetyStatusWaitTimeoutSeconds = 15.0;
+constexpr double kOnlineReferenceFreshTimeoutSeconds = 0.1;
 
 const char *hardwareSafetyStatusName(HardwareSafetyMatchStatus status) {
   switch (status) {
@@ -102,13 +103,18 @@ bool AdmittanceController::init(hardware_interface::RobotHW *robot_hw,
         &AdmittanceController::wrenchCallback, this,
         ros::TransportHints().reliable().tcpNoDelay());
   }
+  online_reference_subscriber_ = public_node_handle.subscribe(
+      interface_names_.contact_manifold_reference, 1,
+      &AdmittanceController::onlineReferenceCallback, this,
+      ros::TransportHints().reliable().tcpNoDelay());
 
   ROS_INFO_STREAM(
       "AdmittanceController initialized: algorithm="
       << algorithmName(configuration_.algorithm.type)
       << ", equilibrium=current " << robot_profile_.tcp.frame_id << ", wrench="
       << (wrench_required_ ? interface_names_.contact_wrench : "disabled")
-      << ", trajectory=" << trajectory_runtime_.trajectoryTopic());
+      << ", trajectory=" << trajectory_runtime_.trajectoryTopic()
+      << ", online_reference=" << interface_names_.contact_manifold_reference);
   return true;
 }
 
@@ -137,6 +143,8 @@ void AdmittanceController::starting(const ros::Time & /*time*/) {
   static_reference_transform_ = model_data.transform_base_attachment;
   trajectory_runtime_.starting();
   admittance_algorithm_->reset();
+  online_reference_active_ = false;
+  online_reference_generation_ = 0U;
   AdmittanceInput initial_input;
   initial_input.transform_base_reference_attachment =
       static_reference_transform_;
@@ -190,6 +198,49 @@ void AdmittanceController::update(const ros::Time & /*time*/,
     admittance_algorithm_->reset();
   }
 
+  const SteadyClock::time_point now_steady = SteadyClock::now();
+  OnlineReferenceSample online_sample;
+  const OnlineReferenceSample *online_ptr =
+      online_reference_buffer_.readFromRT();
+  if (online_ptr != nullptr) {
+    online_sample = *online_ptr;
+  }
+  if (online_sample.active) {
+    if (!online_reference_active_ ||
+        online_sample.generation != online_reference_generation_) {
+      online_reference_active_ = true;
+      online_reference_generation_ = online_sample.generation;
+      last_online_reference_transform_ =
+          online_sample.transform_base_reference_attachment;
+      admittance_algorithm_->reset();
+    }
+    const double reference_age = std::max(
+        0.0,
+        std::chrono::duration<double>(now_steady - online_sample.receipt_steady)
+            .count());
+    if (reference_age <= kOnlineReferenceFreshTimeoutSeconds) {
+      trajectory.transform_base_reference_attachment =
+          online_sample.transform_base_reference_attachment *
+          lie::expTransform(reference_age * online_sample.reference_body_twist);
+      trajectory.reference_body_twist = online_sample.reference_body_twist;
+      last_online_reference_transform_ =
+          trajectory.transform_base_reference_attachment;
+    } else {
+      trajectory.transform_base_reference_attachment =
+          last_online_reference_transform_;
+      trajectory.reference_body_twist.setZero();
+    }
+    trajectory.active = true;
+  } else if (online_reference_active_) {
+    online_reference_active_ = false;
+    static_reference_transform_ = model_data.transform_base_attachment;
+    trajectory.transform_base_reference_attachment =
+        static_reference_transform_;
+    trajectory.reference_body_twist.setZero();
+    trajectory.active = false;
+    admittance_algorithm_->reset();
+  }
+
   bool wrench_fresh = false;
   math::Vector6d measured_wrench_reference_frame = math::Vector6d::Zero();
   if (wrench_required_) {
@@ -200,10 +251,9 @@ void AdmittanceController::update(const ros::Time & /*time*/,
     }
     const double wrench_age =
         wrench_sample.valid
-            ? std::max(0.0,
-                       std::chrono::duration<double>(
-                           SteadyClock::now() - wrench_sample.receipt_steady)
-                           .count())
+            ? std::max(0.0, std::chrono::duration<double>(
+                                now_steady - wrench_sample.receipt_steady)
+                                .count())
             : configuration_.wrench_fresh_timeout + 1.0;
     wrench_fresh = wrench_sample.valid &&
                    wrench_age <= configuration_.wrench_fresh_timeout;
@@ -213,6 +263,12 @@ void AdmittanceController::update(const ros::Time & /*time*/,
           model_data.transform_base_attachment;
       measured_wrench_reference_frame = transformations::wrenchInTargetFrame(
           transform_reference_actual, wrench_sample.measured_wrench_attachment);
+      if (online_reference_active_) {
+        // 外层 wrench 参考生成器负责 x/y 与姿态；内层导纳仅保留插入轴 z。
+        measured_wrench_reference_frame.x() = 0.0;
+        measured_wrench_reference_frame.y() = 0.0;
+        measured_wrench_reference_frame.tail<3>().setZero();
+      }
     }
   }
 
@@ -389,6 +445,36 @@ void AdmittanceController::wrenchCallback(
   if (sample.valid) {
     wrench_buffer_.writeFromNonRT(sample);
   }
+}
+
+void AdmittanceController::onlineReferenceCallback(
+    const space_assembly_msgs::ContactManifoldReferenceConstPtr &message) {
+  if (message == nullptr) {
+    return;
+  }
+  OnlineReferenceSample sample;
+  sample.active = message->active;
+  sample.receipt_steady = SteadyClock::now();
+  sample.generation = message->generation;
+  if (sample.active) {
+    if (message->header.frame_id != robot_profile_.base_frame_id ||
+        sample.generation == 0U) {
+      ROS_WARN_STREAM_THROTTLE(
+          1.0, "AdmittanceController: rejected online reference frame `"
+                   << message->header.frame_id << "`, expected `"
+                   << robot_profile_.base_frame_id << "`");
+      return;
+    }
+    sample.transform_base_reference_attachment =
+        transformations::transformFromPose(message->reference_pose);
+    sample.reference_body_twist =
+        transformations::vectorFromTwist(message->reference_body_twist);
+    if (!sample.transform_base_reference_attachment.allFinite() ||
+        !sample.reference_body_twist.allFinite()) {
+      return;
+    }
+  }
+  online_reference_buffer_.writeFromNonRT(sample);
 }
 
 bool AdmittanceController::solveDifferentialIk(

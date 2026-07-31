@@ -640,10 +640,10 @@ $T_c$；真机 SE(3) admittance 则以 $T_r$ 为输入并生成 $T_c$。同一 w
 在 $T_n\rightarrow T_r$ 和 $T_r\rightarrow T_c$ 的同一自由度中被重复消费，除非
 论文显式建模并分析双环耦合。
 
-真机实验建议冻结为互补通道：外层只消费 $x,y,\mathrm{rpy}$ wrench 并生成
-$T_r,V_r$；内层 admittance 在这些通道关闭 wrench 注入，可按需要仅保留独立的
-$z$/安全通道。若继续使用六轴全开的内层 admittance，则不能再把它描述为普通共享
-执行器，必须显式给出双环动力学、稳定性条件和对应消融。
+真机当前实现已冻结为互补通道：外层只消费 $x,y,\mathrm{rpy}$ wrench 并生成
+$T_r,V_r$；内层 admittance 在这些通道关闭 wrench 注入，只保留独立的 $z$ 通道。
+接近与probe期间仍使用原六轴内层导纳；只有 `proposed` 的在线参考激活后才动态切换
+通道分工。`paper_*` 流程对照在配准后继续使用原六轴内层导纳。
 
 ### 6.1 导纳偏移
 

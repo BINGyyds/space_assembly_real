@@ -169,16 +169,38 @@ tools/start_ft_contact_publisher.sh
 # 终端 3：启动导纳控制器和 Cartesian planner
 tools/start_control_stack.sh admittance_algorithm:=se3
 
-# 终端4：单目录记录完整任务，并启动在线流形配准
-tools/start_contact_manifold_task.sh bias_id:=B11
+# 终端4：新方法；单目录记录完整任务
+tools/start_contact_manifold_task.sh method:=proposed bias_id:=B11
+
+# 论文流程对照分别运行6/8/10 s观测组，例如：
+tools/start_contact_manifold_task.sh method:=paper_6s bias_id:=B11
 ```
 
-该命令只生成一个 `experiment_B11` 数据目录；approach、explore 和 insert
-共用连续时间轴，分段起点记录在 `trajectory_segments.csv`。接近段直接复用
-benchmark profile，因此接触前的目标轨迹、Bxx 偏差和控制链与 benchmark 一致。
-首次接触后，在线探索复用 `spiral_collection_experiment` 的固定seed第0个episode，
-只将episode数量覆盖为1；它会先回到该profile的预接近位，再执行接近和20 s探索，
-运动幅度、频率、Z过程、姿态激励及有效样本窗口均与离线单轮采集一致。
+输出目录名为 `experiment_<method>_<Bxx>`。所有方法的接近段都直接复用 benchmark
+profile，因此接触前的目标轨迹、Bxx 偏差和控制链一致；在线阶段也共用同一个离线
+流形、单次配准器、修正限幅和 `applied_delta.z=0` 约束。
+
+| `method` | 在线观测 | 固定60点选择 | 配准后动作 |
+|---|---:|---|---|
+| `proposed` | 3 s | 6维最远点覆盖 | 5 s纯wrench参考引导 |
+| `paper_6s` | 6 s | 时间均匀降采样 | 小回撤→平面对齐→柔顺插入 |
+| `paper_8s` | 8 s | 时间均匀降采样 | 小回撤→平面对齐→柔顺插入 |
+| `paper_10s` | 10 s | 时间均匀降采样 | 小回撤→平面对齐→柔顺插入 |
+
+论文三组共用 `paper_contact_probe` 的同一10 s轨迹前缀，避免不同观测时长改变前段
+运动；60点不足时任务进入 `failed`，不会延长探索。Negi等原文只说明降采样到固定
+点数，没有公布在线固定点数，因此这里的60点是本平台公平比较预算，不是原文参数。
+此外，当前仓库仍使用自己的单初值配准器并禁止z目标修正，也没有复现论文的法向量、
+对称点到面、多初值优化和动态阻抗切换；所以这些组应称为“论文流程对照”，不能称为
+算法级忠实复现。
+
+`proposed` 单次配准后，外层用参考male系中的
+$F_x,F_y,N_x,N_y,N_z$ 生成横向和姿态参考速度，z轴独立执行5 s五次插入；
+$F_z$ 不进入外层。控制器在这一阶段只保留内层z轴导纳，避免相同wrench在
+x/y/姿态通道被两层重复消费。最后进入 `hold`。`desired_trajectory.csv` 会切换为
+实际在线参考，`contact_manifold_reference.csv` 记录原始/唯一/选中点数、单次配准
+修正、方法名和残余wrench。论文流程组的 `trajectory_segments.csv` 还会记录配准后的
+`paper_retract_align_insert` 路点轨迹。
 
 ## Reset Home
 

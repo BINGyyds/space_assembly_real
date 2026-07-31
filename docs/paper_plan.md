@@ -3,6 +3,11 @@
 > 状态：2026-07-30 重构版。旧版“仿真流形少样本真机校准 + confidence gating”
 > 故事已废弃，因为当前仓库没有实现流形 sim-to-real 校准、置信度估计或门控决策。
 > 本文只围绕当前已经实现、且能够由仿真与后续真机实验共同验证的科学问题展开。
+>
+> **2026-07-31 真机实现边界**：主方法已落地3 s probe、覆盖选择60点、单次配准和
+> 纯residual-wrench参考生成；对比组已落地Negi流程的6/8/10 s观测、固定60点时间
+> 降采样及配准后的回撤—平面对齐—柔顺插入。60+40点、8:2加权的锚定式二次配准
+> 保留为后续研究候选，不属于当前真机算法或本轮实验输出。
 
 ## 0. 先给结论
 
@@ -130,7 +135,7 @@ limited[2] = 0.0
 
 | 文献 | 可借鉴思想 | 不能声称的内容 | 本文区别 |
 |---|---|---|---|
-| Negi et al., *Accurate Pose Estimation Using Contact Manifold Sampling...* (2025) | 离线接触流形、部分插入状态下的 spiral/oscillatory 在线观测、6/8/10 s 预算、位姿估计与插入结果联动 | 不能把当前 10 s `Experiment` 称为其忠实复现，也不能声称已有方法都必须探索 10 s；其完整流程还包含回撤、平面内对齐和柔顺插入 | Negi 估计完整 SE(3) 后再执行后续对齐/插入；本文缩短专门多轴 probing，只把粗估计作为捕获初始化，并在不再搜索的单调轴向对接中连续精修参考 |
+| Negi et al., *Accurate Pose Estimation Using Contact Manifold Sampling...* (2025) | 离线接触流形、部分插入状态下的 spiral/oscillatory 在线观测、6/8/10 s 预算、位姿估计与插入结果联动 | 当前 `paper_*` 只对齐观测时长、时间降采样和后续动作顺序；不能称为算法级忠实复现，因为仍使用仓库的单初值配准器、禁止z修正且未动态切换阻抗 | Negi 估计完整 SE(3) 后再执行后续对齐/插入；本文缩短专门多轴 probing，只把粗估计作为捕获初始化，并在不再搜索的单调轴向对接中连续精修参考 |
 | Negi et al., *Learning the Contact Manifold...* (2025) | 学习投影加速配准，区分采集时间、计算时间和总任务时间 | 当前 KD-tree/单初值均值更新不是新的学习配准 | 本文研究观测预算与任务中精修的协同，不研究投影计算加速 |
 | Tracy et al., *Efficient Online Learning of Contact Force Models...* (2024；arXiv 初稿 2023) | 10 s calibration、由工程特征到六维传感 wrench 的准静态线性映射、优化目标中的 $S_w=\operatorname{diag}(1,1,0,1,1,1)$ | 不能声称首次使用横向力/三轴力矩或首次屏蔽 $F_z$；该选择矩阵属于学习模型后的优化目标，不是直接 wrench-to-reference admittance | Tracy 不依赖 plug 几何先验但在线拟合力模型并优化控制；本文依赖几何相关离线流形，不在线拟合力模型，而直接做局部 residual-wrench reference adaptation |
 | Shi et al., *空间机器人在轨组装多模块单元的对接力控制与地面实验* (2024) | 在轨组装全过程仿真、多类地面验证、按力误差调整顺应轨迹 | 柔顺对接实验为固定基座；气浮平台主要验证自由飞行动力学耦合，不能合并称为自由漂浮硬件对接 | 其目标是沿规定轨迹跟踪期望力/力矩；本文关注不确定目标坐标系与专门 probing 预算 |
@@ -138,12 +143,32 @@ limited[2] = 0.0
 | Ren and Shan, *A Unified Framework for Compliant Control and Trajectory Planning in Robotic In-Orbit Assembly* (2026) | SE(3)-TOPP、HQP adaptive control、自由漂浮 MuJoCo 中的约束执行 | 期刊论文只报告仿真，且 docking waypoints 围绕真实目标位姿构造；不能归入本文真机依据 | 其问题是已知目标下的轨迹可执行性和硬件约束；本文问题是目标不确定性与接触信息预算 |
 | 任启明硕士论文 | 几何阻抗/导纳、HQP、SE(3)-TOPP 与固定基座 Franka 地面实验 | 任务使用预设的基座系目标路径点，不解决目标位姿估计 | 作为真机执行层与地面实验先例，不作为本文接触估计贡献 |
 
-本地文献原文位于 [`ref/ref_paper`](../ref/ref_paper)。两篇 Negi 工作属于同一接触流形
-研究路线，但必须作为独立论文分别引用：*Learning the Contact Manifold...* 重点解决
-投影/配准计算加速，*Accurate Pose Estimation...* 重点评估 6/8/10 s 观测预算与插入
-表现；不能把二者当成同一论文的不同版本互换引用。
+本节使用的原文为
+[`Accurate Pose Estimation Using Contact Manifold Sampling...`](<../ref/Negi 等 - 2025 - Accurate Pose Estimation Using Contact Manifold Sampling for Safe Peg-in-Hole Insertion of Complex G.pdf>)。
+两篇Negi工作属于同一接触流形研究路线，但必须作为独立论文分别引用：
+*Learning the Contact Manifold...* 重点解决投影/配准计算加速，
+*Accurate Pose Estimation...* 重点评估6/8/10 s观测预算与插入表现；不能把二者
+当成同一论文的不同版本互换引用。
 
-### 2.1 最接近工作与 novelty 风险
+### 2.1 原论文实验结果（外部参照，不与本平台数据直接合并）
+
+原文对5种几何体的每个设置至少执行25次，初始xyz与rpy误差分别独立采样于
+$[-5\text{ mm},5\text{ mm}]$ 和 $[-5^\circ,5^\circ]$，以最终z误差不超过2 mm定义
+成功。论文报告的跨几何平均结果为：
+
+| 原论文方法 | 观测时长 | 成功率 | XY位置MAE | 姿态MAE |
+|---|---:|---:|---:|---:|
+| Direct insertion | 10 s | 17.2% | — | — |
+| Contact manifold | 6 s | 81.6% | 0.33 mm | 0.85 deg |
+| Contact manifold | 8 s | 92.5% | 0.32 mm | 0.73 deg |
+| Contact manifold | 10 s | 96.7% | 0.33 mm | 0.60 deg |
+
+原文还报告成功案例的peak average insertion force由20.0 N降至6.5 N，失败案例由
+34.0 N降至12.5 N。由于几何体、机器人、配准器、z处理和成功判据均与本平台不同，
+这些值只作为文献参照；正式对比表必须把本平台的 `paper_*` 与 `proposed` 实测结果
+单独报告，不能把原论文数字拼入同一统计总体。
+
+### 2.2 最接近工作与 novelty 风险
 
 严格审稿人最可能给出的评价是：
 
@@ -256,9 +281,9 @@ wrench，则内层 admittance 必须关闭相同通道的 wrench 注入（可仅
 通道），再生成 $T_c,V_c$ 交给运动伺服；否则必须显式建模双环耦合。所有真机对照组
 共享同一冻结执行层。
 
-正式推导前需要修正/说明当前实现中的参考系近似：横向力经参考旋转变换，而力矩直接
-作为参考 body 角速度使用。论文版本应把 wrench、迁移率和参考速度统一表达在同一
-实际 male frame，或者明确采用“小跟踪误差”假设。
+真机实现已将attachment wrench依次精确变换到实际male与参考male，并在参考male系
+生成body rate；仿真实现仍存在“横向力经参考旋转、力矩直接使用”的小跟踪误差近似。
+跨平台对比前应统一仿真语义，或明确标注该差异。
 
 ### 3.4 建议增加的局部理论解释
 
@@ -381,9 +406,10 @@ $$
 - time-to-success；
 - 探索阶段与全任务阶段的 peak/P95/impulse wrist wrench。
 
-当前 10 s baseline 的探索半径和姿态幅值大于 3 s 方法，B11 的 12.1 N 与 4.8 N 不能
-直接归因为算法差异。载荷对比必须匹配探索轨迹覆盖度，或者明确写成不同完整策略的
-系统级结果。
+当前 `paper_*` 与 `proposed` 已冻结相同的空间幅值、固定seed随机相位和jitter，论文
+三档还共享同一10 s轨迹前缀。但时间均匀取点与覆盖取点、后续路点插入与wrench引导
+仍同时变化，因此它们的对比属于完整策略的系统级结果；单因素归因仍应使用matched
+3 s的 $2\times2$ 消融。
 
 ### H5：粗初始化扩大局部修正捕获域
 
@@ -403,9 +429,9 @@ suspected local-equilibrium/contact-mode trap，并分析其接触模式与恢�
 真机至少包含：
 
 - No correction；
-- extended-probing manifold-only baseline（6 s，并补充 10 s）；
+- 论文流程对照（`paper_6s`、`paper_8s`、`paper_10s`）；
 - wrench-only；
-- Short-Probe + Wrench Refinement（含固定锚定式任务接触再配准）。
+- Short-Probe + Wrench Refinement（当前为单次配准，不含锚定式二次配准）。
 
 采用成对初始偏差、冻结参数和独立测试集。建议主方法与主要 baseline 每组 15–20 次，
 跨日期或重新装夹目标接口。真机无需复刻全部仿真消融，但必须复现“短配准单独不足、

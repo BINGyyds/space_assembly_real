@@ -1,13 +1,41 @@
 #include "space_assembly_estimation/registration.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace space_assembly_estimation {
 namespace {
 
 namespace lie = space_assembly_common::lie_group;
+
+constexpr double kCoordinateResolution = 1.0e-9;
+
+using CoordinateKey = std::array<std::int64_t, lie::kTaskDof>;
+
+struct CoordinateKeyHash {
+  std::size_t operator()(const CoordinateKey &key) const noexcept {
+    std::size_t seed = 0U;
+    for (const std::int64_t value : key) {
+      seed ^= std::hash<std::int64_t>{}(value) + 0x9e3779b9U + (seed << 6U) +
+              (seed >> 2U);
+    }
+    return seed;
+  }
+};
+
+CoordinateKey coordinateKey(const Eigen::Matrix4d &transform) {
+  const lie::Vector6d coordinates = lie::logTransform(transform);
+  CoordinateKey key{};
+  for (Eigen::Index axis = 0; axis < coordinates.size(); ++axis) {
+    key[static_cast<std::size_t>(axis)] = static_cast<std::int64_t>(
+        std::llround(coordinates[axis] / kCoordinateResolution));
+  }
+  return key;
+}
 
 Eigen::Matrix4d meanTransform(const TransformVector &transforms) {
   Eigen::Vector3d mean_translation = Eigen::Vector3d::Zero();
@@ -31,6 +59,121 @@ void limitNorm(Eigen::VectorBlock<lie::Vector6d, 3> vector, double limit) {
 }
 
 } // namespace
+
+TransformVector deduplicateObservations(const TransformVector &observations) {
+  TransformVector unique;
+  unique.reserve(observations.size());
+  std::unordered_set<CoordinateKey, CoordinateKeyHash> seen;
+  for (const Eigen::Matrix4d &observation : observations) {
+    if (seen.insert(coordinateKey(observation)).second) {
+      unique.push_back(observation);
+    }
+  }
+  return unique;
+}
+
+TransformVector selectTemporalObservations(const TransformVector &observations,
+                                           std::size_t requested_count) {
+  if (requested_count == 0U) {
+    throw std::runtime_error("temporal selection count must be positive");
+  }
+  const TransformVector unique = deduplicateObservations(observations);
+  if (unique.size() <= requested_count) {
+    return unique;
+  }
+
+  TransformVector result;
+  result.reserve(requested_count);
+  if (requested_count == 1U) {
+    result.push_back(unique[unique.size() / 2U]);
+    return result;
+  }
+  const double last_index = static_cast<double>(unique.size() - 1U);
+  const double last_output = static_cast<double>(requested_count - 1U);
+  for (std::size_t index = 0U; index < requested_count; ++index) {
+    const std::size_t source_index = static_cast<std::size_t>(
+        std::llround(static_cast<double>(index) * last_index / last_output));
+    result.push_back(unique[source_index]);
+  }
+  return result;
+}
+
+TransformVector selectCoverageObservations(const TransformVector &observations,
+                                           std::size_t requested_count,
+                                           double translation_scale,
+                                           double rotation_scale) {
+  if (requested_count == 0U || !std::isfinite(translation_scale) ||
+      translation_scale <= 0.0 || !std::isfinite(rotation_scale) ||
+      rotation_scale <= 0.0) {
+    throw std::runtime_error("coverage selection options are invalid");
+  }
+  const TransformVector unique = deduplicateObservations(observations);
+  if (unique.size() <= requested_count) {
+    return unique;
+  }
+
+  using FeatureVector =
+      std::vector<lie::Vector6d, Eigen::aligned_allocator<lie::Vector6d>>;
+  FeatureVector features;
+  features.reserve(unique.size());
+  const Eigen::Matrix4d transform_first_base = unique.front().inverse();
+  const lie::Vector6d scale =
+      (lie::Vector6d() << translation_scale, translation_scale,
+       translation_scale, rotation_scale, rotation_scale, rotation_scale)
+          .finished();
+  lie::Vector6d mean = lie::Vector6d::Zero();
+  for (const Eigen::Matrix4d &observation : unique) {
+    const lie::Vector6d feature =
+        lie::logTransform(transform_first_base * observation)
+            .cwiseQuotient(scale);
+    features.push_back(feature);
+    mean += feature;
+  }
+  mean /= static_cast<double>(features.size());
+
+  std::vector<std::size_t> selected;
+  selected.reserve(requested_count);
+  std::size_t first_index = 0U;
+  double first_distance = -1.0;
+  for (std::size_t index = 0U; index < features.size(); ++index) {
+    const double distance = (features[index] - mean).squaredNorm();
+    if (distance > first_distance) {
+      first_distance = distance;
+      first_index = index;
+    }
+  }
+  selected.push_back(first_index);
+
+  std::vector<double> minimum_distance(features.size(), 0.0);
+  for (std::size_t index = 0U; index < features.size(); ++index) {
+    minimum_distance[index] =
+        (features[index] - features[first_index]).squaredNorm();
+  }
+  while (selected.size() < requested_count) {
+    const auto next =
+        std::max_element(minimum_distance.begin(), minimum_distance.end());
+    const std::size_t next_index =
+        static_cast<std::size_t>(std::distance(minimum_distance.begin(), next));
+    selected.push_back(next_index);
+    *next = -1.0;
+    for (std::size_t index = 0U; index < features.size(); ++index) {
+      if (minimum_distance[index] < 0.0) {
+        continue;
+      }
+      minimum_distance[index] =
+          std::min(minimum_distance[index],
+                   (features[index] - features[next_index]).squaredNorm());
+    }
+  }
+
+  std::sort(selected.begin(), selected.end());
+  TransformVector result;
+  result.reserve(selected.size());
+  for (const std::size_t index : selected) {
+    result.push_back(unique[index]);
+  }
+  return result;
+}
 
 RegistrationResult
 estimateFemalePose(const TransformVector &observations_base_male,

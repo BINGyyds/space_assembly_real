@@ -2,12 +2,11 @@
 
 > **论文迁移说明（2026-07-30）**：本文档主体仍保留早期 `$A/H/P$` 记号，不能
 > 直接复制到论文。论文与新图统一以 `paper/notation.md` 的 `$B/F/M$` 记号为准；
-> 当前实验主公式还应按 `lateral_error_gain=0`、`rotation_error_gain=0` 的纯
+> 当前实验主公式按 `lateral_error_gain=0`、`rotation_error_gain=0` 的纯
 > selected-wrench 版本书写。`$F_z$` 不进入五自由度对准律，也不调节轴向任务进度。
-> 当前仿真只实现启动时无接触 tare 后的 `$F^\star=0$` 特例，尚未实现
-> 非零/深度调度正确接触 baseline；横向力、力矩与参考 body rate 之间还采用小跟踪
-> 误差近似。后续方法冻结时应将本文件整体迁移到统一的 spatial 或 body 表示，并避免
-> 真机外层与内层导纳在相同轴重复消费同一 wrench。
+> 真机采用补偿wrench下的 `$F^\star=0$`，按attachment→实际male→参考male完整变换，
+> 并已把内外层冻结为互补通道：外层消费$x,y,\mathrm{rpy}$，内层只保留$z$。
+> 当前仿真仍有启动tare和小跟踪误差近似；非零/深度调度接触baseline尚未实现。
 
 ## 1. 方法定义
 

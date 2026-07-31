@@ -110,16 +110,32 @@ tools/send_trajectory_command.sh trajectory:=benchmark \
 在线接触流形实验直接复用同一组 Bxx 相机偏差：
 
 ```bash
-tools/start_contact_manifold_task.sh bias_id:=B11
+tools/start_contact_manifold_task.sh method:=proposed bias_id:=B11
+tools/start_contact_manifold_task.sh method:=paper_6s bias_id:=B11
+tools/start_contact_manifold_task.sh method:=paper_8s bias_id:=B11
+tools/start_contact_manifold_task.sh method:=paper_10s bias_id:=B11
 ```
 
-脚本同时启动轨迹记录器，整轮只创建一个 `experiment_B11` 目录；不要再单独运行
-`record_trajectory_tracking.sh`。`trajectory_segments.csv` 给出 approach、explore、
-insert 在统一时间轴上的起点。接近段直接复用 benchmark profile，首次接触后才切换
-到探索轨迹。在线探索直接复用 `spiral_collection_experiment` 的第0个固定seed
-episode，只把episode数量覆盖为1；首次接触后先退回该profile的预接近位，再执行
-接近和20 s探索。有效观测与离线采集同样仅取探索窗口内的唯一源帧和1--3 N
-接触力范围。
+脚本同时启动轨迹记录器，整轮只创建一个 `experiment_<method>_<Bxx>` 目录；不要再
+单独运行 `record_trajectory_tracking.sh`。所有模式的接近段直接复用 benchmark
+profile，有效观测只取窗口内唯一源帧和1--3 N接触力范围，少于60个唯一位姿时节点
+输出 `phase=failed`。
+
+`proposed` 使用 `online_contact_probe` 探索3 s并按5 mm/2 deg尺度覆盖选择60点；
+`paper_6s/paper_8s/paper_10s` 使用 `paper_contact_probe` 的同一轨迹前缀，按对应时长
+观测后时间均匀选择60点。论文流程组配准后发布三路点轨迹：沿修正female的z轴回撤
+3 mm、保持该z深度完成平面内对齐，再运动到固定插入深度。它们不激活在线wrench
+参考，内层仍使用常规六轴导纳。
+
+`proposed` 配准后z修正同样固定为0，并切换到5 s纯wrench参考引导：外层消费
+`Fx/Fy/Nx/Ny/Nz`，z走独立五次轨迹，内层导纳只消费Fz。最终状态为 `hold`。
+`contact_manifold_reference.csv` 的 `method` 列用于区分实验组，并记录点数、配准量
+和残余wrench；论文流程组的配准诊断在 `active=0` 时仍会保留。
+
+注意：Negi等原文的配准使用流形/观测法向量、对称点到面误差和多初值优化，且在
+平面对齐和插入阶段动态切换阻抗。当前 `paper_*` 只对齐其观测时长、时间降采样与
+配准后动作顺序；配准器、禁止z修正和共享导纳执行层保持为本仓库设置。因此它是公平
+的论文流程对照，不是算法级严格复现。
 
 估计节点日志中的 `initial_female_error` 是该相机偏差换算到 female 局部坐标后的
 六维初值误差。B00--B12中的最大xy误差约9.86 mm，因此在线xy修正限幅为12 mm。
@@ -154,7 +170,7 @@ tools/record_trajectory_tracking.sh run_id:=tracking_001
 tools/record_experiment.sh run_id:=experiment_001
 ```
 
-轨迹记录生成 `aligned_attachment_pose.csv`、`contact_wrench.csv`、`actual_trajectory.csv`，并保留 `desired_trajectory.csv`、`tracking_error.csv` 和 `joint_state_torque.csv` 作为诊断数据。绘图工具仍可读取旧实验的 `ground_truth_target.csv`。输出目录由 `experiment.yaml/recording` 管理。错坐标系、超时或未收到的 contact wrench 会写成 `valid=0`，绘图时不会沿用旧样本。
+轨迹记录生成 `aligned_attachment_pose.csv`、`contact_wrench.csv`、`actual_trajectory.csv`，并保留 `desired_trajectory.csv`、`tracking_error.csv` 和 `joint_state_torque.csv` 作为诊断数据。在线流形任务还会生成 `contact_manifold_reference.csv`；进入wrench引导后，`desired_trajectory.csv` 记录在线参考而不是已被接管的probe轨迹。绘图工具仍可读取旧实验的 `ground_truth_target.csv`。输出目录由 `experiment.yaml/recording` 管理。错坐标系、超时或未收到的 contact wrench 会写成 `valid=0`，绘图时不会沿用旧样本。
 
 离线接触流形采集在测得 `robot.yaml/docking_interface/position_attachment_male`
 后显式开启：

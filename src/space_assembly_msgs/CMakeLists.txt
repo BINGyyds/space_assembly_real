@@ -10,6 +10,7 @@ find_package(catkin REQUIRED COMPONENTS
 add_message_files(
   FILES
   CartesianWaypoint.msg
+  ContactManifoldReference.msg
   ContactState.msg
   FtWrenchStamped.msg
   PlannerStatus.msg

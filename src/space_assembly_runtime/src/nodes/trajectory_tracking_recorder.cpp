@@ -17,6 +17,7 @@
 #include <space_assembly_common/robot_config.h>
 #include <space_assembly_common/ros_utils.h>
 #include <space_assembly_common/trajectory.h>
+#include <space_assembly_msgs/ContactManifoldReference.h>
 #include <space_assembly_msgs/FtWrenchStamped.h>
 #include <space_assembly_msgs/ReferenceTrajectory.h>
 
@@ -57,6 +58,9 @@ public:
     contact_wrench_subscriber_ = public_node_handle.subscribe(
         interface_names_.contact_wrench, 50,
         &TrajectoryTrackingRecorder::contactWrenchCallback, this);
+    contact_manifold_reference_subscriber_ = public_node_handle.subscribe(
+        interface_names_.contact_manifold_reference, 1,
+        &TrajectoryTrackingRecorder::contactManifoldReferenceCallback, this);
     error_publisher_ =
         public_node_handle.advertise<geometry_msgs::TwistStamped>(
             interface_names_.trajectory_error, 10);
@@ -78,9 +82,9 @@ private:
     space_assembly_common::RobotKinematicsProfile robot_profile;
     if (!space_assembly_common::loadRobotKinematicsProfile(
             robot_profile_nh, &robot_profile, &detail)) {
-      throw std::runtime_error(
-          "trajectory_tracking_recorder failed to "
-                                     "read fixed robot.yaml: " + detail);
+      throw std::runtime_error("trajectory_tracking_recorder failed to "
+                               "read fixed robot.yaml: " +
+                               detail);
     }
     return robot_profile;
   }
@@ -237,6 +241,23 @@ private:
     contact_wrench_history_.add(snapshot);
   }
 
+  void contactManifoldReferenceCallback(
+      const space_assembly_msgs::ContactManifoldReferenceConstPtr &message) {
+    if (!message) {
+      return;
+    }
+    if (message->active &&
+        message->header.frame_id != robot_profile_.base_frame_id) {
+      ROS_WARN_STREAM_THROTTLE(
+          1.0, "trajectory_tracking_recorder: ignored online reference in `"
+                   << message->header.frame_id << "`; expected `"
+                   << robot_profile_.base_frame_id << "`");
+      return;
+    }
+    latest_contact_manifold_reference_ = *message;
+    has_contact_manifold_reference_ = true;
+  }
+
   void recordTimerCallback(const ros::TimerEvent &event) {
     if (!active_trajectory_.valid || !files_open_ || !has_state_) {
       return;
@@ -287,6 +308,9 @@ private:
                        std::ios::out | std::ios::trunc);
     contact_wrench_stream_.open(directory + "/contact_wrench.csv",
                                 std::ios::out | std::ios::trunc);
+    contact_manifold_reference_stream_.open(
+        directory + "/contact_manifold_reference.csv",
+        std::ios::out | std::ios::trunc);
     if (group_trajectories_) {
       segment_stream_.open(directory + "/trajectory_segments.csv",
                            std::ios::out | std::ios::trunc);
@@ -298,6 +322,7 @@ private:
                                   std::ios::out | std::ios::trunc);
     if (!desired_stream_ || !actual_stream_ || !error_stream_ ||
         !joint_stream_ || !contact_wrench_stream_ ||
+        !contact_manifold_reference_stream_ ||
         (group_trajectories_ && !segment_stream_) || !aligned_pose_stream ||
         !metadata_stream) {
       closeFiles();
@@ -310,6 +335,13 @@ private:
       recording::writeJointStateTorqueCsvHeader(joint_stream_);
       contact_wrench_stream_
           << "t,source_time,source_frame_number,valid,fx,fy,fz,nx,ny,nz\n";
+      contact_manifold_reference_stream_
+          << "t,method,active,generation,source_frame_number,raw_observations,"
+             "unique_observations,selected_observations,mean_projection_"
+             "distance,raw_dx,raw_dy,raw_dz,raw_drx,raw_dry,raw_drz,"
+             "applied_dx,applied_dy,applied_dz,applied_drx,applied_dry,"
+             "applied_drz,residual_fx,residual_fy,residual_fz,residual_nx,"
+             "residual_ny,residual_nz\n";
       if (group_trajectories_) {
         segment_stream_ << "start_t,trajectory_id,planned_duration\n";
       }
@@ -335,6 +367,9 @@ private:
                     << robot_profile_.tcp.frame_id << '\n';
     metadata_stream << "contact_wrench_topic: "
                     << contact_wrench_subscriber_.getTopic() << '\n';
+    metadata_stream << "contact_manifold_reference_topic: "
+                    << contact_manifold_reference_subscriber_.getTopic()
+                    << '\n';
     metadata_stream << "record_interval: " << record_interval_ << '\n';
     metadata_stream << "time_axis: uniform_sample_index\n";
     metadata_stream << "group_trajectories: "
@@ -351,6 +386,7 @@ private:
     error_stream_.close();
     joint_stream_.close();
     contact_wrench_stream_.close();
+    contact_manifold_reference_stream_.close();
     segment_stream_.close();
     files_open_ = false;
   }
@@ -372,8 +408,22 @@ private:
         transformations::transformFromFrankaArray(latest_state_.O_T_EE);
     const Eigen::Matrix4d actual_transform = tcp_frame::transformBaseTcp(
         transform_base_ee, robot_profile_.tcp.transform_ee_tcp);
+    Eigen::Matrix4d desired_transform = desired_sample.transform;
+    if (has_contact_manifold_reference_ &&
+        latest_contact_manifold_reference_.active) {
+      const double reference_age = std::clamp(
+          (stamp - latest_contact_manifold_reference_.header.stamp).toSec(),
+          0.0, 0.1);
+      desired_transform =
+          transformations::transformFromPose(
+              latest_contact_manifold_reference_.reference_pose) *
+          lie::expTransform(
+              reference_age *
+              transformations::vectorFromTwist(
+                  latest_contact_manifold_reference_.reference_body_twist));
+    }
     const recording::PoseRow desired =
-        recording::poseRowFromTransform(desired_sample.transform, sample_time);
+        recording::poseRowFromTransform(desired_transform, sample_time);
     const recording::PoseRow actual =
         recording::poseRowFromTransform(actual_transform, sample_time);
     const recording::PoseRow error = recording::poseError(desired, actual);
@@ -382,11 +432,43 @@ private:
     recording::writePoseCsvRow(actual_stream_, actual);
     recording::writePoseCsvRow(error_stream_, error);
     recording::writeJointStateTorqueCsvRow(
-        joint_stream_,
-        recording::jointStateTorqueRowFromFrankaState(latest_state_,
-                                                      sample_time));
+        joint_stream_, recording::jointStateTorqueRowFromFrankaState(
+                           latest_state_, sample_time));
     writeContactWrenchSample(sample_time, ros::Time::now(), steadyNowSeconds());
+    writeContactManifoldReferenceSample(sample_time);
     publishError(stamp, error);
+  }
+
+  void writeContactManifoldReferenceSample(double elapsed) {
+    contact_manifold_reference_stream_ << std::fixed << std::setprecision(9)
+                                       << elapsed;
+    if (!has_contact_manifold_reference_) {
+      contact_manifold_reference_stream_ << ",unknown,0,0,0,0,0,0,0";
+      for (std::size_t index = 0U; index < 18U; ++index) {
+        contact_manifold_reference_stream_ << ',' << recording::kNaN;
+      }
+      contact_manifold_reference_stream_ << '\n';
+      return;
+    }
+    const auto &message = latest_contact_manifold_reference_;
+    contact_manifold_reference_stream_
+        << ',' << message.method << ',' << (message.active ? 1 : 0) << ','
+        << message.generation << ',' << message.source_frame_number << ','
+        << message.raw_observation_count << ','
+        << message.unique_observation_count << ','
+        << message.selected_observation_count << ','
+        << message.mean_projection_distance;
+    for (const double value : message.raw_delta) {
+      contact_manifold_reference_stream_ << ',' << value;
+    }
+    for (const double value : message.applied_delta) {
+      contact_manifold_reference_stream_ << ',' << value;
+    }
+    const auto &wrench = message.residual_wrench_reference_male;
+    contact_manifold_reference_stream_
+        << ',' << wrench.force.x << ',' << wrench.force.y << ','
+        << wrench.force.z << ',' << wrench.torque.x << ',' << wrench.torque.y
+        << ',' << wrench.torque.z << '\n';
   }
 
   void writeContactWrenchSample(double elapsed, const ros::Time &ros_now,
@@ -395,8 +477,8 @@ private:
         contact_wrench_history_.latest(nullptr, ros_now, steady_now_seconds);
     contact_wrench_stream_ << std::fixed << std::setprecision(9) << elapsed;
     if (!observation.wrench_valid) {
-      contact_wrench_stream_ << ',' << recording::kNaN << ','
-                             << recording::kNaN << ",0";
+      contact_wrench_stream_ << ',' << recording::kNaN << ',' << recording::kNaN
+                             << ",0";
       recording::writeNaNColumns(contact_wrench_stream_, 6);
       contact_wrench_stream_ << '\n';
       return;
@@ -433,6 +515,7 @@ private:
   ros::Subscriber trajectory_subscriber_;
   ros::Subscriber state_subscriber_;
   ros::Subscriber contact_wrench_subscriber_;
+  ros::Subscriber contact_manifold_reference_subscriber_;
   ros::Publisher error_publisher_;
   ros::Timer record_timer_;
 
@@ -453,6 +536,9 @@ private:
   bool has_state_{false};
   franka_msgs::FrankaState latest_state_;
   recording::ContactWrenchHistory contact_wrench_history_;
+  bool has_contact_manifold_reference_{false};
+  space_assembly_msgs::ContactManifoldReference
+      latest_contact_manifold_reference_;
 
   std::string active_output_dir_;
   bool files_open_{false};
@@ -461,6 +547,7 @@ private:
   std::ofstream error_stream_;
   std::ofstream joint_stream_;
   std::ofstream contact_wrench_stream_;
+  std::ofstream contact_manifold_reference_stream_;
   std::ofstream segment_stream_;
 };
 
