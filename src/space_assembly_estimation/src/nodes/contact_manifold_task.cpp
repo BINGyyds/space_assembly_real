@@ -36,10 +36,6 @@ constexpr double kDegreesToRadians = kPi / 180.0;
 
 struct TaskConfig {
   std::string manifold_path;
-  double preapproach_z = 0.10;
-  double contact_target_z = 0.001;
-  double transfer_duration = 10.0;
-  double approach_duration = 10.0;
   double exploration_z = 0.0;
   double exploration_radius = 0.005;
   double exploration_revolutions = 2.0;
@@ -84,13 +80,6 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
         "online_contact_manifold/manifold_path is missing");
   }
 
-  node.param("preapproach_z", config.preapproach_z, config.preapproach_z);
-  node.param("contact_target_z", config.contact_target_z,
-             config.contact_target_z);
-  node.param("transfer_duration", config.transfer_duration,
-             config.transfer_duration);
-  node.param("approach_duration", config.approach_duration,
-             config.approach_duration);
   node.param("exploration_z", config.exploration_z, config.exploration_z);
   node.param("exploration_radius", config.exploration_radius,
              config.exploration_radius);
@@ -146,8 +135,7 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
       static_cast<std::size_t>(registration_iterations);
   config.correction.max_rotation = max_rotation_degrees * kDegreesToRadians;
 
-  if (config.manifold_path.empty() || config.transfer_duration <= 0.0 ||
-      config.approach_duration <= 0.0 || config.exploration_duration <= 0.0 ||
+  if (config.manifold_path.empty() || config.exploration_duration <= 0.0 ||
       config.insertion_duration <= 0.0 || config.exploration_radius <= 0.0 ||
       config.exploration_revolutions <= 0.0 || config.dedup_translation < 0.0 ||
       config.dedup_rotation < 0.0 || config.correction.alpha <= 0.0 ||
@@ -248,11 +236,10 @@ private:
     config_ = loadTaskConfig(private_node_handle_, experiment_node);
     std::string requested_bias_id;
     private_node_handle_.param<std::string>("bias_id", requested_bias_id, "");
-    std::string bias_id;
     Eigen::Matrix4d transform_base_bias = Eigen::Matrix4d::Identity();
     if (!runtime_manifold::loadBenchmarkBiasTransform(
             experiment_node, robot_profile_.base_frame_id,
-            transform_base_aligned_attachment, requested_bias_id, &bias_id,
+            transform_base_aligned_attachment, requested_bias_id, &bias_id_,
             &transform_base_bias, &detail)) {
       throw std::runtime_error("contact_manifold_task: " + detail);
     }
@@ -261,7 +248,7 @@ private:
     const lie::Vector6d initial_female_error = lie::logTransform(
         taught_transform_base_female.inverse() * transform_base_female_);
     ROS_INFO_STREAM("contact_manifold_task: benchmark bias="
-                    << bias_id << ", initial_female_error="
+                    << bias_id_ << ", initial_female_error="
                     << initial_female_error.transpose());
   }
 
@@ -302,12 +289,15 @@ private:
   }
 
   void startApproach() {
-    const Eigen::Matrix4d preapproach = attachmentTarget(
-        transform_base_female_, malePose(0.0, 0.0, config_.preapproach_z));
-    const Eigen::Matrix4d contact_target = attachmentTarget(
-        transform_base_female_, malePose(0.0, 0.0, config_.contact_target_z));
-    publishMotion("contact_manifold_approach", {preapproach, contact_target},
-                  {config_.transfer_duration, config_.approach_duration});
+    space_assembly_msgs::TrajectoryCommand command;
+    command.header.stamp = ros::Time::now();
+    command.header.frame_id = robot_profile_.base_frame_id;
+    command.command_id = "contact_manifold_approach";
+    command.mode = space_assembly_msgs::TrajectoryCommand::MODE_PROFILE;
+    command.profile_name = "benchmark";
+    command.bias_id = bias_id_;
+    command.hold_last_point = true;
+    command_publisher_.publish(command);
     setPhase(Phase::kApproach);
   }
 
@@ -459,6 +449,7 @@ private:
   ros::NodeHandle node_handle_;
   ros::NodeHandle private_node_handle_;
   std::string interface_namespace_;
+  std::string bias_id_;
   space_assembly_common::InterfaceNames interface_names_;
   space_assembly_common::RobotKinematicsProfile robot_profile_;
   runtime_manifold::DockingInterfaceConfig docking_interface_;

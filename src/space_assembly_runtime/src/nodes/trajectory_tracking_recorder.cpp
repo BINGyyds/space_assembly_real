@@ -115,6 +115,8 @@ private:
     recorder_nh.param("write_header", write_header_, write_header_);
     // run_id 是单次记录标识，只允许由 launch 在启动时覆盖。
     private_node_handle_.param<std::string>("run_id", run_id_, run_id_);
+    private_node_handle_.param("group_trajectories", group_trajectories_,
+                               group_trajectories_);
     record_interval_ = std::max(0.001, record_interval_);
     post_record_duration_ = std::max(0.0, post_record_duration_);
 
@@ -181,16 +183,32 @@ private:
       }
     }
 
-    closeFiles();
-    active_trajectory_.message = *message;
-    if (active_trajectory_.message.header.stamp.isZero()) {
-      active_trajectory_.message.header.stamp = ros::Time::now();
+    ActiveTrajectory next_trajectory;
+    next_trajectory.message = *message;
+    if (next_trajectory.message.header.stamp.isZero()) {
+      next_trajectory.message.header.stamp = ros::Time::now();
     }
-    active_trajectory_.duration =
-        message->points.back().time_from_start.toSec();
-    active_trajectory_.valid =
-        openFiles(active_trajectory_.message.trajectory_id);
-    sample_index_ = 0U;
+    next_trajectory.duration = message->points.back().time_from_start.toSec();
+
+    if (!group_trajectories_ || !files_open_) {
+      closeFiles();
+      sample_index_ = 0U;
+      if (!openFiles(next_trajectory.message.trajectory_id)) {
+        active_trajectory_ = ActiveTrajectory{};
+        return;
+      }
+    }
+    next_trajectory.valid = true;
+    active_trajectory_ = std::move(next_trajectory);
+    if (group_trajectories_) {
+      segment_stream_ << std::fixed << std::setprecision(9)
+                      << static_cast<double>(sample_index_) * record_interval_
+                      << ','
+                      << recording::sanitizePathToken(
+                             active_trajectory_.message.trajectory_id)
+                      << ',' << active_trajectory_.duration << '\n';
+      segment_stream_.flush();
+    }
   }
 
   void stateCallback(const franka_msgs::FrankaStateConstPtr &message) {
@@ -269,13 +287,18 @@ private:
                        std::ios::out | std::ios::trunc);
     contact_wrench_stream_.open(directory + "/contact_wrench.csv",
                                 std::ios::out | std::ios::trunc);
+    if (group_trajectories_) {
+      segment_stream_.open(directory + "/trajectory_segments.csv",
+                           std::ios::out | std::ios::trunc);
+    }
     std::ofstream aligned_pose_stream(directory +
                                           "/aligned_attachment_pose.csv",
                                       std::ios::out | std::ios::trunc);
     std::ofstream metadata_stream(directory + "/metadata.yaml",
                                   std::ios::out | std::ios::trunc);
     if (!desired_stream_ || !actual_stream_ || !error_stream_ ||
-        !joint_stream_ || !contact_wrench_stream_ || !aligned_pose_stream ||
+        !joint_stream_ || !contact_wrench_stream_ ||
+        (group_trajectories_ && !segment_stream_) || !aligned_pose_stream ||
         !metadata_stream) {
       closeFiles();
       return false;
@@ -287,6 +310,9 @@ private:
       recording::writeJointStateTorqueCsvHeader(joint_stream_);
       contact_wrench_stream_
           << "t,source_time,source_frame_number,valid,fx,fy,fz,nx,ny,nz\n";
+      if (group_trajectories_) {
+        segment_stream_ << "start_t,trajectory_id,planned_duration\n";
+      }
       aligned_pose_stream << "frame_id,x,y,z,qx,qy,qz,qw\n";
     }
     const Eigen::Quaterniond aligned_orientation(
@@ -311,6 +337,8 @@ private:
                     << contact_wrench_subscriber_.getTopic() << '\n';
     metadata_stream << "record_interval: " << record_interval_ << '\n';
     metadata_stream << "time_axis: uniform_sample_index\n";
+    metadata_stream << "group_trajectories: "
+                    << (group_trajectories_ ? "true" : "false") << '\n';
     active_output_dir_ = directory;
     files_open_ = true;
     ROS_INFO_STREAM("trajectory_tracking_recorder: writing " << directory);
@@ -323,6 +351,7 @@ private:
     error_stream_.close();
     joint_stream_.close();
     contact_wrench_stream_.close();
+    segment_stream_.close();
     files_open_ = false;
   }
 
@@ -414,6 +443,7 @@ private:
   double record_interval_{0.01};
   double post_record_duration_{0.0};
   bool write_header_{true};
+  bool group_trajectories_{false};
   std::string aligned_pose_frame_id_;
   Eigen::Matrix4d transform_base_aligned_attachment_ =
       Eigen::Matrix4d::Identity();
@@ -431,6 +461,7 @@ private:
   std::ofstream error_stream_;
   std::ofstream joint_stream_;
   std::ofstream contact_wrench_stream_;
+  std::ofstream segment_stream_;
 };
 
 } // namespace

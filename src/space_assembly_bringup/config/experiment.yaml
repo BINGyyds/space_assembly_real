@@ -192,11 +192,7 @@ online_contact_manifold:
   # 在线估计始终使用一个离线流形；加载时去除文件内的精确重复位姿。
   manifold_path: /home/developer/catkin_ws/src/space_assembly_estimation/lib/offline_data.csv
 
-  # 接近阶段：当前位置 -> 预接近点 -> 首次接触目标
-  preapproach_z: 0.10
-  contact_target_z: 0.001
-  transfer_duration: 10.0
-  approach_duration: 10.0
+  # 接近阶段直接复用 trajectory/profiles/benchmark；检测到首次接触后切换探索。
 
   # 接触探索阶段
   exploration_z: 0.0

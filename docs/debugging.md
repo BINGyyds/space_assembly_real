@@ -110,9 +110,13 @@ tools/send_trajectory_command.sh trajectory:=benchmark \
 在线接触流形实验直接复用同一组 Bxx 相机偏差：
 
 ```bash
-tools/record_trajectory_tracking.sh run_id:=experiment_B11
 tools/start_contact_manifold_task.sh bias_id:=B11
 ```
+
+脚本同时启动轨迹记录器，整轮只创建一个 `experiment_B11` 目录；不要再单独运行
+`record_trajectory_tracking.sh`。`trajectory_segments.csv` 给出 approach、explore、
+insert 在统一时间轴上的起点。接近段直接复用 benchmark profile，首次接触后才切换
+到探索轨迹。
 
 估计节点日志中的 `initial_female_error` 是该相机偏差换算到 female 局部坐标后的
 六维初值误差。B00--B12中的最大xy误差约9.86 mm，因此在线xy修正限幅为12 mm。

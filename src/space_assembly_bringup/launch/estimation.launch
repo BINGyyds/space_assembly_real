@@ -6,6 +6,16 @@
        default="/franka_state_controller/franka_states" />
   <arg name="validated_bias_id"
        value="$(eval arg('bias_id') if not arg('bias_id') or arg('bias_id').isascii() and arg('bias_id')[0].isalpha() and arg('bias_id').replace('_', '').isalnum() else 1 / 0)" />
+  <arg name="recording_run_id"
+       default="$(eval 'experiment_' + (arg('validated_bias_id') if arg('validated_bias_id') else 'B00'))" />
+
+  <!-- 在线任务会连续发布 approach/explore/insert；三条轨迹合并到同一记录目录。 -->
+  <include file="$(find space_assembly_bringup)/launch/experiment.launch">
+    <arg name="recording" value="trajectory" />
+    <arg name="run_id" value="$(arg recording_run_id)" />
+    <arg name="group_trajectories" value="true" />
+    <arg name="franka_state_topic" value="$(arg franka_state_topic)" />
+  </include>
 
   <!-- control.launch 已加载 robot/experiment 的正式只读快照。 -->
   <node if="$(arg start_contact_detector)"

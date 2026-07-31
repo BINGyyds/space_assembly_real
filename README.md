@@ -169,12 +169,13 @@ tools/start_ft_contact_publisher.sh
 # 终端 3：启动导纳控制器和 Cartesian planner
 tools/start_control_stack.sh admittance_algorithm:=se3
 
-# 终端4：记录本轮轨迹
-tools/record_trajectory_tracking.sh run_id:=experiment_B11
-
-# 终端5：发布基本轨迹，启动后续在线流形配准
+# 终端4：单目录记录完整任务，并启动在线流形配准
 tools/start_contact_manifold_task.sh bias_id:=B11
 ```
+
+该命令只生成一个 `experiment_B11` 数据目录；approach、explore 和 insert
+共用连续时间轴，分段起点记录在 `trajectory_segments.csv`。接近段直接复用
+benchmark profile，因此接触前的目标轨迹、Bxx 偏差和控制链与 benchmark 一致。
 
 ## Reset Home
 
