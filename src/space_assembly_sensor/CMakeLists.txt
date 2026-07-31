@@ -9,8 +9,6 @@ find_package(catkin REQUIRED COMPONENTS
   roscpp
   space_assembly_common
   space_assembly_msgs
-  std_msgs
-  std_srvs
   xmlrpcpp
 )
 
@@ -30,8 +28,6 @@ catkin_package(
     roscpp
     space_assembly_common
     space_assembly_msgs
-    std_msgs
-    std_srvs
     xmlrpcpp
   DEPENDS Eigen3
 )

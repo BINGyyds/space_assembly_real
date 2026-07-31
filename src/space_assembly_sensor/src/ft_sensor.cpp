@@ -1133,65 +1133,6 @@ double scaledPositiveProduct(const double first, const double second,
 
 } // namespace
 
-FtSessionTare::FtSessionTare(const std::size_t sample_count) noexcept
-    : sample_count_(sample_count) {}
-
-bool FtSessionTare::valid() const noexcept { return sample_count_ > 0U; }
-
-bool FtSessionTare::collecting() const noexcept { return collecting_; }
-
-bool FtSessionTare::ready() const noexcept { return ready_; }
-
-std::size_t FtSessionTare::collectedSampleCount() const noexcept {
-  return collected_sample_count_;
-}
-
-std::size_t FtSessionTare::requiredSampleCount() const noexcept {
-  return sample_count_;
-}
-
-void FtSessionTare::start() noexcept {
-  if (!valid()) {
-    return;
-  }
-  collected_sample_count_ = 0U;
-  collecting_ = true;
-  ready_ = false;
-  sum_ = FtSensorWrenchTcp{};
-}
-
-bool FtSessionTare::observe(const FtSensorWrenchTcp &wrench) noexcept {
-  if (!collecting_ || !wrenchFinite(wrench)) {
-    return false;
-  }
-  sum_.force += wrench.force;
-  sum_.torque += wrench.torque;
-  ++collected_sample_count_;
-  if (collected_sample_count_ < sample_count_) {
-    return false;
-  }
-
-  const double inverse_count = 1.0 / static_cast<double>(sample_count_);
-  bias_.force = inverse_count * sum_.force;
-  bias_.torque = inverse_count * sum_.torque;
-  collecting_ = false;
-  ready_ = true;
-  return true;
-}
-
-FtSensorWrenchTcp
-FtSessionTare::correct(const FtSensorWrenchTcp &wrench) const noexcept {
-  if (!ready_) {
-    return wrench;
-  }
-  FtSensorWrenchTcp corrected;
-  corrected.force = wrench.force - bias_.force;
-  corrected.torque = wrench.torque - bias_.torque;
-  return corrected;
-}
-
-const FtSensorWrenchTcp &FtSessionTare::bias() const noexcept { return bias_; }
-
 FtWrenchFilter::FtWrenchFilter(const double cutoff_hz) noexcept
     : cutoff_hz_(cutoff_hz),
       valid_(std::isfinite(cutoff_hz_) && cutoff_hz_ > 0.0) {}

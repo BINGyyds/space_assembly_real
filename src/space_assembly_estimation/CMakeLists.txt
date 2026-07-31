@@ -11,7 +11,6 @@ find_package(catkin REQUIRED COMPONENTS
   space_assembly_msgs
   space_assembly_runtime
   std_msgs
-  std_srvs
 )
 find_package(Eigen3 REQUIRED)
 set(Eigen3_INCLUDE_DIRS ${EIGEN3_INCLUDE_DIRS})
@@ -27,7 +26,6 @@ catkin_package(
     space_assembly_msgs
     space_assembly_runtime
     std_msgs
-    std_srvs
   DEPENDS Eigen3
 )
 

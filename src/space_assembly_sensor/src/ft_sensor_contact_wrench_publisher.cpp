@@ -11,8 +11,6 @@
 #include <space_assembly_common/geometry.h>
 #include <space_assembly_common/ros_utils.h>
 #include <space_assembly_msgs/FtWrenchStamped.h>
-#include <std_msgs/Bool.h>
-#include <std_srvs/Trigger.h>
 
 #include "space_assembly_sensor/ft_calibration.h"
 #include "space_assembly_sensor/ft_sensor.h"
@@ -30,7 +28,6 @@ using space_assembly_sensor::FtSensorCalibrationConfig;
 using space_assembly_sensor::FtSensorCalibrationResult;
 using space_assembly_sensor::FtSensorProfile;
 using space_assembly_sensor::FtSensorWrenchTcp;
-using space_assembly_sensor::FtSessionTare;
 using space_assembly_sensor::FtWrenchFilter;
 
 constexpr const char *kDefaultRobotConfigRoot = "/space_assembly/config/robot";
@@ -59,7 +56,6 @@ public:
                       FtSensorCalibrationResult calibration,
                       tcp_frame::TcpFrameConfig tcp_config,
                       double filter_cutoff_hz, double output_rate_hz,
-                      std::size_t session_tare_samples,
                       std::string output_frame_id, std::string sensor_frame_id,
                       std::string base_frame_id)
       : config_(std::move(config)), calibration_(std::move(calibration)),
@@ -67,12 +63,11 @@ public:
         output_frame_id_(std::move(output_frame_id)),
         sensor_frame_id_(std::move(sensor_frame_id)),
         base_frame_id_(std::move(base_frame_id)), filter_(filter_cutoff_hz),
-        session_tare_(session_tare_samples),
         nominal_output_period_s_(1.0 / output_rate_hz),
         estimated_output_period_s_(nominal_output_period_s_) {}
 
   bool valid() const noexcept {
-    return pairer_.valid() && filter_.valid() && session_tare_.valid() &&
+    return pairer_.valid() && filter_.valid() &&
            std::isfinite(nominal_output_period_s_) &&
            nominal_output_period_s_ > 0.0;
   }
@@ -100,24 +95,6 @@ public:
   }
 
   void setPublisher(const ros::Publisher &publisher) { publisher_ = publisher; }
-
-  void setTareStatePublisher(const ros::Publisher &publisher) {
-    tare_state_publisher_ = publisher;
-    publishTareReady(false);
-  }
-
-  bool tareCallback(std_srvs::Trigger::Request &,
-                    std_srvs::Trigger::Response &response) {
-    session_tare_.start();
-    publishTareReady(false);
-    response.success = true;
-    response.message = "collecting " +
-                       std::to_string(session_tare_.requiredSampleCount()) +
-                       " fresh stationary no-contact wrench samples";
-    ROS_INFO_STREAM("ft_sensor_contact_wrench_publisher: session tare started; "
-                    << response.message);
-    return true;
-  }
 
   void outputTimerCallback(const ros::WallTimerEvent &) {
     const ros::WallTime wall_now = ros::WallTime::now();
@@ -247,27 +224,15 @@ private:
       return;
     }
 
-    if (session_tare_.observe(contact)) {
-      resetFilterHistory();
-      publishTareReady(true);
-      ROS_INFO_STREAM(
-          "ft_sensor_contact_wrench_publisher: session tare complete, force_"
-          "bias="
-          << session_tare_.bias().force.transpose()
-          << ", torque_bias=" << session_tare_.bias().torque.transpose());
-    }
-    const FtSensorWrenchTcp corrected_contact = session_tare_.correct(contact);
-
     FtSensorWrenchTcp filtered_contact;
     bool filter_ok = false;
     if (pair.reset_filter || !has_filter_history_) {
       resetFilterHistory();
-      filter_ok = filter_.seed(corrected_contact, &filtered_contact);
+      filter_ok = filter_.seed(contact, &filtered_contact);
     } else {
       const double source_dt =
           (pair.raw.header.stamp - last_filtered_raw_stamp_).toSec();
-      filter_ok =
-          filter_.update(corrected_contact, source_dt, &filtered_contact);
+      filter_ok = filter_.update(contact, source_dt, &filtered_contact);
     }
     if (!filter_ok) {
       ROS_ERROR_THROTTLE(1.0, "ft_sensor_contact_wrench_publisher: physical "
@@ -296,15 +261,6 @@ private:
     last_filtered_raw_stamp_ = pair.raw.header.stamp;
   }
 
-  void publishTareReady(bool ready) {
-    if (!tare_state_publisher_) {
-      return;
-    }
-    std_msgs::Bool message;
-    message.data = ready;
-    tare_state_publisher_.publish(message);
-  }
-
   FtSensorCalibrationConfig config_;
   FtSensorCalibrationResult calibration_;
   tcp_frame::TcpFrameConfig tcp_config_;
@@ -312,10 +268,8 @@ private:
   std::string sensor_frame_id_;
   std::string base_frame_id_;
   ros::Publisher publisher_;
-  ros::Publisher tare_state_publisher_;
   FtSamplePairer pairer_;
   FtWrenchFilter filter_;
-  FtSessionTare session_tare_;
   bool has_filter_history_ = false;
   ros::Time last_filtered_raw_stamp_;
   std::deque<space_assembly_msgs::FtWrenchStamped> output_queue_;
@@ -339,7 +293,6 @@ int main(int argc, char **argv) {
   std::string output_frame_id;
   double filter_cutoff_hz = 0.0;
   double output_rate_hz = 0.0;
-  int session_tare_samples = 0;
 
   private_nh.param<std::string>("interface_namespace", interface_namespace,
                                 "/space_assembly");
@@ -383,13 +336,10 @@ int main(int argc, char **argv) {
   ros::NodeHandle experiment_nh(experiment_config_root);
   if (!experiment_nh.getParam("ft_contact/filter_cutoff_hz",
                               filter_cutoff_hz) ||
-      !experiment_nh.getParam("ft_contact/output_rate_hz", output_rate_hz) ||
-      !experiment_nh.getParam("ft_contact/session_tare_samples",
-                              session_tare_samples) ||
-      session_tare_samples <= 0) {
+      !experiment_nh.getParam("ft_contact/output_rate_hz", output_rate_hz)) {
     ROS_FATAL_STREAM(
         "ft_sensor_contact_wrench_publisher: missing required ft_contact "
-        "filter, output-rate, or positive session-tare parameter under `"
+        "filter or output-rate parameter under `"
         << experiment_config_root << "`");
     return 1;
   }
@@ -403,8 +353,8 @@ int main(int argc, char **argv) {
 
   FtSensorCompensator compensator(
       config, calibration, tcp_config, filter_cutoff_hz, output_rate_hz,
-      static_cast<std::size_t>(session_tare_samples), output_frame_id,
-      sensor_profile.sensor_frame_id, sensor_profile.robot.base_frame_id);
+      output_frame_id, sensor_profile.sensor_frame_id,
+      sensor_profile.robot.base_frame_id);
   if (!compensator.valid()) {
     ROS_FATAL_STREAM(
         "ft_sensor_contact_wrench_publisher: "
@@ -422,13 +372,6 @@ int main(int argc, char **argv) {
       public_node_handle.advertise<space_assembly_msgs::FtWrenchStamped>(
           interface_names.contact_wrench, 10);
   compensator.setPublisher(publisher);
-  ros::Publisher tare_state_publisher =
-      public_node_handle.advertise<std_msgs::Bool>(
-          interface_names.contact_wrench_tare_ready, 1, true);
-  compensator.setTareStatePublisher(tare_state_publisher);
-  ros::ServiceServer tare_service = public_node_handle.advertiseService(
-      interface_names.contact_wrench_tare, &FtSensorCompensator::tareCallback,
-      &compensator);
   ros::WallTimer output_timer = nh.createWallTimer(
       ros::WallDuration(1.0 / kPacingPollRateHz),
       &FtSensorCompensator::outputTimerCallback, &compensator);
@@ -439,10 +382,6 @@ int main(int argc, char **argv) {
                   << state_subscriber.getTopic());
   ROS_INFO_STREAM("ft_sensor_contact_wrench_publisher: output topic = "
                   << publisher.getTopic());
-  ROS_INFO_STREAM("ft_sensor_contact_wrench_publisher: session tare service = "
-                  << tare_service.getService());
-  ROS_INFO_STREAM("ft_sensor_contact_wrench_publisher: session tare state = "
-                  << tare_state_publisher.getTopic());
   ROS_INFO_STREAM(
       "ft_sensor_contact_wrench_publisher: contact wrench filter_cutoff_hz = "
       << filter_cutoff_hz);

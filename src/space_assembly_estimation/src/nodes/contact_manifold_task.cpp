@@ -16,9 +16,7 @@
 #include <space_assembly_msgs/CartesianWaypoint.h>
 #include <space_assembly_msgs/ContactState.h>
 #include <space_assembly_msgs/TrajectoryCommand.h>
-#include <std_msgs/Bool.h>
 #include <std_msgs/String.h>
-#include <std_srvs/Trigger.h>
 
 #include <space_assembly_runtime/contact_manifold.h>
 
@@ -35,7 +33,6 @@ namespace estimation = space_assembly_estimation;
 
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kDegreesToRadians = kPi / 180.0;
-constexpr double kPreflightNoContactDurationSeconds = 0.5;
 
 struct TaskConfig {
   std::string manifold_path;
@@ -189,14 +186,9 @@ public:
     contact_subscriber_ =
         public_node.subscribe(interface_names_.contact_state, 10,
                               &ContactManifoldTaskNode::contactCallback, this);
-    tare_state_subscriber_ = public_node.subscribe(
-        interface_names_.contact_wrench_tare_ready, 1,
-        &ContactManifoldTaskNode::tareStateCallback, this);
     command_publisher_ =
         public_node.advertise<space_assembly_msgs::TrajectoryCommand>(
             interface_names_.planner_command, 1, false);
-    tare_client_ = public_node.serviceClient<std_srvs::Trigger>(
-        interface_names_.contact_wrench_tare, true);
     phase_publisher_ =
         public_node.advertise<std_msgs::String>("estimation/state", 1, true);
     task_timer_ = node_handle_.createWallTimer(
@@ -286,31 +278,6 @@ private:
       if (!has_state_ || command_publisher_.getNumSubscribers() == 0U) {
         return;
       }
-      if (!tare_requested_) {
-        if (!tare_client_.exists()) {
-          ROS_WARN_STREAM_THROTTLE(
-              1.0, "contact_manifold_task: waiting for session tare service "
-                       << interface_names_.contact_wrench_tare);
-          return;
-        }
-        std_srvs::Trigger request;
-        if (!tare_client_.call(request) || !request.response.success) {
-          ROS_WARN_STREAM_THROTTLE(
-              1.0, "contact_manifold_task: failed to start session tare");
-          return;
-        }
-        tare_requested_ = true;
-        has_clean_no_contact_ = false;
-        ROS_INFO_STREAM("contact_manifold_task: "
-                        << request.response.message
-                        << "; waiting for corrected no-contact state");
-        return;
-      }
-      if (!tare_ready_ || !has_clean_no_contact_ ||
-          (ros::WallTime::now() - clean_no_contact_start_).toSec() <
-              kPreflightNoContactDurationSeconds) {
-        return;
-      }
       startApproach();
       return;
     }
@@ -346,27 +313,13 @@ private:
 
   void
   contactCallback(const space_assembly_msgs::ContactStateConstPtr &message) {
-    if (phase_ == Phase::kWaiting) {
-      if (!tare_requested_ || !tare_ready_ || !message->valid ||
-          message->in_contact) {
-        has_clean_no_contact_ = false;
-      } else if (!has_clean_no_contact_) {
-        clean_no_contact_start_ = ros::WallTime::now();
-        has_clean_no_contact_ = true;
-      }
-      return;
-    }
-    if (!message->valid || !has_state_) {
+    if (!message->valid || !message->in_contact || !has_state_) {
       return;
     }
     if (phase_ == Phase::kApproach) {
-      if (!message->rising_edge) {
-        return;
-      }
       startExploration();
-      return;
     }
-    if (phase_ != Phase::kExplore || !message->in_contact ||
+    if (phase_ != Phase::kExplore ||
         (has_last_contact_source_frame_ &&
          message->source_frame_number == last_contact_source_frame_)) {
       return;
@@ -389,13 +342,6 @@ private:
     ROS_INFO_STREAM_THROTTLE(1.0, "contact_manifold_task: observations "
                                       << observations_.size() << "/"
                                       << config_.registration_observations);
-  }
-
-  void tareStateCallback(const std_msgs::BoolConstPtr &message) {
-    tare_ready_ = tare_requested_ && message->data;
-    if (!tare_ready_) {
-      has_clean_no_contact_ = false;
-    }
   }
 
   void startExploration() {
@@ -526,18 +472,12 @@ private:
   bool has_last_contact_source_frame_ = false;
   bool registration_started_ = false;
   bool has_state_ = false;
-  bool tare_requested_ = false;
-  bool tare_ready_ = false;
-  bool has_clean_no_contact_ = false;
   Phase phase_ = Phase::kWaiting;
-  ros::WallTime clean_no_contact_start_;
   ros::WallTime exploration_start_time_;
   ros::Subscriber state_subscriber_;
   ros::Subscriber contact_subscriber_;
-  ros::Subscriber tare_state_subscriber_;
   ros::Publisher command_publisher_;
   ros::Publisher phase_publisher_;
-  ros::ServiceClient tare_client_;
   ros::WallTimer task_timer_;
 };
 
