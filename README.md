@@ -189,6 +189,9 @@ tools/reset_home.sh
 
 ## Documentation
 
+- [论文总计划](docs/paper_plan.md)
+- [Residual-wrench SE(3) 参考修正方法](docs/transverse_wrench_guided_se3_reference_method.md)
+- [论文图表计划](docs/figure_plan.md)
 - [架构总览](docs/architecture.md)
 - [调试与排障](docs/debugging.md)
 - [末端六维力传感器标定](docs/ft_sensor_calibration.md)

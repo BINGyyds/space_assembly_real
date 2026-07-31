@@ -54,19 +54,26 @@
 
 ## 3. 物理坐标系
 
-| 符号 | 名称 | 当前系统对象 |
-| --- | --- | --- |
-| $\{\mathrm B\}$ | robot Base frame | `panda_link0` |
-| $\{\mathrm E\}$ | Franka end-effector/flange frame | Franka `EE` |
-| $\{\mathrm A\}$ | attachment/TCP/compliance-center frame | `attachment` |
-| $\{\mathrm S\}$ | force/torque sensor frame | `sensor_frame_id` |
-| $\{\mathrm C\}$ | virtual camera frame | 虚拟手眼相机 |
-| $\{\mathrm M\}$ | male-interface frame | 当前 `pig`/peg 端 |
-| $\{\mathrm F\}$ | female-interface frame | 当前 `hole` 端 |
+| 符号 | 名称 | 仿真对象 | 真机对象 |
+| --- | --- | --- | --- |
+| $\{\mathrm B\}$ | robot Base frame | `robot_base_site`（固连于 MuJoCo body `link0`） | `panda_link0` |
+| $\{\mathrm E\}$ | Franka end-effector/flange frame | Franka `EE` | Franka `EE` |
+| $\{\mathrm A\}$ | attachment/TCP/compliance-center frame | `attachment` | `attachment` |
+| $\{\mathrm S\}$ | force/torque sensor frame | configured sensor site | `sensor_frame_id` |
+| $\{\mathrm C\}$ | virtual camera frame | 虚拟手眼相机 | 上游视觉/导航 frame（若启用） |
+| $\{\mathrm M\}$ | male-interface frame | 当前 `pig`/peg 端 | male docking interface |
+| $\{\mathrm F\}$ | female-interface frame | 当前 `hole` 端 | female docking interface |
+| $\{\mathrm G\}$ | frozen docked-goal/evaluation frame | `mother_dock11_task_frame`（provenance 待独立确认） | 独立测量/标定目标（计划） |
 
 male/female 描述接口几何属性，不与 active/passive 混用。当前系统中机械臂携带
 male 端、目标模块携带 female 端；如果后续机构角色改变，应分别说明几何属性和
 主动/被动角色。
+
+$\{\mathrm G\}$ 表示 male interface 完成对接时应达到的评价 frame。投稿实验中它必须
+由独立 CAD、示教或预先标定获得，并在测试前冻结；规划、流形配准和外层参考修正不得
+读取该 frame。当前仿真对象已经存在，但其独立 provenance 尚需记录，不能在此阶段把
+“independently calibrated”写成已完成事实。它不是另一个 physical female interface，
+也不能由 proposed run 的最终位姿后验拟合。
 
 ## 4. Craig 齐次变换记号
 
@@ -593,25 +600,50 @@ dexpTransform(-lambda_delta) * lambda_delta_dot
 因此，“left translation 得到 body twist”与“body twist 使用右乘更新”同时
 成立，并不矛盾。
 
-## 6. 规划参考、柔顺参考与实际状态
+## 6. 名义参考、交互参考、柔顺参考与实际状态
 
-控制链路包含三个不同的 attachment frame：
+为避免把本文的外层 wrench-guided reference 与真机导纳内部的 compliant
+reference 混为一谈，控制链路区分四个 attachment frame：
 
 | 符号 | 含义 |
 | --- | --- |
-| $\{\mathrm A_r\}$ | 规划器给出的 reference attachment frame |
+| $\{\mathrm A_n\}$ | 规划器在不使用接触残差时给出的 nominal attachment frame |
+| $\{\mathrm A_r\}$ | 外层交互适配后、交给执行层的 reference attachment frame |
 | $\{\mathrm A_c\}$ | 导纳生成的 compliant attachment frame |
 | $\{\mathrm A\}$ | Franka 正运动学得到的实际 attachment frame |
 
 为简化公式，定义
 
 $$
+T_n(t)\equiv{}^{\mathrm B}_{\mathrm A_n}T(t),
+\qquad
 T_r(t)\equiv{}^{\mathrm B}_{\mathrm A_r}T(t),
 \qquad
 T_c(t)\equiv{}^{\mathrm B}_{\mathrm A_c}T(t),
 \qquad
 T(t)\equiv{}^{\mathrm B}_{\mathrm A}T(t).
 $$
+
+本文方法对应的高层链路为
+
+$$
+T_n
+\xrightarrow{\text{selected-wrench adaptation}}
+T_r
+\xrightarrow{\text{execution layer}}
+T_c\ \text{(if admittance is enabled)}
+\longrightarrow T.
+$$
+
+仿真 torque-level SE(3) impedance 直接把 $T_r$ 作为平衡参考，不单独维护
+$T_c$；真机 SE(3) admittance 则以 $T_r$ 为输入并生成 $T_c$。同一 wrench 不得
+在 $T_n\rightarrow T_r$ 和 $T_r\rightarrow T_c$ 的同一自由度中被重复消费，除非
+论文显式建模并分析双环耦合。
+
+真机实验建议冻结为互补通道：外层只消费 $x,y,\mathrm{rpy}$ wrench 并生成
+$T_r,V_r$；内层 admittance 在这些通道关闭 wrench 注入，可按需要仅保留独立的
+$z$/安全通道。若继续使用六轴全开的内层 admittance，则不能再把它描述为普通共享
+执行器，必须显式给出双环动力学、稳定性条件和对应消融。
 
 ### 6.1 导纳偏移
 
@@ -717,7 +749,7 @@ Kim 等定义
 $$
 \widetilde T=T^{-1}T_d,
 \qquad
-\lambda_{\mathrm{Kim}}=\log(\widetilde T).
+\lambda_{\mathrm{Kim}}=\operatorname{Log}(\widetilde T)^\vee.
 $$
 
 若将论文中的当前位姿对应为 $T_c$、平衡位姿对应为 $T_r$，则
@@ -750,6 +782,60 @@ $$
 该变换同时改变力和力矩的表达方向，并把力矩参考点从传感器原点换到
 attachment 原点；不能简称为“只旋转 wrench”。
 
+本文外层在实际 male 对接中心 $\{\mathrm M\}$ 中使用 wrench。由固定安装外参
+${}^{\mathrm A}_{\mathrm M}T$ 得到
+
+$$
+{}^{\mathrm M}_{\mathrm A}T
+=
+\left({}^{\mathrm A}_{\mathrm M}T\right)^{-1},
+\qquad
+{}^{\mathrm M}_{\mathrm S}T
+=
+{}^{\mathrm M}_{\mathrm A}T\,{}^{\mathrm A}_{\mathrm S}T,
+$$
+
+因此完整链路为
+
+$$
+{}^{\mathrm M}F_{\mathrm{ext}}
+=
+\operatorname{Ad}_{{}^{\mathrm M}_{\mathrm A}T}^{-\top}
+{}^{\mathrm A}F_{\mathrm{ext}}
+=
+\operatorname{Ad}_{{}^{\mathrm M}_{\mathrm S}T}^{-\top}
+{}^{\mathrm S}F_{\mathrm{ext}}.
+$$
+
+当前仿真实现把横向力经参考旋转变换、并直接将实际 male 表达下的力矩用于参考
+body 角速度；这只在实际 male 与 reference male 跟踪误差较小时近似一致。投稿实现
+应将实际 male wrench 精确变换到参考率采用的同一 frame，或明确该小误差假设并验证
+其误差范围。
+
+若外层参考率采用 reference-male frame $\{\mathrm M_r\}$ 的 body 表示，则定义
+
+$$
+{}^{\mathrm B}_{\mathrm M_r}T
+=T_r{}^{\mathrm A}_{\mathrm M}T,
+\qquad
+{}^{\mathrm M_r}_{\mathrm M}T
+=
+\left({}^{\mathrm B}_{\mathrm M_r}T\right)^{-1}
+{}^{\mathrm B}_{\mathrm M}T,
+$$
+
+并在进入映射律前使用
+
+$$
+{}^{\mathrm M_r}F_{\mathrm{ext}}
+=
+\operatorname{Ad}_{{}^{\mathrm M_r}_{\mathrm M}T}^{-\top}
+{}^{\mathrm M}F_{\mathrm{ext}}.
+$$
+
+当前代码相当于在力矩/参考率链路中采用
+${}^{\mathrm M_r}_{\mathrm M}T\approx I$。这一近似不能与上式的精确实现混称。
+
 数据阶段名称统一为：
 
 - `raw`：厂商传感器原始读数；
@@ -764,6 +850,8 @@ attachment 原点；不能简称为“只旋转 wrench”。
 $$
 \{T_i\}_{i=0}^{N-1},
 \qquad
+T_n(t),
+\qquad
 T_r(t),
 \qquad
 V_{r,b}(t),
@@ -771,8 +859,9 @@ V_{r,b}(t),
 \dot V_{r,b}(t).
 $$
 
-其中 $T_i$ 和 $T_r(t)$ 均为 Base 下的 attachment 参考位姿。路径参数及其
-导数使用
+其中 $T_i$ 和 $T_n(t)$ 是 Base 下的名义 attachment 参考位姿，$T_r(t)$ 是
+接触交互适配后的执行参考。没有启用外层适配时取 $T_r=T_n$。路径参数及其导数
+使用
 
 $$
 s(t),\qquad\dot s(t),\qquad\ddot s(t).
@@ -784,17 +873,40 @@ $$
 {}^{\mathrm B}_{\mathrm A}T^\star,
 $$
 
-虚拟相机产生的估计目标写为
+若需要在兼容接口处表示由视觉 female 先验导出的 attachment 对准目标，统一写为
 
 $$
-{}^{\mathrm B}_{\mathrm A}\widehat{T}^{\star}.
+\widehat{{}^{\mathrm B}_{\mathrm A}T}^{\,v}
+=
+\widehat{{}^{\mathrm B}_{\mathrm F}T}^{\,v}
+{}^{\mathrm F}_{\mathrm M}T^\star
+\left({}^{\mathrm A}_{\mathrm M}T\right)^{-1}.
 $$
 
 所有基于视觉估计生成的 benchmark 或接近轨迹，应明确由
-${}^{\mathrm B}_{\mathrm A}\widehat{T}^{\star}$ 构造，而不能把估计目标继续命名为
+${\widehat{{}^{\mathrm B}_{\mathrm A}T}}^{\,v}$ 构造，而不能把估计目标继续命名为
 `ground_truth_target`。配置字段使用 `aligned_attachment_pose`，代码变量使用
 `transform_base_aligned_attachment` 和
 `transform_base_estimated_aligned_attachment`。
+
+对于本文“有偏先验—短探索粗估计—执行期锚定式更新”的故事，female interface
+目标位姿统一写为
+
+$$
+{}^{\mathrm B}_{\mathrm F}T,
+\qquad
+\widehat{{}^{\mathrm B}_{\mathrm F}T}^{\,v},
+\qquad
+\widehat{{}^{\mathrm B}_{\mathrm F}T}^{\,0},
+\qquad
+\widehat{{}^{\mathrm B}_{\mathrm F}T}^{\,r}.
+$$
+
+其中无帽号的 ${}^{\mathrm B}_{\mathrm F}T$ 是独立标定/评价意义下的真实目标；
+$\widehat T^{v}$ 是视觉或上游导航先验；$\widehat T^{0}$ 是固定预算短时接触流形
+配准得到的 coarse estimate；$\widehat T^{r}$ 是融合 60 个主动探索锚点与
+40 个任务接触点得到的执行期锚定式二次配准结果。
+帽号后不再附加 $\star$，避免把估计量写成真值。
 
 ## 9. Male/Female 接口与接触流形
 
@@ -811,20 +923,57 @@ $$
 {}^{\mathrm F}_{\mathrm M}T.
 $$
 
-示教对准状态定义为
+完全对接时的 male--female 相对构型定义为
+
+$$
+{}^{\mathrm F}_{\mathrm M}T^\star.
+$$
+
+当前 guidance 使用的 nominal planning goal 另记为
+
+$$
+{}^{\widehat{\mathrm F}}_{\mathrm M}T_n=I.
+$$
+
+它是估计 female frame 中的控制约定，不自动等于独立评价的真实完成构型
+${}^{\mathrm F}_{\mathrm M}T^\star$。只有在数据、接口模型和评价 frame 已经通过独立
+标定显式规范化时，才允许取
 
 $$
 {}^{\mathrm F}_{\mathrm M}T^\star=I.
 $$
 
-因此，可由示教对准 attachment 位姿定义固定 female interface 位姿：
+一般情况下，可由示教对准 attachment 位姿定义固定 female interface 位姿：
 
 $$
 {}^{\mathrm B}_{\mathrm F}T
 =
 {}^{\mathrm B}_{\mathrm A}T^\star
-{}^{\mathrm A}_{\mathrm M}T.
+{}^{\mathrm A}_{\mathrm M}T
+\left({}^{\mathrm F}_{\mathrm M}T^\star\right)^{-1}.
 $$
+
+评价 goal frame 满足
+
+$$
+{}^{\mathrm B}_{\mathrm G}T
+=
+{}^{\mathrm B}_{\mathrm F}T
+{}^{\mathrm F}_{\mathrm M}T^\star,
+$$
+
+实际任务误差为
+
+$$
+{}^{\mathrm G}_{\mathrm M}T(t)
+=
+\left({}^{\mathrm B}_{\mathrm G}T\right)^{-1}
+{}^{\mathrm B}_{\mathrm M}T(t).
+$$
+
+仿真中的 `mother_dock11_frame` 对应规划/估计使用的 $\{\mathrm F\}$，
+`mother_dock11_task_frame` 对应仅用于离线评价的 $\{\mathrm G\}$。后者相对前者的
+固定变换必须具有独立、预先冻结的来源记录。
 
 实际采样时，male interface 位姿为
 
@@ -844,17 +993,136 @@ $$
 {}^{\mathrm B}_{\mathrm M}T(t).
 $$
 
-离线接触流形坐标定义为
+仿真流形文件保存的原始接口位姿仍为 ${}^{\mathrm F}_{\mathrm M}T_i$。当前仿真
+KD-tree 并不直接对 $\operatorname{Log}({}^{\mathrm F}_{\mathrm M}T_i)^\vee$ 建树；
+它先以 NPZ 文件中的
+`reference_pose` 定义 ${}^{\mathrm F}_{\mathrm M}T_{\mathrm{ref}}$，再构造
+reference-centered 局部特征
 
 $$
-\lambda_{\mathrm{FM}}(t)
+\xi_{\mathcal M,i}
 =
-\operatorname{Log}
-\left({}^{\mathrm F}_{\mathrm M}T(t)\right)^\vee
+\operatorname{Log}\!\left[
+\left({}^{\mathrm F}_{\mathrm M}T_{\mathrm{ref}}\right)^{-1}
+{}^{\mathrm F}_{\mathrm M}T_i
+\right]^\vee
 \in\mathbb R^6.
 $$
 
-### 9.1 现有名称的兼容关系
+令
+
+$$
+D_{\mathcal M}=\operatorname{diag}(s_1,\ldots,s_6),
+$$
+
+其中 $s_j$ 是各特征维标准差与代码下限 `MIN_FEATURE_SCALE` 的逐维最大值，则实际
+KD-tree 坐标为
+
+$$
+q_{\mathcal M,i}=D_{\mathcal M}^{-1}\xi_{\mathcal M,i}.
+$$
+
+因此必须区分原始接口位姿 ${}^{\mathrm F}_{\mathrm M}T_i$、局部特征
+$\xi_{\mathcal M,i}$ 和归一化特征 $q_{\mathcal M,i}$。除非数据生成过程明确声明，
+${}^{\mathrm F}_{\mathrm M}T_{\mathrm{ref}}$ 不是完全装配目标
+${}^{\mathrm F}_{\mathrm M}T^\star$，两者不能混用。
+
+上式准确描述当前**仿真 NPZ** 的内部特征。真机为兼容既有 CSV，当前采用另一种
+identity-centered 坐标：
+
+$$
+\xi^{\mathrm{raw}}_{\mathrm{FM},i}
+=\operatorname{Log}\!\left({}^{\mathrm F}_{\mathrm M}T_i\right)^\vee,
+\qquad
+q^{\mathrm{real}}_{\mathcal M,i}
+=\left(D^{\mathrm{real}}_{\mathcal M}\right)^{-1}
+\xi^{\mathrm{raw}}_{\mathrm{FM},i}.
+$$
+
+其中 $D^{\mathrm{real}}_{\mathcal M}$ 同样由逐维标准差和代码下限构造。两端都使用
+female-relative male pose 和标准化六维最近邻，但“是否以数据内
+`reference_pose` 居中”不同。在统一数据格式或验证数值等价前，论文不得把两者描述为
+逐项相同的投影器；真机结果必须明确使用哪一种表示。
+
+### 9.1 配准原始估计与实际施加修正
+
+流形配准首先返回不受轴选择和限幅约束的 full-6D female pose
+$\widehat{{}^{\mathrm B}_{\mathrm F}T}^{\,\mathrm{reg}}$。设更新前先验为
+$\widehat{{}^{\mathrm B}_{\mathrm F}T}^{\,-}$，则代码计算
+
+$$
+\delta\lambda_{\mathrm{raw}}
+=\operatorname{Log}\!\left[
+\left(\widehat{{}^{\mathrm B}_{\mathrm F}T}^{\,-}\right)^{-1}
+\widehat{{}^{\mathrm B}_{\mathrm F}T}^{\,\mathrm{reg}}
+\right]^\vee.
+$$
+
+实际送入控制目标的修正则为
+
+$$
+\begin{aligned}
+P_a&=\operatorname{diag}(1,1,0,1,1,1),\\
+\delta\lambda_{\mathrm{lim}}
+&=\operatorname{clip}_{\bar p,\bar\theta}
+\!\left(P_a\delta\lambda_{\mathrm{raw}}\right),\\
+\delta\lambda_{\mathrm{app}}&=\alpha\,\delta\lambda_{\mathrm{lim}},\\
+\widehat{{}^{\mathrm B}_{\mathrm F}T}^{\,+}
+&=\widehat{{}^{\mathrm B}_{\mathrm F}T}^{\,-}
+\operatorname{Exp}\!\left(\delta\lambda_{\mathrm{app}}^\wedge\right).
+\end{aligned}
+$$
+
+$\operatorname{clip}_{\bar p,\bar\theta}$ 表示分别限制平移和旋转向量范数。论文报告
+估计精度时必须注明使用 raw registration estimate 还是 applied target；评价实际执行方法
+时应使用后者。当前主流程的 $\widehat{{}^{\mathrm B}_{\mathrm F}T}^{\,0}$ 对应首次
+更新后的 applied target，而不是未经约束的 registration 输出。
+
+### 9.2 五自由度对准与轴向任务进度
+
+当前任务把横向平移和三轴姿态作为 alignment subspace，把轴向平移作为 task
+progress。定义五维提取矩阵
+
+$$
+E_a=
+\begin{bmatrix}
+1&0&0&0&0&0\\
+0&1&0&0&0&0\\
+0&0&0&1&0&0\\
+0&0&0&0&1&0\\
+0&0&0&0&0&1
+\end{bmatrix}
+\in\mathbb R^{5\times6},
+\qquad
+S_w=E_a^\top E_a=\operatorname{diag}(1,1,0,1,1,1).
+$$
+
+经坐标变换、偏置和任务基线补偿后的五维外层输入记为
+
+$$
+{}^{\mathrm M}\widetilde F_a
+=
+E_a\left({}^{\mathrm M}F_{\mathrm{ext}}-{}^{\mathrm M}F^\star\right)
+=
+[\widetilde f_x,\widetilde f_y,\widetilde n_x,\widetilde n_y,\widetilde n_z]^\top
+\in\mathbb R^5.
+$$
+
+若公式需要重新嵌入六维空间，才写
+$^{\mathrm M}\widetilde F=E_a^\top{}^{\mathrm M}\widetilde F_a$。不能一方面保留
+$f_z$ 的零行，另一方面又把六维矩阵写成正定。
+
+当前仿真实现采用启动时无接触 tare 后的理想特例
+${}^{\mathrm M}F^\star=0$，尚未实现随插入深度变化的
+${}^{\mathrm M}F^\star(z)$。若真机采用非零或深度调度基线，必须在实验前明确其
+标定数据、插值规则和冻结时间，不能把尚未实现的扩展写成当前方法。
+
+$F_z$ 不进入五自由度对准律，但当前仿真实际用它门控轴向速度，并可能决定最终轴向
+停止位置；因此它必须作为共享轴向执行机制或单独消融因素，而不能被描述为与结果无关
+的可选装饰。当前仿真还将 registration 的 $z$ 修正置零，因此在加入相应观测和实验前，
+不能声称方法恢复任意 full-SE(3) 目标误差。
+
+### 9.3 现有名称的兼容关系
 
 当前仿真和历史数据中的名称按下表解释：
 
@@ -866,12 +1134,26 @@ $$
 | `aligned_h_T_p` | 对准状态 ${}^{\mathrm F}_{\mathrm M}T^\star$ |
 
 真机 `offline_data.csv` 为直接兼容 `ref/pose_estimation`，仍写出
-`index,xi_x,...,xi_rz`；这里整组六维 `xi_*` 数值就是
-$\lambda_{\mathrm{FM}}$。`metadata.yaml` 使用 canonical male/female 名称说明该
-别名。在 `contact_manifold_builder`、仿真数据和历史 CSV 完成兼容迁移之前，不
-删除这些外部字段。
+`index,xi_x,...,xi_rz`；这里整组六维 `xi_*` 数值就是上文的
+$\xi^{\mathrm{raw}}_{\mathrm{FM}}$。`metadata.yaml` 使用 canonical male/female 名称
+说明该别名。在 `contact_manifold_builder`、仿真数据和历史 CSV 完成兼容迁移之前，
+不删除这些外部字段。
 
-### 9.2 代码与接口边界
+仿真 `contact_peg_poses.csv` 记录的是 robot-base 下的 male pose。若以李代数坐标
+保存，应记为
+
+$$
+\xi^{\mathrm{raw}}_{\mathrm{BM}}
+=
+\operatorname{Log}\left({}^{\mathrm B}_{\mathrm M}T\right)^\vee,
+$$
+
+不能把它直接称为 female-relative 接触流形坐标
+$\xi^{\mathrm{raw}}_{\mathrm{FM}}$。只有经过
+$({}^{\mathrm B}_{\mathrm F}T)^{-1}{}^{\mathrm B}_{\mathrm M}T$ 变换后，才得到 female
+frame 下的流形观测。
+
+### 9.4 代码与接口边界
 
 - C++ 变换变量统一使用 `transform_<reference>_<body>`；局部上下文不足时不得只写
   `target_transform` 或 `error_transform`。
@@ -927,7 +1209,11 @@ schema v2 的配置迁移如下：
 4. 接口对准：
 
    $$
-   {}^{\mathrm F}_{\mathrm M}T=I.
+   {}^{\mathrm F}_{\mathrm M}T
+   =
+   {}^{\mathrm F}_{\mathrm M}T^\star
+   \Longleftrightarrow
+   {}^{\mathrm G}_{\mathrm M}T=I.
    $$
 
 5. wrench/twist 功率不变：
@@ -946,5 +1232,5 @@ schema v2 的配置迁移如下：
 - Kevin M. Lynch and Frank C. Park, [*Modern Robotics: Mechanics, Planning,
   and Control*](https://hades.mech.northwestern.edu/images/0/0c/MR-tablet-v2.pdf).
 - [Kim 等，*Impedance Control Design Framework Using Commutative Map Between
-  SE(3) and se(3)*](<../ref/Kim 等 - Impedance Control Design Framework Using Commutative Map Between SE(3) and se(3).pdf>).
-- [任启明，《面向空间在轨装配的几何柔顺控制与轨迹规划方法研究》](<../ref/任启明论文终稿.pdf>).
+  SE(3) and se(3)*](<../ref/ref_paper/Kim 等 - Impedance Control Design Framework Using Commutative Map Between SE(3) and se(3).pdf>).
+- [任启明，《面向空间在轨装配的几何柔顺控制与轨迹规划方法研究》](<../ref/ref_paper/任启明论文终稿.pdf>).
