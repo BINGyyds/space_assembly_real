@@ -194,19 +194,12 @@ online_contact_manifold:
 
   # 接近阶段直接复用 trajectory/profiles/benchmark；检测到首次接触后切换探索。
 
-  # 接触探索阶段
-  exploration_z: 0.0
-  exploration_radius: 0.005
-  exploration_revolutions: 2.0
-  exploration_rotation_amplitude_deg: [1.0, 1.0, 2.0]
-  # 完整跑满探索轨迹后再配准，避免最先出现的局部接触点主导估计。
-  exploration_duration: 20.0
-  exploration_waypoints: 80
+  # 接触探索阶段直接复用离线正式采集profile的固定seed第0个episode；
+  # 在线只覆盖episodes=1，不在这里重复维护半径、频率、Z和姿态参数。
+  exploration_profile: spiral_collection_experiment
 
-  # 在线观测去重与配准求解
+  # 在线观测使用与离线相同的唯一源帧、接触判定和1--3 N力范围。
   registration_observations: 120
-  dedup_translation: 0.0002
-  dedup_rotation_deg: 0.1
   registration_iterations: 50
 
   # 配准结果应用

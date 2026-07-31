@@ -116,7 +116,10 @@ tools/start_contact_manifold_task.sh bias_id:=B11
 脚本同时启动轨迹记录器，整轮只创建一个 `experiment_B11` 目录；不要再单独运行
 `record_trajectory_tracking.sh`。`trajectory_segments.csv` 给出 approach、explore、
 insert 在统一时间轴上的起点。接近段直接复用 benchmark profile，首次接触后才切换
-到探索轨迹。
+到探索轨迹。在线探索直接复用 `spiral_collection_experiment` 的第0个固定seed
+episode，只把episode数量覆盖为1；首次接触后先退回该profile的预接近位，再执行
+接近和20 s探索。有效观测与离线采集同样仅取探索窗口内的唯一源帧和1--3 N
+接触力范围。
 
 估计节点日志中的 `initial_female_error` 是该相机偏差换算到 female 局部坐标后的
 六维初值误差。B00--B12中的最大xy误差约9.86 mm，因此在线xy修正限幅为12 mm。

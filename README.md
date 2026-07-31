@@ -176,6 +176,9 @@ tools/start_contact_manifold_task.sh bias_id:=B11
 该命令只生成一个 `experiment_B11` 数据目录；approach、explore 和 insert
 共用连续时间轴，分段起点记录在 `trajectory_segments.csv`。接近段直接复用
 benchmark profile，因此接触前的目标轨迹、Bxx 偏差和控制链与 benchmark 一致。
+首次接触后，在线探索复用 `spiral_collection_experiment` 的固定seed第0个episode，
+只将episode数量覆盖为1；它会先回到该profile的预接近位，再执行接近和20 s探索，
+运动幅度、频率、Z过程、姿态激励及有效样本窗口均与离线单轮采集一致。
 
 ## Reset Home
 

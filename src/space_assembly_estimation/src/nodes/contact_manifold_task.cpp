@@ -19,6 +19,7 @@
 #include <std_msgs/String.h>
 
 #include <space_assembly_runtime/contact_manifold.h>
+#include <space_assembly_runtime/trajectory.h>
 
 #include "space_assembly_estimation/contact_manifold.h"
 #include "space_assembly_estimation/registration.h"
@@ -36,39 +37,27 @@ constexpr double kDegreesToRadians = kPi / 180.0;
 
 struct TaskConfig {
   std::string manifold_path;
-  double exploration_z = 0.0;
-  double exploration_radius = 0.005;
-  double exploration_revolutions = 2.0;
-  Eigen::Vector3d exploration_rotation_amplitude =
-      Eigen::Vector3d(1.0, 1.0, 2.0) * kDegreesToRadians;
-  double exploration_duration = 20.0;
-  std::size_t exploration_waypoints = 80U;
+  std::string exploration_profile = "spiral_collection_experiment";
+  double trajectory_start_delay = 0.1;
+  double preapproach_z = 0.10;
+  double transfer_min_duration = 2.0;
+  double transfer_max_duration = 20.0;
+  double transfer_max_translation_speed = 0.03;
+  double transfer_max_rotation_speed = 0.30;
+  double approach_duration = 5.0;
+  double stage1_duration = 12.0;
+  double stage2_duration = 8.0;
+  double max_observation_force_norm = 3.0;
   std::size_t registration_observations = 120U;
-  double dedup_translation = 0.0002;
-  double dedup_rotation = 0.1 * kDegreesToRadians;
   estimation::RegistrationOptions registration;
   estimation::CorrectionOptions correction;
   double insertion_z = -0.03;
   double insertion_duration = 5.0;
-};
 
-std::vector<double> requiredVector(const ros::NodeHandle &node,
-                                   const std::string &name,
-                                   std::size_t expected_size) {
-  std::vector<double> values;
-  if (!node.getParam(name, values) || values.size() != expected_size) {
-    throw std::runtime_error(node.getNamespace() + "/" + name +
-                             " must contain " + std::to_string(expected_size) +
-                             " values");
+  double explorationDuration() const {
+    return stage1_duration + stage2_duration;
   }
-  for (double value : values) {
-    if (!std::isfinite(value)) {
-      throw std::runtime_error(node.getNamespace() + "/" + name +
-                               " must contain finite values");
-    }
-  }
-  return values;
-}
+};
 
 TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
                           const ros::NodeHandle &experiment_root) {
@@ -80,25 +69,40 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
         "online_contact_manifold/manifold_path is missing");
   }
 
-  node.param("exploration_z", config.exploration_z, config.exploration_z);
-  node.param("exploration_radius", config.exploration_radius,
-             config.exploration_radius);
-  node.param("exploration_revolutions", config.exploration_revolutions,
-             config.exploration_revolutions);
-  node.param("exploration_duration", config.exploration_duration,
-             config.exploration_duration);
-  int exploration_waypoints = static_cast<int>(config.exploration_waypoints);
-  node.param("exploration_waypoints", exploration_waypoints,
-             exploration_waypoints);
+  node.param<std::string>("exploration_profile", config.exploration_profile,
+                          config.exploration_profile);
+  const ros::NodeHandle planner_node(experiment_root, "trajectory/planner");
+  planner_node.param("trajectory_start_delay", config.trajectory_start_delay,
+                     config.trajectory_start_delay);
+  const ros::NodeHandle spiral_node(experiment_root,
+                                    "trajectory/profiles/" +
+                                        config.exploration_profile + "/spiral");
+  spiral_node.param("preapproach_z", config.preapproach_z,
+                    config.preapproach_z);
+  spiral_node.param("transfer_min_duration", config.transfer_min_duration,
+                    config.transfer_min_duration);
+  spiral_node.param("transfer_max_duration", config.transfer_max_duration,
+                    config.transfer_max_duration);
+  spiral_node.param("transfer_max_translation_speed",
+                    config.transfer_max_translation_speed,
+                    config.transfer_max_translation_speed);
+  spiral_node.param("transfer_max_rotation_speed",
+                    config.transfer_max_rotation_speed,
+                    config.transfer_max_rotation_speed);
+  spiral_node.param("approach_duration", config.approach_duration,
+                    config.approach_duration);
+  spiral_node.param("stage1_duration", config.stage1_duration,
+                    config.stage1_duration);
+  spiral_node.param("stage2_duration", config.stage2_duration,
+                    config.stage2_duration);
+  const ros::NodeHandle offline_node(experiment_root,
+                                     "offline_contact_manifold");
+  offline_node.param("max_sample_force_norm", config.max_observation_force_norm,
+                     config.max_observation_force_norm);
   int registration_observations =
       static_cast<int>(config.registration_observations);
   node.param("registration_observations", registration_observations,
              registration_observations);
-  node.param("dedup_translation", config.dedup_translation,
-             config.dedup_translation);
-  double dedup_rotation_degrees = config.dedup_rotation / kDegreesToRadians;
-  node.param("dedup_rotation_deg", dedup_rotation_degrees,
-             dedup_rotation_degrees);
   int registration_iterations =
       static_cast<int>(config.registration.iterations);
   node.param("registration_iterations", registration_iterations,
@@ -115,30 +119,25 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   node.param("insertion_duration", config.insertion_duration,
              config.insertion_duration);
 
-  const std::vector<double> rotation_amplitude_degrees =
-      requiredVector(node, "exploration_rotation_amplitude_deg", 3U);
-  config.exploration_rotation_amplitude =
-      Eigen::Vector3d(rotation_amplitude_degrees[0],
-                      rotation_amplitude_degrees[1],
-                      rotation_amplitude_degrees[2]) *
-      kDegreesToRadians;
-  if (exploration_waypoints <= 0 || registration_observations <= 0 ||
-      registration_iterations <= 0) {
+  if (registration_observations <= 0 || registration_iterations <= 0) {
     throw std::runtime_error("online contact manifold counts must be positive");
   }
-  config.exploration_waypoints =
-      static_cast<std::size_t>(exploration_waypoints);
   config.registration_observations =
       static_cast<std::size_t>(registration_observations);
-  config.dedup_rotation = dedup_rotation_degrees * kDegreesToRadians;
   config.registration.iterations =
       static_cast<std::size_t>(registration_iterations);
   config.correction.max_rotation = max_rotation_degrees * kDegreesToRadians;
 
-  if (config.manifold_path.empty() || config.exploration_duration <= 0.0 ||
-      config.insertion_duration <= 0.0 || config.exploration_radius <= 0.0 ||
-      config.exploration_revolutions <= 0.0 || config.dedup_translation < 0.0 ||
-      config.dedup_rotation < 0.0 || config.correction.alpha <= 0.0 ||
+  if (config.manifold_path.empty() || config.exploration_profile.empty() ||
+      config.trajectory_start_delay < 0.0 || config.preapproach_z <= 0.0 ||
+      config.transfer_min_duration <= 0.0 ||
+      config.transfer_max_duration < config.transfer_min_duration ||
+      config.transfer_max_translation_speed <= 0.0 ||
+      config.transfer_max_rotation_speed <= 0.0 ||
+      config.approach_duration <= 0.0 || config.stage1_duration <= 0.0 ||
+      config.stage2_duration <= 0.0 ||
+      config.max_observation_force_norm <= 0.0 ||
+      config.insertion_duration <= 0.0 || config.correction.alpha <= 0.0 ||
       config.correction.alpha > 1.0 ||
       config.correction.max_translation < 0.0 ||
       config.correction.max_rotation < 0.0) {
@@ -273,7 +272,7 @@ private:
     }
     const double elapsed =
         (ros::WallTime::now() - exploration_start_time_).toSec();
-    if (elapsed < config_.exploration_duration) {
+    if (elapsed < config_.explorationDuration()) {
       return;
     }
     if (observations_.size() < config_.registration_observations) {
@@ -314,20 +313,20 @@ private:
          message->source_frame_number == last_contact_source_frame_)) {
       return;
     }
+    const ros::WallTime now = ros::WallTime::now();
+    if (now < exploration_start_time_ ||
+        (now - exploration_start_time_).toSec() >=
+            config_.explorationDuration() ||
+        message->force_norm < message->on_threshold ||
+        message->force_norm > config_.max_observation_force_norm) {
+      return;
+    }
     last_contact_source_frame_ = message->source_frame_number;
     has_last_contact_source_frame_ = true;
 
     const Eigen::Matrix4d observation =
-        latest_transform_base_attachment_ *
+        transformations::transformFromPose(message->paired_tcp_pose.pose) *
         docking_interface_.transform_attachment_male;
-    if (!observations_.empty()) {
-      const lie::Vector6d delta =
-          lie::logTransform(observations_.back().inverse() * observation);
-      if (delta.head<3>().norm() < config_.dedup_translation &&
-          delta.tail<3>().norm() < config_.dedup_rotation) {
-        return;
-      }
-    }
     observations_.push_back(observation);
     ROS_INFO_STREAM_THROTTLE(1.0, "contact_manifold_task: observations "
                                       << observations_.size() << "/"
@@ -338,38 +337,37 @@ private:
     observations_.clear();
     has_last_contact_source_frame_ = false;
     registration_started_ = false;
-    estimation::TransformVector targets;
-    std::vector<double> durations;
-    targets.reserve(config_.exploration_waypoints);
-    durations.reserve(config_.exploration_waypoints);
-    const double segment_duration =
-        config_.exploration_duration /
-        static_cast<double>(config_.exploration_waypoints);
-    for (std::size_t index = 1U; index <= config_.exploration_waypoints;
-         ++index) {
-      const double progress =
-          static_cast<double>(index) /
-          static_cast<double>(config_.exploration_waypoints);
-      const double phase =
-          2.0 * kPi * config_.exploration_revolutions * progress;
-      const double radius = config_.exploration_radius * progress;
-      Eigen::Vector3d rotation_vector;
-      rotation_vector << config_.exploration_rotation_amplitude.x() *
-                             std::sin(phase),
-          config_.exploration_rotation_amplitude.y() *
-              std::sin(phase + 2.0 * kPi / 3.0),
-          config_.exploration_rotation_amplitude.z() *
-              std::sin(phase + 4.0 * kPi / 3.0);
-      const Eigen::Matrix4d transform_female_male =
-          malePose(radius * std::cos(phase), radius * std::sin(phase),
-                   config_.exploration_z, rotation_vector);
-      targets.push_back(
-          attachmentTarget(transform_base_female_, transform_female_male));
-      durations.push_back(segment_duration);
-    }
-    publishMotion("contact_manifold_explore", targets, durations);
-    exploration_start_time_ = ros::WallTime::now();
+
+    space_assembly_msgs::TrajectoryCommand command;
+    command.header.stamp = ros::Time::now();
+    command.header.frame_id = robot_profile_.base_frame_id;
+    command.command_id = "contact_manifold_explore";
+    command.mode = space_assembly_msgs::TrajectoryCommand::MODE_PROFILE;
+    command.profile_name = config_.exploration_profile;
+    command.bias_id = bias_id_;
+    command.spiral_episode_count = 1U;
+    command.hold_last_point = true;
+    command_publisher_.publish(command);
+
+    const Eigen::Matrix4d preapproach = attachmentTarget(
+        transform_base_female_, malePose(0.0, 0.0, config_.preapproach_z));
+    const double transfer_duration =
+        space_assembly_runtime::adaptiveQuinticDuration(
+            latest_transform_base_attachment_, preapproach,
+            config_.transfer_min_duration, config_.transfer_max_duration,
+            config_.transfer_max_translation_speed,
+            config_.transfer_max_rotation_speed);
+    exploration_start_time_ =
+        ros::WallTime::now() +
+        ros::WallDuration(config_.trajectory_start_delay + transfer_duration +
+                          config_.approach_duration);
     setPhase(Phase::kExplore);
+    ROS_INFO_STREAM("contact_manifold_task: online probe reuses `"
+                    << config_.exploration_profile
+                    << "` episode 0, observation window starts in "
+                    << config_.trajectory_start_delay + transfer_duration +
+                           config_.approach_duration
+                    << " s");
   }
 
   void runRegistration() {

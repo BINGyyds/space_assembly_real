@@ -127,6 +127,7 @@ private:
     state.force_norm = output.force_norm;
     state.on_threshold = output.on_threshold;
     state.off_threshold = output.off_threshold;
+    state.paired_tcp_pose = message->paired_tcp_pose;
     state_publisher_.publish(state);
     last_valid_header_ = message->header;
     last_valid_source_frame_number_ = output.source_frame_number;

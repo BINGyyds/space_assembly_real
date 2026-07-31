@@ -10,3 +10,5 @@ bool falling_edge
 float64 force_norm
 float64 on_threshold
 float64 off_threshold
+# 触发本状态的力帧所配对的精确 TCP 位姿。
+geometry_msgs/PoseStamped paired_tcp_pose

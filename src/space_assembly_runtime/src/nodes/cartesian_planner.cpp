@@ -281,6 +281,13 @@ private:
             configured_profile["mode"].as<std::string>() ==
                 "spiral_exploration";
         request.profile = YAML::Clone(configured_profile);
+        if (message->spiral_episode_count > 0U) {
+          if (!spiral_collection_profile) {
+            throw std::runtime_error(
+                "spiral_episode_count requires a spiral_exploration profile");
+          }
+          request.profile["spiral"]["episodes"] = message->spiral_episode_count;
+        }
         if (profile_name == "benchmark") {
           const BenchmarkTrajectoryPlan benchmark_plan =
               benchmarkTrajectoryPlan(request.profile, message->bias_id);
@@ -290,9 +297,9 @@ private:
                           << benchmark_plan.bias_id << ", command_offset_base=["
                           << benchmark_plan.command_offset_base.transpose()
                           << "] m");
-        } else if (!message->bias_id.empty()) {
-          throw std::runtime_error(
-              "bias_id is only supported by the benchmark profile");
+        } else if (!message->bias_id.empty() && !spiral_collection_profile) {
+          throw std::runtime_error("bias_id is only supported by benchmark and "
+                                   "spiral_exploration profiles");
         }
         if (spiral_collection_profile) {
           if (!docking_interface_.complete()) {
@@ -304,14 +311,32 @@ private:
           request.spiral_interface_frames_configured = true;
           request.transform_attachment_male =
               docking_interface_.transform_attachment_male;
-          request.transform_base_female =
+          const Eigen::Matrix4d taught_transform_base_female =
               contact_manifold::deriveBaseFemaleTransform(
                   transform_base_aligned_attachment_,
                   docking_interface_.transform_attachment_male);
+          request.transform_base_female = taught_transform_base_female;
+          if (!message->bias_id.empty()) {
+            std::string resolved_bias_id;
+            Eigen::Matrix4d transform_base_bias = Eigen::Matrix4d::Identity();
+            std::string detail;
+            if (!contact_manifold::loadBenchmarkBiasTransform(
+                    ros::NodeHandle(kExperimentConfigRoot),
+                    robot_profile_.base_frame_id,
+                    transform_base_aligned_attachment_, message->bias_id,
+                    &resolved_bias_id, &transform_base_bias, &detail)) {
+              throw std::runtime_error("cartesian_planner: " + detail);
+            }
+            request.transform_base_female =
+                transform_base_bias * taught_transform_base_female;
+            ROS_INFO_STREAM("cartesian_planner: applied spiral camera bias="
+                            << resolved_bias_id);
+          }
         }
-      } else if (!message->bias_id.empty()) {
+      } else if (!message->bias_id.empty() ||
+                 message->spiral_episode_count > 0U) {
         throw std::runtime_error(
-            "bias_id requires mode=profile and profile_name=benchmark");
+            "bias_id and spiral_episode_count require mode=profile");
       }
 
       const space_assembly_runtime::CartesianTrajectoryBuilder builder(

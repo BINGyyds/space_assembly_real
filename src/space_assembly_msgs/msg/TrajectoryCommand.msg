@@ -11,6 +11,8 @@ uint8 mode
 string profile_name
 # benchmark profile 可选的固定虚拟相机观测偏置；空字符串使用配置中的默认偏置。
 string bias_id
+# spiral_exploration profile 的 episode 覆盖值；0 表示使用 profile 配置。
+uint32 spiral_episode_count
 
 uint8 TARGET_TYPE_ABSOLUTE=0
 uint8 TARGET_TYPE_RELATIVE_TO_CURRENT_TCP=1
