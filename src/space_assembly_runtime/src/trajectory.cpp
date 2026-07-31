@@ -782,6 +782,7 @@ namespace transformations = space_assembly_common::transformations;
 constexpr double kPi = 3.14159265358979323846;
 
 struct SpiralOptions {
+  bool start_from_current_pose = false;
   double preapproach_z = 0.10;
   double sample_start_z = 0.01;
   double transfer_min_duration = 2.0;
@@ -822,6 +823,8 @@ SpiralOptions parseOptions(const CartesianTrajectoryBuilderConfig &config,
         "spiral_exploration profile requires a `spiral` map");
   }
   SpiralOptions output;
+  output.start_from_current_pose = yamlBoolOrDefault(
+      spiral, "start_from_current_pose", output.start_from_current_pose);
   output.preapproach_z =
       yamlDoubleOrDefault(spiral, "preapproach_z", output.preapproach_z);
   output.sample_start_z =
@@ -1019,10 +1022,17 @@ void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
       options.stage1_duration + options.stage2_duration;
   const Eigen::Matrix4d transform_male_attachment =
       transform_attachment_male.inverse();
+  // Online probing starts at the detected contact pose. Treat the current
+  // male pose as a local probe frame so the first generated point is exactly
+  // continuous with the active controller reference.
+  const Eigen::Matrix4d transform_base_probe =
+      options.start_from_current_pose
+          ? (start_transform * transform_attachment_male).eval()
+          : transform_base_female;
   const auto centeredAttachmentTransform = [&](double z) -> Eigen::Matrix4d {
     Eigen::Matrix4d relative = Eigen::Matrix4d::Identity();
     relative(2, 3) = z;
-    return (transform_base_female * relative * transform_male_attachment)
+    return (transform_base_probe * relative * transform_male_attachment)
         .eval();
   };
 
@@ -1030,24 +1040,26 @@ void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
       centeredAttachmentTransform(options.preapproach_z);
   const Eigen::Matrix4d sample_start_transform =
       centeredAttachmentTransform(options.sample_start_z);
-  const double transfer_duration = adaptiveQuinticDuration(
-      start_transform, preapproach_transform, options.transfer_min_duration,
-      options.transfer_max_duration, options.transfer_max_translation_speed,
-      options.transfer_max_rotation_speed);
-  const DecoupledTrajectory entry_trajectory(
-      {start_transform, preapproach_transform, sample_start_transform},
-      {transfer_duration, options.approach_duration});
-  const double entry_duration = entry_trajectory.duration();
-  const std::size_t entry_steps =
-      static_cast<std::size_t>(std::ceil(entry_duration / options.dt));
-  for (std::size_t index = 0; index < entry_steps; ++index) {
-    const double time =
-        std::min(entry_duration, static_cast<double>(index) * options.dt);
-    trajectory->points.push_back(
-        makeTrajectoryPoint(time, entry_trajectory.sample(time)));
+  double trajectory_time = 0.0;
+  if (!options.start_from_current_pose) {
+    const double transfer_duration = adaptiveQuinticDuration(
+        start_transform, preapproach_transform, options.transfer_min_duration,
+        options.transfer_max_duration, options.transfer_max_translation_speed,
+        options.transfer_max_rotation_speed);
+    const DecoupledTrajectory entry_trajectory(
+        {start_transform, preapproach_transform, sample_start_transform},
+        {transfer_duration, options.approach_duration});
+    const double entry_duration = entry_trajectory.duration();
+    const std::size_t entry_steps =
+        static_cast<std::size_t>(std::ceil(entry_duration / options.dt));
+    for (std::size_t index = 0; index < entry_steps; ++index) {
+      const double time =
+          std::min(entry_duration, static_cast<double>(index) * options.dt);
+      trajectory->points.push_back(
+          makeTrajectoryPoint(time, entry_trajectory.sample(time)));
+    }
+    trajectory_time = entry_duration;
   }
-
-  double trajectory_time = entry_duration;
   const std::size_t exploration_steps =
       static_cast<std::size_t>(std::ceil(exploration_duration / options.dt));
   for (std::size_t episode = 0; episode < options.episodes; ++episode) {
@@ -1066,7 +1078,7 @@ void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
                          static_cast<double>(index) * options.dt);
       times.push_back(time);
       const Eigen::Matrix4d transform_base_male = sampleTransform(
-          transform_base_female, options, time, episode_parameter);
+          transform_base_probe, options, time, episode_parameter);
       transforms.push_back(transform_base_male * transform_male_attachment);
     }
 
@@ -1109,13 +1121,13 @@ void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
     trajectory_time += exploration_duration;
 
     const Eigen::Matrix4d terminal_male =
-        sampleTransform(transform_base_female, options, exploration_duration,
+        sampleTransform(transform_base_probe, options, exploration_duration,
                         episode_parameter);
     Eigen::Matrix4d retracted_relative =
-        transform_base_female.inverse() * terminal_male;
+        transform_base_probe.inverse() * terminal_male;
     retracted_relative(2, 3) = options.sample_start_z;
     const Eigen::Matrix4d retracted_transform =
-        transform_base_female * retracted_relative * transform_male_attachment;
+        transform_base_probe * retracted_relative * transform_male_attachment;
     const DecoupledTrajectory recovery_trajectory(
         {transforms.back(), retracted_transform, sample_start_transform},
         {options.retract_duration, options.recenter_duration});

@@ -95,6 +95,7 @@ struct TaskConfig {
   TaskMethod method = TaskMethod::kProposed;
   std::string manifold_path;
   std::string exploration_profile = "online_contact_probe";
+  bool exploration_starts_from_current_pose = false;
   double observation_duration = 3.0;
   double trajectory_start_delay = 0.1;
   double preapproach_z = 0.10;
@@ -113,9 +114,6 @@ struct TaskConfig {
   estimation::CorrectionOptions correction;
   double insertion_z = -0.03;
   estimation::WrenchReferenceConfig wrench_reference;
-  double paper_retract_distance = 0.003;
-  double paper_retract_duration = 1.0;
-  double paper_align_duration = 2.0;
   double paper_insertion_duration = 5.0;
 };
 
@@ -147,6 +145,9 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   const ros::NodeHandle spiral_node(experiment_root,
                                     "trajectory/profiles/" +
                                         config.exploration_profile + "/spiral");
+  spiral_node.param("start_from_current_pose",
+                    config.exploration_starts_from_current_pose,
+                    config.exploration_starts_from_current_pose);
   spiral_node.param("preapproach_z", config.preapproach_z,
                     config.preapproach_z);
   spiral_node.param("transfer_min_duration", config.transfer_min_duration,
@@ -198,12 +199,6 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   proposed_node.param("insertion_duration",
                       config.wrench_reference.axial_duration,
                       config.wrench_reference.axial_duration);
-  paper_node.param("retract_distance", config.paper_retract_distance,
-                   config.paper_retract_distance);
-  paper_node.param("retract_duration", config.paper_retract_duration,
-                   config.paper_retract_duration);
-  paper_node.param("align_duration", config.paper_align_duration,
-                   config.paper_align_duration);
   paper_node.param("insertion_duration", config.paper_insertion_duration,
                    config.paper_insertion_duration);
 
@@ -296,9 +291,6 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
       config.coverage_translation_scale <= 0.0 ||
       config.coverage_rotation_scale <= 0.0 ||
       config.wrench_reference.axial_duration <= 0.0 ||
-      config.paper_retract_distance <= 0.0 ||
-      config.paper_retract_duration <= 0.0 ||
-      config.paper_align_duration <= 0.0 ||
       config.paper_insertion_duration <= 0.0 ||
       config.correction.alpha <= 0.0 || config.correction.alpha > 1.0 ||
       config.correction.max_translation < 0.0 ||
@@ -530,26 +522,27 @@ private:
     command_publisher_.publish(command);
     publishInactiveReference();
 
-    const Eigen::Matrix4d preapproach = attachmentTarget(
-        transform_base_female_, malePose(0.0, 0.0, config_.preapproach_z));
-    const double transfer_duration =
-        space_assembly_runtime::adaptiveQuinticDuration(
-            latest_transform_base_attachment_, preapproach,
-            config_.transfer_min_duration, config_.transfer_max_duration,
-            config_.transfer_max_translation_speed,
-            config_.transfer_max_rotation_speed);
-    exploration_start_time_ =
-        ros::WallTime::now() +
-        ros::WallDuration(config_.trajectory_start_delay + transfer_duration +
-                          config_.approach_duration);
+    double observation_start_delay = config_.trajectory_start_delay;
+    if (!config_.exploration_starts_from_current_pose) {
+      const Eigen::Matrix4d preapproach = attachmentTarget(
+          transform_base_female_, malePose(0.0, 0.0, config_.preapproach_z));
+      const double transfer_duration =
+          space_assembly_runtime::adaptiveQuinticDuration(
+              latest_transform_base_attachment_, preapproach,
+              config_.transfer_min_duration, config_.transfer_max_duration,
+              config_.transfer_max_translation_speed,
+              config_.transfer_max_rotation_speed);
+      observation_start_delay += transfer_duration + config_.approach_duration;
+    }
+    exploration_start_time_ = ros::WallTime::now() +
+                              ros::WallDuration(observation_start_delay);
     setPhase(Phase::kExplore);
     ROS_INFO_STREAM("contact_manifold_task: method="
                     << taskMethodName(config_.method) << " uses `"
                     << config_.exploration_profile << "` for "
                     << config_.observation_duration
                     << " s, observation window starts in "
-                    << config_.trajectory_start_delay + transfer_duration +
-                           config_.approach_duration
+                    << observation_start_delay
                     << " s");
   }
 
@@ -616,21 +609,13 @@ private:
   }
 
   void startPaperInsertion() {
-    const Eigen::Matrix4d transform_base_actual_male =
-        latest_transform_base_attachment_ *
-        docking_interface_.transform_attachment_male;
-    const Eigen::Matrix4d transform_female_actual_male =
-        transform_base_female_.inverse() * transform_base_actual_male;
-    Eigen::Matrix4d retract_male = transform_female_actual_male;
-    retract_male(2, 3) += config_.paper_retract_distance;
-    const Eigen::Matrix4d aligned_male = malePose(0.0, 0.0, retract_male(2, 3));
     const Eigen::Matrix4d inserted_male =
         malePose(0.0, 0.0, config_.insertion_z);
 
     space_assembly_msgs::TrajectoryCommand command;
     command.header.stamp = ros::Time::now();
     command.header.frame_id = robot_profile_.base_frame_id;
-    command.command_id = "paper_retract_align_insert";
+    command.command_id = "paper_direct_insert";
     command.mode = space_assembly_msgs::TrajectoryCommand::MODE_MULTI_CARTESIAN;
     command.target_type =
         space_assembly_msgs::TrajectoryCommand::TARGET_TYPE_ABSOLUTE;
@@ -642,25 +627,18 @@ private:
       waypoint.duration_from_previous = ros::Duration(duration);
       command.waypoints.push_back(waypoint);
     };
-    append_waypoint(attachmentTarget(transform_base_female_, retract_male),
-                    config_.paper_retract_duration);
-    append_waypoint(attachmentTarget(transform_base_female_, aligned_male),
-                    config_.paper_align_duration);
     append_waypoint(attachmentTarget(transform_base_female_, inserted_male),
                     config_.paper_insertion_duration);
     command_publisher_.publish(command);
     paper_insertion_end_time_ =
         ros::WallTime::now() +
-        ros::WallDuration(
-            config_.trajectory_start_delay + config_.paper_retract_duration +
-            config_.paper_align_duration + config_.paper_insertion_duration);
+        ros::WallDuration(config_.trajectory_start_delay +
+                          config_.paper_insertion_duration);
     setPhase(Phase::kPaperInsert);
     publishInactiveReference(true);
     ROS_INFO_STREAM("contact_manifold_task: "
                     << taskMethodName(config_.method)
-                    << " follows registration with retract "
-                    << config_.paper_retract_distance
-                    << " m, in-plane alignment and compliant insertion");
+                    << " follows registration with direct compliant insertion");
   }
 
   void
@@ -802,7 +780,7 @@ private:
       message.data = "explore";
       break;
     case Phase::kPaperInsert:
-      message.data = "paper_retract_align_insert";
+      message.data = "paper_direct_insert";
       break;
     case Phase::kGuide:
       message.data = "wrench_guide";

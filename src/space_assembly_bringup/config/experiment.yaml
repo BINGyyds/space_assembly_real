@@ -168,14 +168,15 @@ trajectory:
         random_phase: true
         amplitude_jitter_ratio: 0.2
 
-    # 在线单次配准探测：沿用离线单轮的空间幅值、固定seed随机相位和jitter，
-    # 仅将有效探索窗口压缩为1.2 s + 1.8 s。任务节点在3 s末立即接管轨迹。
+    # 在线单次配准探测：首次接触位姿即为probe原点，不重复预接近/接近；
+    # 保持当前接触深度做横向和姿态探索，3 s末由任务节点接管轨迹。
     online_contact_probe:
       mode: spiral_exploration
       spiral:
         trajectory_dt: 0.02
+        start_from_current_pose: true
         preapproach_z: 0.10
-        sample_start_z: 0.01
+        sample_start_z: 0.0
         transfer_min_duration: 2.0
         transfer_max_duration: 20.0
         transfer_max_translation_speed: 0.03
@@ -186,7 +187,7 @@ trajectory:
         episode_phase_step: 0.0
         stage1_duration: 1.2
         stage2_duration: 1.8
-        stage1_z: 0.001
+        stage1_z: 0.0
         stage2_z: 0.0
         stage1_radius: 0.01
         stage2_radius: 0.005
@@ -206,14 +207,15 @@ trajectory:
         random_phase: true
         amplitude_jitter_ratio: 0.2
 
-    # Negi et al.论文对照：三个时长模式共用同一条10 s轨迹前缀，4 s达到
-    # 较深插入层，之后用较小幅值继续探索；任务节点在6/8/10 s处接管。
+    # Negi et al.论文对照：首次接触位姿即为probe原点，三个时长模式共用
+    # 同一条10 s横向/姿态探索前缀；任务节点在6/8/10 s处接管。
     paper_contact_probe:
       mode: spiral_exploration
       spiral:
         trajectory_dt: 0.02
+        start_from_current_pose: true
         preapproach_z: 0.10
-        sample_start_z: 0.01
+        sample_start_z: 0.0
         transfer_min_duration: 2.0
         transfer_max_duration: 20.0
         transfer_max_translation_speed: 0.03
@@ -224,7 +226,7 @@ trajectory:
         episode_phase_step: 0.0
         stage1_duration: 4.0
         stage2_duration: 6.0
-        stage1_z: 0.001
+        stage1_z: 0.0
         stage2_z: 0.0
         stage1_radius: 0.01
         stage2_radius: 0.005
@@ -299,10 +301,7 @@ online_contact_manifold:
     # 论文仅说明固定点数时间降采样但未公开点数；本平台统一取60点。
     exploration_profile: paper_contact_probe
     registration_observations: 60
-    # 配准后执行：小回撤 -> 恒定插入深度的平面对齐 -> 柔顺插入。
-    retract_distance: 0.003
-    retract_duration: 1.0
-    align_duration: 2.0
+    # 配准后从当前接触位姿直接运动到修正后的插入目标。
     insertion_duration: 5.0
 
 # =============================================================================
