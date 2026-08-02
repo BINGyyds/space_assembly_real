@@ -9,8 +9,8 @@ namespace space_assembly_estimation {
 struct WrenchReferenceConfig {
   Eigen::Vector2d force_velocity_gain = Eigen::Vector2d::Constant(0.04);
   Eigen::Vector3d moment_velocity_gain = Eigen::Vector3d::Constant(5.0);
-  double force_sign = -1.0;
-  double moment_sign = -1.0;
+  double force_sign = 1.0;
+  double moment_sign = 1.0;
   space_assembly_common::lie_group::Vector6d wrench_deadzone =
       space_assembly_common::lie_group::Vector6d::Zero();
   space_assembly_common::lie_group::Vector6d wrench_limit =

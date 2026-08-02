@@ -269,10 +269,15 @@ $S_w=E_a^\top E_a=\operatorname{diag}(1,1,0,1,1,1)$。
 局部参考率写成
 
 $$
-v_{r,xy}=\operatorname{sat}\!\left(-A_f\widetilde f_{xy}\right),
+v_{r,xy}=\operatorname{sat}\!\left(A_f\widetilde f_{xy}\right),
 \qquad
-\omega_r=\operatorname{sat}\!\left(-A_n\widetilde n\right).
+\omega_r=\operatorname{sat}\!\left(A_n\widetilde n\right).
 $$
+
+这里 $F_{\mathrm{ext}}$ 统一定义为环境作用在机器人male端上的外部wrench。真机
+`contact_wrench` 采用该约定，因此迁移率取正号；若仿真传感器输出相反的
+robot-on-environment wrench，应在仿真输入边界先翻转为同一约定，不能把仿真传感器
+符号直接复用到真机参考生成器。
 
 轴向参考由独立五次轨迹 $z_r(t)$ 给定；$f_z$ 不产生横向或姿态参考修正，也不调节
 轴向进度。外层算法的跨平台输出止于 $T_r,V_r$。仿真由 torque-level SE(3)
@@ -298,7 +303,7 @@ $$
 在固定接触模式、小跟踪误差下采用局部准静态近似
 
 $$
-w_a \approx K_c\,\delta x_a,
+w_a \approx -K_c\,\delta x_a,
 $$
 
 其中 $\delta x_a$ 的正方向定义为“当前参考相对局部正确参考的误差”，$K_c$ 是任务
@@ -306,7 +311,7 @@ $$
 $K_c=K_c^\top\succ0$、$A=A^\top\succ0$，且实现符号与该误差方向一致，则
 
 $$
-\dot{\delta x}_a=-Aw_a.
+\dot{\delta x}_a=Aw_a.
 $$
 
 定义局部接触能量
