@@ -173,7 +173,7 @@ tools/start_control_stack.sh admittance_algorithm:=se3
 tools/start_contact_manifold_task.sh method:=proposed bias_id:=B11
 
 # 论文流程对照分别运行6/8/10 s观测组，例如：
-tools/start_contact_manifold_task.sh method:=paper_6s bias_id:=B11
+tools/start_contact_manifold_task.sh method:=paper_10s bias_id:=B11
 ```
 
 输出目录名为 `experiment_<method>_<Bxx>`。所有方法的接近段都直接复用 benchmark

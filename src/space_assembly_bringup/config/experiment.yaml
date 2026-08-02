@@ -9,8 +9,8 @@ benchmark:
     approved: true
     frame_id: panda_link0
     tcp_frame_id: attachment
-    position: [0.582898488, -0.105758546, 0.445459685]
-    orientation_rotation_vector: [0.012008732, 3.124249269, 0.078644725]
+    position: [0.611970258, -0.131825199, 0.189410001]
+    orientation_rotation_vector: [0.325015470, 3.100624444, -0.010178329]
 
   # 假设粗导航已将虚拟相机置于真实 attachment 目标原点的世界 +z 上方。
   # 相机在此执行一次观测且不再更新；Rx(180 deg) 令光轴 +z 指向世界 -z。
@@ -274,7 +274,7 @@ online_contact_manifold:
     # z为插入轴：记录估计值，但不下发z位置修正。
     max_translation_correction: 0.012
     max_rotation_correction_deg: 2.0
-    insertion_z: -0.03
+    insertion_z: 0.0
 
   proposed:
     # 3 s探索后，以6维最远点覆盖方式固定选择60个唯一观测。
