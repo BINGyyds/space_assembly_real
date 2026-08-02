@@ -118,11 +118,11 @@ tools/start_contact_manifold_task.sh method:=paper_10s bias_id:=B11
 
 脚本同时启动轨迹记录器，整轮只创建一个 `experiment_<method>_<Bxx>` 目录；不要再
 单独运行 `record_trajectory_tracking.sh`。所有模式的接近段直接复用 benchmark
-profile，有效观测只取窗口内唯一源帧和1--3 N接触力范围，少于60个唯一位姿时节点
+profile，有效观测只取窗口内唯一源帧和1--5 N接触力范围，少于60个唯一位姿时节点
 输出 `phase=failed`。
 
 首次接触后，所有在线probe都以当前接触位姿为局部原点，不再返回预接近点。
-`proposed` 使用 `online_contact_probe` 探索3 s并按5 mm/2 deg尺度覆盖选择60点；
+`proposed` 当前使用 `online_contact_probe` 探索10 s并按5 mm/2 deg尺度覆盖选择60点；
 `paper_6s/paper_8s/paper_10s` 使用 `paper_contact_probe` 的同一轨迹前缀，按对应时长
 观测后时间均匀选择60点。论文流程组配准后直接运动到修正后的固定插入目标，不做
 额外回撤和平面对齐中间段；它们不激活在线wrench参考，内层仍使用常规六轴导纳。
@@ -184,7 +184,7 @@ tools/send_trajectory_command.sh trajectory:=spiral_collection_debug
 调试通过后把轨迹改为 `spiral_collection_experiment`。正式profile使用固定seed
 生成16个随机相位episode，每个探索20 s，并加入20%幅值与XY中心jitter。记录器
 按 0.01 s timer采样两个螺旋profile每个episode的stage1/stage2内所有
-`contact_state.valid && in_contact && 1.0 N <= force_norm <= 3.0 N` 的实际 FK，
+`contact_state.valid && in_contact && 1.0 N <= force_norm <= 5.0 N` 的实际 FK，
 输出 `offline_data.csv` 中连续的
 `index + lambda_fm`；完整时序仍保存在 `robot_timeseries.csv`。为兼容
 `ref/pose_estimation`，CSV 继续使用 `xi_*` 历史列名，其数值就是

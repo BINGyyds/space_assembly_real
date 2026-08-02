@@ -139,6 +139,8 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   method_node.param<std::string>("exploration_profile",
                                  config.exploration_profile,
                                  config.exploration_profile);
+  method_node.param("observation_duration", config.observation_duration,
+                    config.observation_duration);
   const ros::NodeHandle planner_node(experiment_root, "trajectory/planner");
   planner_node.param("trajectory_start_delay", config.trajectory_start_delay,
                      config.trajectory_start_delay);

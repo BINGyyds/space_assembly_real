@@ -113,7 +113,7 @@ $$
 在线任务只加载一个 $^{\mathrm F}_{\mathrm M}T$ 流形，并去除文件内的精确重复位姿。
 初值直接复用benchmark的Bxx相机偏差到base左乘变换；所有模式固定取60点完成一次
 配准，保留六维 `raw_delta`，但应用修正时固定令插入轴
-`applied_delta.z=0`。`proposed` 执行3 s probe并做六维最远点覆盖选择；
+`applied_delta.z=0`。`proposed` 当前执行10 s probe并做六维最远点覆盖选择；
 `paper_6s/paper_8s/paper_10s` 共用同一10 s probe轨迹前缀，在对应时刻做时间均匀
 选择。少于60个唯一位姿则终止，不延长probe。
 
@@ -203,7 +203,7 @@ sensor、command 和 recorder 使用各自命名空间下的只读配置快照�
 
 `experiment.launch` 默认只写实验时序。传入
 `contact_manifold_collection:=true` 后额外按 0.01 s 记录两个螺旋profile每个episode
-的stage1/stage2内接触力绝对范数处于 `[1.0, 3.0] N` 的有效接触状态下的
+的stage1/stage2内接触力绝对范数处于 `[1.0, 5.0] N` 的有效接触状态下的
 $\lambda_{\mathrm{FM}}=\operatorname{Log}({}^{\mathrm F}_{\mathrm M}T)^\vee$
 到 `offline_data.csv`；其中示教对准状态固定为
 $^{\mathrm F}_{\mathrm M}T=I$。CSV 为直接兼容 `ref/pose_estimation`，继续使用
