@@ -118,6 +118,9 @@ struct TaskConfig {
   std::size_t registration_observations = 60U;
   double coverage_translation_scale = 0.005;
   double coverage_rotation_scale = 2.0 * kDegreesToRadians;
+  double minimum_translation_coverage = 0.005;
+  double minimum_rotation_coverage = 2.0 * kDegreesToRadians;
+  bool proposed_early_registration = true;
   estimation::RegistrationOptions registration;
   estimation::CorrectionOptions correction;
   double insertion_z = -0.03;
@@ -199,6 +202,16 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   proposed_node.param("coverage_rotation_scale_deg",
                       coverage_rotation_scale_degrees,
                       coverage_rotation_scale_degrees);
+  common_node.param("minimum_translation_coverage",
+                    config.minimum_translation_coverage,
+                    config.minimum_translation_coverage);
+  double minimum_rotation_coverage_degrees =
+      config.minimum_rotation_coverage / kDegreesToRadians;
+  common_node.param("minimum_rotation_coverage_deg",
+                    minimum_rotation_coverage_degrees,
+                    minimum_rotation_coverage_degrees);
+  proposed_node.param("early_registration", config.proposed_early_registration,
+                      config.proposed_early_registration);
   common_node.param("correction_alpha", config.correction.alpha,
                     config.correction.alpha);
   common_node.param("max_translation_correction",
@@ -298,6 +311,8 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
       static_cast<std::size_t>(registration_iterations);
   config.coverage_rotation_scale =
       coverage_rotation_scale_degrees * kDegreesToRadians;
+  config.minimum_rotation_coverage =
+      minimum_rotation_coverage_degrees * kDegreesToRadians;
   config.correction.max_rotation = max_rotation_degrees * kDegreesToRadians;
 
   if (config.manifold_path.empty() || config.exploration_profile.empty() ||
@@ -315,6 +330,8 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
       config.max_observation_force_norm < config.min_observation_force_norm ||
       config.coverage_translation_scale <= 0.0 ||
       config.coverage_rotation_scale <= 0.0 ||
+      config.minimum_translation_coverage <= 0.0 ||
+      config.minimum_rotation_coverage <= 0.0 ||
       config.wrench_reference.motion_duration <= 0.0 ||
       config.paper_insertion_duration <= 0.0 ||
       config.correction.alpha <= 0.0 || config.correction.alpha > 1.0 ||
@@ -323,6 +340,36 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
     throw std::runtime_error("online contact manifold task config is invalid");
   }
   return config;
+}
+
+struct ObservationSetMetrics {
+  std::size_t raw_count = 0U;
+  std::size_t unique_count = 0U;
+  double translation_coverage = 0.0;
+  double rotation_coverage = 0.0;
+};
+
+ObservationSetMetrics
+observationSetMetrics(const estimation::TransformVector &observations) {
+  ObservationSetMetrics metrics;
+  metrics.raw_count = observations.size();
+  const estimation::TransformVector unique =
+      estimation::deduplicateObservations(observations);
+  metrics.unique_count = unique.size();
+  if (unique.empty()) {
+    return metrics;
+  }
+
+  const Eigen::Matrix4d transform_first_base = unique.front().inverse();
+  for (const Eigen::Matrix4d &observation : unique) {
+    const lie::Vector6d delta =
+        lie::logTransform(transform_first_base * observation);
+    metrics.translation_coverage =
+        std::max(metrics.translation_coverage, delta.head<3>().norm());
+    metrics.rotation_coverage =
+        std::max(metrics.rotation_coverage, delta.tail<3>().norm());
+  }
+  return metrics;
 }
 
 Eigen::Matrix4d
@@ -476,6 +523,27 @@ private:
     }
     const double elapsed =
         (ros::WallTime::now() - exploration_start_time_).toSec();
+    if (elapsed < 0.0) {
+      return;
+    }
+    if (!isPaperMethod(config_.method) && config_.proposed_early_registration &&
+        observations_.size() >= config_.registration_observations) {
+      const ObservationSetMetrics metrics =
+          observationSetMetrics(observations_);
+      if (observationSetReady(metrics)) {
+        registration_started_ = true;
+        ROS_INFO_STREAM(
+            "contact_manifold_task: proposed observation budget reached after "
+            << elapsed << " s; registering early with " << metrics.raw_count
+            << " raw / " << metrics.unique_count
+            << " unique observations, translation coverage="
+            << 1000.0 * metrics.translation_coverage
+            << " mm, rotation coverage="
+            << metrics.rotation_coverage / kDegreesToRadians << " deg");
+        runRegistration();
+        return;
+      }
+    }
     if (elapsed < config_.observation_duration) {
       return;
     }
@@ -507,10 +575,10 @@ private:
         (now - exploration_start_time_).toSec() <
             config_.observation_duration &&
         !message->in_contact) {
-      ROS_ERROR(
-          "contact_manifold_task: contact lost during observation window");
-      setPhase(Phase::kFailed);
-      publishInactiveReference();
+      ROS_WARN_STREAM_THROTTLE(
+          1.0, "contact_manifold_task: contact interrupted during observation; "
+               "pausing sample collection and retaining "
+                   << observations_.size() << " valid observations");
       return;
     }
     if (!message->in_contact) {
@@ -584,9 +652,16 @@ private:
                     << observation_start_delay << " s");
   }
 
+  bool observationSetReady(const ObservationSetMetrics &metrics) const {
+    return metrics.unique_count >= config_.registration_observations &&
+           metrics.translation_coverage >=
+               config_.minimum_translation_coverage &&
+           metrics.rotation_coverage >= config_.minimum_rotation_coverage;
+  }
+
   void runRegistration() {
-    unique_observation_count_ =
-        estimation::deduplicateObservations(observations_).size();
+    const ObservationSetMetrics metrics = observationSetMetrics(observations_);
+    unique_observation_count_ = metrics.unique_count;
     selected_observations_ =
         isPaperMethod(config_.method)
             ? estimation::selectTemporalObservations(
@@ -595,15 +670,21 @@ private:
                   observations_, config_.registration_observations,
                   config_.coverage_translation_scale,
                   config_.coverage_rotation_scale);
-    if (selected_observations_.size() != config_.registration_observations) {
-      ROS_ERROR_STREAM("contact_manifold_task: "
-                       << taskMethodName(config_.method) << " probe produced "
-                       << observations_.size() << " raw / "
-                       << unique_observation_count_ << " unique observations; "
-                       << config_.registration_observations
-                       << " are required for registration");
+    if (selected_observations_.size() != config_.registration_observations ||
+        !observationSetReady(metrics)) {
+      ROS_ERROR_STREAM(
+          "contact_manifold_task: "
+          << taskMethodName(config_.method) << " probe produced "
+          << observations_.size() << " raw / " << unique_observation_count_
+          << " unique observations; " << config_.registration_observations
+          << " are required, translation coverage="
+          << 1000.0 * metrics.translation_coverage << "/"
+          << 1000.0 * config_.minimum_translation_coverage
+          << " mm, rotation coverage="
+          << metrics.rotation_coverage / kDegreesToRadians << "/"
+          << config_.minimum_rotation_coverage / kDegreesToRadians << " deg");
       setPhase(Phase::kFailed);
-      publishInactiveReference();
+      publishInactiveReference(true);
       return;
     }
 
@@ -618,6 +699,9 @@ private:
         << taskMethodName(config_.method) << ", raw=" << observations_.size()
         << ", unique=" << unique_observation_count_
         << ", selected=" << selected_observations_.size()
+        << ", translation_coverage=" << 1000.0 * metrics.translation_coverage
+        << " mm" << ", rotation_coverage="
+        << metrics.rotation_coverage / kDegreesToRadians << " deg"
         << ", iterations=" << result.registration.iterations
         << ", mean_distance=" << result.registration.mean_projection_distance
         << ", raw_delta=" << result.raw_delta.transpose()
