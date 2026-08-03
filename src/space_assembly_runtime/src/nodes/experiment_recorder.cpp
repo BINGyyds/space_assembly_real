@@ -62,6 +62,7 @@ struct CollectionProfileTiming {
   double transfer_max_duration = 0.0;
   double transfer_max_translation_speed = 0.0;
   double transfer_max_rotation_speed = 0.0;
+  double contact_establish_duration = 0.0;
   double exploration_duration = 0.0;
   double recovery_duration = 0.0;
   double settle_duration = 0.0;
@@ -72,7 +73,8 @@ struct CollectionProfileTiming {
   space_assembly_runtime::SpiralEpisodeParameterVector episode_parameters;
 
   double episodeDuration() const {
-    return exploration_duration + recovery_duration + settle_duration;
+    return contact_establish_duration + exploration_duration +
+           recovery_duration + settle_duration;
   }
 };
 
@@ -212,17 +214,6 @@ private:
     }
     contact_sample_counter_ = recording::UniqueContactSampleCounter(
         contact_manifold_config_.max_contact_samples);
-    ros::NodeHandle contact_detector_node(experiment_node, "contact_detector");
-    if (!contact_detector_node.getParam("contact_on_threshold",
-                                        min_sample_force_norm_) ||
-        !std::isfinite(min_sample_force_norm_) ||
-        min_sample_force_norm_ <= 0.0 ||
-        contact_manifold_config_.max_sample_force_norm <
-            min_sample_force_norm_) {
-      throw std::runtime_error(
-          "contact manifold collection requires a finite contact on "
-          "threshold and max sample force not below it");
-    }
     Eigen::Matrix4d transform_base_aligned_attachment =
         Eigen::Matrix4d::Identity();
     if (!contact_manifold::loadAlignedAttachmentPose(
@@ -245,12 +236,12 @@ private:
       double transfer_max_translation_speed = 0.0;
       double transfer_max_rotation_speed = 0.0;
       double approach_duration = 0.0;
-      double stage1_duration = 0.0;
-      double stage2_duration = 0.0;
+      double contact_establish_duration = 0.0;
+      double exploration_duration = 0.0;
       double retract_duration = 0.0;
       double recenter_duration = 0.0;
       double settle_duration = 0.0;
-      double stage2_radius = 0.0;
+      double spiral_radius = 0.0;
       double spiral_phase = 0.0;
       double episode_phase_step = 0.0;
       double amplitude_jitter_ratio = 0.0;
@@ -268,12 +259,13 @@ private:
           !spiral_node.getParam("transfer_max_rotation_speed",
                                 transfer_max_rotation_speed) ||
           !spiral_node.getParam("approach_duration", approach_duration) ||
-          !spiral_node.getParam("stage1_duration", stage1_duration) ||
-          !spiral_node.getParam("stage2_duration", stage2_duration) ||
+          !spiral_node.getParam("contact_establish_duration",
+                                contact_establish_duration) ||
+          !spiral_node.getParam("exploration_duration", exploration_duration) ||
           !spiral_node.getParam("retract_duration", retract_duration) ||
           !spiral_node.getParam("recenter_duration", recenter_duration) ||
           !spiral_node.getParam("settle_duration", settle_duration) ||
-          !spiral_node.getParam("stage2_radius", stage2_radius) ||
+          !spiral_node.getParam("spiral_radius", spiral_radius) ||
           !spiral_node.getParam("episode_phase_step", episode_phase_step) ||
           !spiral_node.getParam("amplitude_jitter_ratio",
                                 amplitude_jitter_ratio) ||
@@ -290,12 +282,13 @@ private:
           !std::isfinite(transfer_max_rotation_speed) ||
           transfer_max_rotation_speed <= 0.0 ||
           !std::isfinite(approach_duration) || approach_duration <= 0.0 ||
-          !std::isfinite(stage1_duration) || stage1_duration <= 0.0 ||
-          !std::isfinite(stage2_duration) || stage2_duration <= 0.0 ||
+          !std::isfinite(contact_establish_duration) ||
+          contact_establish_duration <= 0.0 ||
+          !std::isfinite(exploration_duration) || exploration_duration <= 0.0 ||
           !std::isfinite(retract_duration) || retract_duration <= 0.0 ||
           !std::isfinite(recenter_duration) || recenter_duration <= 0.0 ||
           !std::isfinite(settle_duration) || settle_duration < 0.0 ||
-          !std::isfinite(stage2_radius) || stage2_radius < 0.0 ||
+          !std::isfinite(spiral_radius) || spiral_radius < 0.0 ||
           !std::isfinite(episode_phase_step) ||
           !std::isfinite(amplitude_jitter_ratio) ||
           amplitude_jitter_ratio < 0.0 || amplitude_jitter_ratio >= 1.0 ||
@@ -319,7 +312,8 @@ private:
       timing.transfer_max_duration = transfer_max_duration;
       timing.transfer_max_translation_speed = transfer_max_translation_speed;
       timing.transfer_max_rotation_speed = transfer_max_rotation_speed;
-      timing.exploration_duration = stage1_duration + stage2_duration;
+      timing.contact_establish_duration = contact_establish_duration;
+      timing.exploration_duration = exploration_duration;
       timing.recovery_duration = retract_duration + recenter_duration;
       timing.settle_duration = settle_duration;
       timing.episodes = static_cast<std::size_t>(episodes);
@@ -331,7 +325,7 @@ private:
       randomization.random_phase = random_phase;
       randomization.seed = timing.episode_seed;
       randomization.amplitude_jitter_ratio = amplitude_jitter_ratio;
-      randomization.stage2_radius = stage2_radius;
+      randomization.radius = spiral_radius;
       randomization.spiral_phase = spiral_phase;
       randomization.episode_phase_step = episode_phase_step;
       randomization.rotation_phase = Eigen::Vector3d(
@@ -438,11 +432,13 @@ private:
       metadata_stream_ << "max_contact_samples: "
                        << contact_manifold_config_.max_contact_samples << '\n';
       metadata_stream_ << "contact_sample_force_norm_min: "
-                       << min_sample_force_norm_ << '\n';
+                       << contact_manifold_config_.min_sample_force_norm
+                       << '\n';
       metadata_stream_ << "contact_sample_force_norm_max: "
                        << contact_manifold_config_.max_sample_force_norm
                        << '\n';
-      metadata_stream_ << "contact_sample_window: spiral_stage1_and_stage2\n";
+      metadata_stream_ << "contact_sample_window: single_spiral_after_contact_"
+                          "establishment\n";
       metadata_stream_ << "collection_profiles:\n";
       for (const auto &entry : collection_profile_timings_) {
         metadata_stream_ << "  " << entry.first << ":\n";
@@ -463,6 +459,8 @@ private:
                          << entry.second.approach_duration << '\n';
         metadata_stream_ << "    exploration_duration: "
                          << entry.second.exploration_duration << '\n';
+        metadata_stream_ << "    contact_establish_duration: "
+                         << entry.second.contact_establish_duration << '\n';
         metadata_stream_ << "    recovery_duration: "
                          << entry.second.recovery_duration << '\n';
         metadata_stream_ << "    settle_duration: "
@@ -965,7 +963,7 @@ private:
   void writeOfflineContactSample(const recording::ContactSample &sample) {
     if (!collect_contact_manifold_ || !sample.valid ||
         !sample.contact_state_valid || !sample.in_contact ||
-        sample.force_norm < min_sample_force_norm_ ||
+        sample.force_norm < contact_manifold_config_.min_sample_force_norm ||
         sample.force_norm > contact_manifold_config_.max_sample_force_norm ||
         !collectionWindowActive(sample.contact_source_stamp)) {
       return;
@@ -1067,7 +1065,11 @@ private:
     }
     const double elapsed_in_episode =
         collection_elapsed - static_cast<double>(episode) * episode_time;
-    return elapsed_in_episode <= timing.exploration_duration + kTimeTolerance;
+    return elapsed_in_episode >=
+               timing.contact_establish_duration - kTimeTolerance &&
+           elapsed_in_episode <= timing.contact_establish_duration +
+                                     timing.exploration_duration +
+                                     kTimeTolerance;
   }
 
   ros::NodeHandle node_handle_;
@@ -1089,7 +1091,6 @@ private:
   double record_interval_{0.01};
   bool write_header_{true};
   bool collect_contact_manifold_{false};
-  double min_sample_force_norm_{0.0};
   std::map<std::string, CollectionProfileTiming> collection_profile_timings_;
   std::uint64_t sample_index_{0U};
   recording::UniqueContactSampleCounter contact_sample_counter_;

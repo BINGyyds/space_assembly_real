@@ -29,6 +29,7 @@ struct DockingInterfaceConfig {
 struct OfflineContactManifoldConfig {
   std::string female_frame_id;
   std::string male_frame_id;
+  double min_sample_force_norm = 0.0;
   double max_sample_force_norm = 0.0;
   std::uint64_t max_contact_samples = 0U;
 };

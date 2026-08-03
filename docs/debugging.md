@@ -122,7 +122,9 @@ profile，有效观测只取窗口内唯一源帧和1--5 N接触力范围，少�
 输出 `phase=failed`。
 
 首次接触后，所有在线probe都以当前接触位姿为局部原点，不再返回预接近点。
-`proposed` 当前使用 `online_contact_probe` 探索10 s并按5 mm/2 deg尺度覆盖选择60点；
+各profile先用2 s居中压入5 mm建立接触，再在固定z下执行单阶段探索；观察窗口从
+压入结束时开始，期间接触检测变为false会立即令任务失败。`proposed` 当前使用
+`online_contact_probe` 探索10 s并按5 mm/2 deg尺度覆盖选择60点；
 `paper_6s/paper_8s/paper_10s` 使用 `paper_contact_probe` 的同一轨迹前缀，按对应时长
 观测后时间均匀选择60点。论文流程组配准后直接运动到修正后的固定插入目标，不做
 额外回撤和平面对齐中间段；它们不激活在线wrench参考，内层仍使用常规六轴导纳。
@@ -183,8 +185,9 @@ tools/send_trajectory_command.sh trajectory:=spiral_collection_debug
 ```
 
 调试通过后把轨迹改为 `spiral_collection_experiment`。正式profile使用固定seed
-生成16个随机相位episode，每个探索20 s，并加入20%幅值与XY中心jitter。记录器
-按 0.01 s timer采样两个螺旋profile每个episode的stage1/stage2内所有
+生成16个随机相位episode。每轮先用2 s从接触面居中压入5 mm，之后固定该z执行
+20 s单阶段探索，并加入20%幅值与XY中心jitter。记录器
+按 0.01 s timer采样两个螺旋profile每个episode探索窗口内所有
 `contact_state.valid && in_contact && 1.0 N <= force_norm <= 5.0 N` 的实际 FK，
 输出 `offline_data.csv` 中连续的
 `index + lambda_fm`；完整时序仍保存在 `robot_timeseries.csv`。为兼容

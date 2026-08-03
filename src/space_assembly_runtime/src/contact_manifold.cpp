@@ -165,8 +165,9 @@ bool readRoot(const ros::NodeHandle &node_handle, XmlValue *value,
   return true;
 }
 
-Eigen::Matrix4d transformFromPositionRpyDegrees(
-    const Eigen::Vector3d &position, const Eigen::Vector3d &rpy_degrees) {
+Eigen::Matrix4d
+transformFromPositionRpyDegrees(const Eigen::Vector3d &position,
+                                const Eigen::Vector3d &rpy_degrees) {
   const Eigen::Vector3d rpy = rpy_degrees * kDegreesToRadians;
   Eigen::Matrix4d transform = Eigen::Matrix4d::Identity();
   transform.block<3, 3>(0, 0) =
@@ -269,13 +270,14 @@ bool loadOfflineContactManifoldConfig(
   XmlValue value;
   if (!readRoot(node, &value, detail) ||
       !hasOnlyKeys(value,
-                   {"female_frame_id", "male_frame_id", "max_sample_force_norm",
-                    "max_contact_samples"},
+                   {"female_frame_id", "male_frame_id", "min_sample_force_norm",
+                    "max_sample_force_norm", "max_contact_samples"},
                    path, detail)) {
     return false;
   }
-  for (const char *key : {"female_frame_id", "male_frame_id",
-                          "max_sample_force_norm", "max_contact_samples"}) {
+  for (const char *key :
+       {"female_frame_id", "male_frame_id", "min_sample_force_norm",
+        "max_sample_force_norm", "max_contact_samples"}) {
     if (!requireMember(value, key, path, detail)) {
       return false;
     }
@@ -286,6 +288,9 @@ bool loadOfflineContactManifoldConfig(
                    &candidate.female_frame_id, detail) ||
       !parseString(value["male_frame_id"], path + ".male_frame_id",
                    &candidate.male_frame_id, detail) ||
+      !parseNumber(value["min_sample_force_norm"],
+                   path + ".min_sample_force_norm",
+                   &candidate.min_sample_force_norm, detail) ||
       !parseNumber(value["max_sample_force_norm"],
                    path + ".max_sample_force_norm",
                    &candidate.max_sample_force_norm, detail) ||
@@ -294,8 +299,9 @@ bool loadOfflineContactManifoldConfig(
                             &candidate.max_contact_samples, detail)) {
     return false;
   }
-  if (candidate.max_sample_force_norm <= 0.0) {
-    return fail(detail, path + ".max_sample_force_norm must be positive");
+  if (candidate.min_sample_force_norm <= 0.0 ||
+      candidate.max_sample_force_norm < candidate.min_sample_force_norm) {
+    return fail(detail, path + " force range is invalid");
   }
   if (candidate.male_frame_id != expected_male_frame) {
     return fail(detail, path + ".male_frame_id must match docking_interface " +
@@ -396,19 +402,16 @@ bool loadBenchmarkBiasTransform(
       !camera_node.getParam("orientation_rpy_deg", camera_rpy_values) ||
       camera_rpy_values.size() != 3U || camera_frame != expected_base_frame ||
       !std::isfinite(observation_height) || observation_height <= 0.0) {
-    return fail(detail,
-                "experiment.benchmark.virtual_camera is invalid");
+    return fail(detail, "experiment.benchmark.virtual_camera is invalid");
   }
   const Eigen::Vector3d camera_rpy_degrees(
       camera_rpy_values[0], camera_rpy_values[1], camera_rpy_values[2]);
   if (!camera_rpy_degrees.allFinite()) {
-    return fail(detail,
-                "experiment.benchmark.virtual_camera is invalid");
+    return fail(detail, "experiment.benchmark.virtual_camera is invalid");
   }
 
   std::string bias_id = requested_bias_id;
-  if (bias_id.empty() &&
-      !benchmark_node.getParam("default_bias_id", bias_id)) {
+  if (bias_id.empty() && !benchmark_node.getParam("default_bias_id", bias_id)) {
     bias_id = "B00";
   }
   const ros::NodeHandle bias_node(benchmark_node, "bias_profiles/" + bias_id);

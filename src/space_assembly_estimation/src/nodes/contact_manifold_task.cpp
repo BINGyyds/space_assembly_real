@@ -104,8 +104,9 @@ struct TaskConfig {
   double transfer_max_translation_speed = 0.03;
   double transfer_max_rotation_speed = 0.30;
   double approach_duration = 5.0;
-  double stage1_duration = 1.2;
-  double stage2_duration = 1.8;
+  double contact_establish_duration = 2.0;
+  double exploration_duration = 10.0;
+  double min_observation_force_norm = 1.0;
   double max_observation_force_norm = 3.0;
   std::size_t registration_observations = 60U;
   double coverage_translation_scale = 0.005;
@@ -164,12 +165,15 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
                     config.transfer_max_rotation_speed);
   spiral_node.param("approach_duration", config.approach_duration,
                     config.approach_duration);
-  spiral_node.param("stage1_duration", config.stage1_duration,
-                    config.stage1_duration);
-  spiral_node.param("stage2_duration", config.stage2_duration,
-                    config.stage2_duration);
+  spiral_node.param("contact_establish_duration",
+                    config.contact_establish_duration,
+                    config.contact_establish_duration);
+  spiral_node.param("exploration_duration", config.exploration_duration,
+                    config.exploration_duration);
   const ros::NodeHandle offline_node(experiment_root,
                                      "offline_contact_manifold");
+  offline_node.param("min_sample_force_norm", config.min_observation_force_norm,
+                     config.min_observation_force_norm);
   offline_node.param("max_sample_force_norm", config.max_observation_force_norm,
                      config.max_observation_force_norm);
   int registration_observations =
@@ -295,11 +299,13 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
       config.transfer_max_duration < config.transfer_min_duration ||
       config.transfer_max_translation_speed <= 0.0 ||
       config.transfer_max_rotation_speed <= 0.0 ||
-      config.approach_duration <= 0.0 || config.stage1_duration <= 0.0 ||
-      config.stage2_duration <= 0.0 || config.observation_duration <= 0.0 ||
-      config.observation_duration >
-          config.stage1_duration + config.stage2_duration ||
-      config.max_observation_force_norm <= 0.0 ||
+      config.approach_duration <= 0.0 ||
+      config.contact_establish_duration <= 0.0 ||
+      config.exploration_duration <= 0.0 ||
+      config.observation_duration <= 0.0 ||
+      config.observation_duration > config.exploration_duration ||
+      config.min_observation_force_norm <= 0.0 ||
+      config.max_observation_force_norm < config.min_observation_force_norm ||
       config.coverage_translation_scale <= 0.0 ||
       config.coverage_rotation_scale <= 0.0 ||
       config.wrench_reference.motion_duration <= 0.0 ||
@@ -486,7 +492,21 @@ private:
 
   void
   contactCallback(const space_assembly_msgs::ContactStateConstPtr &message) {
-    if (!message->valid || !message->in_contact || !has_state_) {
+    if (!message->valid || !has_state_) {
+      return;
+    }
+    const ros::WallTime now = ros::WallTime::now();
+    if (phase_ == Phase::kExplore && now >= exploration_start_time_ &&
+        (now - exploration_start_time_).toSec() <
+            config_.observation_duration &&
+        !message->in_contact) {
+      ROS_ERROR(
+          "contact_manifold_task: contact lost during observation window");
+      setPhase(Phase::kFailed);
+      publishInactiveReference();
+      return;
+    }
+    if (!message->in_contact) {
       return;
     }
     if (phase_ == Phase::kApproach) {
@@ -497,11 +517,10 @@ private:
          message->source_frame_number == last_contact_source_frame_)) {
       return;
     }
-    const ros::WallTime now = ros::WallTime::now();
     if (now < exploration_start_time_ ||
         (now - exploration_start_time_).toSec() >=
             config_.observation_duration ||
-        message->force_norm < message->on_threshold ||
+        message->force_norm < config_.min_observation_force_norm ||
         message->force_norm > config_.max_observation_force_norm) {
       return;
     }
@@ -534,7 +553,8 @@ private:
     command_publisher_.publish(command);
     publishInactiveReference();
 
-    double observation_start_delay = config_.trajectory_start_delay;
+    double observation_start_delay =
+        config_.trajectory_start_delay + config_.contact_establish_duration;
     if (!config_.exploration_starts_from_current_pose) {
       const Eigen::Matrix4d preapproach = attachmentTarget(
           transform_base_female_, malePose(0.0, 0.0, config_.preapproach_z));

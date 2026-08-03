@@ -98,14 +98,14 @@ trajectory:
         start_phase: 0.0
 
     # 离线接触流形采集profile
-    # 单轮保守调试：Home/当前位置 -> H系高位预接近点 -> 10 mm采样锚点；
-    # 首段按笛卡尔距离自适应为2--20 s；探索减半速度且保持两圈覆盖。
-    # 探索后先沿H系+z退出，再在安全高度回到采样锚点。
+    # 单轮验收：Home/当前位置 -> H系高位预接近点 -> 接触面；
+    # 居中压入5 mm建立接触后，复用正式采集episode 0的单阶段探索参数。
+    # 探索后先沿H系+z退出，再在安全高度回到接触面。
     spiral_collection_debug:
       mode: spiral_exploration
       spiral:
         preapproach_z: 0.10
-        sample_start_z: 0.01
+        sample_start_z: 0.0
         transfer_min_duration: 2.0
         transfer_max_duration: 20.0
         transfer_max_translation_speed: 0.03
@@ -114,30 +114,31 @@ trajectory:
         episodes: 1
         episode_seed: 0
         episode_phase_step: 0.0
-        stage1_duration: 8.0
-        stage2_duration: 12.0
-        stage1_z: 0.001
-        stage2_z: -0.005
-        stage1_radius: 0.01
-        stage2_radius: 0.005
-        spiral_frequency: 0.1
-        stage1_rotation_amplitude: [0.0, 0.0, 0.0]
-        stage2_rotation_amplitude: [0.0, 0.0, 0.0]
-        rotation_frequency: [0.4, 0.4, 0.5]
+        contact_establish_duration: 2.0
+        contact_z: -0.005
+        exploration_duration: 20.0
+        spiral_radius: 0.012
+        spiral_frequency: 0.1666666666666667
+        rotation_amplitude: [0.0349065850398866,
+                             0.0349065850398866,
+                             0.0523598775598299]
+        rotation_frequency: [0.3333333333333333,
+                             0.3333333333333333,
+                             0.4166666666666667]
         retract_duration: 3.0
         recenter_duration: 3.0
         settle_duration: 1.0
-        random_phase: false
-        amplitude_jitter_ratio: 0.0
+        random_phase: true
+        amplitude_jitter_ratio: 0.2
     # 正式采集：仿真同款固定种子随机相位、幅值jitter和中心jitter。
-    # 初始预算16轮、每轮探索20 s；增加stage1预算以补足下降/高Z接触覆盖，
+    # 初始预算16轮、每轮先用2 s居中压入，再在固定z下探索20 s；
     # 每轮结束仍执行退出、回中和稳定段。
     spiral_collection_experiment:
       mode: spiral_exploration
       spiral:
         trajectory_dt: 0.02
         preapproach_z: 0.10
-        sample_start_z: 0.01
+        sample_start_z: 0.0
         transfer_min_duration: 2.0
         transfer_max_duration: 20.0
         transfer_max_translation_speed: 0.03
@@ -146,19 +147,14 @@ trajectory:
         episodes: 16
         episode_seed: 0
         episode_phase_step: 0.0
-        stage1_duration: 12.0
-        stage2_duration: 8.0
-        stage1_z: 0.001
-        stage2_z: -0.005
-        stage1_radius: 0.012
-        stage2_radius: 0.006
+        contact_establish_duration: 2.0
+        contact_z: -0.005
+        exploration_duration: 20.0
+        spiral_radius: 0.012
         spiral_frequency: 0.1666666666666667
-        stage1_rotation_amplitude: [0.0349065850398866,
-                                    0.0349065850398866,
-                                    0.0523598775598299]
-        stage2_rotation_amplitude: [0.0174532925199433,
-                                    0.0174532925199433,
-                                    0.0349065850398866]
+        rotation_amplitude: [0.0349065850398866,
+                             0.0349065850398866,
+                             0.0523598775598299]
         rotation_frequency: [0.3333333333333333,
                              0.3333333333333333,
                              0.4166666666666667]
@@ -169,7 +165,8 @@ trajectory:
         amplitude_jitter_ratio: 0.2
 
     # 在线单次配准探测：首次接触位姿即为probe原点，不重复预接近/接近；
-    # 保持当前接触深度做横向和姿态探索，当前10 s诊断配置结束后由任务节点接管轨迹。
+    # 使用与离线相同的2 s压入深度、探索幅值和力样本区间，随后在固定z下
+    # 探索10 s；观察窗口内一旦失去接触，本轮任务失败。
     online_contact_probe:
       mode: spiral_exploration
       spiral:
@@ -185,19 +182,14 @@ trajectory:
         episodes: 1
         episode_seed: 0
         episode_phase_step: 0.0
-        stage1_duration: 4.0
-        stage2_duration: 6.0
-        stage1_z: 0.0
-        stage2_z: 0.0
-        stage1_radius: 0.012
-        stage2_radius: 0.006
+        contact_establish_duration: 2.0
+        contact_z: -0.005
+        exploration_duration: 10.0
+        spiral_radius: 0.012
         spiral_frequency: 0.1666666666666667
-        stage1_rotation_amplitude: [0.0349065850398866,
-                                    0.0349065850398866,
-                                    0.0523598775598299]
-        stage2_rotation_amplitude: [0.0174532925199433,
-                                    0.0174532925199433,
-                                    0.0349065850398866]
+        rotation_amplitude: [0.0349065850398866,
+                             0.0349065850398866,
+                             0.0523598775598299]
         rotation_frequency: [0.3333333333333333,
                              0.3333333333333333,
                              0.4166666666666667]
@@ -207,8 +199,8 @@ trajectory:
         random_phase: true
         amplitude_jitter_ratio: 0.2
 
-    # Negi et al.论文对照：首次接触位姿即为probe原点，三个时长模式共用
-    # 同一条10 s横向/姿态探索前缀；任务节点在6/8/10 s处接管。
+    # Negi et al.论文对照：与proposed共用接触建立段和同一条10 s探索
+    # 前缀；任务节点在探索开始后的6/8/10 s处接管。
     paper_contact_probe:
       mode: spiral_exploration
       spiral:
@@ -224,19 +216,14 @@ trajectory:
         episodes: 1
         episode_seed: 0
         episode_phase_step: 0.0
-        stage1_duration: 4.0
-        stage2_duration: 6.0
-        stage1_z: 0.0
-        stage2_z: 0.0
-        stage1_radius: 0.012
-        stage2_radius: 0.006
+        contact_establish_duration: 2.0
+        contact_z: -0.005
+        exploration_duration: 10.0
+        spiral_radius: 0.012
         spiral_frequency: 0.1666666666666667
-        stage1_rotation_amplitude: [0.0349065850398866,
-                                    0.0349065850398866,
-                                    0.0523598775598299]
-        stage2_rotation_amplitude: [0.0174532925199433,
-                                    0.0174532925199433,
-                                    0.0349065850398866]
+        rotation_amplitude: [0.0349065850398866,
+                             0.0349065850398866,
+                             0.0523598775598299]
         rotation_frequency: [0.3333333333333333,
                              0.3333333333333333,
                              0.4166666666666667]
@@ -257,7 +244,8 @@ trajectory:
 offline_contact_manifold:
   female_frame_id: hole
   male_frame_id: pig
-  # 仅记录低载接触样本；下限复用 contact_on_threshold。
+  # 离线记录与在线配准共用同一有效接触力区间。
+  min_sample_force_norm: 1.0
   max_sample_force_norm: 5.0
   # 以(source timestamp, source frame number)去重，达到目标后安全收尾。
   max_contact_samples: 20000
