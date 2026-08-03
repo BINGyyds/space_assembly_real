@@ -158,8 +158,9 @@ tools/send_trajectory_command.sh trajectory:=spiral_collection_experiment
 ```
 
 正式离线采集的每个episode先用2 s从接触面居中压入5 mm，再在该深度执行20 s
-单阶段探索；其前10 s与在线probe严格共用同一幅值包络和相位轨迹，后10 s保持
-满幅继续探索。只记录持续接触且力范数位于1--5 N的唯一源帧。
+单阶段探索；拟合后的基准幅值为13 mm和4°/4°/3.7°，XY与姿态频率分别为
+0.15 Hz和0.167/0.167/0.30 Hz。其前10 s与在线probe严格共用同一幅值包络和
+相位轨迹，后10 s保持满幅继续探索。只记录持续接触且力范数位于1--5 N的唯一源帧。
 
 ## Experiment
 

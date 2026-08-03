@@ -187,8 +187,9 @@ tools/send_trajectory_command.sh trajectory:=spiral_collection_debug
 
 调试通过后把轨迹改为 `spiral_collection_experiment`。正式profile使用固定seed
 生成16个随机相位episode。每轮先用2 s从接触面居中压入5 mm，之后固定该z执行
-20 s单阶段探索，并加入20%幅值与XY中心jitter。共享的10 s幅值包络保证在线
-probe逐点复用离线单轮前10 s；离线后10 s保持满幅继续运动。记录器
+20 s单阶段探索；基准幅值为13 mm和4°/4°/3.7°，频率为0.15 Hz和
+0.167/0.167/0.30 Hz，并加入20%幅值与XY中心jitter。共享的10 s幅值包络保证
+在线probe逐点复用离线单轮前10 s；离线后10 s保持满幅继续运动。记录器
 按 0.01 s timer采样两个螺旋profile每个episode探索窗口内所有
 `contact_state.valid && in_contact && 1.0 N <= force_norm <= 5.0 N` 的实际 FK，
 输出 `offline_data.csv` 中连续的
