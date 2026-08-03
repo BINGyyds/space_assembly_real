@@ -8,7 +8,7 @@
   <arg name="validated_bias_id"
        value="$(eval arg('bias_id') if not arg('bias_id') or arg('bias_id').isascii() and arg('bias_id')[0].isalpha() and arg('bias_id').replace('_', '').isalnum() else 1 / 0)" />
   <arg name="validated_method"
-       value="$(eval arg('method') if arg('method') in ['proposed', 'paper_6s', 'paper_8s', 'paper_10s'] else 1 / 0)" />
+       value="$(eval arg('method') if arg('method') in ['proposed', 'paper_6s', 'paper_8s', 'paper_10s', 'paper_20s'] else 1 / 0)" />
   <arg name="recording_run_id"
        default="$(eval 'experiment_' + arg('validated_method') + '_' + (arg('validated_bias_id') if arg('validated_bias_id') else 'B00'))" />
 

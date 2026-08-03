@@ -158,7 +158,8 @@ tools/send_trajectory_command.sh trajectory:=spiral_collection_experiment
 ```
 
 正式离线采集的每个episode先用2 s从接触面居中压入5 mm，再在该深度执行20 s
-单阶段探索；只记录持续接触且力范数位于1--5 N的唯一源帧。
+单阶段探索；其前10 s与在线probe严格共用同一幅值包络和相位轨迹，后10 s保持
+满幅继续探索。只记录持续接触且力范数位于1--5 N的唯一源帧。
 
 ## Experiment
 
@@ -175,8 +176,9 @@ tools/start_control_stack.sh admittance_algorithm:=se3
 # 终端4：新方法；单目录记录完整任务
 tools/start_contact_manifold_task.sh method:=proposed bias_id:=B11
 
-# 论文流程对照分别运行6/8/10 s观测组，例如：
+# 论文流程对照分别运行6/8/10 s观测组，并增加20 s完整单轮扩展组，例如：
 tools/start_contact_manifold_task.sh method:=paper_10s bias_id:=B11
+tools/start_contact_manifold_task.sh method:=paper_20s bias_id:=B11
 ```
 
 输出目录名为 `experiment_<method>_<Bxx>`。所有方法的接近段都直接复用 benchmark
@@ -189,11 +191,13 @@ profile，因此接触前的目标轨迹、Bxx 偏差和控制链一致；在线
 | `paper_6s` | 6 s | 时间均匀降采样 | 修正后直接柔顺插入 |
 | `paper_8s` | 8 s | 时间均匀降采样 | 修正后直接柔顺插入 |
 | `paper_10s` | 10 s | 时间均匀降采样 | 修正后直接柔顺插入 |
+| `paper_20s` | 20 s | 时间均匀降采样 | 修正后直接柔顺插入 |
 
 在线probe均从首次接触的当前位姿连续起步，不重复预接近和接近。它们先用与离线
 一致的2 s、5 mm居中压入建立接触，再以相同幅值和1--5 N有效力区间执行单阶段
-探索；观察窗口内失去接触会立即进入 `failed`。论文三组共用
-`paper_contact_probe` 的同一10 s探索前缀，避免不同观测时长改变前段运动；60点
+探索；观察窗口内失去接触会立即进入 `failed`。论文流程组与20 s扩展组共用
+`paper_contact_probe` 的同一20 s轨迹，分别在6/8/10/20 s接管，避免不同观测时长
+改变前段运动；60点
 不足时同样进入 `failed`，不会延长探索。Negi等原文只说明降采样到固定
 点数，没有公布在线固定点数，因此这里的60点是本平台公平比较预算，不是原文参数。
 此外，当前仓库仍使用自己的单初值配准器并禁止z目标修正，也没有复现论文的法向量、

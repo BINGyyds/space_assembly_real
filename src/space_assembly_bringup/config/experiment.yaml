@@ -117,6 +117,7 @@ trajectory:
         contact_establish_duration: 2.0
         contact_z: -0.005
         exploration_duration: 20.0
+        exploration_envelope_duration: 10.0
         spiral_radius: 0.012
         spiral_frequency: 0.1666666666666667
         rotation_amplitude: [0.0349065850398866,
@@ -150,6 +151,7 @@ trajectory:
         contact_establish_duration: 2.0
         contact_z: -0.005
         exploration_duration: 20.0
+        exploration_envelope_duration: 10.0
         spiral_radius: 0.012
         spiral_frequency: 0.1666666666666667
         rotation_amplitude: [0.0349065850398866,
@@ -185,6 +187,7 @@ trajectory:
         contact_establish_duration: 2.0
         contact_z: -0.005
         exploration_duration: 10.0
+        exploration_envelope_duration: 10.0
         spiral_radius: 0.012
         spiral_frequency: 0.1666666666666667
         rotation_amplitude: [0.0349065850398866,
@@ -199,8 +202,8 @@ trajectory:
         random_phase: true
         amplitude_jitter_ratio: 0.2
 
-    # Negi et al.论文对照：与proposed共用接触建立段和同一条10 s探索
-    # 前缀；任务节点在探索开始后的6/8/10 s处接管。
+    # Negi et al.论文流程对照及20 s扩展组：共用同一条20 s探索轨迹；
+    # 任务节点在探索开始后的6/8/10/20 s处接管。
     paper_contact_probe:
       mode: spiral_exploration
       spiral:
@@ -218,7 +221,8 @@ trajectory:
         episode_phase_step: 0.0
         contact_establish_duration: 2.0
         contact_z: -0.005
-        exploration_duration: 10.0
+        exploration_duration: 20.0
+        exploration_envelope_duration: 10.0
         spiral_radius: 0.012
         spiral_frequency: 0.1666666666666667
         rotation_amplitude: [0.0349065850398866,
@@ -252,7 +256,7 @@ offline_contact_manifold:
 
 # 3.2 在线配准任务
 # 初始female位姿直接复用benchmark的Bxx相机偏差。启动时以method选择：
-# proposed，或论文流程对照paper_6s / paper_8s / paper_10s。
+# proposed，或论文流程对照paper_6s / paper_8s / paper_10s / paper_20s。
 online_contact_manifold:
   common:
     # 两种方法使用同一个离线流形、配准器和修正约束。

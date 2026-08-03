@@ -40,7 +40,7 @@ constexpr double kPi = 3.14159265358979323846;
 constexpr double kDegreesToRadians = kPi / 180.0;
 constexpr double kMaxWrenchUpdateInterval = 0.1;
 
-enum class TaskMethod { kProposed, kPaper6s, kPaper8s, kPaper10s };
+enum class TaskMethod { kProposed, kPaper6s, kPaper8s, kPaper10s, kPaper20s };
 
 TaskMethod parseTaskMethod(const std::string &name) {
   if (name == "proposed") {
@@ -55,8 +55,11 @@ TaskMethod parseTaskMethod(const std::string &name) {
   if (name == "paper_10s") {
     return TaskMethod::kPaper10s;
   }
+  if (name == "paper_20s") {
+    return TaskMethod::kPaper20s;
+  }
   throw std::runtime_error(
-      "method must be proposed, paper_6s, paper_8s or paper_10s");
+      "method must be proposed, paper_6s, paper_8s, paper_10s or paper_20s");
 }
 
 std::string taskMethodName(TaskMethod method) {
@@ -69,6 +72,8 @@ std::string taskMethodName(TaskMethod method) {
     return "paper_8s";
   case TaskMethod::kPaper10s:
     return "paper_10s";
+  case TaskMethod::kPaper20s:
+    return "paper_20s";
   }
   throw std::runtime_error("unknown contact manifold task method");
 }
@@ -87,6 +92,8 @@ double observationDuration(TaskMethod method) {
     return 8.0;
   case TaskMethod::kPaper10s:
     return 10.0;
+  case TaskMethod::kPaper20s:
+    return 20.0;
   }
   throw std::runtime_error("unknown contact manifold task method");
 }

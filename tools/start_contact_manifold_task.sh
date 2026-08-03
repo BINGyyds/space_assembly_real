@@ -15,4 +15,5 @@ fi
 # 轨迹记录和在线任务，不要再单独运行 record_trajectory_tracking.sh。例如：
 # tools/start_contact_manifold_task.sh method:=proposed bias_id:=B11
 # tools/start_contact_manifold_task.sh method:=paper_6s bias_id:=B11
+# tools/start_contact_manifold_task.sh method:=paper_20s bias_id:=B11
 exec roslaunch space_assembly_bringup estimation.launch "$@"

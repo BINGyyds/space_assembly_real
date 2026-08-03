@@ -790,6 +790,7 @@ struct SpiralOptions {
   double approach_duration = 5.0;
   double contact_establish_duration = 2.0;
   double exploration_duration = 10.0;
+  double exploration_envelope_duration = 10.0;
   double contact_z = -0.005;
   double radius = 0.012;
   double frequency = 0.4;
@@ -839,6 +840,9 @@ SpiralOptions parseOptions(const CartesianTrajectoryBuilderConfig &config,
       spiral, "contact_establish_duration", output.contact_establish_duration);
   output.exploration_duration = yamlDoubleOrDefault(
       spiral, "exploration_duration", output.exploration_duration);
+  output.exploration_envelope_duration =
+      yamlDoubleOrDefault(spiral, "exploration_envelope_duration",
+                          output.exploration_envelope_duration);
   output.contact_z = yamlDoubleOrDefault(spiral, "contact_z", output.contact_z);
   output.radius = yamlDoubleOrDefault(spiral, "spiral_radius", output.radius);
   output.frequency =
@@ -894,6 +898,9 @@ SpiralOptions parseOptions(const CartesianTrajectoryBuilderConfig &config,
       output.contact_establish_duration <= 0.0 ||
       !std::isfinite(output.exploration_duration) ||
       output.exploration_duration <= 0.0 ||
+      !std::isfinite(output.exploration_envelope_duration) ||
+      output.exploration_envelope_duration <= 0.0 ||
+      output.exploration_envelope_duration > output.exploration_duration ||
       !std::isfinite(output.retract_duration) ||
       output.retract_duration <= 0.0 ||
       !std::isfinite(output.recenter_duration) ||
@@ -928,14 +935,15 @@ Eigen::Matrix4d
 sampleTransform(const Eigen::Matrix4d &transform_base_female,
                 const SpiralOptions &options, double elapsed,
                 const SpiralEpisodeParameters &episode_parameters) {
-  const double blend = quinticBlend(elapsed / options.exploration_duration);
+  const double blend =
+      quinticBlend(elapsed / options.exploration_envelope_duration);
   const double radius =
       options.radius * episode_parameters.radius_scale * blend;
   const Eigen::Vector3d amplitude = options.rotation_amplitude.cwiseProduct(
                                         episode_parameters.rotation_scale) *
                                     blend;
 
-  const double phase_time = options.exploration_duration * blend;
+  const double phase_time = elapsed;
   const double phase = episode_parameters.spiral_phase +
                        2.0 * kPi * options.frequency * phase_time;
   const Eigen::Vector3d rotation_phase =

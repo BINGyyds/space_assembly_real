@@ -185,7 +185,7 @@
 
 ### 所需数据
 
-- 探索时长至少 `1/2/3/4/6/8/10 s`；
+- 探索时长至少 `1/2/3/4/6/8/10/20 s`；
 - 每个预算使用相同测试偏差和多个随机 seed；
 - 同时记录 fixed-total-time 与 fixed-post-estimation-time 两种协议；
 - 对比至少包含 manifold-only/fixed-reference 与 Ours(primary)；
@@ -561,7 +561,7 @@ coverage，不得使用标题中的 `causal` 作为已完成结论。
 
 当前明确缺失：
 
-1. **Fig. 3 budget Pareto**：1–10 s、多 seed、两种公平时限协议；
+1. **Fig. 3 budget Pareto**：1–20 s、多 seed、两种公平时限协议；
 2. **Fig. 4 完整因子数据**：缺 matched probe + no registration + fixed reference；
 3. **Fig. 5 随机统计**：二维 capture map、噪声/摩擦/刚度/模型扰动；
 4. **Fig. 6 真机汇总**：成对 trial、物理完成、时长、误差和载荷；
@@ -585,7 +585,7 @@ coverage，不得使用标题中的 `causal` 作为已完成结论。
 - [ ] 每张主文图只证明一个命题；
 - [ ] Fig. 1 中 evaluation oracle 与在线信息明确隔离；
 - [ ] Fig. 2 清楚区分 inherited initialization、proposed refinement 和 shared execution；
-- [ ] Fig. 3 包含 1–10 s 多点预算与重复试验，而非两个单例；
+- [ ] Fig. 3 包含 1–20 s 多点预算与重复试验，而非两个单例；
 - [ ] Fig. 4 是完整 matched $2\times2$，而非当前近似四组；
 - [ ] Fig. 5 使用任务 frame 的二维真实初始误差并含多个 seed；
 - [ ] Fig. 6 使用独立物理完成判据、成对偏差和 Wilson CI；

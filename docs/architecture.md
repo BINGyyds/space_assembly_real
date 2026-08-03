@@ -110,14 +110,15 @@ $$
 恢复 $^{\mathrm F}_{\mathrm M}T$，保证 CSV 与仿真采集程序规范化后的离线输出
 使用同一坐标语义。离线与在线probe都先从局部接触面用2 s居中压入5 mm，再在
 固定z下执行同半径、同姿态幅值的单阶段探索，并共用1--5 N有效样本区间。离线
-正式episode探索20 s，在线以同参数执行10 s版本。安装平移外参为空时，
+正式episode探索20 s；proposed复用其前10 s，`paper_20s`复用完整单轮，所有profile
+共享10 s五次幅值包络，10 s后保持满幅并按原频率继续探索。安装平移外参为空时，
 仅这两条正式采集路径 fail closed。
 
 在线任务只加载一个 $^{\mathrm F}_{\mathrm M}T$ 流形，并去除文件内的精确重复位姿。
 初值直接复用benchmark的Bxx相机偏差到base左乘变换；所有模式固定取60点完成一次
 配准，保留六维 `raw_delta`，但应用修正时固定令插入轴
 `applied_delta.z=0`。`proposed` 当前执行10 s probe并做六维最远点覆盖选择；
-`paper_6s/paper_8s/paper_10s` 共用同一10 s probe轨迹前缀，在对应时刻做时间均匀
+`paper_6s/paper_8s/paper_10s/paper_20s` 共用同一20 s probe轨迹，在对应时刻做时间均匀
 选择。在线观察从2 s接触建立段结束时开始；窗口内接触检测变为false即终止本轮，
 少于60个唯一位姿也会终止，不延长probe。
 

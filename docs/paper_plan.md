@@ -5,9 +5,10 @@
 > 本文只围绕当前已经实现、且能够由仿真与后续真机实验共同验证的科学问题展开。
 >
 > **2026-08-03 真机实现边界**：主方法已落地10 s probe、覆盖选择60点、单次配准和
-> 修正目标轨迹叠加有界residual-wrench偏移；对比组已落地6/8/10 s观测、固定60点时间降采样及
+> 修正目标轨迹叠加有界residual-wrench偏移；对比组已落地6/8/10 s观测及20 s扩展组、固定60点时间降采样及
 > 配准后直接柔顺插入。所有probe从首次接触位姿连续起步，并与离线采集统一使用
 > 2 s/5 mm接触建立段、固定z单阶段探索和1--5 N有效力区间；在线观察窗口要求持续接触。
+> 所有probe共享固定10 s幅值包络；proposed严格等于离线单轮前10 s，20 s扩展组复用完整单轮。
 > 60+40点、8:2加权的锚定式二次配准
 > 保留为后续研究候选，不属于当前真机算法或本轮实验输出。
 
@@ -425,7 +426,7 @@ $$
 - 探索阶段与全任务阶段的 peak/P95/impulse wrist wrench。
 
 当前 `paper_*` 与 `proposed` 已冻结相同的接触建立段、固定z单阶段探索、空间幅值、
-有效力区间、固定seed随机相位和jitter，论文三档还共享同一10 s探索轨迹前缀。
+有效力区间、固定seed随机相位和jitter，论文三档及20 s扩展组共享同一20 s探索轨迹。
 但时间均匀取点与覆盖取点、后续路点插入与wrench引导
 仍同时变化，因此它们的对比属于完整策略的系统级结果；单因素归因仍应使用matched
 3 s的 $2\times2$ 消融。
@@ -448,7 +449,7 @@ suspected local-equilibrium/contact-mode trap，并分析其接触模式与恢�
 真机至少包含：
 
 - No correction；
-- 论文流程对照（`paper_6s`、`paper_8s`、`paper_10s`）；
+- 论文流程对照（`paper_6s`、`paper_8s`、`paper_10s`）及完整单轮扩展组`paper_20s`；
 - wrench-only；
 - Short-Probe + Wrench Refinement（当前为单次配准，不含锚定式二次配准）。
 
@@ -725,7 +726,7 @@ RA-L 当前要求 Letter 采用双栏六页（含图和参考文献），最多�
    $F^\star(z)$；不得在文档里超前声明尚未实现的 baseline；
 4. 选择统一 interaction frame，并修正 wrench/twist 伴随映射后重跑结果；
 5. 冻结 task-frame provenance、物理成功定义、偏差分布和所有阈值；
-6. 补齐 matched-probe $2\times2$，再执行 1/2/3/4/6/8/10 s budget sweep；
+6. 补齐 matched-probe $2\times2$，再执行 1/2/3/4/6/8/10/20 s budget sweep；
 7. 生成 $(x,y)$、$(roll,pitch)$ 捕获域，并将仿真 contact detection 对齐真机传感判据；
 8. 加随机噪声/摩擦/刚度/模型误差，冻结参数后完成真机 paired trials；
 9. 最后才冻结摘要数值和主结果图。

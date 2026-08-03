@@ -64,6 +64,7 @@ struct CollectionProfileTiming {
   double transfer_max_rotation_speed = 0.0;
   double contact_establish_duration = 0.0;
   double exploration_duration = 0.0;
+  double exploration_envelope_duration = 0.0;
   double recovery_duration = 0.0;
   double settle_duration = 0.0;
   std::size_t episodes = 0U;
@@ -238,6 +239,7 @@ private:
       double approach_duration = 0.0;
       double contact_establish_duration = 0.0;
       double exploration_duration = 0.0;
+      double exploration_envelope_duration = 0.0;
       double retract_duration = 0.0;
       double recenter_duration = 0.0;
       double settle_duration = 0.0;
@@ -262,6 +264,8 @@ private:
           !spiral_node.getParam("contact_establish_duration",
                                 contact_establish_duration) ||
           !spiral_node.getParam("exploration_duration", exploration_duration) ||
+          !spiral_node.getParam("exploration_envelope_duration",
+                                exploration_envelope_duration) ||
           !spiral_node.getParam("retract_duration", retract_duration) ||
           !spiral_node.getParam("recenter_duration", recenter_duration) ||
           !spiral_node.getParam("settle_duration", settle_duration) ||
@@ -285,6 +289,9 @@ private:
           !std::isfinite(contact_establish_duration) ||
           contact_establish_duration <= 0.0 ||
           !std::isfinite(exploration_duration) || exploration_duration <= 0.0 ||
+          !std::isfinite(exploration_envelope_duration) ||
+          exploration_envelope_duration <= 0.0 ||
+          exploration_envelope_duration > exploration_duration ||
           !std::isfinite(retract_duration) || retract_duration <= 0.0 ||
           !std::isfinite(recenter_duration) || recenter_duration <= 0.0 ||
           !std::isfinite(settle_duration) || settle_duration < 0.0 ||
@@ -314,6 +321,7 @@ private:
       timing.transfer_max_rotation_speed = transfer_max_rotation_speed;
       timing.contact_establish_duration = contact_establish_duration;
       timing.exploration_duration = exploration_duration;
+      timing.exploration_envelope_duration = exploration_envelope_duration;
       timing.recovery_duration = retract_duration + recenter_duration;
       timing.settle_duration = settle_duration;
       timing.episodes = static_cast<std::size_t>(episodes);
@@ -459,6 +467,8 @@ private:
                          << entry.second.approach_duration << '\n';
         metadata_stream_ << "    exploration_duration: "
                          << entry.second.exploration_duration << '\n';
+        metadata_stream_ << "    exploration_envelope_duration: "
+                         << entry.second.exploration_envelope_duration << '\n';
         metadata_stream_ << "    contact_establish_duration: "
                          << entry.second.contact_establish_duration << '\n';
         metadata_stream_ << "    recovery_duration: "
