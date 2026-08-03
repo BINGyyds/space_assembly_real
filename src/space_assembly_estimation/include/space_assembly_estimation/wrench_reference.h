@@ -21,7 +21,9 @@ struct WrenchReferenceConfig {
   Eigen::Vector3d max_angular_speed =
       Eigen::Vector3d::Constant(0.008726646259971648);
   Eigen::Vector2d max_lateral_offset = Eigen::Vector2d::Constant(0.01);
-  double axial_duration = 5.0;
+  Eigen::Vector3d max_angular_offset =
+      Eigen::Vector3d::Constant(0.03490658503988659);
+  double motion_duration = 5.0;
 };
 
 struct WrenchReferenceSample {
@@ -32,8 +34,7 @@ struct WrenchReferenceSample {
       space_assembly_common::lie_group::Vector6d::Zero();
   space_assembly_common::lie_group::Vector6d residual_wrench_reference_male =
       space_assembly_common::lie_group::Vector6d::Zero();
-  double axial_acceleration = 0.0;
-  bool axial_finished = false;
+  bool motion_finished = false;
 };
 
 class WrenchReferenceGenerator {
@@ -53,24 +54,18 @@ public:
   bool initialized() const noexcept { return initialized_; }
 
 private:
-  struct AxialSample {
-    double position = 0.0;
-    double velocity = 0.0;
-    double acceleration = 0.0;
-  };
-
-  AxialSample axialSample(double elapsed) const;
   space_assembly_common::lie_group::Vector6d
   processWrench(const space_assembly_common::lie_group::Vector6d &wrench) const;
 
   WrenchReferenceConfig config_;
   Eigen::Matrix4d transform_base_female_ = Eigen::Matrix4d::Identity();
+  Eigen::Matrix4d transform_female_start_male_ = Eigen::Matrix4d::Identity();
   Eigen::Matrix4d transform_female_reference_male_ =
       Eigen::Matrix4d::Identity();
   Eigen::Matrix4d transform_female_goal_male_ = Eigen::Matrix4d::Identity();
-  Eigen::Vector2d initial_lateral_position_ = Eigen::Vector2d::Zero();
-  double initial_axial_position_ = 0.0;
-  double axial_elapsed_ = 0.0;
+  Eigen::Vector2d wrench_lateral_offset_female_ = Eigen::Vector2d::Zero();
+  Eigen::Matrix3d wrench_rotation_offset_ = Eigen::Matrix3d::Identity();
+  double motion_elapsed_ = 0.0;
   bool initialized_ = false;
 };
 

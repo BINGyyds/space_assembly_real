@@ -284,7 +284,8 @@ online_contact_manifold:
     coverage_translation_scale: 0.005
     coverage_rotation_scale_deg: 2.0
 
-    # 单次修正后的纯wrench参考生成。Fz不进入外层，插入轴独立走时间律。
+    # 从当前接触位姿五次过渡到修正后的完整SE(3)目标，并叠加有界wrench偏移。
+    # Fz不进入外层；轴向只跟随修正目标轨迹。
     insertion_duration: 5.0
     force_velocity_gain: [0.04, 0.04]
     moment_velocity_gain: [5.0, 5.0, 5.0]
@@ -298,6 +299,7 @@ online_contact_manifold:
                         0.00872664625997165,
                         0.00872664625997165]
     max_lateral_offset: [0.01, 0.01]
+    max_angular_offset_deg: [2.0, 2.0, 2.0]
 
   paper_baseline:
     # 论文仅说明固定点数时间降采样但未公开点数；本平台统一取60点。

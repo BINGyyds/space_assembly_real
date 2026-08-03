@@ -199,8 +199,8 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
                     max_rotation_degrees);
   common_node.param("insertion_z", config.insertion_z, config.insertion_z);
   proposed_node.param("insertion_duration",
-                      config.wrench_reference.axial_duration,
-                      config.wrench_reference.axial_duration);
+                      config.wrench_reference.motion_duration,
+                      config.wrench_reference.motion_duration);
   paper_node.param("insertion_duration", config.paper_insertion_duration,
                    config.paper_insertion_duration);
 
@@ -227,6 +227,10 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   std::vector<double> max_lateral_offset{
       config.wrench_reference.max_lateral_offset.x(),
       config.wrench_reference.max_lateral_offset.y()};
+  std::vector<double> max_angular_offset_degrees{
+      config.wrench_reference.max_angular_offset.x() / kDegreesToRadians,
+      config.wrench_reference.max_angular_offset.y() / kDegreesToRadians,
+      config.wrench_reference.max_angular_offset.z() / kDegreesToRadians};
   if (!space_assembly_common::ros_params::readVectorParam(
           proposed_node, "force_velocity_gain", force_velocity_gain,
           &force_velocity_gain) ||
@@ -246,7 +250,10 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
           &max_angular_speed) ||
       !space_assembly_common::ros_params::readVectorParam(
           proposed_node, "max_lateral_offset", max_lateral_offset,
-          &max_lateral_offset)) {
+          &max_lateral_offset) ||
+      !space_assembly_common::ros_params::readVectorParam(
+          proposed_node, "max_angular_offset_deg", max_angular_offset_degrees,
+          &max_angular_offset_degrees)) {
     throw std::runtime_error("online wrench reference vector size is invalid");
   }
   config.wrench_reference.force_velocity_gain =
@@ -263,6 +270,9 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
       Eigen::Map<const Eigen::Vector3d>(max_angular_speed.data());
   config.wrench_reference.max_lateral_offset =
       Eigen::Map<const Eigen::Vector2d>(max_lateral_offset.data());
+  config.wrench_reference.max_angular_offset =
+      kDegreesToRadians *
+      Eigen::Map<const Eigen::Vector3d>(max_angular_offset_degrees.data());
   proposed_node.param("force_sign", config.wrench_reference.force_sign,
                       config.wrench_reference.force_sign);
   proposed_node.param("moment_sign", config.wrench_reference.moment_sign,
@@ -292,7 +302,7 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
       config.max_observation_force_norm <= 0.0 ||
       config.coverage_translation_scale <= 0.0 ||
       config.coverage_rotation_scale <= 0.0 ||
-      config.wrench_reference.axial_duration <= 0.0 ||
+      config.wrench_reference.motion_duration <= 0.0 ||
       config.paper_insertion_duration <= 0.0 ||
       config.correction.alpha <= 0.0 || config.correction.alpha > 1.0 ||
       config.correction.max_translation < 0.0 ||
@@ -536,16 +546,15 @@ private:
               config_.transfer_max_rotation_speed);
       observation_start_delay += transfer_duration + config_.approach_duration;
     }
-    exploration_start_time_ = ros::WallTime::now() +
-                              ros::WallDuration(observation_start_delay);
+    exploration_start_time_ =
+        ros::WallTime::now() + ros::WallDuration(observation_start_delay);
     setPhase(Phase::kExplore);
     ROS_INFO_STREAM("contact_manifold_task: method="
                     << taskMethodName(config_.method) << " uses `"
                     << config_.exploration_profile << "` for "
                     << config_.observation_duration
                     << " s, observation window starts in "
-                    << observation_start_delay
-                    << " s");
+                    << observation_start_delay << " s");
   }
 
   void runRegistration() {
@@ -684,11 +693,11 @@ private:
     has_last_guidance_time_ = true;
     last_reference_sample_ =
         wrench_reference_generator_->update(dt, wrench_reference_male);
-    if (last_reference_sample_.axial_finished) {
+    if (last_reference_sample_.motion_finished) {
       last_reference_sample_.reference_male_body_twist.setZero();
     }
     publishReference(message->source_frame_number);
-    if (last_reference_sample_.axial_finished) {
+    if (last_reference_sample_.motion_finished) {
       setPhase(Phase::kHold);
       ROS_INFO("contact_manifold_task: wrench-guided insertion finished; "
                "holding the final online reference");

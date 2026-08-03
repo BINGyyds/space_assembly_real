@@ -9,10 +9,18 @@ namespace space_assembly_estimation {
 namespace {
 
 namespace lie = space_assembly_common::lie_group;
+namespace transformations = space_assembly_common::transformations;
 
 template <typename Derived>
 bool finiteNonnegative(const Eigen::MatrixBase<Derived> &value) {
   return value.allFinite() && (value.array() >= 0.0).all();
+}
+
+double quinticBlend(double normalized_time) {
+  const double s = std::clamp(normalized_time, 0.0, 1.0);
+  const double s_squared = s * s;
+  const double s_cubed = s_squared * s;
+  return 10.0 * s_cubed - 15.0 * s_cubed * s + 6.0 * s_cubed * s_squared;
 }
 
 } // namespace
@@ -28,7 +36,9 @@ WrenchReferenceGenerator::WrenchReferenceGenerator(WrenchReferenceConfig config)
       !finiteNonnegative(config_.max_lateral_speed) ||
       !finiteNonnegative(config_.max_angular_speed) ||
       !finiteNonnegative(config_.max_lateral_offset) ||
-      !std::isfinite(config_.axial_duration) || config_.axial_duration <= 0.0) {
+      !finiteNonnegative(config_.max_angular_offset) ||
+      !std::isfinite(config_.motion_duration) ||
+      config_.motion_duration <= 0.0) {
     throw std::runtime_error("wrench reference config is invalid");
   }
 }
@@ -43,13 +53,13 @@ void WrenchReferenceGenerator::reset(
     throw std::runtime_error("wrench reference reset transforms are invalid");
   }
   transform_base_female_ = transform_base_female;
-  transform_female_reference_male_ =
+  transform_female_start_male_ =
       transform_base_female_.inverse() * transform_base_reference_male;
+  transform_female_reference_male_ = transform_female_start_male_;
   transform_female_goal_male_ = transform_female_goal_male;
-  initial_lateral_position_ =
-      transform_female_reference_male_.block<2, 1>(0, 3);
-  initial_axial_position_ = transform_female_reference_male_(2, 3);
-  axial_elapsed_ = 0.0;
+  wrench_lateral_offset_female_.setZero();
+  wrench_rotation_offset_.setIdentity();
+  motion_elapsed_ = 0.0;
   initialized_ = true;
 }
 
@@ -77,61 +87,46 @@ WrenchReferenceGenerator::update(double dt,
       angular_velocity_body.cwiseMax(-config_.max_angular_speed)
           .cwiseMin(config_.max_angular_speed);
 
-  const Eigen::Vector3d old_position =
-      transform_female_reference_male_.block<3, 1>(0, 3);
-  const Eigen::Matrix3d old_rotation =
+  const Eigen::Matrix4d previous_transform_female_reference_male =
+      transform_female_reference_male_;
+  const Eigen::Matrix3d previous_rotation =
       transform_female_reference_male_.block<3, 3>(0, 0);
-  axial_elapsed_ = std::min(config_.axial_duration, axial_elapsed_ + dt);
-  const AxialSample axial = axialSample(axial_elapsed_);
+  const Eigen::Vector3d lateral_velocity_female =
+      previous_rotation * Eigen::Vector3d(lateral_velocity_body.x(),
+                                          lateral_velocity_body.y(), 0.0);
+  wrench_lateral_offset_female_ += dt * lateral_velocity_female.head<2>();
+  wrench_lateral_offset_female_ =
+      wrench_lateral_offset_female_.cwiseMax(-config_.max_lateral_offset)
+          .cwiseMin(config_.max_lateral_offset);
 
-  Eigen::Vector3d position_velocity_female =
-      old_rotation * Eigen::Vector3d(lateral_velocity_body.x(),
-                                     lateral_velocity_body.y(), 0.0);
-  position_velocity_female.z() = axial.velocity;
-  Eigen::Vector3d new_position = old_position + dt * position_velocity_female;
-  new_position.head<2>() =
-      new_position.head<2>()
-          .cwiseMax(initial_lateral_position_ - config_.max_lateral_offset)
-          .cwiseMin(initial_lateral_position_ + config_.max_lateral_offset);
-  new_position.z() = axial.position;
+  wrench_rotation_offset_ *= lie::expRotation(dt * angular_velocity_body);
+  Eigen::Vector3d angular_offset = lie::logRotation(wrench_rotation_offset_);
+  angular_offset = angular_offset.cwiseMax(-config_.max_angular_offset)
+                       .cwiseMin(config_.max_angular_offset);
+  wrench_rotation_offset_ = lie::expRotation(angular_offset);
 
-  const Eigen::Matrix3d new_rotation =
-      old_rotation * lie::expRotation(dt * angular_velocity_body);
-  transform_female_reference_male_.block<3, 1>(0, 3) = new_position;
-  transform_female_reference_male_.block<3, 3>(0, 0) = new_rotation;
+  motion_elapsed_ = std::min(config_.motion_duration, motion_elapsed_ + dt);
+  const double blend = quinticBlend(motion_elapsed_ / config_.motion_duration);
+  const Eigen::Matrix4d nominal_transform_female_male =
+      transformations::interpolateTransform(transform_female_start_male_,
+                                            transform_female_goal_male_, blend);
+  transform_female_reference_male_ = nominal_transform_female_male;
+  transform_female_reference_male_.block<2, 1>(0, 3) +=
+      wrench_lateral_offset_female_;
+  transform_female_reference_male_.block<3, 3>(0, 0) =
+      nominal_transform_female_male.block<3, 3>(0, 0) * wrench_rotation_offset_;
 
   WrenchReferenceSample sample;
   sample.transform_base_reference_male =
       transform_base_female_ * transform_female_reference_male_;
-  sample.reference_male_body_twist.head<3>() =
-      new_rotation.transpose() * position_velocity_female;
-  sample.reference_male_body_twist.tail<3>() = angular_velocity_body;
-  sample.residual_wrench_reference_male = residual;
-  sample.axial_acceleration = axial.acceleration;
-  sample.axial_finished = axial_elapsed_ >= config_.axial_duration;
-  return sample;
-}
-
-WrenchReferenceGenerator::AxialSample
-WrenchReferenceGenerator::axialSample(double elapsed) const {
-  const double duration = config_.axial_duration;
-  const double s = std::clamp(elapsed / duration, 0.0, 1.0);
-  const double delta =
-      transform_female_goal_male_(2, 3) - initial_axial_position_;
-  const double h =
-      10.0 * std::pow(s, 3) - 15.0 * std::pow(s, 4) + 6.0 * std::pow(s, 5);
-  const double h_dot =
-      (30.0 * std::pow(s, 2) - 60.0 * std::pow(s, 3) + 30.0 * std::pow(s, 4)) /
-      duration;
-  const double h_ddot =
-      (60.0 * s - 180.0 * std::pow(s, 2) + 120.0 * std::pow(s, 3)) /
-      (duration * duration);
-  AxialSample sample;
-  sample.position = initial_axial_position_ + delta * h;
-  if (elapsed < duration) {
-    sample.velocity = delta * h_dot;
-    sample.acceleration = delta * h_ddot;
+  if (dt > 0.0) {
+    sample.reference_male_body_twist =
+        lie::logTransform(previous_transform_female_reference_male.inverse() *
+                          transform_female_reference_male_) /
+        dt;
   }
+  sample.residual_wrench_reference_male = residual;
+  sample.motion_finished = motion_elapsed_ >= config_.motion_duration;
   return sample;
 }
 

@@ -189,493 +189,104 @@ $$
 
 ---
 
-## 4. 轴向五次多项式规划
+## 4. 修正目标的完整SE(3)名义轨迹
 
-### 4.1 边界条件
-
-粗估计完成时刻记为 $t_0$。此时当前轴向位置为：
-
-$$
-z_0=z_P(t_0)
-$$
-
-目标轴向位置为：
+配准完成时刻记为 $t_0$，当前接触构型和修正后的目标构型分别为
+${}^{\hat H}T_0$ 与 ${}^{\hat H}T_\star$。定义
 
 $$
-z_f=z_g
+s=\operatorname{clamp}\!\left(\frac{t-t_0}{T_m},0,1\right),
+\qquad
+h(s)=10s^3-15s^4+6s^5.
 $$
 
-规划时长为：
+完整名义位姿为
 
 $$
-T_z>0
+{}^{\hat H}T_g(t)
+=\operatorname{Interp}\!\left({}^{\hat H}T_0,
+{}^{\hat H}T_\star,h(s)\right),
 $$
 
-要求：
-
-$$
-z_r(t_0)=z_0,\qquad z_r(t_0+T_z)=z_f
-$$
-
-$$
-\dot z_r(t_0)=\dot z_r(t_0+T_z)=0
-$$
-
-$$
-\ddot z_r(t_0)=\ddot z_r(t_0+T_z)=0
-$$
-
-### 4.2 轨迹表达式
-
-定义归一化时间：
-
-$$
-s=
-\frac{t-t_0}{T_z},
-\qquad 0\le s\le1
-$$
-
-五次时间缩放函数为：
-
-$$
-h(s)=10s^3-15s^4+6s^5
-$$
-
-轴向参考位置：
-
-$$
-\boxed{
-z_r(t)
-=
-z_0+(z_f-z_0)
-\left(
-10s^3-15s^4+6s^5
-\right)
-}
-$$
-
-轴向参考速度：
-
-$$
-\boxed{
-\dot z_r(t)
-=
-\frac{z_f-z_0}{T_z}
-\left(
-30s^2-60s^3+30s^4
-\right)
-}
-$$
-
-轴向参考加速度：
-
-$$
-\boxed{
-\ddot z_r(t)
-=
-\frac{z_f-z_0}{T_z^2}
-\left(
-60s-180s^2+120s^3
-\right)
-}
-$$
-
-当 $t\ge t_0+T_z$ 时：
-
-$$
-z_r(t)=z_f,\qquad
-\dot z_r(t)=0,\qquad
-\ddot z_r(t)=0
-$$
-
-该轴向轨迹完全由 $z_0,z_f,T_z$ 决定。
+其中位置线性插值、姿态使用四元数球面插值。于是接管时
+$T_g(t_0)=T_0$，运动结束时 $T_g(t_0+T_m)=T_\star$；没有wrench偏移时，
+完整六维参考都会到达修正目标。
 
 ---
 
-## 5. 横向参考位置生成
+## 5. 有界横向wrench偏移
 
-### 5.1 横向目标误差
-
-定义：
+定义
 
 $$
-e_{xy}
-=
-\begin{bmatrix}
-e_x\\e_y
-\end{bmatrix}
-=
-\begin{bmatrix}
-x_g-x_r\\
-y_g-y_r
-\end{bmatrix}
+f_{xy}=[\bar F_x,\bar F_y]^\top,
+\qquad
+v_d=\operatorname{sat}(s_fA_ff_{xy}).
 $$
 
-目标位姿引导项：
+偏移 $d_{xy}$ 表达在估计接口坐标系中，离散更新为
 
 $$
-v_{xy}^{g}
-=
-K_{xy}e_{xy}
+d_{xy,k+1}=\operatorname{clamp}\!\left(
+d_{xy,k}+\Delta t\,
+P_{xy}R_{r,k}[v_{d,x},v_{d,y},0]^\top,
+-d_{xy,\max},d_{xy,\max}\right).
 $$
 
-$$
-K_{xy}
-=
-\operatorname{diag}(k_x,k_y)
-$$
-
-即：
-
-$$
-v_{xy}^{g}
-=
-\begin{bmatrix}
-k_x(x_g-x_r)\\
-k_y(y_g-y_r)
-\end{bmatrix}
-$$
-
-### 5.2 横向力引导项
-
-定义：
-
-$$
-f_{xy}
-=
-\begin{bmatrix}
-\bar F_x\\
-\bar F_y
-\end{bmatrix}
-$$
-
-横向力映射矩阵：
-
-$$
-A_f
-=
-\operatorname{diag}(a_x,a_y)
-$$
-
-横向力引导速度：
-
-$$
-v_{xy}^{f}
-=
-s_fA_ff_{xy}
-$$
-
-其中 $s_f\in\{-1,+1\}$ 根据力传感器符号约定确定，必须保证该项能够使参考位置向减小横向接触载荷的方向移动。本文统一把输入定义为环境作用在机器人male端上的外部wrench；真机 `contact_wrench` 在变换到male端后满足该约定，因此取 $s_f=+1$。
-
-### 5.3 合成与更新
-
-最终横向参考速度：
-
-$$
-\boxed{
-v_{xy,r}
-=
-K_{xy}e_{xy}
-+
-s_fA_ff_{xy}
-}
-$$
-
-展开为：
-
-$$
-\boxed{
-\dot x_r
-=
-k_x(x_g-x_r)+s_fa_x\bar F_x
-}
-$$
-
-$$
-\boxed{
-\dot y_r
-=
-k_y(y_g-y_r)+s_fa_y\bar F_y
-}
-$$
-
-离散更新：
-
-$$
-x_{r,k+1}
-=
-x_{r,k}
-+
-\Delta t\,\dot x_{r,k}
-$$
-
-$$
-y_{r,k+1}
-=
-y_{r,k}
-+
-\Delta t\,\dot y_{r,k}
-$$
-
-速度限幅：
-
-$$
-|\dot x_r|\le v_{x,\max}
-$$
-
-$$
-|\dot y_r|\le v_{y,\max}
-$$
-
-可进一步限制横向参考位置：
-
-$$
-|x_r-x_g|\le d_{x,\max}
-$$
-
-$$
-|y_r-y_g|\le d_{y,\max}
-$$
+这里 $s_f=+1$ 对应环境作用在机器人male端上的外部wrench约定；速度先限幅，
+累计偏移再按x/y逐轴限幅。
 
 ---
 
-## 6. 姿态参考生成
+## 6. 有界姿态wrench偏移
 
-### 6.1 姿态误差
-
-当前参考姿态为 $R_r$，目标姿态为 $R_g$。采用：
+定义三轴残余力矩 $\tau=[\bar\tau_x,\bar\tau_y,\bar\tau_z]^\top$，
 
 $$
-e_R
-=
-\operatorname{Log}
-\left(
-R_r^TR_g
-\right)^\vee
+\omega_d=\operatorname{sat}(s_\tau A_\tau\tau).
 $$
 
-写为：
+姿态偏移更新为
 
 $$
-e_R=
-\begin{bmatrix}
-e_\phi&e_\theta&e_\psi
-\end{bmatrix}^{T}
+R_{d,k+1}=R_{d,k}\operatorname{Exp}(\Delta t\,\widehat\omega_{d,k}),
 $$
 
-目标姿态引导角速度：
-
-$$
-\omega^{g}
-=
-K_Re_R
-$$
-
-$$
-K_R
-=
-\operatorname{diag}
-(k_\phi,k_\theta,k_\psi)
-$$
-
-### 6.2 三轴力矩引导项
-
-定义：
-
-$$
-\tau=
-\begin{bmatrix}
-\bar\tau_x&
-\bar\tau_y&
-\bar\tau_z
-\end{bmatrix}^{T}
-$$
-
-力矩映射矩阵：
-
-$$
-A_\tau
-=
-\operatorname{diag}
-(a_{\tau x},a_{\tau y},a_{\tau z})
-$$
-
-力矩引导角速度：
-
-$$
-\omega^\tau
-=
-s_\tau A_\tau\tau
-$$
-
-其中 $s_\tau\in\{-1,+1\}$ 根据传感器力矩符号确定。在上述外部wrench约定下，真机取 $s_\tau=+1$；符号相反的仿真传感器应先在输入边界完成归一化。
-
-### 6.3 合成与更新
-
-最终参考角速度：
-
-$$
-\boxed{
-\omega_r
-=
-K_Re_R
-+
-s_\tau A_\tau\tau
-}
-$$
-
-展开为：
-
-$$
-\boxed{
-\omega_{x,r}
-=
-k_\phi e_\phi
-+
-s_\tau a_{\tau x}\bar\tau_x
-}
-$$
-
-$$
-\boxed{
-\omega_{y,r}
-=
-k_\theta e_\theta
-+
-s_\tau a_{\tau y}\bar\tau_y
-}
-$$
-
-$$
-\boxed{
-\omega_{z,r}
-=
-k_\psi e_\psi
-+
-s_\tau a_{\tau z}\bar\tau_z
-}
-$$
-
-逐分量限幅：
-
-$$
-|\omega_{x,r}|\le\omega_{x,\max}
-$$
-
-$$
-|\omega_{y,r}|\le\omega_{y,\max}
-$$
-
-$$
-|\omega_{z,r}|\le\omega_{z,\max}
-$$
-
-姿态更新：
-
-$$
-\boxed{
-R_{r,k+1}
-=
-R_{r,k}
-\operatorname{Exp}
-\left(
-\Delta t\,\widehat{\omega}_{r,k}
-\right)
-}
-$$
+随后对 $\Log(R_d)^\vee$ 的三个分量分别施加
+$\theta_{x/y/z,\max}$ 限制。真机外部wrench约定下 $s_\tau=+1$。
 
 ---
 
-## 7. 完整参考速度
+## 7. 名义轨迹与wrench偏移组合
 
-按照：
-
-$$
-\xi_r=
-\begin{bmatrix}
-v_{x,r}&v_{y,r}&v_{z,r}&
-\omega_{x,r}&\omega_{y,r}&\omega_{z,r}
-\end{bmatrix}^{T}
-$$
-
-定义完整参考 twist：
+最终参考为
 
 $$
-\boxed{
-\xi_r
-=
-\begin{bmatrix}
-k_x(x_g-x_r)+s_fa_x\bar F_x\\
-k_y(y_g-y_r)+s_fa_y\bar F_y\\
-\dot z_r(t)\\
-k_\phi e_\phi+s_\tau a_{\tau x}\bar\tau_x\\
-k_\theta e_\theta+s_\tau a_{\tau y}\bar\tau_y\\
-k_\psi e_\psi+s_\tau a_{\tau z}\bar\tau_z
-\end{bmatrix}
-}
+p_r(t)=p_g(t)+[d_x,d_y,0]^\top,
+\qquad
+R_r(t)=R_g(t)R_d(t),
 $$
 
-其中：
+$$
+{}^AT_r(t)={}^A\hat T_H{}^{\hat H}T_r(t).
+$$
 
-$$
-\boxed{
-F_z\notin \xi_r
-}
-$$
+$F_z$ 不进入偏移生成；z只来自完整名义目标轨迹。这样，配准结果始终是参考的
+几何中心，wrench只能在给定边界内对其修正。
 
 ---
 
-## 8. 参考位姿更新
+## 8. 参考twist
 
-由于轴向位置由显式五次多项式给出，位置与姿态分别更新。
-
-位置：
+实现使用相邻参考位姿计算body twist：
 
 $$
-p_{r,k+1}
-=
-\begin{bmatrix}
-x_{r,k}+\Delta t\,v_{x,r,k}\\
-y_{r,k}+\Delta t\,v_{y,r,k}\\
-z_r(t_{k+1})
-\end{bmatrix}
+V_{r,k}=\frac{1}{\Delta t}\operatorname{Log}
+\left(T_{r,k-1}^{-1}T_{r,k}\right)^\vee.
 $$
 
-姿态：
-
-$$
-R_{r,k+1}
-=
-R_{r,k}
-\operatorname{Exp}
-\left(
-\Delta t\,\widehat{\omega}_{r,k}
-\right)
-$$
-
-估计接口坐标系中的参考位姿：
-
-$$
-{}^{\hat H}T_{r,k+1}
-=
-\begin{bmatrix}
-R_{r,k+1}&p_{r,k+1}\\
-0&1
-\end{bmatrix}
-$$
-
-转换到机器人基座坐标系：
-
-$$
-\boxed{
-{}^{A}T_{r,k+1}
-=
-{}^{A}\hat T_H
-{}^{\hat H}T_{r,k+1}
-}
-$$
-
-将 ${}^{A}T_{r,k+1}$ 作为底层 SE(3) 阻抗控制器的期望位姿。
+因此发布的twist同时包含名义五次轨迹和wrench偏移的变化率；运动结束进入hold后
+将其置零。
 
 ---
 
@@ -716,14 +327,20 @@ $$
 R_r(t_0)=R_P(t_0)
 $$
 
-五次多项式取：
+完整名义目标轨迹取：
 
 $$
-z_0=z_P(t_0)
+{}^{\hat H}T_g(t)
+=\operatorname{Interp}\!\left(
+{}^{\hat H}T_P(t_0),{}^{\hat H}T_{P,\mathrm{goal}},h(t)\right),
 $$
 
+其中 $h(t)$ 为五次时间律。wrench平移和旋转偏移均初始化为零：
+
 $$
-z_f=z_g
+d_{xy}(t_0)=0,
+\qquad
+R_d(t_0)=I.
 $$
 
 从而保证探索阶段切换到参考生成阶段时参考位姿连续。
@@ -738,21 +355,16 @@ $$
     目标接口粗估计 T_A_H_hat
     完全对接相对构型 T_H_P_goal
     传感器 wrench w_S
-    五次多项式时长 T_z
+    完整目标轨迹时长 T_m
     更新周期 dt
 
 初始化：
     T_Hhat_P0 = inverse(T_A_H_hat) * T_A_P
 
-    x_ref = x(T_Hhat_P0)
-    y_ref = y(T_Hhat_P0)
-    z0    = z(T_Hhat_P0)
-    R_ref = R(T_Hhat_P0)
-
-    x_goal = x(T_H_P_goal)
-    y_goal = y(T_H_P_goal)
-    z_goal = z(T_H_P_goal)
-    R_goal = R(T_H_P_goal)
+    T_start = T_Hhat_P0
+    T_goal  = T_H_P_goal
+    d_xy    = [0, 0]
+    R_d     = I
 
     t0 = current_time
 
@@ -770,45 +382,38 @@ $$
 
     # Fz 不进入参考位姿生成
 
-    # 轴向五次多项式
-    s = clamp((time - t0) / T_z, 0, 1)
+    # 修正目标的完整SE(3)五次轨迹
+    s = clamp((time - t0) / T_m, 0, 1)
     h = 10*s^3 - 15*s^4 + 6*s^5
-    z_ref = z0 + (z_goal - z0) * h
+    T_nominal = interpolate_SE3(T_start, T_goal, h)
 
-    # 横向参考速度
-    ex = x_goal - x_ref
-    ey = y_goal - y_ref
+    # 横向wrench偏移率
+    vx_offset = sf * ax * Fx
+    vy_offset = sf * ay * Fy
 
-    vx_ref = kx * ex + sf * ax * Fx
-    vy_ref = ky * ey + sf * ay * Fy
+    vx_offset = clamp(vx_offset, -vx_max, vx_max)
+    vy_offset = clamp(vy_offset, -vy_max, vy_max)
 
-    vx_ref = clamp(vx_ref, -vx_max, vx_max)
-    vy_ref = clamp(vy_ref, -vy_max, vy_max)
+    d_xy = componentwise_clamp(
+        d_xy + dt * head2(rotate_to_Hhat([vx_offset, vy_offset, 0])),
+        d_xy_max
+    )
 
-    vx_ref = low_pass(vx_ref)
-    vy_ref = low_pass(vy_ref)
+    # 姿态wrench偏移率
+    wx_offset = stau * ataux * taux
+    wy_offset = stau * atauy * tauy
+    wz_offset = stau * atauz * tauz
 
-    # 姿态参考角速度
-    eR = Log(transpose(R_ref) * R_goal)
-
-    wx_ref = kroll  * eR.x + stau * ataux * taux
-    wy_ref = kpitch * eR.y + stau * atauy * tauy
-    wz_ref = kyaw   * eR.z + stau * atauz * tauz
-
-    omega_ref = componentwise_clamp(
-        [wx_ref, wy_ref, wz_ref],
+    omega_offset = componentwise_clamp(
+        [wx_offset, wy_offset, wz_offset],
         omega_max
     )
 
-    omega_ref = low_pass(omega_ref)
+    R_d = R_d * Exp(dt * hat(omega_offset))
+    R_d = clamp_rotation_vector(R_d, theta_offset_max)
 
-    # 更新参考位姿
-    x_ref = x_ref + dt * vx_ref
-    y_ref = y_ref + dt * vy_ref
-
-    R_ref = R_ref * Exp(dt * hat(omega_ref))
-
-    p_ref = [x_ref, y_ref, z_ref]
+    p_ref = position(T_nominal) + [d_xy.x, d_xy.y, 0]
+    R_ref = rotation(T_nominal) * R_d
     T_Hhat_ref = homogeneous_transform(R_ref, p_ref)
 
     T_A_ref = T_A_H_hat * T_Hhat_ref
@@ -820,28 +425,16 @@ $$
 
 ## 11. 参数
 
-轴向规划：
+完整目标轨迹规划：
 
 $$
-T_z
-$$
-
-横向目标引导：
-
-$$
-k_x,\quad k_y
+T_m
 $$
 
 横向力引导：
 
 $$
 a_x,\quad a_y
-$$
-
-姿态目标引导：
-
-$$
-k_\phi,\quad k_\theta,\quad k_\psi
 $$
 
 力矩引导：
@@ -864,6 +457,14 @@ $$
 \omega_{x,\max},\quad
 \omega_{y,\max},\quad
 \omega_{z,\max}
+$$
+
+横向与姿态偏移上限：
+
+$$
+d_{x,\max},\quad d_{y,\max},
+\qquad
+\theta_{x,\max},\quad\theta_{y,\max},\quad\theta_{z,\max}
 $$
 
 wrench 死区：
@@ -916,7 +517,7 @@ $$
 a_{\tau x}=a_{\tau y}=a_{\tau z}=0
 $$
 
-仅验证目标误差引导和轴向五次多项式。
+仅验证从当前接触构型到修正后完整SE(3)目标的五次轨迹。
 
 随后依次加入：
 
