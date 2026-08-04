@@ -104,6 +104,7 @@ trajectory:
     spiral_collection_debug:
       mode: spiral_exploration
       spiral:
+        trajectory_dt: 0.02
         preapproach_z: 0.10
         sample_start_z: 0.0
         transfer_min_duration: 2.0
@@ -118,8 +119,8 @@ trajectory:
         contact_z: -0.005
         exploration_duration: 20.0
         exploration_envelope_duration: 10.0
-        spiral_radius: 0.015
-        spiral_frequency: 0.3
+        spiral_radius: 0.012
+        spiral_frequency: 0.2
         rotation_amplitude: [0.0698131700797732,
                              0.0698131700797732,
                              0.0645771823237902]
@@ -131,6 +132,7 @@ trajectory:
         settle_duration: 1.0
         random_phase: true
         amplitude_jitter_ratio: 0.2
+        center_jitter_ratio: 0.1
     # 正式采集：仿真同款固定种子随机相位、幅值jitter和中心jitter。
     # 初始预算16轮、每轮先用2 s居中压入，再在固定z下探索20 s；
     # 每轮结束仍执行退出、回中和稳定段。
@@ -152,8 +154,8 @@ trajectory:
         contact_z: -0.005
         exploration_duration: 20.0
         exploration_envelope_duration: 10.0
-        spiral_radius: 0.015
-        spiral_frequency: 0.3
+        spiral_radius: 0.012
+        spiral_frequency: 0.2
         rotation_amplitude: [0.0698131700797732,
                              0.0698131700797732,
                              0.0645771823237902]
@@ -165,6 +167,7 @@ trajectory:
         settle_duration: 1.0
         random_phase: true
         amplitude_jitter_ratio: 0.2
+        center_jitter_ratio: 0.1
 
     # 在线单次配准探测：首次接触位姿即为probe原点，不重复预接近/接近；
     # 使用与离线相同的2 s压入深度、探索幅值和力样本区间，随后在固定z下
@@ -188,8 +191,8 @@ trajectory:
         contact_z: -0.005
         exploration_duration: 10.0
         exploration_envelope_duration: 10.0
-        spiral_radius: 0.015
-        spiral_frequency: 0.3
+        spiral_radius: 0.012
+        spiral_frequency: 0.2
         rotation_amplitude: [0.0698131700797732,
                              0.0698131700797732,
                              0.0645771823237902]
@@ -201,6 +204,7 @@ trajectory:
         settle_duration: 1.0
         random_phase: true
         amplitude_jitter_ratio: 0.2
+        center_jitter_ratio: 0.1
 
     # Negi et al.论文流程对照及20 s扩展组：共用同一条20 s探索轨迹；
     # 任务节点在探索开始后的6/8/10/20 s处接管。
@@ -223,8 +227,8 @@ trajectory:
         contact_z: -0.005
         exploration_duration: 20.0
         exploration_envelope_duration: 10.0
-        spiral_radius: 0.015
-        spiral_frequency: 0.3
+        spiral_radius: 0.012
+        spiral_frequency: 0.2
         rotation_amplitude: [0.0698131700797732,
                              0.0698131700797732,
                              0.0645771823237902]
@@ -236,6 +240,7 @@ trajectory:
         settle_duration: 1.0
         random_phase: true
         amplitude_jitter_ratio: 0.2
+        center_jitter_ratio: 0.1
 
 # =============================================================================
 # 3. 接触流形：离线采集与在线配准

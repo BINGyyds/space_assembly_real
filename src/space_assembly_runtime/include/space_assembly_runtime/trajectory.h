@@ -26,6 +26,7 @@ struct SpiralEpisodeRandomization {
   bool random_phase = false;
   std::uint64_t seed = 0U;
   double amplitude_jitter_ratio = 0.0;
+  double center_jitter_ratio = 0.0;
   double radius = 0.0;
   double spiral_phase = 0.0;
   double episode_phase_step = 0.0;

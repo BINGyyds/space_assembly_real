@@ -14,7 +14,10 @@ generateSpiralEpisodeParameters(const SpiralEpisodeRandomization &config) {
   constexpr double kTwoPi = 6.28318530717958647692;
   if (config.episodes == 0U || !std::isfinite(config.amplitude_jitter_ratio) ||
       config.amplitude_jitter_ratio < 0.0 ||
-      config.amplitude_jitter_ratio >= 1.0 || !std::isfinite(config.radius) ||
+      config.amplitude_jitter_ratio >= 1.0 ||
+      !std::isfinite(config.center_jitter_ratio) ||
+      config.center_jitter_ratio < 0.0 || config.center_jitter_ratio >= 1.0 ||
+      !std::isfinite(config.radius) ||
       config.radius < 0.0 || !std::isfinite(config.spiral_phase) ||
       !std::isfinite(config.episode_phase_step) ||
       !config.rotation_phase.allFinite()) {
@@ -46,7 +49,7 @@ generateSpiralEpisodeParameters(const SpiralEpisodeRandomization &config) {
           config.rotation_phase[axis] +
           (config.random_phase ? kTwoPi * unit_distribution(generator) : 0.0);
     }
-    const double center_jitter = config.radius * config.amplitude_jitter_ratio;
+    const double center_jitter = config.radius * config.center_jitter_ratio;
     for (Eigen::Index axis = 0; axis < 2; ++axis) {
       value.center_offset_xy[axis] =
           center_jitter * (2.0 * unit_distribution(generator) - 1.0);
@@ -803,6 +806,7 @@ struct SpiralOptions {
   bool random_phase = false;
   std::uint64_t episode_seed = 0U;
   double amplitude_jitter_ratio = 0.0;
+  double center_jitter_ratio = 0.0;
   double retract_duration = 3.0;
   double recenter_duration = 3.0;
   double settle_duration = 1.0;
@@ -857,6 +861,8 @@ SpiralOptions parseOptions(const CartesianTrajectoryBuilderConfig &config,
                             : output.episode_seed;
   output.amplitude_jitter_ratio = yamlDoubleOrDefault(
       spiral, "amplitude_jitter_ratio", output.amplitude_jitter_ratio);
+  output.center_jitter_ratio = yamlDoubleOrDefault(
+      spiral, "center_jitter_ratio", output.center_jitter_ratio);
   output.retract_duration =
       yamlDoubleOrDefault(spiral, "retract_duration", output.retract_duration);
   output.recenter_duration = yamlDoubleOrDefault(spiral, "recenter_duration",
@@ -922,6 +928,9 @@ SpiralOptions parseOptions(const CartesianTrajectoryBuilderConfig &config,
       !std::isfinite(output.amplitude_jitter_ratio) ||
       output.amplitude_jitter_ratio < 0.0 ||
       output.amplitude_jitter_ratio >= 1.0 ||
+      !std::isfinite(output.center_jitter_ratio) ||
+      output.center_jitter_ratio < 0.0 ||
+      output.center_jitter_ratio >= 1.0 ||
       !output.rotation_amplitude.allFinite() ||
       !output.rotation_frequency.allFinite() ||
       !output.rotation_phase.allFinite()) {
@@ -980,6 +989,7 @@ void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
   randomization.random_phase = options.random_phase;
   randomization.seed = options.episode_seed;
   randomization.amplitude_jitter_ratio = options.amplitude_jitter_ratio;
+  randomization.center_jitter_ratio = options.center_jitter_ratio;
   randomization.radius = options.radius;
   randomization.spiral_phase = options.phase;
   randomization.episode_phase_step = options.episode_phase_step;

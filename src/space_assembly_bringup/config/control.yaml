@@ -9,8 +9,8 @@ admittance:
   # - 启用轴的虚拟惯量、阻尼和刚度必须严格为正，运行时不再裁剪虚拟状态。
   dynamics:
     virtual_inertia: [5.0, 5.0, 5.0, 0.5, 0.5, 0.5]
-    damping: [200.0, 200.0, 200.0, 5.0, 5.0, 5.0]
-    stiffness: [50.0, 50.0, 50.0, 10.0, 10.0, 10.0]
+    damping: [100.0, 100.0, 100.0, 5.0, 5.0, 5.0]
+    stiffness: [20.0, 20.0, 50.0, 10.0, 10.0, 10.0]
     select: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
     integration_max_step: 0.001
     # controller、导纳积分和关节参考共用这一控制周期上限。
@@ -23,7 +23,7 @@ admittance:
   wrench:
     sign: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
     reference: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-    deadzone: [1.0, 1.0, 1.0, 0.10, 0.10, 0.10]
+    deadzone: [0.5, 0.5, 0.5, 0.02, 0.02, 0.02]
     loss_decay_time_constant: 0.008
     fresh_timeout: 0.20
 

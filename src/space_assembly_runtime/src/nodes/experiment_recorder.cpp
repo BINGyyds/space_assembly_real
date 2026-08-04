@@ -71,6 +71,7 @@ struct CollectionProfileTiming {
   bool random_phase = false;
   std::uint64_t episode_seed = 0U;
   double amplitude_jitter_ratio = 0.0;
+  double center_jitter_ratio = 0.0;
   space_assembly_runtime::SpiralEpisodeParameterVector episode_parameters;
 
   double episodeDuration() const {
@@ -247,6 +248,7 @@ private:
       double spiral_phase = 0.0;
       double episode_phase_step = 0.0;
       double amplitude_jitter_ratio = 0.0;
+      double center_jitter_ratio = 0.0;
       bool random_phase = false;
       int episode_seed = 0;
       int episodes = 0;
@@ -273,6 +275,8 @@ private:
           !spiral_node.getParam("episode_phase_step", episode_phase_step) ||
           !spiral_node.getParam("amplitude_jitter_ratio",
                                 amplitude_jitter_ratio) ||
+          !spiral_node.getParam("center_jitter_ratio",
+                                center_jitter_ratio) ||
           !spiral_node.getParam("random_phase", random_phase) ||
           !spiral_node.getParam("episode_seed", episode_seed) ||
           !spiral_node.getParam("episodes", episodes) ||
@@ -299,6 +303,8 @@ private:
           !std::isfinite(episode_phase_step) ||
           !std::isfinite(amplitude_jitter_ratio) ||
           amplitude_jitter_ratio < 0.0 || amplitude_jitter_ratio >= 1.0 ||
+          !std::isfinite(center_jitter_ratio) ||
+          center_jitter_ratio < 0.0 || center_jitter_ratio >= 1.0 ||
           episode_seed < 0 || episodes <= 0) {
         throw std::runtime_error("contact manifold collection profile " +
                                  profile_name + " has invalid timing");
@@ -328,11 +334,13 @@ private:
       timing.random_phase = random_phase;
       timing.episode_seed = static_cast<std::uint64_t>(episode_seed);
       timing.amplitude_jitter_ratio = amplitude_jitter_ratio;
+      timing.center_jitter_ratio = center_jitter_ratio;
       space_assembly_runtime::SpiralEpisodeRandomization randomization;
       randomization.episodes = timing.episodes;
       randomization.random_phase = random_phase;
       randomization.seed = timing.episode_seed;
       randomization.amplitude_jitter_ratio = amplitude_jitter_ratio;
+      randomization.center_jitter_ratio = center_jitter_ratio;
       randomization.radius = spiral_radius;
       randomization.spiral_phase = spiral_phase;
       randomization.episode_phase_step = episode_phase_step;
@@ -458,6 +466,8 @@ private:
                          << '\n';
         metadata_stream_ << "    amplitude_jitter_ratio: "
                          << entry.second.amplitude_jitter_ratio << '\n';
+        metadata_stream_ << "    center_jitter_ratio: "
+                         << entry.second.center_jitter_ratio << '\n';
         metadata_stream_ << "    entry_duration: adaptive\n";
         metadata_stream_ << "    transfer_duration_min: "
                          << entry.second.transfer_min_duration << '\n';
