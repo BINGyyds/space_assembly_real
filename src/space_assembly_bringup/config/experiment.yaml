@@ -118,8 +118,8 @@ trajectory:
         contact_z: -0.005
         exploration_duration: 20.0
         exploration_envelope_duration: 10.0
-        spiral_radius: 0.013
-        spiral_frequency: 0.15
+        spiral_radius: 0.015
+        spiral_frequency: 0.3
         rotation_amplitude: [0.0698131700797732,
                              0.0698131700797732,
                              0.0645771823237902]
@@ -152,8 +152,8 @@ trajectory:
         contact_z: -0.005
         exploration_duration: 20.0
         exploration_envelope_duration: 10.0
-        spiral_radius: 0.013
-        spiral_frequency: 0.15
+        spiral_radius: 0.015
+        spiral_frequency: 0.3
         rotation_amplitude: [0.0698131700797732,
                              0.0698131700797732,
                              0.0645771823237902]
@@ -188,8 +188,8 @@ trajectory:
         contact_z: -0.005
         exploration_duration: 10.0
         exploration_envelope_duration: 10.0
-        spiral_radius: 0.013
-        spiral_frequency: 0.15
+        spiral_radius: 0.015
+        spiral_frequency: 0.3
         rotation_amplitude: [0.0698131700797732,
                              0.0698131700797732,
                              0.0645771823237902]
@@ -223,8 +223,8 @@ trajectory:
         contact_z: -0.005
         exploration_duration: 20.0
         exploration_envelope_duration: 10.0
-        spiral_radius: 0.013
-        spiral_frequency: 0.15
+        spiral_radius: 0.015
+        spiral_frequency: 0.3
         rotation_amplitude: [0.0698131700797732,
                              0.0698131700797732,
                              0.0645771823237902]
@@ -269,7 +269,7 @@ online_contact_manifold:
     # z为插入轴：记录估计值，但不下发z位置修正。
     max_translation_correction: 0.012
     max_rotation_correction_deg: 2.0
-    insertion_z: -0.02
+    insertion_z: 0.0
 
   proposed:
     # 达到唯一点数和覆盖要求即可提前配准，最晚在10 s窗口结束时验收。
