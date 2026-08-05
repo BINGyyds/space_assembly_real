@@ -108,11 +108,11 @@ $$
 定义固定 female frame。两个 `spiral_collection_*` profile 在 female/male frame
 中规划后换算为 attachment 轨迹；`experiment_recorder` 则从实际 attachment FK
 恢复 $^{\mathrm F}_{\mathrm M}T$，保证 CSV 与仿真采集程序规范化后的离线输出
-使用同一坐标语义。离线与在线probe都先从局部接触面用2 s居中压入5 mm，再在
-固定z下执行同半径、同姿态幅值的单阶段探索，并共用1--5 N有效样本区间。离线
-正式episode探索20 s；proposed复用其前10 s，`paper_20s`复用完整单轮，所有profile
-共享10 s五次幅值包络，10 s后保持满幅并按原频率继续探索。安装平移外参为空时，
-仅这两条正式采集路径 fail closed。
+使用同一坐标语义。离线与在线probe都先用2 s居中进入`z=-2 mm`浅接触，再执行
+“浅层展开、深层收缩”的两阶段探索，并共用1--5 N有效样本区间。离线正式episode
+以8+12 s完成两阶段；proposed以4+6 s走过相同几何路径，`paper_20s`复用完整离线
+单轮。阶段深度、半径和姿态振幅均通过五次曲线连续变化。安装平移外参为空时，
+仅这两条正式采集路径fail closed。
 
 在线任务只加载一个 $^{\mathrm F}_{\mathrm M}T$ 流形，并去除文件内的精确重复位姿。
 初值直接复用benchmark的Bxx相机偏差到base左乘变换；所有模式固定取60点完成一次
