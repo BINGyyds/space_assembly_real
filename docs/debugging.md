@@ -123,8 +123,8 @@ profile，有效观测只取窗口内唯一源帧和1--5 N接触力范围，少�
 输出 `phase=failed`。
 
 首次接触后，所有在线probe都以当前接触位姿为局部原点，不再返回预接近点。
-各profile先用2 s居中压入5 mm建立接触，再在固定z下执行单阶段探索；观察窗口从
-压入结束时开始，短时断触只暂停取样。`proposed` 当前使用
+各profile先用2 s进入`z=-3 mm`浅接触，再执行浅层展开、深层收缩的两阶段探索；
+观察窗口从接触建立段结束时开始，短时断触只暂停取样。`proposed` 当前使用
 `online_contact_probe` 探索10 s并按5 mm/2 deg尺度覆盖选择60点；
 `paper_6s/paper_8s/paper_10s/paper_20s` 使用 `paper_contact_probe` 的同一20 s轨迹，按对应时长
 观测后时间均匀选择60点。观察期间断触只暂停取样，不再立即判失败；窗口结束时
@@ -188,10 +188,11 @@ tools/send_trajectory_command.sh trajectory:=spiral_collection_debug
 ```
 
 调试通过后把轨迹改为 `spiral_collection_experiment`。正式profile使用固定seed
-生成16个随机相位episode。每轮先用2 s从接触面居中压入5 mm，之后固定该z执行
-20 s单阶段探索；基准幅值为13 mm和4°/4°/3.7°，频率为0.15 Hz和
-0.167/0.167/0.30 Hz，并加入20%幅值与XY中心jitter。共享的10 s幅值包络保证
-在线probe逐点复用离线单轮前10 s；离线后10 s保持满幅继续运动。记录器
+生成16个随机相位episode，并按episode逐轮发送；命令发送器必须保持运行到采集
+完成或收到cancel。每轮先用2 s进入`z=-3 mm`浅接触；阶段1用8 s从中心
+展开至15 mm和3°/3°/3°，阶段2用12 s下降至`z=-5 mm`并收缩至10 mm和
+1.5°/1.5°/2°，同时加入20%幅值与XY中心jitter。`online_contact_probe`以4+6 s
+执行相同的归一化几何路径。记录器
 按 0.01 s timer采样两个螺旋profile每个episode探索窗口内所有
 `contact_state.valid && in_contact && 1.0 N <= force_norm <= 5.0 N` 的实际 FK，
 输出 `offline_data.csv` 中连续的

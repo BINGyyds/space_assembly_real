@@ -1,5 +1,8 @@
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <iomanip>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -11,7 +14,9 @@
 #include <space_assembly_common/robot_config.h>
 #include <space_assembly_common/ros_utils.h>
 #include <space_assembly_msgs/PlannerStatus.h>
+#include <space_assembly_msgs/ReferenceTrajectory.h>
 #include <space_assembly_msgs/TrajectoryCommand.h>
+#include <std_msgs/Empty.h>
 #include <xmlrpcpp/XmlRpcValue.h>
 
 namespace lie = space_assembly_common::lie_group;
@@ -68,6 +73,12 @@ public:
     status_subscriber_ = public_node_handle.subscribe(
         interface_names_.planner_status, 10,
         &PlannerCommandSender::statusCallback, this);
+    trajectory_subscriber_ = public_node_handle.subscribe(
+        interface_names_.trajectory, 1,
+        &PlannerCommandSender::trajectoryCallback, this);
+    cancel_subscriber_ = public_node_handle.subscribe(
+        interface_names_.controller_cancel, 1,
+        &PlannerCommandSender::cancelCallback, this);
     command_publisher_ =
         public_node_handle.advertise<space_assembly_msgs::TrajectoryCommand>(
             interface_names_.planner_command, 1, false);
@@ -77,7 +88,10 @@ public:
     if (!waitForController() || !waitForPlanner()) {
       return false;
     }
-    const auto command = makeCommand();
+    if (spiral_episode_total_ > 0U && spiral_episodes_per_trajectory_ > 0U) {
+      return runSpiralSequence();
+    }
+    const auto command = makeCommand(command_id_);
     ROS_INFO_STREAM("planner_command_sender: sending `"
                     << command.command_id
                     << "`, profile=" << command.profile_name);
@@ -105,8 +119,7 @@ private:
                                      target_type_name_);
       sender_node.param("hold_last_point", hold_last_point_, hold_last_point_);
     }
-    if (mode ==
-        space_assembly_msgs::TrajectoryCommand::MODE_SINGLE_CARTESIAN) {
+    if (mode == space_assembly_msgs::TrajectoryCommand::MODE_SINGLE_CARTESIAN) {
       if (!ros_params::readVector6Param(sender_node, "relative_delta_body",
                                         relative_delta_body_,
                                         &relative_delta_body_)) {
@@ -114,6 +127,31 @@ private:
             "planner_command_sender failed to read relative_delta_body");
       }
     }
+  }
+
+  void loadSpiralSequence(const ros::NodeHandle &trajectory_node) {
+    if (parseMode(mode_name_) !=
+            space_assembly_msgs::TrajectoryCommand::MODE_PROFILE ||
+        trajectory_profile_.empty()) {
+      return;
+    }
+    ros::NodeHandle spiral_node(trajectory_node,
+                                "profiles/" + trajectory_profile_ + "/spiral");
+    int episodes = 0;
+    int episodes_per_trajectory = 0;
+    if (!spiral_node.getParam("episodes", episodes) ||
+        !spiral_node.getParam("episodes_per_trajectory",
+                              episodes_per_trajectory)) {
+      return;
+    }
+    if (episodes <= 0 || episodes_per_trajectory <= 0 ||
+        episodes_per_trajectory > episodes) {
+      throw std::invalid_argument(
+          "planner_command_sender spiral episode chunking is invalid");
+    }
+    spiral_episode_total_ = static_cast<std::uint32_t>(episodes);
+    spiral_episodes_per_trajectory_ =
+        static_cast<std::uint32_t>(episodes_per_trajectory);
   }
 
   void loadParameters() {
@@ -150,6 +188,7 @@ private:
     private_node_handle_.param<std::string>("bias_id", bias_id_, bias_id_);
     private_node_handle_.param<std::string>("mode", mode_name_, mode_name_);
     loadSenderSection(trajectory_node);
+    loadSpiralSequence(trajectory_node);
     std::string run_id;
     if (private_node_handle_.getParam("run_id", run_id) && !run_id.empty()) {
       command_id_ = run_id;
@@ -190,6 +229,26 @@ private:
   statusCallback(const space_assembly_msgs::PlannerStatusConstPtr &message) {
     latest_status_ = *message;
     has_status_ = true;
+  }
+
+  void trajectoryCallback(
+      const space_assembly_msgs::ReferenceTrajectoryConstPtr &message) {
+    if (!waiting_for_sequence_trajectory_ || !message ||
+        message->points.empty() ||
+        message->trajectory_id != trajectory_profile_ ||
+        message->sequence_size != spiral_episode_total_ ||
+        message->sequence_index != expected_sequence_index_) {
+      return;
+    }
+    const ros::Time start = message->header.stamp.isZero()
+                                ? ros::Time::now()
+                                : message->header.stamp;
+    sequence_trajectory_end_ = start + message->points.back().time_from_start;
+    sequence_trajectory_received_ = true;
+  }
+
+  void cancelCallback(const std_msgs::EmptyConstPtr & /*message*/) {
+    cancel_requested_ = true;
   }
 
   bool waitForController() const {
@@ -241,23 +300,22 @@ private:
     return false;
   }
 
-  space_assembly_msgs::TrajectoryCommand makeCommand() const {
+  space_assembly_msgs::TrajectoryCommand
+  makeCommand(const std::string &command_id) const {
     space_assembly_msgs::TrajectoryCommand command;
     command.header.stamp = ros::Time::now();
-    command.command_id = command_id_;
+    command.command_id = command_id;
     command.mode = parseMode(mode_name_);
 
-    if (command.mode ==
-        space_assembly_msgs::TrajectoryCommand::MODE_PROFILE) {
+    if (command.mode == space_assembly_msgs::TrajectoryCommand::MODE_PROFILE) {
       command.profile_name = trajectory_profile_;
       command.bias_id = bias_id_;
       command.target_type = space_assembly_msgs::TrajectoryCommand::
           TARGET_TYPE_RELATIVE_TO_CURRENT_TCP;
-    } else if (
-        command.mode ==
-            space_assembly_msgs::TrajectoryCommand::MODE_SINGLE_CARTESIAN ||
-        command.mode ==
-            space_assembly_msgs::TrajectoryCommand::MODE_MULTI_CARTESIAN) {
+    } else if (command.mode == space_assembly_msgs::TrajectoryCommand::
+                                   MODE_SINGLE_CARTESIAN ||
+               command.mode == space_assembly_msgs::TrajectoryCommand::
+                                   MODE_MULTI_CARTESIAN) {
       command.target_type = parseTargetType(target_type_name_);
       command.hold_last_point = hold_last_point_;
       if (command.mode ==
@@ -269,6 +327,75 @@ private:
       }
     }
     return command;
+  }
+
+  bool waitForSequenceTrajectory() {
+    const ros::Time deadline =
+        ros::Time::now() + ros::Duration(result_timeout_);
+    ros::Rate rate(50.0);
+    while (ros::ok() && ros::Time::now() < deadline) {
+      ros::spinOnce();
+      if (cancel_requested_) {
+        return false;
+      }
+      if (sequence_trajectory_received_) {
+        return true;
+      }
+      rate.sleep();
+    }
+    ROS_ERROR_STREAM("planner_command_sender: timeout waiting for trajectory "
+                     "sequence index "
+                     << expected_sequence_index_);
+    return false;
+  }
+
+  bool waitForSequenceExecution() {
+    ros::Rate rate(50.0);
+    while (ros::ok() && ros::Time::now() < sequence_trajectory_end_) {
+      ros::spinOnce();
+      if (cancel_requested_) {
+        ROS_WARN("planner_command_sender: sequence cancelled; no further "
+                 "episodes will be sent");
+        return false;
+      }
+      rate.sleep();
+    }
+    return ros::ok();
+  }
+
+  bool runSpiralSequence() {
+    for (std::uint32_t start = 0U; start < spiral_episode_total_;
+         start += spiral_episodes_per_trajectory_) {
+      const std::uint32_t count = std::min(spiral_episodes_per_trajectory_,
+                                           spiral_episode_total_ - start);
+      std::ostringstream suffix;
+      suffix << command_id_ << "_episode_" << std::setw(3) << std::setfill('0')
+             << (start + 1U);
+      auto command = makeCommand(suffix.str());
+      command.spiral_episode_start_index = start;
+      command.spiral_episode_count = count;
+
+      expected_sequence_index_ = start;
+      waiting_for_sequence_trajectory_ = true;
+      sequence_trajectory_received_ = false;
+      ROS_INFO_STREAM("planner_command_sender: sending spiral episode "
+                      << (start + 1U) << "/" << spiral_episode_total_);
+      command_publisher_.publish(command);
+      if (!waitForResult(command.command_id) || !waitForSequenceTrajectory()) {
+        return cancel_requested_;
+      }
+      waiting_for_sequence_trajectory_ = false;
+      ROS_INFO_STREAM("planner_command_sender: episode "
+                      << (start + 1U)
+                      << " accepted; waiting until planned end at "
+                      << sequence_trajectory_end_.toSec());
+      if (!waitForSequenceExecution()) {
+        return cancel_requested_;
+      }
+    }
+    ROS_INFO_STREAM("planner_command_sender: completed "
+                    << spiral_episode_total_ << " spiral episodes");
+    return true;
   }
 
   bool waitForResult(const std::string &command_id) {
@@ -312,8 +439,17 @@ private:
   bool hold_last_point_ = true;
   lie::Vector6d relative_delta_body_ = lie::Vector6d::Zero();
   bool has_status_ = false;
+  std::uint32_t spiral_episode_total_ = 0U;
+  std::uint32_t spiral_episodes_per_trajectory_ = 0U;
+  std::uint32_t expected_sequence_index_ = 0U;
+  bool waiting_for_sequence_trajectory_ = false;
+  bool sequence_trajectory_received_ = false;
+  bool cancel_requested_ = false;
+  ros::Time sequence_trajectory_end_;
   space_assembly_msgs::PlannerStatus latest_status_;
   ros::Subscriber status_subscriber_;
+  ros::Subscriber trajectory_subscriber_;
+  ros::Subscriber cancel_subscriber_;
   ros::Publisher command_publisher_;
 };
 

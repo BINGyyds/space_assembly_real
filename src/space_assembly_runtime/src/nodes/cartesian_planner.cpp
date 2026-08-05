@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -265,6 +266,8 @@ private:
       request.start_transform = currentTcpTransform();
       std::string resolved_profile_name;
       bool spiral_collection_profile = false;
+      std::uint32_t spiral_sequence_size = 0U;
+      std::uint32_t spiral_sequence_index = 0U;
       if (message->mode ==
           space_assembly_msgs::TrajectoryCommand::MODE_PROFILE) {
         const std::string profile_name = message->profile_name.empty()
@@ -286,7 +289,24 @@ private:
             throw std::runtime_error(
                 "spiral_episode_count requires a spiral_exploration profile");
           }
+          const int configured_episodes =
+              request.profile["spiral"]["episodes"].as<int>();
+          if (configured_episodes <= 0 ||
+              message->spiral_episode_start_index >=
+                  static_cast<std::uint32_t>(configured_episodes) ||
+              message->spiral_episode_count >
+                  static_cast<std::uint32_t>(configured_episodes) -
+                      message->spiral_episode_start_index) {
+            throw std::runtime_error("spiral episode chunk is out of range");
+          }
           request.profile["spiral"]["episodes"] = message->spiral_episode_count;
+          request.profile["spiral"]["episode_start_index"] =
+              message->spiral_episode_start_index;
+          request.profile["spiral"]["include_entry"] =
+              message->spiral_episode_start_index == 0U;
+          spiral_sequence_size =
+              static_cast<std::uint32_t>(configured_episodes);
+          spiral_sequence_index = message->spiral_episode_start_index;
         }
         if (profile_name == "benchmark") {
           const BenchmarkTrajectoryPlan benchmark_plan =
@@ -344,6 +364,8 @@ private:
       auto trajectory = builder.build(request);
       if (spiral_collection_profile) {
         trajectory.trajectory_id = resolved_profile_name;
+        trajectory.sequence_index = spiral_sequence_index;
+        trajectory.sequence_size = spiral_sequence_size;
       }
       trajectory_publisher_.publish(trajectory);
       publishStatus("ready", 1.0F, "trajectory_published");

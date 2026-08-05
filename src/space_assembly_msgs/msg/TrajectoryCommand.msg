@@ -13,6 +13,8 @@ string profile_name
 string bias_id
 # spiral_exploration profile 的 episode 覆盖值；0 表示使用 profile 配置。
 uint32 spiral_episode_count
+# 分段发送时的全局 episode 起始索引；仅在 spiral_episode_count > 0 时使用。
+uint32 spiral_episode_start_index
 
 uint8 TARGET_TYPE_ABSOLUTE=0
 uint8 TARGET_TYPE_RELATIVE_TO_CURRENT_TCP=1

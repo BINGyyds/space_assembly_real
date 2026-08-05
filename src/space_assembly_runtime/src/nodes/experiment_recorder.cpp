@@ -57,6 +57,7 @@ struct PendingContactState {
 struct CollectionProfileTiming {
   double entry_duration = 0.0;
   double preapproach_z = 0.0;
+  double sample_start_z = 0.0;
   double approach_duration = 0.0;
   double transfer_min_duration = 0.0;
   double transfer_max_duration = 0.0;
@@ -64,7 +65,16 @@ struct CollectionProfileTiming {
   double transfer_max_rotation_speed = 0.0;
   double contact_establish_duration = 0.0;
   double exploration_duration = 0.0;
-  double exploration_envelope_duration = 0.0;
+  double stage1_duration = 0.0;
+  double stage1_z = 0.0;
+  double stage1_radius = 0.0;
+  Eigen::Vector3d stage1_rotation_amplitude = Eigen::Vector3d::Zero();
+  double stage2_duration = 0.0;
+  double stage2_z = 0.0;
+  double stage2_radius = 0.0;
+  Eigen::Vector3d stage2_rotation_amplitude = Eigen::Vector3d::Zero();
+  double spiral_frequency = 0.0;
+  Eigen::Vector3d rotation_frequency = Eigen::Vector3d::Zero();
   double recovery_duration = 0.0;
   double settle_duration = 0.0;
   std::size_t episodes = 0U;
@@ -232,7 +242,10 @@ private:
          {"spiral_collection_debug", "spiral_collection_experiment"}) {
       ros::NodeHandle spiral_node(
           experiment_node, "trajectory/profiles/" + profile_name + "/spiral");
+      ros::NodeHandle stage1_node(spiral_node, "stage1");
+      ros::NodeHandle stage2_node(spiral_node, "stage2");
       double preapproach_z = 0.0;
+      double sample_start_z = 0.0;
       double transfer_min_duration = 0.0;
       double transfer_max_duration = 0.0;
       double transfer_max_translation_speed = 0.0;
@@ -240,11 +253,16 @@ private:
       double approach_duration = 0.0;
       double contact_establish_duration = 0.0;
       double exploration_duration = 0.0;
-      double exploration_envelope_duration = 0.0;
+      double stage1_duration = 0.0;
+      double stage1_z = 0.0;
+      double stage1_radius = 0.0;
+      double stage2_duration = 0.0;
+      double stage2_z = 0.0;
+      double stage2_radius = 0.0;
+      double spiral_frequency = 0.0;
       double retract_duration = 0.0;
       double recenter_duration = 0.0;
       double settle_duration = 0.0;
-      double spiral_radius = 0.0;
       double spiral_phase = 0.0;
       double episode_phase_step = 0.0;
       double amplitude_jitter_ratio = 0.0;
@@ -252,8 +270,12 @@ private:
       bool random_phase = false;
       int episode_seed = 0;
       int episodes = 0;
+      std::vector<double> stage1_rotation_amplitude;
+      std::vector<double> stage2_rotation_amplitude;
+      std::vector<double> rotation_frequency;
       std::vector<double> rotation_phase{0.0, 0.0, 0.0};
       if (!spiral_node.getParam("preapproach_z", preapproach_z) ||
+          !spiral_node.getParam("sample_start_z", sample_start_z) ||
           !spiral_node.getParam("transfer_min_duration",
                                 transfer_min_duration) ||
           !spiral_node.getParam("transfer_max_duration",
@@ -266,21 +288,30 @@ private:
           !spiral_node.getParam("contact_establish_duration",
                                 contact_establish_duration) ||
           !spiral_node.getParam("exploration_duration", exploration_duration) ||
-          !spiral_node.getParam("exploration_envelope_duration",
-                                exploration_envelope_duration) ||
+          !stage1_node.getParam("duration", stage1_duration) ||
+          !stage1_node.getParam("z", stage1_z) ||
+          !stage1_node.getParam("radius", stage1_radius) ||
+          !stage1_node.getParam("rotation_amplitude",
+                                stage1_rotation_amplitude) ||
+          !stage2_node.getParam("duration", stage2_duration) ||
+          !stage2_node.getParam("z", stage2_z) ||
+          !stage2_node.getParam("radius", stage2_radius) ||
+          !stage2_node.getParam("rotation_amplitude",
+                                stage2_rotation_amplitude) ||
+          !spiral_node.getParam("spiral_frequency", spiral_frequency) ||
+          !spiral_node.getParam("rotation_frequency", rotation_frequency) ||
           !spiral_node.getParam("retract_duration", retract_duration) ||
           !spiral_node.getParam("recenter_duration", recenter_duration) ||
           !spiral_node.getParam("settle_duration", settle_duration) ||
-          !spiral_node.getParam("spiral_radius", spiral_radius) ||
           !spiral_node.getParam("episode_phase_step", episode_phase_step) ||
           !spiral_node.getParam("amplitude_jitter_ratio",
                                 amplitude_jitter_ratio) ||
-          !spiral_node.getParam("center_jitter_ratio",
-                                center_jitter_ratio) ||
+          !spiral_node.getParam("center_jitter_ratio", center_jitter_ratio) ||
           !spiral_node.getParam("random_phase", random_phase) ||
           !spiral_node.getParam("episode_seed", episode_seed) ||
           !spiral_node.getParam("episodes", episodes) ||
           !std::isfinite(preapproach_z) || preapproach_z <= 0.0 ||
+          !std::isfinite(sample_start_z) || preapproach_z < sample_start_z ||
           !std::isfinite(transfer_min_duration) ||
           transfer_min_duration <= 0.0 ||
           !std::isfinite(transfer_max_duration) ||
@@ -293,33 +324,45 @@ private:
           !std::isfinite(contact_establish_duration) ||
           contact_establish_duration <= 0.0 ||
           !std::isfinite(exploration_duration) || exploration_duration <= 0.0 ||
-          !std::isfinite(exploration_envelope_duration) ||
-          exploration_envelope_duration <= 0.0 ||
-          exploration_envelope_duration > exploration_duration ||
-          !std::isfinite(retract_duration) || retract_duration <= 0.0 ||
-          !std::isfinite(recenter_duration) || recenter_duration <= 0.0 ||
-          !std::isfinite(settle_duration) || settle_duration < 0.0 ||
-          !std::isfinite(spiral_radius) || spiral_radius < 0.0 ||
-          !std::isfinite(episode_phase_step) ||
+          !std::isfinite(stage1_duration) || stage1_duration <= 0.0 ||
+          !std::isfinite(stage2_duration) || stage2_duration <= 0.0 ||
+          std::abs(stage1_duration + stage2_duration - exploration_duration) >
+              1.0e-9 ||
+          !std::isfinite(stage1_z) || !std::isfinite(stage2_z) ||
+          sample_start_z < stage1_z || stage1_z < stage2_z ||
+          !std::isfinite(stage1_radius) || stage1_radius < 0.0 ||
+          !std::isfinite(stage2_radius) || stage2_radius < 0.0 ||
+          !std::isfinite(spiral_frequency) ||
+          stage1_rotation_amplitude.size() != 3U ||
+          stage2_rotation_amplitude.size() != 3U ||
+          rotation_frequency.size() != 3U || !std::isfinite(retract_duration) ||
+          retract_duration <= 0.0 || !std::isfinite(recenter_duration) ||
+          recenter_duration <= 0.0 || !std::isfinite(settle_duration) ||
+          settle_duration < 0.0 || !std::isfinite(episode_phase_step) ||
           !std::isfinite(amplitude_jitter_ratio) ||
           amplitude_jitter_ratio < 0.0 || amplitude_jitter_ratio >= 1.0 ||
-          !std::isfinite(center_jitter_ratio) ||
-          center_jitter_ratio < 0.0 || center_jitter_ratio >= 1.0 ||
-          episode_seed < 0 || episodes <= 0) {
+          !std::isfinite(center_jitter_ratio) || center_jitter_ratio < 0.0 ||
+          center_jitter_ratio >= 1.0 || episode_seed < 0 || episodes <= 0) {
         throw std::runtime_error("contact manifold collection profile " +
                                  profile_name + " has invalid timing");
       }
+      const auto finiteVector = [](const std::vector<double> &values) {
+        return std::all_of(values.begin(), values.end(),
+                           [](double value) { return std::isfinite(value); });
+      };
       spiral_node.param("spiral_phase", spiral_phase, spiral_phase);
       spiral_node.param("rotation_phase", rotation_phase, rotation_phase);
       if (!std::isfinite(spiral_phase) || rotation_phase.size() != 3U ||
-          !std::all_of(rotation_phase.begin(), rotation_phase.end(),
-                       [](double value) { return std::isfinite(value); })) {
+          !finiteVector(stage1_rotation_amplitude) ||
+          !finiteVector(stage2_rotation_amplitude) ||
+          !finiteVector(rotation_frequency) || !finiteVector(rotation_phase)) {
         throw std::runtime_error("contact manifold collection profile " +
                                  profile_name +
                                  " has invalid phase parameters");
       }
       CollectionProfileTiming timing;
       timing.preapproach_z = preapproach_z;
+      timing.sample_start_z = sample_start_z;
       timing.approach_duration = approach_duration;
       timing.transfer_min_duration = transfer_min_duration;
       timing.transfer_max_duration = transfer_max_duration;
@@ -327,7 +370,21 @@ private:
       timing.transfer_max_rotation_speed = transfer_max_rotation_speed;
       timing.contact_establish_duration = contact_establish_duration;
       timing.exploration_duration = exploration_duration;
-      timing.exploration_envelope_duration = exploration_envelope_duration;
+      timing.stage1_duration = stage1_duration;
+      timing.stage1_z = stage1_z;
+      timing.stage1_radius = stage1_radius;
+      timing.stage1_rotation_amplitude = Eigen::Vector3d(
+          stage1_rotation_amplitude[0], stage1_rotation_amplitude[1],
+          stage1_rotation_amplitude[2]);
+      timing.stage2_duration = stage2_duration;
+      timing.stage2_z = stage2_z;
+      timing.stage2_radius = stage2_radius;
+      timing.stage2_rotation_amplitude = Eigen::Vector3d(
+          stage2_rotation_amplitude[0], stage2_rotation_amplitude[1],
+          stage2_rotation_amplitude[2]);
+      timing.spiral_frequency = spiral_frequency;
+      timing.rotation_frequency = Eigen::Vector3d(
+          rotation_frequency[0], rotation_frequency[1], rotation_frequency[2]);
       timing.recovery_duration = retract_duration + recenter_duration;
       timing.settle_duration = settle_duration;
       timing.episodes = static_cast<std::size_t>(episodes);
@@ -341,7 +398,7 @@ private:
       randomization.seed = timing.episode_seed;
       randomization.amplitude_jitter_ratio = amplitude_jitter_ratio;
       randomization.center_jitter_ratio = center_jitter_ratio;
-      randomization.radius = spiral_radius;
+      randomization.radius = std::max(stage1_radius, stage2_radius);
       randomization.spiral_phase = spiral_phase;
       randomization.episode_phase_step = episode_phase_step;
       randomization.rotation_phase = Eigen::Vector3d(
@@ -453,8 +510,9 @@ private:
       metadata_stream_ << "contact_sample_force_norm_max: "
                        << contact_manifold_config_.max_sample_force_norm
                        << '\n';
-      metadata_stream_ << "contact_sample_window: single_spiral_after_contact_"
-                          "establishment\n";
+      metadata_stream_
+          << "contact_sample_window: two_stage_spiral_after_contact_"
+             "establishment\n";
       metadata_stream_ << "collection_profiles:\n";
       for (const auto &entry : collection_profile_timings_) {
         metadata_stream_ << "  " << entry.first << ":\n";
@@ -475,10 +533,36 @@ private:
                          << entry.second.transfer_max_duration << '\n';
         metadata_stream_ << "    approach_duration: "
                          << entry.second.approach_duration << '\n';
+        metadata_stream_ << "    sample_start_z: "
+                         << entry.second.sample_start_z << '\n';
         metadata_stream_ << "    exploration_duration: "
                          << entry.second.exploration_duration << '\n';
-        metadata_stream_ << "    exploration_envelope_duration: "
-                         << entry.second.exploration_envelope_duration << '\n';
+        metadata_stream_ << "    stage1:\n";
+        metadata_stream_ << "      duration: " << entry.second.stage1_duration
+                         << '\n';
+        metadata_stream_ << "      z: " << entry.second.stage1_z << '\n';
+        metadata_stream_ << "      radius: " << entry.second.stage1_radius
+                         << '\n';
+        metadata_stream_ << "      rotation_amplitude: ["
+                         << entry.second.stage1_rotation_amplitude.x() << ", "
+                         << entry.second.stage1_rotation_amplitude.y() << ", "
+                         << entry.second.stage1_rotation_amplitude.z() << "]\n";
+        metadata_stream_ << "    stage2:\n";
+        metadata_stream_ << "      duration: " << entry.second.stage2_duration
+                         << '\n';
+        metadata_stream_ << "      z: " << entry.second.stage2_z << '\n';
+        metadata_stream_ << "      radius: " << entry.second.stage2_radius
+                         << '\n';
+        metadata_stream_ << "      rotation_amplitude: ["
+                         << entry.second.stage2_rotation_amplitude.x() << ", "
+                         << entry.second.stage2_rotation_amplitude.y() << ", "
+                         << entry.second.stage2_rotation_amplitude.z() << "]\n";
+        metadata_stream_ << "    spiral_frequency: "
+                         << entry.second.spiral_frequency << '\n';
+        metadata_stream_ << "    rotation_frequency: ["
+                         << entry.second.rotation_frequency.x() << ", "
+                         << entry.second.rotation_frequency.y() << ", "
+                         << entry.second.rotation_frequency.z() << "]\n";
         metadata_stream_ << "    contact_establish_duration: "
                          << entry.second.contact_establish_duration << '\n';
         metadata_stream_ << "    recovery_duration: "
@@ -618,10 +702,27 @@ private:
     if (active_trajectory_.header.stamp.isZero()) {
       active_trajectory_.header.stamp = ros::Time::now();
     }
+    if (active_trajectory_.sequence_size > 0U &&
+        active_trajectory_.sequence_index >= active_trajectory_.sequence_size) {
+      ROS_ERROR("experiment_recorder: invalid trajectory sequence metadata");
+      active_trajectory_valid_ = false;
+      return;
+    }
     const auto timing_iterator =
         collection_profile_timings_.find(active_trajectory_.trajectory_id);
     if (timing_iterator != collection_profile_timings_.end()) {
       CollectionProfileTiming &timing = timing_iterator->second;
+      if (active_trajectory_.sequence_size > 0U &&
+          active_trajectory_.sequence_index > 0U) {
+        timing.entry_duration = 0.0;
+        ROS_INFO_STREAM("experiment_recorder: "
+                        << active_trajectory_.trajectory_id << " episode "
+                        << (active_trajectory_.sequence_index + 1U) << "/"
+                        << active_trajectory_.sequence_size
+                        << " continues from the settled sample-start pose");
+        active_trajectory_valid_ = true;
+        return;
+      }
       Eigen::Matrix4d preapproach_relative = Eigen::Matrix4d::Identity();
       preapproach_relative(2, 3) = timing.preapproach_z;
       const Eigen::Matrix4d transform_male_attachment =
@@ -1034,6 +1135,10 @@ private:
     const double collection_elapsed = elapsed - timing.entry_duration;
     const std::size_t episode =
         static_cast<std::size_t>(std::floor(collection_elapsed / episode_time));
+    const std::size_t global_episode =
+        episode + (active_trajectory_.sequence_size > 0U
+                       ? active_trajectory_.sequence_index
+                       : 0U);
     safe_cancel_stamp_ =
         active_trajectory_.header.stamp +
         ros::Duration(timing.entry_duration +
@@ -1042,7 +1147,7 @@ private:
                     << contact_sample_counter_.acceptedCount()
                     << " unique contact source frames; controller cancel is "
                        "scheduled after episode "
-                    << episode << " recovery/recenter/settle at "
+                    << (global_episode + 1U) << " recovery/recenter/settle at "
                     << safe_cancel_stamp_.toSec());
   }
 
