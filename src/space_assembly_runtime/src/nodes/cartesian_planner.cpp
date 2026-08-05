@@ -266,6 +266,7 @@ private:
       request.start_transform = currentTcpTransform();
       std::string resolved_profile_name;
       bool spiral_collection_profile = false;
+      bool interface_frame_profile = false;
       std::uint32_t spiral_sequence_size = 0U;
       std::uint32_t spiral_sequence_index = 0U;
       if (message->mode ==
@@ -283,6 +284,12 @@ private:
             configured_profile["mode"] &&
             configured_profile["mode"].as<std::string>() ==
                 "spiral_exploration";
+        interface_frame_profile =
+            configured_profile["mode"] &&
+            (configured_profile["mode"].as<std::string>() ==
+                 "spiral_exploration" ||
+             configured_profile["mode"].as<std::string>() ==
+                 "sim_contact_replay");
         request.profile = YAML::Clone(configured_profile);
         if (message->spiral_episode_count > 0U) {
           if (!spiral_collection_profile) {
@@ -317,18 +324,18 @@ private:
                           << benchmark_plan.bias_id << ", command_offset_base=["
                           << benchmark_plan.command_offset_base.transpose()
                           << "] m");
-        } else if (!message->bias_id.empty() && !spiral_collection_profile) {
+        } else if (!message->bias_id.empty() && !interface_frame_profile) {
           throw std::runtime_error("bias_id is only supported by benchmark and "
                                    "spiral_exploration profiles");
         }
-        if (spiral_collection_profile) {
+        if (interface_frame_profile) {
           if (!docking_interface_.complete()) {
             throw std::runtime_error(
                 profile_name +
                 " requires measured "
                 "robot.yaml/docking_interface/position_attachment_male");
           }
-          request.spiral_interface_frames_configured = true;
+          request.interface_frames_configured = true;
           request.transform_attachment_male =
               docking_interface_.transform_attachment_male;
           const Eigen::Matrix4d taught_transform_base_female =

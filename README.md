@@ -122,6 +122,35 @@ conda activate sim_env
 python tools/analyze_trajectory_tracking.py --show
 ```
 
+### 仿真实际接触轨迹验证
+
+将仿真拟合后的 `female_T_male` 轨迹复制到真机 workspace：
+
+```bash
+cp /path/to/space_assembly_sim/output/contact_manifold/offline_trajectory_fitted.csv \
+  /home/developer/catkin_ws/src/space_assembly_runtime/data/sim_contact_trajectory.csv
+```
+
+`sim_contact_replay_experiment` 与真机螺旋采集 profile 一样，会自动执行预接近、到达
+接触面、建立浅接触、回放、退出和回中。回放段默认使用 0.35 幅度并额外放慢 1.5 倍，
+在 `hole` 坐标系中应用仿真空间增量，再通过 `robot.yaml/docking_interface` 转成
+attachment 参考。发布前会检查接口平移、接口转动和 attachment 平移三个硬阈值，任一
+超限都会拒绝整条轨迹。
+
+```bash
+# 终端 4：记录期望/实际 attachment、wrench 和接口参考
+tools/record_trajectory_tracking.sh
+
+# 终端 5：发送低幅、低速验证轨迹
+tools/send_trajectory_command.sh \
+  trajectory:=sim_contact_replay_experiment \
+  run_id:=sim_contact_replay_001
+```
+
+该 profile 可从 Home/当前位置自动转移到目标接口上方，不要求提前手动进入接触；首次
+运行仍应保持人员可立即触发急停。拟合 CSV 不可作为普通 attachment 相对 waypoint
+发送。
+
 ## benchmark
 
 ```bash

@@ -138,8 +138,8 @@ struct CartesianTrajectoryRequest {
   space_assembly_msgs::TrajectoryCommand command;
   YAML::Node profile;
   Eigen::Matrix4d start_transform = Eigen::Matrix4d::Identity();
-  // spiral_exploration 在 female/male frame 中生成，再换算成 attachment 目标。
-  bool spiral_interface_frames_configured = false;
+  // 接口轨迹在 female/male frame 中生成，再换算成 attachment 目标。
+  bool interface_frames_configured = false;
   Eigen::Matrix4d transform_base_female = Eigen::Matrix4d::Identity();
   Eigen::Matrix4d transform_attachment_male = Eigen::Matrix4d::Identity();
 };
@@ -225,6 +225,12 @@ void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
                   const Eigen::Matrix4d &transform_base_female,
                   const Eigen::Matrix4d &transform_attachment_male,
                   space_assembly_msgs::ReferenceTrajectory *trajectory);
+void appendSimContactReplay(
+    const CartesianTrajectoryBuilderConfig &config, const YAML::Node &profile,
+    const Eigen::Matrix4d &start_transform,
+    const Eigen::Matrix4d &transform_base_female,
+    const Eigen::Matrix4d &transform_attachment_male,
+    space_assembly_msgs::ReferenceTrajectory *trajectory);
 
 } // namespace trajectory_internal
 } // namespace space_assembly_runtime

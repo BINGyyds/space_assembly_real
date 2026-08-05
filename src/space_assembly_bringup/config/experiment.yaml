@@ -97,6 +97,35 @@ trajectory:
         direction: cw
         start_phase: 0.0
 
+    # 仿真实际接触轨迹的低速真机验证。CSV 中每一行是仿真 ^F_M T；规划器
+    # 会自动预接近并建立浅接触，随后移除仿真首点绝对偏置，在真机 female frame
+    # 中应用空间增量，再通过 ^A_M T 外参转换成 base-frame attachment/TCP 参考。
+    sim_contact_replay_experiment:
+      mode: sim_contact_replay
+      hold_last_point: true
+      replay:
+        csv_path: /home/developer/catkin_ws/src/space_assembly_runtime/data/sim_contact_trajectory.csv
+        trajectory_dt: 0.01
+        preapproach_z: 0.10
+        sample_start_z: 0.0
+        contact_start_z: -0.003
+        transfer_min_duration: 2.0
+        transfer_max_duration: 20.0
+        transfer_max_translation_speed: 0.03
+        transfer_max_rotation_speed: 0.30
+        approach_duration: 5.0
+        contact_establish_duration: 2.0
+        amplitude_scale: 0.35
+        # 在仿真拟合 CSV 已放慢的基础上再次延长时间；必须 >= 1。
+        time_scale: 1.5
+        # 三项均为强制安全阈值，任意一点超限时整条轨迹拒绝发布。
+        max_interface_translation_m: 0.015
+        max_interface_rotation_deg: 4.0
+        max_attachment_translation_m: 0.015
+        retract_duration: 3.0
+        recenter_duration: 3.0
+        settle_duration: 1.0
+
     # 离线接触流形采集profile
     # 单轮验收：Home/当前位置 -> H系高位预接近点 -> 接触面；
     # 居中进入浅接触后，先展开探索，再随深度增加收缩平移和姿态幅值。
