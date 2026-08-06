@@ -80,6 +80,7 @@ trajectory:
       mode: benchmark
       # 仅偏移实际下发目标，不改变aligned_attachment_pose和绘图真值；
       # 表达在base下，单位m。
+      trajectory_dt: 0.01
       command_offset_base: [0.0, 0.0, -0.03]
       preapproach_distance: 0.10
       approach_duration: 30.0
