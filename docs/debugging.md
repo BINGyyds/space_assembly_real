@@ -111,10 +111,7 @@ tools/send_trajectory_command.sh trajectory:=benchmark \
 
 ```bash
 tools/start_contact_manifold_task.sh method:=proposed bias_id:=B11
-tools/start_contact_manifold_task.sh method:=paper_6s bias_id:=B11
-tools/start_contact_manifold_task.sh method:=paper_8s bias_id:=B11
-tools/start_contact_manifold_task.sh method:=paper_10s bias_id:=B11
-tools/start_contact_manifold_task.sh method:=paper_20s bias_id:=B11
+tools/start_contact_manifold_task.sh method:=basic bias_id:=B11
 ```
 
 脚本同时启动轨迹记录器，整轮只创建一个 `experiment_<method>_<Bxx>` 目录；不要再
@@ -124,24 +121,22 @@ profile，有效观测只取窗口内唯一源帧和1--5 N接触力范围，少�
 
 首次接触后，所有在线probe都以当前接触位姿为局部原点，不再返回预接近点。
 各profile先用2 s进入`z=-3 mm`浅接触，再执行浅层展开、深层收缩的两阶段探索；
-观察窗口从接触建立段结束时开始，短时断触只暂停取样。`proposed` 当前使用
-`online_contact_probe` 探索10 s并按5 mm/2 deg尺度覆盖选择60点；
-`paper_6s/paper_8s/paper_10s/paper_20s` 使用 `paper_contact_probe` 的同一20 s轨迹，按对应时长
-观测后时间均匀选择60点。观察期间断触只暂停取样，不再立即判失败；窗口结束时
-必须满足60个唯一位姿及5 mm/2 deg覆盖要求。`proposed`达到该预算后可提前配准，
-论文流程组始终等待固定观察时长。论文流程组配准后直接运动到修正后的固定插入目标，不做
+观察窗口从接触建立段结束时开始，短时断触只暂停取样。`proposed`和`basic`均使用
+`online_contact_probe` 完成20 s探索；前者按5 mm/2 deg尺度覆盖选择60点，后者时间
+均匀选择60点。窗口结束时必须满足60个唯一位姿及5 mm/2 deg覆盖要求，两个方法都
+不会提前配准。`basic`配准后直接运动到修正后的固定插入目标，不做
 额外回撤和平面对齐中间段；它们不激活在线wrench参考，内层仍使用常规六轴导纳。
 
 `proposed` 配准后z修正同样固定为0，并在5 s内从当前接触位姿五次过渡到修正后的
 完整SE(3)目标，同时叠加由 `Fx/Fy/Nx/Ny/Nz` 生成的有界偏移；内层导纳只消费Fz。
 最终状态为 `hold`。
 `contact_manifold_reference.csv` 的 `method` 列用于区分实验组，并记录点数、配准量
-和残余wrench；论文流程组的配准诊断在 `active=0` 时仍会保留。
+和残余wrench；`basic`的配准诊断在 `active=0` 时仍会保留。
 
 注意：Negi等原文的配准使用流形/观测法向量、对称点到面误差和多初值优化，且在
-平面对齐和插入阶段动态切换阻抗。当前 `paper_*` 只对齐其观测时长和时间降采样；
-配准后改为直接插入，且配准器、禁止z修正和共享导纳执行层保持为本仓库设置。因此它是公平
-的论文流程对照，不是算法级严格复现。
+平面对齐和插入阶段动态切换阻抗。当前 `basic` 只保留时间降采样和直接插入对照；
+配准后改为直接插入，且配准器、禁止z修正和共享导纳执行层保持为本仓库设置。因此`basic`
+只是本平台基础对照，不是参考论文算法的严格复现。
 
 估计节点日志中的 `initial_female_error` 是该相机偏差换算到 female 局部坐标后的
 六维初值误差。B00--B12中的最大xy误差约9.86 mm，因此在线xy修正限幅为12 mm。
@@ -191,8 +186,8 @@ tools/send_trajectory_command.sh trajectory:=spiral_collection_debug
 生成16个随机相位episode，并按episode逐轮发送；命令发送器必须保持运行到采集
 完成或收到cancel。每轮先用2 s进入`z=-3 mm`浅接触；阶段1用8 s从中心
 展开至15 mm和3°/3°/3°，阶段2用12 s下降至`z=-5 mm`并收缩至10 mm和
-1.5°/1.5°/2°，同时加入20%幅值与XY中心jitter。`online_contact_probe`以4+6 s
-执行相同的归一化几何路径。记录器
+1.5°/1.5°/2°，同时加入20%幅值与XY中心jitter。`online_contact_probe`同样以
+8+12 s执行完整几何路径。记录器
 按 0.01 s timer采样两个螺旋profile每个episode探索窗口内所有
 `contact_state.valid && in_contact && 1.0 N <= force_norm <= 5.0 N` 的实际 FK，
 输出 `offline_data.csv` 中连续的

@@ -97,35 +97,6 @@ trajectory:
         direction: cw
         start_phase: 0.0
 
-    # 仿真实际接触轨迹的低速真机验证。CSV 中每一行是仿真 ^F_M T；规划器
-    # 会自动预接近并建立浅接触，随后移除仿真首点绝对偏置，在真机 female frame
-    # 中应用空间增量，再通过 ^A_M T 外参转换成 base-frame attachment/TCP 参考。
-    sim_contact_replay_experiment:
-      mode: sim_contact_replay
-      hold_last_point: true
-      replay:
-        csv_path: /home/developer/catkin_ws/src/space_assembly_runtime/data/sim_contact_trajectory.csv
-        trajectory_dt: 0.01
-        preapproach_z: 0.10
-        sample_start_z: 0.0
-        contact_start_z: -0.003
-        transfer_min_duration: 2.0
-        transfer_max_duration: 20.0
-        transfer_max_translation_speed: 0.03
-        transfer_max_rotation_speed: 0.30
-        approach_duration: 5.0
-        contact_establish_duration: 2.0
-        amplitude_scale: 0.35
-        # 在仿真拟合 CSV 已放慢的基础上再次延长时间；必须 >= 1。
-        time_scale: 1.5
-        # 三项均为强制安全阈值，任意一点超限时整条轨迹拒绝发布。
-        max_interface_translation_m: 0.015
-        max_interface_rotation_deg: 4.0
-        max_attachment_translation_m: 0.015
-        retract_duration: 3.0
-        recenter_duration: 3.0
-        settle_duration: 1.0
-
     # 离线接触流形采集profile
     # 单轮验收：Home/当前位置 -> H系高位预接近点 -> 接触面；
     # 居中进入浅接触后，先展开探索，再随深度增加收缩平移和姿态幅值。
@@ -217,53 +188,9 @@ trajectory:
         center_jitter_ratio: 0.1
 
     # 在线单次配准探测：首次接触位姿即为probe原点，不重复预接近/接近；
-    # 使用与离线相同的两阶段几何路径并压缩到10 s；断触期间暂停取样，
+    # proposed与basic共用同一条20 s两阶段轨迹，断触期间暂停取样，
     # 恢复接触后继续累计有效观测。
     online_contact_probe:
-      mode: spiral_exploration
-      spiral:
-        trajectory_dt: 0.02
-        start_from_current_pose: true
-        preapproach_z: 0.10
-        sample_start_z: 0.0
-        transfer_min_duration: 2.0
-        transfer_max_duration: 20.0
-        transfer_max_translation_speed: 0.03
-        transfer_max_rotation_speed: 0.30
-        approach_duration: 5.0
-        episodes: 1
-        episode_seed: 0
-        episode_phase_step: 0.0
-        contact_establish_duration: 2.0
-        exploration_duration: 10.0
-        stage1:
-          duration: 4.0
-          z: -0.003
-          radius: 0.015
-          rotation_amplitude: [0.0523598775598299,
-                               0.0523598775598299,
-                               0.0523598775598299]
-        stage2:
-          duration: 6.0
-          z: -0.005
-          radius: 0.010
-          rotation_amplitude: [0.0261799387799149,
-                               0.0261799387799149,
-                               0.0349065850398866]
-        spiral_frequency: 0.2
-        rotation_frequency: [0.1666666666666667,
-                             0.1666666666666667,
-                             0.30]
-        retract_duration: 3.0
-        recenter_duration: 3.0
-        settle_duration: 1.0
-        random_phase: true
-        amplitude_jitter_ratio: 0.2
-        center_jitter_ratio: 0.1
-
-    # Negi et al.论文流程对照及20 s扩展组：共用同一条20 s探索轨迹；
-    # 任务节点在探索开始后的6/8/10/20 s处接管。
-    paper_contact_probe:
       mode: spiral_exploration
       spiral:
         trajectory_dt: 0.02
@@ -323,8 +250,8 @@ offline_contact_manifold:
   max_contact_samples: 20000
 
 # 3.2 在线配准任务
-# 初始female位姿直接复用benchmark的Bxx相机偏差。启动时以method选择：
-# proposed，或论文流程对照paper_6s / paper_8s / paper_10s / paper_20s。
+# 初始female位姿直接复用benchmark的Bxx相机偏差。启动时以method选择
+# proposed或basic；两者共用20 s在线探索轨迹与观测窗口。
 online_contact_manifold:
   common:
     # 两种方法使用同一个离线流形、配准器和修正约束。
@@ -340,13 +267,12 @@ online_contact_manifold:
     insertion_z: 0.0
 
   proposed:
-    # 达到唯一点数和覆盖要求即可提前配准，最晚在10 s窗口结束时验收。
+    # 固定观察完整20 s，再进行六维覆盖选择与单次配准。
     exploration_profile: online_contact_probe
-    observation_duration: 10.0
+    observation_duration: 20.0
     registration_observations: 60
     coverage_translation_scale: 0.005
     coverage_rotation_scale_deg: 2.0
-    early_registration: true
 
     # 从当前接触位姿五次过渡到修正后的完整SE(3)目标，并叠加有界wrench偏移。
     # Fz不进入外层；轴向只跟随修正目标轨迹。
@@ -365,9 +291,10 @@ online_contact_manifold:
     max_lateral_offset: [0.01, 0.01]
     max_angular_offset_deg: [2.0, 2.0, 2.0]
 
-  paper_baseline:
-    # 固定等待6/8/10/20 s窗口结束，再从间歇接触期间的有效数据中取60点。
-    exploration_profile: paper_contact_probe
+  basic:
+    # 固定观察完整20 s，再从间歇接触期间的有效数据中时间均匀选取60点。
+    exploration_profile: online_contact_probe
+    observation_duration: 20.0
     registration_observations: 60
     # 配准后从当前接触位姿直接运动到修正后的插入目标。
     insertion_duration: 5.0

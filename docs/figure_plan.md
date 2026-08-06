@@ -3,6 +3,9 @@
 > 状态：2026-07-30，与 [`paper_plan.md`](paper_plan.md) 的粗到细故事同步。
 > 本文档定义投稿版 Fig. 1–Fig. 6、补充图、视觉语义、统计口径和交付门槛。
 > 当前 `output/paper_figures` 中的文件仅是候选图或诊断图，不等于已经获得投稿证据。
+>
+> **2026-08-06 真机边界**：当前Experiment只提供固定20 s探索的`basic/proposed`
+> 成对比较。任何“缩短探索”结论仍需独立budget sweep，不能由当前真机两组推出。
 
 ## 1. 图表要服务的唯一故事
 
@@ -339,15 +342,15 @@ coverage，不得使用标题中的 `causal` 作为已完成结论。
 
 ### 单一命题
 
-冻结参数后，固定基地面真机实验能够复现仿真的核心趋势：短配准单独不足，而短初始化与
-任务中 residual-wrench 精修的组合提高物理完成能力，并保持可接受的时长和腕部载荷。
+冻结参数后，固定基地面真机实验检验：在相同20 s接触流形观察后，任务中
+residual-wrench精修是否比直接执行配准目标提高物理完成能力，并保持可接受的腕部载荷。
 
 ### 最终版式
 
 - 全双栏，建议宽 `7.16 in`、高 `3.4–4.0 in`。
 - **(a) Hardware setup**：平台照片、interface close-up、$\{\mathrm B\}$、$\{\mathrm S\}$、
   $\{\mathrm M\}$、$\{\mathrm F\}$；标出独立完成传感/插入深度测量。
-- **(b) Trial sequence**：approach、3 s probe、docking、hold/lock 四张等尺度关键帧。
+- **(b) Trial sequence**：approach、20 s probe、docking、hold/lock 四张等尺度关键帧。
 - **(c) Physical completion**：各方法 success rate + Wilson 95% CI，显示成功/卡滞/
   over-force/timeout 构成。
 - **(d) Accuracy and efficiency**：paired final error、time-to-completion 和 total time；
@@ -357,7 +360,7 @@ coverage，不得使用标题中的 `causal` 作为已完成结论。
 
 ### 所需数据
 
-- No correction、long-horizon manifold-only、wrench-only、Short-Probe + Wrench Refinement；
+- No correction、`basic`、wrench-only、`proposed`；
 - 冻结参数、成对初始偏差、独立测试集，每个主要方法建议 15–20 次；
 - 跨日期或重新装夹的目标接口；
 - 独立物理完成判据：插入深度/机械到位或锁合 + 保持时间 + 无过载；

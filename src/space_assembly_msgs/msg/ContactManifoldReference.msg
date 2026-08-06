@@ -2,7 +2,7 @@
 # header.frame_id 是机器人 base frame；active时reference_pose表示 ^B_A_r T。
 std_msgs/Header header
 
-# proposed、paper_6s、paper_8s、paper_10s或paper_20s。
+# proposed或basic。
 string method
 # 每次由探索切换到 wrench 引导时递增。控制器据此只清零一次导纳状态。
 uint32 generation

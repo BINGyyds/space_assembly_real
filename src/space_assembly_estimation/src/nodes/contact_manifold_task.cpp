@@ -40,62 +40,30 @@ constexpr double kPi = 3.14159265358979323846;
 constexpr double kDegreesToRadians = kPi / 180.0;
 constexpr double kMaxWrenchUpdateInterval = 0.1;
 
-enum class TaskMethod { kProposed, kPaper6s, kPaper8s, kPaper10s, kPaper20s };
+enum class TaskMethod { kProposed, kBasic };
 
 TaskMethod parseTaskMethod(const std::string &name) {
   if (name == "proposed") {
     return TaskMethod::kProposed;
   }
-  if (name == "paper_6s") {
-    return TaskMethod::kPaper6s;
+  if (name == "basic") {
+    return TaskMethod::kBasic;
   }
-  if (name == "paper_8s") {
-    return TaskMethod::kPaper8s;
-  }
-  if (name == "paper_10s") {
-    return TaskMethod::kPaper10s;
-  }
-  if (name == "paper_20s") {
-    return TaskMethod::kPaper20s;
-  }
-  throw std::runtime_error(
-      "method must be proposed, paper_6s, paper_8s, paper_10s or paper_20s");
+  throw std::runtime_error("method must be proposed or basic");
 }
 
 std::string taskMethodName(TaskMethod method) {
   switch (method) {
   case TaskMethod::kProposed:
     return "proposed";
-  case TaskMethod::kPaper6s:
-    return "paper_6s";
-  case TaskMethod::kPaper8s:
-    return "paper_8s";
-  case TaskMethod::kPaper10s:
-    return "paper_10s";
-  case TaskMethod::kPaper20s:
-    return "paper_20s";
+  case TaskMethod::kBasic:
+    return "basic";
   }
   throw std::runtime_error("unknown contact manifold task method");
 }
 
-bool isPaperMethod(TaskMethod method) {
-  return method != TaskMethod::kProposed;
-}
-
-double observationDuration(TaskMethod method) {
-  switch (method) {
-  case TaskMethod::kProposed:
-    return 3.0;
-  case TaskMethod::kPaper6s:
-    return 6.0;
-  case TaskMethod::kPaper8s:
-    return 8.0;
-  case TaskMethod::kPaper10s:
-    return 10.0;
-  case TaskMethod::kPaper20s:
-    return 20.0;
-  }
-  throw std::runtime_error("unknown contact manifold task method");
+bool isBasicMethod(TaskMethod method) {
+  return method == TaskMethod::kBasic;
 }
 
 struct TaskConfig {
@@ -103,7 +71,7 @@ struct TaskConfig {
   std::string manifold_path;
   std::string exploration_profile = "online_contact_probe";
   bool exploration_starts_from_current_pose = false;
-  double observation_duration = 3.0;
+  double observation_duration = 20.0;
   double trajectory_start_delay = 0.1;
   double preapproach_z = 0.10;
   double transfer_min_duration = 2.0;
@@ -112,7 +80,7 @@ struct TaskConfig {
   double transfer_max_rotation_speed = 0.30;
   double approach_duration = 5.0;
   double contact_establish_duration = 2.0;
-  double exploration_duration = 10.0;
+  double exploration_duration = 20.0;
   double min_observation_force_norm = 1.0;
   double max_observation_force_norm = 3.0;
   std::size_t registration_observations = 60U;
@@ -120,12 +88,11 @@ struct TaskConfig {
   double coverage_rotation_scale = 2.0 * kDegreesToRadians;
   double minimum_translation_coverage = 0.005;
   double minimum_rotation_coverage = 2.0 * kDegreesToRadians;
-  bool proposed_early_registration = true;
   estimation::RegistrationOptions registration;
   estimation::CorrectionOptions correction;
   double insertion_z = -0.03;
   estimation::WrenchReferenceConfig wrench_reference;
-  double paper_insertion_duration = 5.0;
+  double basic_insertion_duration = 5.0;
 };
 
 TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
@@ -133,14 +100,13 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   const ros::NodeHandle node(experiment_root, "online_contact_manifold");
   const ros::NodeHandle common_node(node, "common");
   const ros::NodeHandle proposed_node(node, "proposed");
-  const ros::NodeHandle paper_node(node, "paper_baseline");
+  const ros::NodeHandle basic_node(node, "basic");
   TaskConfig config;
   std::string method_name = "proposed";
   private_node.param<std::string>("method", method_name, method_name);
   config.method = parseTaskMethod(method_name);
-  config.observation_duration = observationDuration(config.method);
   const ros::NodeHandle &method_node =
-      isPaperMethod(config.method) ? paper_node : proposed_node;
+      isBasicMethod(config.method) ? basic_node : proposed_node;
   if (!private_node.getParam("manifold_path", config.manifold_path) &&
       !common_node.getParam("manifold_path", config.manifold_path)) {
     throw std::runtime_error(
@@ -210,8 +176,6 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   common_node.param("minimum_rotation_coverage_deg",
                     minimum_rotation_coverage_degrees,
                     minimum_rotation_coverage_degrees);
-  proposed_node.param("early_registration", config.proposed_early_registration,
-                      config.proposed_early_registration);
   common_node.param("correction_alpha", config.correction.alpha,
                     config.correction.alpha);
   common_node.param("max_translation_correction",
@@ -225,8 +189,8 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   proposed_node.param("insertion_duration",
                       config.wrench_reference.motion_duration,
                       config.wrench_reference.motion_duration);
-  paper_node.param("insertion_duration", config.paper_insertion_duration,
-                   config.paper_insertion_duration);
+  basic_node.param("insertion_duration", config.basic_insertion_duration,
+                   config.basic_insertion_duration);
 
   std::vector<double> force_velocity_gain{
       config.wrench_reference.force_velocity_gain.x(),
@@ -333,7 +297,7 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
       config.minimum_translation_coverage <= 0.0 ||
       config.minimum_rotation_coverage <= 0.0 ||
       config.wrench_reference.motion_duration <= 0.0 ||
-      config.paper_insertion_duration <= 0.0 ||
+      config.basic_insertion_duration <= 0.0 ||
       config.correction.alpha <= 0.0 || config.correction.alpha > 1.0 ||
       config.correction.max_translation < 0.0 ||
       config.correction.max_rotation < 0.0) {
@@ -431,7 +395,7 @@ private:
     kWaiting,
     kApproach,
     kExplore,
-    kPaperInsert,
+    kBasicInsert,
     kGuide,
     kHold,
     kFailed
@@ -512,8 +476,8 @@ private:
       startApproach();
       return;
     }
-    if (phase_ == Phase::kPaperInsert) {
-      if (ros::WallTime::now() >= paper_insertion_end_time_) {
+    if (phase_ == Phase::kBasicInsert) {
+      if (ros::WallTime::now() >= basic_insertion_end_time_) {
         setPhase(Phase::kHold);
       }
       return;
@@ -525,24 +489,6 @@ private:
         (ros::WallTime::now() - exploration_start_time_).toSec();
     if (elapsed < 0.0) {
       return;
-    }
-    if (!isPaperMethod(config_.method) && config_.proposed_early_registration &&
-        observations_.size() >= config_.registration_observations) {
-      const ObservationSetMetrics metrics =
-          observationSetMetrics(observations_);
-      if (observationSetReady(metrics)) {
-        registration_started_ = true;
-        ROS_INFO_STREAM(
-            "contact_manifold_task: proposed observation budget reached after "
-            << elapsed << " s; registering early with " << metrics.raw_count
-            << " raw / " << metrics.unique_count
-            << " unique observations, translation coverage="
-            << 1000.0 * metrics.translation_coverage
-            << " mm, rotation coverage="
-            << metrics.rotation_coverage / kDegreesToRadians << " deg");
-        runRegistration();
-        return;
-      }
     }
     if (elapsed < config_.observation_duration) {
       return;
@@ -663,7 +609,7 @@ private:
     const ObservationSetMetrics metrics = observationSetMetrics(observations_);
     unique_observation_count_ = metrics.unique_count;
     selected_observations_ =
-        isPaperMethod(config_.method)
+        isBasicMethod(config_.method)
             ? estimation::selectTemporalObservations(
                   observations_, config_.registration_observations)
             : estimation::selectCoverageObservations(
@@ -707,8 +653,8 @@ private:
         << ", raw_delta=" << result.raw_delta.transpose()
         << ", applied_delta=" << result.applied_delta.transpose());
 
-    if (isPaperMethod(config_.method)) {
-      startPaperInsertion();
+    if (isBasicMethod(config_.method)) {
+      startBasicInsertion();
       return;
     }
 
@@ -730,14 +676,14 @@ private:
     publishReference(0U);
   }
 
-  void startPaperInsertion() {
+  void startBasicInsertion() {
     const Eigen::Matrix4d inserted_male =
         malePose(0.0, 0.0, config_.insertion_z);
 
     space_assembly_msgs::TrajectoryCommand command;
     command.header.stamp = ros::Time::now();
     command.header.frame_id = robot_profile_.base_frame_id;
-    command.command_id = "paper_direct_insert";
+    command.command_id = "basic_direct_insert";
     command.mode = space_assembly_msgs::TrajectoryCommand::MODE_MULTI_CARTESIAN;
     command.target_type =
         space_assembly_msgs::TrajectoryCommand::TARGET_TYPE_ABSOLUTE;
@@ -750,13 +696,13 @@ private:
       command.waypoints.push_back(waypoint);
     };
     append_waypoint(attachmentTarget(transform_base_female_, inserted_male),
-                    config_.paper_insertion_duration);
+                    config_.basic_insertion_duration);
     command_publisher_.publish(command);
-    paper_insertion_end_time_ =
+    basic_insertion_end_time_ =
         ros::WallTime::now() +
         ros::WallDuration(config_.trajectory_start_delay +
-                          config_.paper_insertion_duration);
-    setPhase(Phase::kPaperInsert);
+                          config_.basic_insertion_duration);
+    setPhase(Phase::kBasicInsert);
     publishInactiveReference(true);
     ROS_INFO_STREAM("contact_manifold_task: "
                     << taskMethodName(config_.method)
@@ -901,8 +847,8 @@ private:
     case Phase::kExplore:
       message.data = "explore";
       break;
-    case Phase::kPaperInsert:
-      message.data = "paper_direct_insert";
+    case Phase::kBasicInsert:
+      message.data = "basic_direct_insert";
       break;
     case Phase::kGuide:
       message.data = "wrench_guide";
@@ -947,7 +893,7 @@ private:
   bool has_state_ = false;
   Phase phase_ = Phase::kWaiting;
   ros::WallTime exploration_start_time_;
-  ros::WallTime paper_insertion_end_time_;
+  ros::WallTime basic_insertion_end_time_;
   ros::WallTime last_guidance_time_;
   ros::Subscriber state_subscriber_;
   ros::Subscriber contact_subscriber_;
