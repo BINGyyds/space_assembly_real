@@ -13,7 +13,7 @@ namespace space_assembly_control {
 namespace reference_trajectory = space_assembly_common::reference_trajectory;
 namespace transformations = space_assembly_common::transformations;
 
-bool AdmittanceTrajectoryRuntime::init(
+bool TrajectoryRuntime::init(
     ros::NodeHandle &public_node_handle, const std::string &base_frame_id,
     const space_assembly_common::InterfaceNames &interface_names,
     const TrajectoryValidationLimits &validation_limits) {
@@ -22,7 +22,7 @@ bool AdmittanceTrajectoryRuntime::init(
       validation_limits.max_points == 0U ||
       !std::isfinite(validation_limits.max_duration) ||
       validation_limits.max_duration <= 0.0) {
-    ROS_ERROR("AdmittanceTrajectoryRuntime: invalid fixed interface names or "
+    ROS_ERROR("TrajectoryRuntime: invalid fixed interface names or "
               "trajectory validation limits");
     return false;
   }
@@ -30,28 +30,26 @@ bool AdmittanceTrajectoryRuntime::init(
   interface_names_ = interface_names;
   validation_limits_ = validation_limits;
   trajectory_subscriber_ = public_node_handle.subscribe(
-      interface_names_.trajectory, 1,
-      &AdmittanceTrajectoryRuntime::trajectoryCallback, this,
-      ros::TransportHints().reliable().tcpNoDelay());
+      interface_names_.trajectory, 1, &TrajectoryRuntime::trajectoryCallback,
+      this, ros::TransportHints().reliable().tcpNoDelay());
   cancel_subscriber_ = public_node_handle.subscribe(
-      interface_names_.controller_cancel, 1,
-      &AdmittanceTrajectoryRuntime::cancelCallback, this,
-      ros::TransportHints().reliable().tcpNoDelay());
+      interface_names_.controller_cancel, 1, &TrajectoryRuntime::cancelCallback,
+      this, ros::TransportHints().reliable().tcpNoDelay());
   return true;
 }
 
-void AdmittanceTrajectoryRuntime::starting() noexcept {
+void TrajectoryRuntime::starting() noexcept {
   const std::uint64_t startup_generation = receipt_counter_.snapshot();
   trajectory_mailbox_.markStarted(startup_generation);
   cancel_generation_.store(startup_generation, std::memory_order_release);
   cancel_requested_.store(false, std::memory_order_release);
 }
 
-AdmittanceTrajectorySelection AdmittanceTrajectoryRuntime::select(
-    const TrajectorySteadyClock::time_point &steady_now,
-    const math::KinematicData &model_data,
-    const Eigen::Matrix4d &fallback_reference_transform) {
-  AdmittanceTrajectorySelection result;
+TrajectorySelection
+TrajectoryRuntime::select(const TrajectorySteadyClock::time_point &steady_now,
+                          const math::KinematicData &model_data,
+                          const Eigen::Matrix4d &fallback_reference_transform) {
+  TrajectorySelection result;
   result.transform_base_reference_attachment = fallback_reference_transform;
 
   const auto *active_before_cancel = trajectory_mailbox_.active();
@@ -63,7 +61,7 @@ AdmittanceTrajectorySelection AdmittanceTrajectoryRuntime::select(
       result.generation = active_before_cancel->generation;
     }
     trajectory_mailbox_.markStarted(cancel_generation);
-    result.event = AdmittanceTrajectoryEvent::kCancelled;
+    result.event = TrajectoryEvent::kCancelled;
     return result;
   }
 
@@ -83,8 +81,8 @@ AdmittanceTrajectorySelection AdmittanceTrajectoryRuntime::select(
                                     current_body_twist, continuity_limits_,
                                     nullptr) &&
         trajectory_mailbox_.accept(ready)) {
-      result.event = had_active ? AdmittanceTrajectoryEvent::kPreempt
-                                : AdmittanceTrajectoryEvent::kFreshTrajectory;
+      result.event = had_active ? TrajectoryEvent::kPreempt
+                                : TrajectoryEvent::kFreshTrajectory;
     } else {
       trajectory_mailbox_.reject(ready);
     }
@@ -100,7 +98,7 @@ AdmittanceTrajectorySelection AdmittanceTrajectoryRuntime::select(
       command->trajectory.points.back().time_from_start.toSec();
   if (!command->trajectory.hold_last_point && elapsed >= terminal_time) {
     trajectory_mailbox_.clearActive();
-    result.event = AdmittanceTrajectoryEvent::kCompleted;
+    result.event = TrajectoryEvent::kCompleted;
     return result;
   }
 
@@ -111,7 +109,7 @@ AdmittanceTrajectorySelection AdmittanceTrajectoryRuntime::select(
                                     std::numeric_limits<double>::infinity(),
                                     &sample)) {
     trajectory_mailbox_.clearActive();
-    result.event = AdmittanceTrajectoryEvent::kReferenceFault;
+    result.event = TrajectoryEvent::kReferenceFault;
     return result;
   }
 
@@ -122,24 +120,23 @@ AdmittanceTrajectorySelection AdmittanceTrajectoryRuntime::select(
   return result;
 }
 
-const std::string &
-AdmittanceTrajectoryRuntime::trajectoryTopic() const noexcept {
+const std::string &TrajectoryRuntime::trajectoryTopic() const noexcept {
   return interface_names_.trajectory;
 }
 
-const std::string &AdmittanceTrajectoryRuntime::cancelTopic() const noexcept {
+const std::string &TrajectoryRuntime::cancelTopic() const noexcept {
   return interface_names_.controller_cancel;
 }
 
-void AdmittanceTrajectoryRuntime::trajectoryCallback(
+void TrajectoryRuntime::trajectoryCallback(
     const space_assembly_msgs::ReferenceTrajectoryConstPtr &message) {
   std::uint64_t generation = 0;
   if (!receipt_counter_.beginReceipt(&generation)) {
-    ROS_ERROR("AdmittanceTrajectoryRuntime: trajectory generation overflow");
+    ROS_ERROR("TrajectoryRuntime: trajectory generation overflow");
     return;
   }
   if (message == nullptr) {
-    ROS_WARN("AdmittanceTrajectoryRuntime: rejected null trajectory");
+    ROS_WARN("TrajectoryRuntime: rejected null trajectory");
     return;
   }
 
@@ -149,25 +146,24 @@ void AdmittanceTrajectoryRuntime::trajectoryCallback(
   const auto steady_now = TrajectorySteadyClock::now();
   if (!validateTrajectory(*message, base_frame_id_, validation_limits_, ros_now,
                           steady_now, &command, &detail)) {
-    ROS_WARN_STREAM("AdmittanceTrajectoryRuntime: rejected trajectory `"
+    ROS_WARN_STREAM("TrajectoryRuntime: rejected trajectory `"
                     << message->trajectory_id << "`: " << detail);
     return;
   }
   command.generation = generation;
   if (!trajectory_mailbox_.submit(std::move(command))) {
-    ROS_WARN_STREAM("AdmittanceTrajectoryRuntime: rejected trajectory `"
+    ROS_WARN_STREAM("TrajectoryRuntime: rejected trajectory `"
                     << message->trajectory_id
                     << "` because all command slots are occupied");
     return;
   }
-  ROS_INFO_STREAM("AdmittanceTrajectoryRuntime: received trajectory `"
+  ROS_INFO_STREAM("TrajectoryRuntime: received trajectory `"
                   << message->trajectory_id << "` with "
                   << message->points.size() << " points, generation "
                   << generation);
 }
 
-void AdmittanceTrajectoryRuntime::cancelCallback(
-    const std_msgs::EmptyConstPtr &message) {
+void TrajectoryRuntime::cancelCallback(const std_msgs::EmptyConstPtr &message) {
   (void)message;
   std::uint64_t observed_generation =
       cancel_generation_.load(std::memory_order_acquire);

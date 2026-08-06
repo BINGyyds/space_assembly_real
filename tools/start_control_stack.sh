@@ -14,7 +14,8 @@ if [[ -f /home/developer/catkin_ws/devel/setup.bash ]]; then
   source /home/developer/catkin_ws/devel/setup.bash
 fi
 
-# 启动控制栈：加载关节位置导纳插件，并选择解耦式或 SE(3) 导纳算法。
+# 启动控制栈：默认加载关节位置导纳；control_mode:=impedance 切换为
+# attachment body frame 下的直接笛卡尔力矩阻抗。
 # 使用前需要另一个终端已经启动 tools/start_hardware.sh。
 # 导纳 select 至少启用一个轴时，要求补偿后的 contact wrench 已经正常发布。
 # 本脚本不会自动发送 trajectory command；导纳在收到轨迹前使用启动 TCP 静态平衡点。

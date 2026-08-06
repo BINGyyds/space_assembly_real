@@ -7,4 +7,12 @@
       Minimal decoupled/SE(3) admittance controller using Franka joint-position commands.
     </description>
   </class>
+  <class
+      name="space_assembly_control/ImpedanceController"
+      type="space_assembly_control::ImpedanceController"
+      base_class_type="controller_interface::ControllerBase">
+    <description>
+      Direct attachment-frame Cartesian impedance controller using Franka joint-torque commands.
+    </description>
+  </class>
 </library>

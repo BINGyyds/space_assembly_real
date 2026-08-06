@@ -56,6 +56,7 @@ add_library(${PROJECT_NAME}_controllers
   src/controller_config.cpp
   src/franka_kinematics.cpp
   src/hardware_startup_gate.cpp
+  src/impedance_controller.cpp
   src/joint_reference.cpp
   src/trajectory_command.cpp
   src/trajectory_runtime.cpp

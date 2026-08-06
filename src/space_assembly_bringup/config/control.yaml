@@ -1,5 +1,23 @@
 schema_version: 2
 
+impedance:
+  # attachment body frame 下的直接笛卡尔力矩阻抗；不使用外部 wrench 反馈。
+  # 初始值沿用删除阻抗链路前完成真机轨迹测试时的基线。
+  # 六维顺序为 [x, y, z, rx, ry, rz]。
+  stiffness: [200.0, 200.0, 200.0, 100.0, 100.0, 100.0]
+  damping: [50.0, 50.0, 50.0, 20.0, 20.0, 20.0]
+  nullspace:
+    stiffness: 1.0
+    damping: 0.5
+  pseudoinverse_damping: 0.02
+  torque_limits:
+    absolute: [60.0, 60.0, 60.0, 60.0, 10.0, 10.0, 10.0]
+    rate: [800.0, 800.0, 800.0, 800.0, 800.0, 800.0, 800.0]
+  freeze_period: 0.005
+  trajectory_validation:
+    max_points: 5000
+    max_duration: 90.0
+
 admittance:
   # 最小关节位置导纳；由 control.launch 选择 decoupled 或 se3。
   # - 未收到轨迹时，平衡点是 controller 启动或最近取消时的 attachment 位姿。

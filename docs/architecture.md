@@ -1,6 +1,8 @@
 # 架构总览
 
-仓库按接口、公共库、实时导纳控制、传感器、非实时运行时和系统集成划分。1 kHz 路径只保留运动学读取、轨迹采样、导纳、微分 IK 和关节位置命令；规划、记录、标定和硬件维护均位于非实时进程。
+仓库按接口、公共库、实时控制、传感器、非实时运行时和系统集成划分。1 kHz
+控制器可在关节位置导纳与直接力矩阻抗之间启动期切换；规划、记录、标定和硬件维护
+均位于非实时进程。
 
 ## 依赖边界
 
@@ -17,7 +19,7 @@ space_assembly_bringup -> 集成以上全部包
 ```
 
 - `space_assembly_common`：几何、机器人配置、公共 ROS 接口名和轨迹采样。
-- `space_assembly_control`：导纳控制器入口、两种导纳算法、参数校验、轨迹邮箱、关节参考和 Franka 运动学。
+- `space_assembly_control`：位置导纳、直接力矩阻抗、参数校验、共享轨迹邮箱和 Franka 运动学。
 - `space_assembly_sensor`：FT 采样、标定和补偿后的 contact wrench。
 - `space_assembly_runtime`：Cartesian planner、命令发送、记录、回位和负载设置。
 - `space_assembly_estimation`：离线流形 KDTree、SE(3) 配准和在线任务状态机。
@@ -32,13 +34,22 @@ planner_command_sender
   -> /space_assembly/planner/command
   -> cartesian_planner
   -> /space_assembly/control/trajectory
-  -> space_assembly_control/AdmittanceController
-  -> Franka PositionJointInterface
+  -> AdmittanceController -> PositionJointInterface
+     或 ImpedanceController -> EffortJointInterface
   -> franka_control realtime loop
   -> Franka FCI
 ```
 
-控制器每周期执行：
+两个控制器共用轨迹校验、邮箱、采样和在线 `ContactManifoldReference`。导纳路径每周期
+执行 wrench 坐标变换、导纳、固定阻尼 DLS 和关节位置积分；阻抗路径直接计算
+
+$$
+\tau=J_b^T\left(K\operatorname{Log}(T^{-1}T_d)+D(V_d-V)\right)+\tau_{null}+c,
+$$
+
+并执行逐轴绝对力矩与力矩变化率限幅。阻抗不使用外部 wrench 反馈。
+
+导纳分支具体为：
 
 1. 读取 `q_d`、TCP pose、body Jacobian 和 body twist。
 2. 采样当前 reference 轨迹；无轨迹时使用锁存的静态 attachment 位姿作为参考。
@@ -51,9 +62,11 @@ planner_command_sender
 ```bash
 tools/start_control_stack.sh admittance_algorithm:=decoupled
 tools/start_control_stack.sh admittance_algorithm:=se3
+tools/start_control_stack.sh control_mode:=impedance
 ```
 
-算法是启动期固定选项。控制器不申领 Effort interface，也不读取质量矩阵、Coriolis 或外部关节力矩。
+控制模式是启动期固定选项，同一时刻只申领 Position 或 Effort 中的一种关节命令接口。
+阻抗读取 Coriolis，但不使用质量矩阵、外部关节力矩或 FT wrench。
 
 ## 轨迹语义
 
@@ -78,6 +91,7 @@ transform_base_compliant_attachment
 benchmark 由两段笛卡尔五次轨迹组成：当前 attachment 位姿到世界 +z 高位
 预接近点，以及预接近点到估计目标。两段都作为普通
 `ReferenceTrajectory.points`，统一经过导纳、DLS 和关节参考积分。
+在阻抗 A/B 模式下，相同轨迹改由直接力矩阻抗跟踪。
 
 离线接触流形使用独立的物理接口坐标：
 
@@ -134,13 +148,14 @@ wrench_A -> wrench_M -> wrench_Mr
 五次轨迹给出，$F_z$ 不参与外层。参考male再通过固定安装外参换回在线attachment
 参考，并发布到 `/space_assembly/estimation/contact_manifold_reference`。
 
-控制器收到新generation时只清零一次导纳状态。在线阶段x/y/姿态由外层参考负责，
-内层导纳动态屏蔽这些wrench通道、只保留z；DLS和关节位置积分保持不变。在线消息
-间隔内控制器按body twist外推，超过100 ms则保持最近参考。任务结束后保持最终参考。
+导纳模式收到新generation时只清零一次导纳状态。在线阶段x/y/姿态由外层参考负责，
+内层导纳动态屏蔽这些wrench通道、只保留z；DLS和关节位置积分保持不变。阻抗模式
+直接跟踪同一在线pose/twist参考，不使用内层wrench。两种模式均在消息间隔内按body
+twist外推，超过100 ms则保持最近参考。
 
 所有在线probe在首次接触后从当前位姿连续起步，不重复预接近和接近。`basic`对照
 不发布活动在线参考；它在单次配准后直接生成固定深度插入目标，并继续使用共享的
-六轴内层导纳。该分支保留时间降采样对照，但不再复现参考论文的回撤、平面内
+当前所选控制器。该分支保留时间降采样对照，但不再复现参考论文的回撤、平面内
 对齐动作，也没有复现法向量对称点到面、多初值配准或动态阻抗切换。
 
 配准后的目标构型仍定义为：
@@ -164,6 +179,8 @@ ROS回调、配准和wrench参考生成均位于非实时路径。
   上一次输入按时间常数平滑衰减到零。
 - 周期、模型、算法或 IK 单周期失败时，保持上一条合法位置命令。
 - 关节位置保持在合法范围，速度、加速度和 jerk 连续性由 Franka `limit_rate` 处理。
+- 阻抗单周期失败时保持上一条合法力矩命令，并保留编译期认可上限以内的逐轴力矩与
+  力矩变化率限制。
 - Franka collision/reflex 仍由官方硬件和 `franka_control/libfranka` 负责。
 
 ## 传感器链路
@@ -173,7 +190,7 @@ HPS74B SDK
  -> /space_assembly/ft_sensor/raw
  -> 时间配对、标定补偿和连续时间低通滤波
  -> /space_assembly/ft_sensor/contact_wrench
- -> AdmittanceController / contact_detector / recorder
+ -> AdmittanceController（导纳模式）/ contact_detector / recorder
 ```
 
 raw publisher 是唯一访问厂商 SDK 的进程。补偿加载采用 fail-closed：标定未批准、传感器身份不匹配或参数非法时不发布 contact wrench。
@@ -198,7 +215,7 @@ raw publisher 是唯一访问厂商 SDK 的进程。补偿加载采用 fail-clos
 | Launch | 职责 |
 | --- | --- |
 | `hardware.launch` | 加载 robot，启动 `franka_control`、设置 load 并发布硬件 ready |
-| `control.launch` | 加载 control/experiment，启动导纳控制器和可选 planner |
+| `control.launch` | 加载 control/experiment，启动所选导纳/阻抗控制器和可选 planner |
 | `sensor.launch` | 启动 raw 或 contact FT 链路 |
 | `command.launch` | 发送命名轨迹命令 |
 | `experiment.launch` | 启动接触检测和实验/轨迹记录 |

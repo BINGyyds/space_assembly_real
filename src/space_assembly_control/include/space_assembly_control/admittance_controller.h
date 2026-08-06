@@ -91,7 +91,7 @@ private:
 
   std::unique_ptr<AdmittanceAlgorithm> admittance_algorithm_;
   std::unique_ptr<JointReferenceLimiter> joint_reference_limiter_;
-  AdmittanceTrajectoryRuntime trajectory_runtime_;
+  TrajectoryRuntime trajectory_runtime_;
 
   std::vector<hardware_interface::JointHandle> joint_handles_;
   std::unique_ptr<franka_hw::FrankaModelHandle> model_handle_;

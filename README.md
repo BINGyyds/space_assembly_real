@@ -14,7 +14,7 @@ Franka Panda 真机实验仓库，基于 ROS1 Noetic，包含关节位置导纳�
 | --- | --- |
 | `space_assembly_msgs` | 轨迹、接触和硬件就绪接口 |
 | `space_assembly_common` | 几何、机器人固定配置、ROS 工具和轨迹采样 |
-| `space_assembly_control` | 1 kHz `ros_control` 关节位置导纳控制器 |
+| `space_assembly_control` | 1 kHz `ros_control` 关节位置导纳与直接力矩阻抗控制器 |
 | `space_assembly_estimation` | C++ 接触流形加载、KDTree 配准和在线任务调度 |
 | `space_assembly_sensor` | HPS74B 驱动、FT 标定和接触力补偿 |
 | `space_assembly_runtime` | 规划、命令、记录和 libfranka 独立工具 |
@@ -29,7 +29,7 @@ Franka Panda 真机实验仓库，基于 ROS1 Noetic，包含关节位置导纳�
 | 文件 | 需要修改的场景 |
 | --- | --- |
 | `config/robot.yaml` | 机器人、TCP、负载或传感器安装发生变化 |
-| `config/control.yaml` | 调整传统解耦式或 SE(3) 导纳参数 |
+| `config/control.yaml` | 调整导纳或直接力矩阻抗参数 |
 | `config/experiment.yaml` | 修改轨迹、接触判定、滤波或记录参数 |
 | `config/maintenance.yaml` | 修改回位或 FT 标定流程 |
 
@@ -89,6 +89,14 @@ tools/start_ft_contact_publisher.sh
 # 终端 3：启动导纳控制器和 Cartesian planner
 tools/start_control_stack.sh admittance_algorithm:=se3
 ```
+
+阻抗 A/B 测试时只替换终端 3 的启动命令，其余采集和 Experiment 流程不变：
+
+```bash
+tools/start_control_stack.sh control_mode:=impedance
+```
+
+不传 `control_mode` 时仍默认使用导纳；停止控制栈后按原命令重启即可回退。
 
 * 轨迹跟踪测试
 

@@ -78,6 +78,14 @@ bool parsePositive(const XmlValue &value, const std::string &path,
   return *output > 0.0 || fail(detail, path + ": value must be positive");
 }
 
+bool parseNonnegative(const XmlValue &value, const std::string &path,
+                      double *output, std::string *detail) {
+  if (!parseNumber(value, path, output, detail)) {
+    return false;
+  }
+  return *output >= 0.0 || fail(detail, path + ": value must be nonnegative");
+}
+
 bool parsePositiveSize(const XmlValue &value, const std::string &path,
                        std::size_t *output, std::string *detail) {
   if (output == nullptr || value.getType() != XmlValue::TypeInt) {
@@ -219,10 +227,9 @@ bool parseJointReference(const XmlValue &value,
                         &output->position_upper, detail);
 }
 
-bool parseTrajectoryValidation(const XmlValue &value,
+bool parseTrajectoryValidation(const XmlValue &value, const std::string &path,
                                TrajectoryValidationLimits *output,
                                std::string *detail) {
-  const std::string path = "admittance.trajectory_validation";
   if (!hasOnlyKeys(value, {"max_points", "max_duration"}, path, detail) ||
       !requireKeys(value, {"max_points", "max_duration"}, path, detail)) {
     return false;
@@ -231,6 +238,47 @@ bool parseTrajectoryValidation(const XmlValue &value,
                            &output->max_points, detail) &&
          parsePositive(value["max_duration"], path + ".max_duration",
                        &output->max_duration, detail);
+}
+
+bool parseImpedanceNullspace(const XmlValue &value,
+                             ImpedanceControllerConfiguration *output,
+                             std::string *detail) {
+  const std::string path = "impedance.nullspace";
+  if (!hasOnlyKeys(value, {"stiffness", "damping"}, path, detail) ||
+      !requireKeys(value, {"stiffness", "damping"}, path, detail)) {
+    return false;
+  }
+  return parseNonnegative(value["stiffness"], path + ".stiffness",
+                          &output->nullspace_stiffness, detail) &&
+         parseNonnegative(value["damping"], path + ".damping",
+                          &output->nullspace_damping, detail);
+}
+
+bool parseImpedanceTorqueLimits(const XmlValue &value,
+                                ImpedanceControllerConfiguration *output,
+                                std::string *detail) {
+  const math::Vector7d approved_absolute =
+      (math::Vector7d() << 60.0, 60.0, 60.0, 60.0, 10.0, 10.0, 10.0).finished();
+  const math::Vector7d approved_rate = math::Vector7d::Constant(800.0);
+  const std::string path = "impedance.torque_limits";
+  if (!hasOnlyKeys(value, {"absolute", "rate"}, path, detail) ||
+      !requireKeys(value, {"absolute", "rate"}, path, detail) ||
+      !parseVector<7>(value["absolute"], path + ".absolute",
+                      &output->absolute_torque_limit, detail) ||
+      !parseVector<7>(value["rate"], path + ".rate", &output->max_torque_rate,
+                      detail)) {
+    return false;
+  }
+  if ((output->absolute_torque_limit.array() <= 0.0).any() ||
+      (output->max_torque_rate.array() <= 0.0).any()) {
+    return fail(detail, path + ": all limits must be positive");
+  }
+  if ((output->absolute_torque_limit.array() > approved_absolute.array())
+          .any() ||
+      (output->max_torque_rate.array() > approved_rate.array()).any()) {
+    return fail(detail, path + ": exceeds approved true-machine limits");
+  }
+  return true;
 }
 
 } // namespace
@@ -260,6 +308,7 @@ bool parseAdmittanceControllerConfiguration(
       !parseJointReference(root["joint_reference"], &candidate.joint_reference,
                            detail) ||
       !parseTrajectoryValidation(root["trajectory_validation"],
+                                 "admittance.trajectory_validation",
                                  &candidate.trajectory_validation, detail)) {
     return false;
   }
@@ -293,6 +342,63 @@ bool loadAdmittanceControllerConfiguration(
   }
   return parseAdmittanceControllerConfiguration(root, algorithm_type, output,
                                                 detail);
+}
+
+bool parseImpedanceControllerConfiguration(
+    const XmlRpc::XmlRpcValue &root, ImpedanceControllerConfiguration *output,
+    std::string *detail) {
+  if (output == nullptr) {
+    return fail(detail, "impedance: output is null");
+  }
+  if (!hasOnlyKeys(root,
+                   {"stiffness", "damping", "nullspace",
+                    "pseudoinverse_damping", "torque_limits", "freeze_period",
+                    "trajectory_validation"},
+                   "impedance", detail) ||
+      !requireKeys(root,
+                   {"stiffness", "damping", "nullspace",
+                    "pseudoinverse_damping", "torque_limits", "freeze_period",
+                    "trajectory_validation"},
+                   "impedance", detail)) {
+    return false;
+  }
+
+  ImpedanceControllerConfiguration candidate;
+  if (!parseDiagonal(root["stiffness"], "impedance.stiffness", true,
+                     &candidate.stiffness, detail) ||
+      !parseDiagonal(root["damping"], "impedance.damping", false,
+                     &candidate.damping, detail) ||
+      !parseImpedanceNullspace(root["nullspace"], &candidate, detail) ||
+      !parsePositive(root["pseudoinverse_damping"],
+                     "impedance.pseudoinverse_damping",
+                     &candidate.pseudoinverse_damping, detail) ||
+      !parseImpedanceTorqueLimits(root["torque_limits"], &candidate, detail) ||
+      !parsePositive(root["freeze_period"], "impedance.freeze_period",
+                     &candidate.freeze_period, detail) ||
+      !parseTrajectoryValidation(root["trajectory_validation"],
+                                 "impedance.trajectory_validation",
+                                 &candidate.trajectory_validation, detail)) {
+    return false;
+  }
+  if (candidate.freeze_period > 0.005) {
+    return fail(detail, "impedance.freeze_period: must not exceed 0.005");
+  }
+
+  *output = candidate;
+  if (detail != nullptr) {
+    detail->clear();
+  }
+  return true;
+}
+
+bool loadImpedanceControllerConfiguration(
+    const ros::NodeHandle &controller_nh,
+    ImpedanceControllerConfiguration *output, std::string *detail) {
+  XmlRpc::XmlRpcValue root;
+  if (!controller_nh.getParam("", root)) {
+    return fail(detail, "impedance controller parameter root is missing");
+  }
+  return parseImpedanceControllerConfiguration(root, output, detail);
 }
 
 } // namespace space_assembly_control

@@ -15,7 +15,7 @@
 
 namespace space_assembly_control {
 
-enum class AdmittanceTrajectoryEvent : std::uint8_t {
+enum class TrajectoryEvent : std::uint8_t {
   kNone = 0,
   kFreshTrajectory,
   kPreempt,
@@ -24,25 +24,25 @@ enum class AdmittanceTrajectoryEvent : std::uint8_t {
   kReferenceFault,
 };
 
-struct AdmittanceTrajectorySelection {
+struct TrajectorySelection {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
   Eigen::Matrix4d transform_base_reference_attachment =
       Eigen::Matrix4d::Identity();
   math::Vector6d reference_body_twist = math::Vector6d::Zero();
-  AdmittanceTrajectoryEvent event = AdmittanceTrajectoryEvent::kNone;
+  TrajectoryEvent event = TrajectoryEvent::kNone;
   std::uint64_t generation = 0;
   double elapsed = 0.0;
   bool active = false;
 };
 
 /**
- * @brief 导纳控制器使用的最小轨迹邮箱和稳态时钟采样器。
+ * @brief 控制器共用的最小轨迹邮箱和稳态时钟采样器。
  *
  * ROS 回调只负责校验并提交完整轨迹；实时周期只切换已就绪的邮箱槽位
  * 并采样 reference pose/twist。类不处理导纳状态或关节命令。
  */
-class AdmittanceTrajectoryRuntime {
+class TrajectoryRuntime {
 public:
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
@@ -52,7 +52,7 @@ public:
             const TrajectoryValidationLimits &validation_limits);
   void starting() noexcept;
 
-  AdmittanceTrajectorySelection
+  TrajectorySelection
   select(const TrajectorySteadyClock::time_point &steady_now,
          const math::KinematicData &model_data,
          const Eigen::Matrix4d &fallback_reference_transform);

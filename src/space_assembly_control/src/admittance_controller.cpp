@@ -180,15 +180,15 @@ void AdmittanceController::update(const ros::Time & /*time*/,
     return;
   }
 
-  AdmittanceTrajectorySelection trajectory = trajectory_runtime_.select(
+  TrajectorySelection trajectory = trajectory_runtime_.select(
       TrajectorySteadyClock::now(), model_data, static_reference_transform_);
-  if (trajectory.event == AdmittanceTrajectoryEvent::kFreshTrajectory ||
-      trajectory.event == AdmittanceTrajectoryEvent::kPreempt) {
+  if (trajectory.event == TrajectoryEvent::kFreshTrajectory ||
+      trajectory.event == TrajectoryEvent::kPreempt) {
     // 新轨迹接管时清零相对柔顺偏移。
     admittance_algorithm_->reset();
-  } else if (trajectory.event == AdmittanceTrajectoryEvent::kCompleted ||
-             trajectory.event == AdmittanceTrajectoryEvent::kCancelled ||
-             trajectory.event == AdmittanceTrajectoryEvent::kReferenceFault) {
+  } else if (trajectory.event == TrajectoryEvent::kCompleted ||
+             trajectory.event == TrajectoryEvent::kCancelled ||
+             trajectory.event == TrajectoryEvent::kReferenceFault) {
     // 不保持末点的轨迹结束或取消时，从当前实际 TCP 继续静态导纳。
     static_reference_transform_ = model_data.transform_base_attachment;
     trajectory.transform_base_reference_attachment =
