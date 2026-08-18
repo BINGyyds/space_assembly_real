@@ -18,6 +18,7 @@ struct InterfaceNames {
   std::string planner_status;
   std::string raw_wrench;
   std::string contact_wrench;
+  std::string contact_detection_wrench;
   std::string contact_state;
   std::string contact_manifold_reference;
   std::string trajectory_error;

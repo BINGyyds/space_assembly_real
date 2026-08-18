@@ -303,6 +303,7 @@ ContactObservation evaluateContactObservation(
   }
 
   observation.state_valid = true;
+  observation.detection_force_norm = state->force_norm;
   observation.in_contact = state->in_contact;
   return observation;
 }
@@ -579,7 +580,7 @@ void writeWrenchColumns(std::ostream &stream, const WrenchRow &wrench) {
 
 void writeContactColumns(std::ostream &stream, const ContactSample &sample) {
   if (!sample.contact_wrench_valid) {
-    writeNaNColumns(stream, 11);
+    writeNaNColumns(stream, 12);
     return;
   }
   stream << ',' << sample.contact_source_stamp.toSec() << ','
@@ -588,9 +589,10 @@ void writeContactColumns(std::ostream &stream, const ContactSample &sample) {
   writeWrenchColumns(stream, sample.wrench);
   stream << ',' << sample.force_norm << ',';
   if (sample.contact_state_valid) {
-    stream << (sample.in_contact ? 1 : 0);
+    stream << sample.detection_force_norm << ','
+           << (sample.in_contact ? 1 : 0);
   } else {
-    stream << kNaN;
+    stream << kNaN << ',' << kNaN;
   }
 }
 

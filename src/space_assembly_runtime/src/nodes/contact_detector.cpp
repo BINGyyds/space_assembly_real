@@ -35,7 +35,7 @@ public:
     }
     ros::NodeHandle public_node_handle(interface_namespace_);
     contact_subscriber_ = public_node_handle.subscribe(
-        interface_names_.contact_wrench, 50,
+        interface_names_.contact_detection_wrench, 50,
         &ContactDetector::contactWrenchCallback, this);
     state_publisher_ =
         public_node_handle.advertise<space_assembly_msgs::ContactState>(
@@ -43,8 +43,8 @@ public:
     watchdog_timer_ = node_handle_.createWallTimer(
         ros::WallDuration(0.010), &ContactDetector::watchdogCallback, this);
 
-    ROS_INFO_STREAM(
-        "contact_detector: contact wrench topic = " << contact_subscriber_.getTopic());
+    ROS_INFO_STREAM("contact_detector: detection wrench topic = "
+                    << contact_subscriber_.getTopic());
     ROS_INFO_STREAM(
         "contact_detector: contact state topic = " << state_publisher_.getTopic());
     ROS_INFO_STREAM("contact_detector: on/off thresholds = "

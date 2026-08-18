@@ -49,25 +49,35 @@ bool ingressAccepted(FtIngressStatus status) {
          status == FtIngressStatus::kSourceRestart;
 }
 
+struct FtOutputPair {
+  space_assembly_msgs::FtWrenchStamped control;
+  space_assembly_msgs::FtWrenchStamped detection;
+};
+
 // 按当前 attachment TCP 姿态扣除零偏与工具重力，输出同坐标系下的接触 wrench。
 class FtSensorCompensator {
 public:
   FtSensorCompensator(FtSensorCalibrationConfig config,
                       FtSensorCalibrationResult calibration,
                       tcp_frame::TcpFrameConfig tcp_config,
-                      double filter_cutoff_hz, double output_rate_hz,
+                      double control_filter_cutoff_hz,
+                      double detection_filter_cutoff_hz,
+                      double output_rate_hz,
                       std::string output_frame_id, std::string sensor_frame_id,
                       std::string base_frame_id)
       : config_(std::move(config)), calibration_(std::move(calibration)),
         tcp_config_(std::move(tcp_config)),
         output_frame_id_(std::move(output_frame_id)),
         sensor_frame_id_(std::move(sensor_frame_id)),
-        base_frame_id_(std::move(base_frame_id)), filter_(filter_cutoff_hz),
+        base_frame_id_(std::move(base_frame_id)),
+        control_filter_(control_filter_cutoff_hz),
+        detection_filter_(detection_filter_cutoff_hz),
         nominal_output_period_s_(1.0 / output_rate_hz),
         estimated_output_period_s_(nominal_output_period_s_) {}
 
   bool valid() const noexcept {
-    return pairer_.valid() && filter_.valid() &&
+    return pairer_.valid() && control_filter_.valid() &&
+           detection_filter_.valid() &&
            std::isfinite(nominal_output_period_s_) &&
            nominal_output_period_s_ > 0.0;
   }
@@ -94,7 +104,11 @@ public:
     tryPublish(steady_now);
   }
 
-  void setPublisher(const ros::Publisher &publisher) { publisher_ = publisher; }
+  void setPublishers(const ros::Publisher &control_publisher,
+                     const ros::Publisher &detection_publisher) {
+    control_publisher_ = control_publisher;
+    detection_publisher_ = detection_publisher;
+  }
 
   void outputTimerCallback(const ros::WallTimerEvent &) {
     const ros::WallTime wall_now = ros::WallTime::now();
@@ -115,7 +129,10 @@ public:
       return;
     }
 
-    publisher_.publish(output_queue_.front());
+    // 检测支路优先发布。两条消息共享相同源帧身份和配对 TCP 位姿，
+    // 只允许滤波带宽不同。
+    detection_publisher_.publish(output_queue_.front().detection);
+    control_publisher_.publish(output_queue_.front().control);
     output_queue_.pop_front();
 
     const ros::WallDuration output_period(estimated_output_period_s_);
@@ -129,7 +146,8 @@ private:
   void dropExpiredOutputs(const ros::Time &ros_now) {
     std::size_t dropped = 0U;
     while (!output_queue_.empty()) {
-      const ros::Time &source_stamp = output_queue_.front().header.stamp;
+      const ros::Time &source_stamp =
+          output_queue_.front().control.header.stamp;
       if (source_stamp.isZero() || ros_now < source_stamp ||
           (ros_now - source_stamp).toSec() <= kMaximumQueuedSourceAgeSeconds) {
         break;
@@ -154,7 +172,8 @@ private:
   }
 
   void resetFilterHistory() {
-    filter_.reset();
+    control_filter_.reset();
+    detection_filter_.reset();
     has_filter_history_ = false;
     last_filtered_raw_stamp_ = ros::Time();
     output_queue_.clear();
@@ -179,7 +198,7 @@ private:
     last_pair_state_stamp_ = state_stamp;
   }
 
-  void enqueueOutput(space_assembly_msgs::FtWrenchStamped output) {
+  void enqueueOutput(FtOutputPair output) {
     if (output_queue_.size() >= kOutputQueueCapacity) {
       output_queue_.pop_front();
       ROS_WARN_THROTTLE(
@@ -224,37 +243,55 @@ private:
       return;
     }
 
-    FtSensorWrenchTcp filtered_contact;
-    bool filter_ok = false;
+    FtSensorWrenchTcp control_contact;
+    FtSensorWrenchTcp detection_contact;
+    bool control_filter_ok = false;
+    bool detection_filter_ok = false;
     if (pair.reset_filter || !has_filter_history_) {
       resetFilterHistory();
-      filter_ok = filter_.seed(contact, &filtered_contact);
+      control_filter_ok = control_filter_.seed(contact, &control_contact);
+      detection_filter_ok =
+          detection_filter_.seed(contact, &detection_contact);
     } else {
       const double source_dt =
           (pair.raw.header.stamp - last_filtered_raw_stamp_).toSec();
-      filter_ok = filter_.update(contact, source_dt, &filtered_contact);
+      control_filter_ok =
+          control_filter_.update(contact, source_dt, &control_contact);
+      detection_filter_ok =
+          detection_filter_.update(contact, source_dt, &detection_contact);
     }
-    if (!filter_ok) {
-      ROS_ERROR_THROTTLE(1.0, "ft_sensor_contact_wrench_publisher: physical "
-                              "low-pass filter rejected current sample");
+    if (!control_filter_ok || !detection_filter_ok) {
+      ROS_ERROR_THROTTLE(
+          1.0, "ft_sensor_contact_wrench_publisher: control/detection "
+               "low-pass filter rejected current sample");
       resetFilterHistory();
       return;
     }
 
-    space_assembly_msgs::FtWrenchStamped output;
-    output.header = pair.raw.header;
-    output.header.frame_id = output_frame_id_;
-    output.source_frame_number = pair.raw.source_frame_number;
-    output.paired_tcp_pose.header = pair.state.header;
-    output.paired_tcp_pose.header.frame_id = base_frame_id_;
-    output.paired_tcp_pose.pose =
+    space_assembly_msgs::FtWrenchStamped base_output;
+    base_output.header = pair.raw.header;
+    base_output.header.frame_id = output_frame_id_;
+    base_output.source_frame_number = pair.raw.source_frame_number;
+    base_output.paired_tcp_pose.header = pair.state.header;
+    base_output.paired_tcp_pose.header.frame_id = base_frame_id_;
+    base_output.paired_tcp_pose.pose =
         transformations::poseFromTransform(transform_base_tcp);
-    output.wrench.force.x = filtered_contact.force.x();
-    output.wrench.force.y = filtered_contact.force.y();
-    output.wrench.force.z = filtered_contact.force.z();
-    output.wrench.torque.x = filtered_contact.torque.x();
-    output.wrench.torque.y = filtered_contact.torque.y();
-    output.wrench.torque.z = filtered_contact.torque.z();
+
+    FtOutputPair output;
+    output.control = base_output;
+    output.control.wrench.force.x = control_contact.force.x();
+    output.control.wrench.force.y = control_contact.force.y();
+    output.control.wrench.force.z = control_contact.force.z();
+    output.control.wrench.torque.x = control_contact.torque.x();
+    output.control.wrench.torque.y = control_contact.torque.y();
+    output.control.wrench.torque.z = control_contact.torque.z();
+    output.detection = base_output;
+    output.detection.wrench.force.x = detection_contact.force.x();
+    output.detection.wrench.force.y = detection_contact.force.y();
+    output.detection.wrench.force.z = detection_contact.force.z();
+    output.detection.wrench.torque.x = detection_contact.torque.x();
+    output.detection.wrench.torque.y = detection_contact.torque.y();
+    output.detection.wrench.torque.z = detection_contact.torque.z();
     updateOutputPeriod(pair.state.header.stamp);
     enqueueOutput(std::move(output));
     has_filter_history_ = true;
@@ -267,12 +304,14 @@ private:
   std::string output_frame_id_;
   std::string sensor_frame_id_;
   std::string base_frame_id_;
-  ros::Publisher publisher_;
+  ros::Publisher control_publisher_;
+  ros::Publisher detection_publisher_;
   FtSamplePairer pairer_;
-  FtWrenchFilter filter_;
+  FtWrenchFilter control_filter_;
+  FtWrenchFilter detection_filter_;
   bool has_filter_history_ = false;
   ros::Time last_filtered_raw_stamp_;
-  std::deque<space_assembly_msgs::FtWrenchStamped> output_queue_;
+  std::deque<FtOutputPair> output_queue_;
   const double nominal_output_period_s_;
   double estimated_output_period_s_;
   ros::Time last_pair_state_stamp_;
@@ -291,7 +330,8 @@ int main(int argc, char **argv) {
   std::string robot_config_root;
   std::string experiment_config_root;
   std::string output_frame_id;
-  double filter_cutoff_hz = 0.0;
+  double control_filter_cutoff_hz = 0.0;
+  double detection_filter_cutoff_hz = 0.0;
   double output_rate_hz = 0.0;
 
   private_nh.param<std::string>("interface_namespace", interface_namespace,
@@ -334,12 +374,14 @@ int main(int argc, char **argv) {
   output_frame_id = sensor_profile.robot.tcp.frame_id;
 
   ros::NodeHandle experiment_nh(experiment_config_root);
-  if (!experiment_nh.getParam("ft_contact/filter_cutoff_hz",
-                              filter_cutoff_hz) ||
+  if (!experiment_nh.getParam("ft_contact/control_filter_cutoff_hz",
+                              control_filter_cutoff_hz) ||
+      !experiment_nh.getParam("ft_contact/detection_filter_cutoff_hz",
+                              detection_filter_cutoff_hz) ||
       !experiment_nh.getParam("ft_contact/output_rate_hz", output_rate_hz)) {
     ROS_FATAL_STREAM(
         "ft_sensor_contact_wrench_publisher: missing required ft_contact "
-        "filter or output-rate parameter under `"
+        "control/detection filter or output-rate parameter under `"
         << experiment_config_root << "`");
     return 1;
   }
@@ -352,15 +394,19 @@ int main(int argc, char **argv) {
   const FtSensorCalibrationResult calibration = sensor_profile.calibration;
 
   FtSensorCompensator compensator(
-      config, calibration, tcp_config, filter_cutoff_hz, output_rate_hz,
-      output_frame_id, sensor_profile.sensor_frame_id,
+      config, calibration, tcp_config, control_filter_cutoff_hz,
+      detection_filter_cutoff_hz, output_rate_hz, output_frame_id,
+      sensor_profile.sensor_frame_id,
       sensor_profile.robot.base_frame_id);
   if (!compensator.valid()) {
     ROS_FATAL_STREAM(
         "ft_sensor_contact_wrench_publisher: "
         "ft_contact filter and output rates must be finite and positive, "
-        "filter_cutoff_hz = "
-        << filter_cutoff_hz << ", output_rate_hz = " << output_rate_hz);
+        "control_filter_cutoff_hz = "
+        << control_filter_cutoff_hz
+        << ", detection_filter_cutoff_hz = "
+        << detection_filter_cutoff_hz
+        << ", output_rate_hz = " << output_rate_hz);
     return 1;
   }
   ros::Subscriber wrench_subscriber = public_node_handle.subscribe(
@@ -368,10 +414,13 @@ int main(int argc, char **argv) {
       &compensator);
   ros::Subscriber state_subscriber = nh.subscribe(
       "franka_states", 20, &FtSensorCompensator::stateCallback, &compensator);
-  ros::Publisher publisher =
+  ros::Publisher control_publisher =
       public_node_handle.advertise<space_assembly_msgs::FtWrenchStamped>(
           interface_names.contact_wrench, 10);
-  compensator.setPublisher(publisher);
+  ros::Publisher detection_publisher =
+      public_node_handle.advertise<space_assembly_msgs::FtWrenchStamped>(
+          interface_names.contact_detection_wrench, 10);
+  compensator.setPublishers(control_publisher, detection_publisher);
   ros::WallTimer output_timer = nh.createWallTimer(
       ros::WallDuration(1.0 / kPacingPollRateHz),
       &FtSensorCompensator::outputTimerCallback, &compensator);
@@ -380,11 +429,16 @@ int main(int argc, char **argv) {
                   << wrench_subscriber.getTopic());
   ROS_INFO_STREAM("ft_sensor_contact_wrench_publisher: Franka state topic = "
                   << state_subscriber.getTopic());
-  ROS_INFO_STREAM("ft_sensor_contact_wrench_publisher: output topic = "
-                  << publisher.getTopic());
+  ROS_INFO_STREAM("ft_sensor_contact_wrench_publisher: control output topic = "
+                  << control_publisher.getTopic());
   ROS_INFO_STREAM(
-      "ft_sensor_contact_wrench_publisher: contact wrench filter_cutoff_hz = "
-      << filter_cutoff_hz);
+      "ft_sensor_contact_wrench_publisher: detection output topic = "
+      << detection_publisher.getTopic());
+  ROS_INFO_STREAM(
+      "ft_sensor_contact_wrench_publisher: control_filter_cutoff_hz = "
+      << control_filter_cutoff_hz
+      << ", detection_filter_cutoff_hz = "
+      << detection_filter_cutoff_hz);
   ROS_INFO_STREAM(
       "ft_sensor_contact_wrench_publisher: paced output initial_rate_hz = "
       << output_rate_hz << ", queue_capacity = " << kOutputQueueCapacity

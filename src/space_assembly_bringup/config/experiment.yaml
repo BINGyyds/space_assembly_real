@@ -312,7 +312,10 @@ contact_detector:
 
 # 4.2 接触力滤波与输出频率
 ft_contact:
-  filter_cutoff_hz: 3.5514399210736487
+  # 导纳控制和任务内 wrench 引导使用低带宽平滑信号。
+  control_filter_cutoff_hz: 3.5514399210736487
+  # 接触判定与流形样本门控使用独立高带宽信号，降低接触事件与位姿的相位差。
+  detection_filter_cutoff_hz: 25.0
   # Contact 输出先缓存配对结果，再以 Franka state 的实测周期均匀释放；单位 Hz。
   output_rate_hz: 94.0
 

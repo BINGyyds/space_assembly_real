@@ -153,6 +153,7 @@ rostopic hz /space_assembly/ft_sensor/raw
 
 tools/start_ft_contact_publisher.sh
 rostopic echo -n1 /space_assembly/ft_sensor/contact_wrench
+rostopic echo -n1 /space_assembly/ft_sensor/contact_detection_wrench
 ```
 
 补偿节点拒绝启动时检查 `robot.yaml/ft_compensation_calibration` 的 `valid`、`approved`、传感器身份、版本、RMSE、条件数和样本数。不要同时运行两个访问同一串口的 FT publisher。
@@ -162,7 +163,7 @@ rostopic echo -n1 /space_assembly/ft_sensor/contact_wrench
 - raw 与 Franka state 源时间戳是否单调。
 - 两条输入的接收间隔是否小于 freshness 窗口。
 - 传感器进程重启后是否出现重复或回退时间戳。
-- `experiment.yaml/ft_contact/filter_cutoff_hz` 是否为有限正数。
+- `experiment.yaml/ft_contact/control_filter_cutoff_hz` 与 `detection_filter_cutoff_hz` 是否为有限正数。
 
 ## 6. 记录与回位
 

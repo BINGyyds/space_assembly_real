@@ -129,6 +129,7 @@ struct ContactObservation {
   Eigen::Matrix4d paired_pose = Eigen::Matrix4d::Identity();
   WrenchRow wrench;
   double force_norm = kNaN;
+  double detection_force_norm = kNaN;
   bool in_contact = false;
 };
 
@@ -212,6 +213,7 @@ struct ContactSample {
   Eigen::Matrix4d transform = Eigen::Matrix4d::Identity();
   WrenchRow wrench;
   double force_norm = kNaN;
+  double detection_force_norm = kNaN;
   bool in_contact = false;
 };
 

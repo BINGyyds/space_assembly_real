@@ -194,20 +194,22 @@ wrench_contact_A = wrench_raw_A - wrench_bias_A - wrench_gravity_A
 $^{\mathrm B}_{\mathrm E}T{}^{\mathrm E}_{\mathrm A}T$、标定质量和 `{A}` 中的
 质心实时计算。`O_T_EE` 只保留为 libfranka API 字段名。
 
-补偿后的 contact wrench 会做一阶低通滤波，参数在 `experiment.yaml` 中配置：
+补偿后的 contact wrench 会从同一补偿样本生成两路一阶低通结果，参数在 `experiment.yaml` 中配置：
 
 ```yaml
 ft_contact:
-  filter_cutoff_hz: 3.5514399210736487
+  control_filter_cutoff_hz: 3.5514399210736487
+  detection_filter_cutoff_hz: 25.0
 ```
 
-`filter_cutoff_hz` 是连续时间一阶低通的物理截止频率，滤波系数会按相邻 raw
-源时间戳间隔计算。示例值与 100 Hz 采样下的离散系数 0.2 等效。
+两个 cutoff 都是连续时间一阶低通的物理截止频率，滤波系数会按相邻 raw
+源时间戳间隔计算。控制支路的示例值与 100 Hz 采样下的离散系数 0.2 等效；
+检测支路使用较高带宽以减小接触事件和配对位姿之间的相位差。
 `/space_assembly/ft_sensor/raw` 始终保持原始发布，不做滤波。
 
 ## 接触监测与控制隔离
 
-确认补偿后的 contact wrench 在无接触时接近零、手动推力方向正确后，可将 `/space_assembly/ft_sensor/contact_wrench` 接入 Foxglove、`contact_detector`、实验 recorder 和位置导纳控制器。导纳控制器校验消息 frame 与新鲜度后，将它作为唯一的六维外力输入。
+确认补偿后的 contact wrench 在无接触时接近零、手动推力方向正确后，低带宽 `/space_assembly/ft_sensor/contact_wrench` 接入实验 recorder 和位置导纳控制器；高带宽 `/space_assembly/ft_sensor/contact_detection_wrench` 接入 `contact_detector`。导纳控制器校验消息 frame 与新鲜度后，仍只把低带宽通道作为六维外力输入。
 
 `contact_detector` 不会让去抖状态跨越超过 50 ms 的断流、硬件帧号重启或
 时钟回拨；steady-time watchdog 在断流或输入被拒绝后主动发布一次

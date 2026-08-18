@@ -510,6 +510,8 @@ private:
       metadata_stream_ << "contact_sample_force_norm_max: "
                        << contact_manifold_config_.max_sample_force_norm
                        << '\n';
+      metadata_stream_ << "contact_sample_force_norm_source: "
+                          "contact_state_from_high_bandwidth_detection_wrench\n";
       metadata_stream_
           << "contact_sample_window: two_stage_spiral_after_contact_"
              "establishment\n";
@@ -617,8 +619,8 @@ private:
                      "source_age";
     robot_stream_
         << ",contact_fx,contact_fy,contact_fz,contact_nx,contact_ny,contact_nz";
-    robot_stream_ << ",force_norm,in_contact,robot_pose_source_time,robot_pose_"
-                     "contact_skew\n";
+    robot_stream_ << ",force_norm,detection_force_norm,in_contact,robot_pose_"
+                     "source_time,robot_pose_contact_skew\n";
 
     if (collect_contact_manifold_) {
       offline_stream_ << "index,xi_x,xi_y,xi_z,xi_rx,xi_ry,xi_rz\n";
@@ -877,6 +879,9 @@ private:
     recording::ContactSample sample = wrench_iterator->second.sample;
     sample.contact_state_valid = state_iterator->second.state.valid;
     sample.in_contact = state_iterator->second.state.in_contact;
+    // 接触样本的力阈值必须与接触状态使用同一高带宽检测信号。
+    // 低带宽 wrench 仍保留在 sample 中供控制与常规时序记录使用。
+    sample.detection_force_norm = state_iterator->second.state.force_norm;
     pending_contact_wrenches_.erase(wrench_iterator);
     pending_contact_states_.erase(state_iterator);
     writeOfflineContactSample(sample);
@@ -1001,6 +1006,7 @@ private:
     }
     if (observation.state_valid) {
       sample.contact_state_valid = true;
+      sample.detection_force_norm = observation.detection_force_norm;
       sample.in_contact = observation.in_contact;
     }
     if (observation.paired_pose_valid) {
@@ -1084,8 +1090,10 @@ private:
   void writeOfflineContactSample(const recording::ContactSample &sample) {
     if (!collect_contact_manifold_ || !sample.valid ||
         !sample.contact_state_valid || !sample.in_contact ||
-        sample.force_norm < contact_manifold_config_.min_sample_force_norm ||
-        sample.force_norm > contact_manifold_config_.max_sample_force_norm ||
+        sample.detection_force_norm <
+            contact_manifold_config_.min_sample_force_norm ||
+        sample.detection_force_norm >
+            contact_manifold_config_.max_sample_force_norm ||
         !collectionWindowActive(sample.contact_source_stamp)) {
       return;
     }

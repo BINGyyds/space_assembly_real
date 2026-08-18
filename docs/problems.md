@@ -28,7 +28,7 @@ rosparam get /franka_state_controller/publish_rate
 ```
 
 按下面的分支定位，不要先改低通滤波截止频率；
-`experiment.yaml/ft_contact/filter_cutoff_hz` 控制信号带宽，不决定消息发布频率。
+`experiment.yaml/ft_contact/control_filter_cutoff_hz` 与 `detection_filter_cutoff_hz` 分别控制两路信号带宽，不决定消息发布频率。
 
 - raw 约 1000 Hz、Franka state 约 100 Hz、contact 约 56 Hz：重点检查
   `FtSamplePairer`。2026-07-27 已将单个 `pending_raw_` 改为有界 raw 历史队列，

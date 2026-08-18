@@ -188,12 +188,14 @@ ROS回调、配准和wrench参考生成均位于非实时路径。
 ```text
 HPS74B SDK
  -> /space_assembly/ft_sensor/raw
- -> 时间配对、标定补偿和连续时间低通滤波
- -> /space_assembly/ft_sensor/contact_wrench
- -> AdmittanceController（导纳模式）/ contact_detector / recorder
+ -> 一次时间配对和标定补偿
+    -> 3.55 Hz 控制低通 -> /space_assembly/ft_sensor/contact_wrench
+       -> AdmittanceController（导纳模式）/ recorder
+    -> 25 Hz 检测低通 -> /space_assembly/ft_sensor/contact_detection_wrench
+       -> contact_detector -> ContactState -> 流形样本门控 / 在线估计
 ```
 
-raw publisher 是唯一访问厂商 SDK 的进程。补偿加载采用 fail-closed：标定未批准、传感器身份不匹配或参数非法时不发布 contact wrench。
+raw publisher 是唯一访问厂商 SDK 的进程。两路输出共享相同源帧身份与精确配对位姿，避免检测结果和控制 wrench 因异步配对而错位。补偿加载采用 fail-closed：标定未批准、传感器身份不匹配或参数非法时不发布 contact wrench。
 
 ## 硬件就绪
 
