@@ -169,7 +169,7 @@ tools/start_control_stack.sh
 /tmp/space_assembly_ft_sensor_calibration.yaml
 ```
 
-`tools/calibrate_ft_joint_poses.sh` 在标定结果 `valid: true` 且 `sensor_id` 与 `robot.yaml` 一致时，会自动把结果写回 `src/space_assembly_bringup/config/robot.yaml` 的 `ft_compensation_calibration` 段，并将该结果标记为 `approved: true`。写回前会保存一份 `robot.yaml.bak` 备份。`maintenance.yaml` 只保存采样参数、输出路径和关节目标，不保存运行时补偿参数。
+`tools/calibrate_ft_joint_poses.sh` 在标定结果 `valid: true` 且 `sensor_id` 与 `robot.yaml` 一致时，会自动把结果写回 `src/space_assembly_bringup/config/robot.yaml` 的 `ft_compensation_calibration` 段，并将该结果标记为 `approved: true`。`maintenance.yaml` 只保存采样参数、输出路径和关节目标，不保存运行时补偿参数。
 
 
 ## 补偿发布

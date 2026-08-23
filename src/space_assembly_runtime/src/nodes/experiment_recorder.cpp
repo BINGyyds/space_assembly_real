@@ -78,6 +78,7 @@ struct CollectionProfileTiming {
   double recovery_duration = 0.0;
   double settle_duration = 0.0;
   std::size_t episodes = 0U;
+  std::string episode_sampling = "legacy_random";
   bool random_phase = false;
   std::uint64_t episode_seed = 0U;
   double amplitude_jitter_ratio = 0.0;
@@ -267,6 +268,7 @@ private:
       double episode_phase_step = 0.0;
       double amplitude_jitter_ratio = 0.0;
       double center_jitter_ratio = 0.0;
+      std::string episode_sampling = "legacy_random";
       bool random_phase = false;
       int episode_seed = 0;
       int episodes = 0;
@@ -352,6 +354,11 @@ private:
       };
       spiral_node.param("spiral_phase", spiral_phase, spiral_phase);
       spiral_node.param("rotation_phase", rotation_phase, rotation_phase);
+      spiral_node.param("episode_sampling", episode_sampling,
+                        episode_sampling);
+      const auto episode_sampling_mode =
+          space_assembly_runtime::spiralEpisodeSamplingModeFromString(
+              episode_sampling);
       if (!std::isfinite(spiral_phase) || rotation_phase.size() != 3U ||
           !finiteVector(stage1_rotation_amplitude) ||
           !finiteVector(stage2_rotation_amplitude) ||
@@ -388,12 +395,17 @@ private:
       timing.recovery_duration = retract_duration + recenter_duration;
       timing.settle_duration = settle_duration;
       timing.episodes = static_cast<std::size_t>(episodes);
+      timing.episode_sampling =
+          space_assembly_runtime::spiralEpisodeSamplingModeName(
+              episode_sampling_mode);
       timing.random_phase = random_phase;
       timing.episode_seed = static_cast<std::uint64_t>(episode_seed);
       timing.amplitude_jitter_ratio = amplitude_jitter_ratio;
       timing.center_jitter_ratio = center_jitter_ratio;
       space_assembly_runtime::SpiralEpisodeRandomization randomization;
       randomization.episodes = timing.episodes;
+      randomization.schedule_size = timing.episodes;
+      randomization.sampling_mode = episode_sampling_mode;
       randomization.random_phase = random_phase;
       randomization.seed = timing.episode_seed;
       randomization.amplitude_jitter_ratio = amplitude_jitter_ratio;
@@ -519,6 +531,8 @@ private:
       for (const auto &entry : collection_profile_timings_) {
         metadata_stream_ << "  " << entry.first << ":\n";
         metadata_stream_ << "    episodes: " << entry.second.episodes << '\n';
+        metadata_stream_ << "    episode_sampling: "
+                         << entry.second.episode_sampling << '\n';
         metadata_stream_ << "    random_phase: "
                          << (entry.second.random_phase ? "true" : "false")
                          << '\n';

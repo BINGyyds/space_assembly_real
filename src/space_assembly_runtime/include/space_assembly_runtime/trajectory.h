@@ -3,6 +3,7 @@
 // 解耦轨迹
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include <Eigen/Core>
@@ -10,6 +11,16 @@
 #include "space_assembly_common/geometry.h"
 
 namespace space_assembly_runtime {
+
+enum class SpiralEpisodeSamplingMode {
+  kLegacyRandom,
+  kStratified,
+};
+
+SpiralEpisodeSamplingMode
+spiralEpisodeSamplingModeFromString(const std::string &value);
+const char *
+spiralEpisodeSamplingModeName(SpiralEpisodeSamplingMode sampling_mode);
 
 struct SpiralEpisodeParameters {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
@@ -23,6 +34,10 @@ struct SpiralEpisodeParameters {
 
 struct SpiralEpisodeRandomization {
   std::size_t episodes = 1U;
+  // 0 表示使用 episodes；分段生成时显式设为完整调度长度。
+  std::size_t schedule_size = 0U;
+  SpiralEpisodeSamplingMode sampling_mode =
+      SpiralEpisodeSamplingMode::kLegacyRandom;
   bool random_phase = false;
   std::uint64_t seed = 0U;
   double amplitude_jitter_ratio = 0.0;
@@ -37,7 +52,7 @@ using SpiralEpisodeParameterVector =
     std::vector<SpiralEpisodeParameters,
                 Eigen::aligned_allocator<SpiralEpisodeParameters>>;
 
-/** 生成与仿真采集一致、由固定 seed 完全复现的 episode 扰动参数。 */
+/** 生成随机复现或确定性分层覆盖的 episode 参数。 */
 SpiralEpisodeParameterVector
 generateSpiralEpisodeParameters(const SpiralEpisodeRandomization &config);
 

@@ -25,7 +25,6 @@ python3 - <<'PY'
 from pathlib import Path
 from datetime import date
 import re
-import shutil
 import sys
 
 try:
@@ -108,8 +107,6 @@ replacement = "\n".join(
     ]
 )
 
-backup_path = robot_yaml_path.with_suffix(robot_yaml_path.suffix + ".bak")
-shutil.copy2(robot_yaml_path, backup_path)
 pattern = re.compile(
     r"(?:^#.*\n)*^ft_compensation_calibration:\n(?:^[ \t].*\n?)*",
     re.MULTILINE,
@@ -120,5 +117,4 @@ else:
     updated_text = robot_yaml_text.rstrip() + "\n\n" + replacement
 robot_yaml_path.write_text(updated_text)
 print(f"calibrate_ft_joint_poses: updated {robot_yaml_path}")
-print(f"calibrate_ft_joint_poses: backup saved to {backup_path}")
 PY

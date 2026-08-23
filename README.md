@@ -161,7 +161,7 @@ python tools/plot_benchmark_results.py --show
 # 终端 4：记录有效接触样本
 tools/record_experiment.sh contact_manifold_collection:=true run_id:=offline_collection_001
 
-# 终端 5：执行固定seed随机化的正式采集；发送器按 episode 自动分段
+# 终端 5：执行确定性分层覆盖的正式采集；发送器按 episode 自动分段
 tools/send_trajectory_command.sh trajectory:=spiral_collection_experiment
 ```
 

@@ -9,8 +9,8 @@ benchmark:
     approved: true
     frame_id: panda_link0
     tcp_frame_id: attachment
-    position: [0.611970258, -0.131825199, 0.189410001]
-    orientation_rotation_vector: [0.325015470, 3.100624444, -0.010178329]
+    position: [0.533567358, -0.203868567, 0.189382608]
+    orientation_rotation_vector: [-0.321592447, -3.117531061, 0.041678168]
 
   # 假设粗导航已将虚拟相机置于真实 attachment 目标原点的世界 +z 上方。
   # 相机在此执行一次观测且不再更新；Rx(180 deg) 令光轴 +z 指向世界 -z。
@@ -81,7 +81,7 @@ trajectory:
       # 仅偏移实际下发目标，不改变aligned_attachment_pose和绘图真值；
       # 表达在base下，单位m。
       trajectory_dt: 0.01
-      command_offset_base: [0.0, 0.0, -0.03]
+      command_offset_base: [0.0, 0.0, 0.0]
       preapproach_distance: 0.10
       approach_duration: 30.0
       insertion_duration: 10.0
@@ -114,6 +114,8 @@ trajectory:
         transfer_max_rotation_speed: 0.30
         approach_duration: 5.0
         episodes: 1
+        # 调试也使用确定性相位；单轮重复运行时轨迹完全一致。
+        episode_sampling: stratified
         episode_seed: 0
         episode_phase_step: 0.0
         contact_establish_duration: 2.0
@@ -139,10 +141,11 @@ trajectory:
         retract_duration: 3.0
         recenter_duration: 3.0
         settle_duration: 1.0
-        random_phase: true
-        amplitude_jitter_ratio: 0.2
-        center_jitter_ratio: 0.1
-    # 正式采集：仿真同款固定种子随机相位、幅值jitter和中心jitter。
+        random_phase: false
+        amplitude_jitter_ratio: 0.0
+        center_jitter_ratio: 0.0
+    # 正式采集：16轮确定性分层覆盖螺旋与三个姿态相位。
+    # 不再随机改变中心和幅值，避免固定种子恰好留下覆盖空洞。
     # 初始预算16轮、每轮先用2 s居中建立浅接触，再执行20 s两阶段探索；
     # 每轮结束仍执行退出、回中和稳定段。
     spiral_collection_experiment:
@@ -157,6 +160,7 @@ trajectory:
         transfer_max_rotation_speed: 0.30
         approach_duration: 5.0
         episodes: 16
+        episode_sampling: stratified
         # 真机按 episode 分段发送，避免一次向 franka_control 传入约 24k 点。
         episodes_per_trajectory: 1
         episode_seed: 0
@@ -184,9 +188,9 @@ trajectory:
         retract_duration: 3.0
         recenter_duration: 3.0
         settle_duration: 1.0
-        random_phase: true
-        amplitude_jitter_ratio: 0.2
-        center_jitter_ratio: 0.1
+        random_phase: false
+        amplitude_jitter_ratio: 0.0
+        center_jitter_ratio: 0.0
 
     # 在线单次配准探测：首次接触位姿即为probe原点，不重复预接近/接近；
     # proposed与basic共用同一条20 s两阶段轨迹，断触期间暂停取样，

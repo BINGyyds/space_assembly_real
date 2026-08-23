@@ -183,12 +183,12 @@ tools/record_experiment.sh \
 tools/send_trajectory_command.sh trajectory:=spiral_collection_debug
 ```
 
-调试通过后把轨迹改为 `spiral_collection_experiment`。正式profile使用固定seed
-生成16个随机相位episode，并按episode逐轮发送；命令发送器必须保持运行到采集
-完成或收到cancel。每轮先用2 s进入`z=-3 mm`浅接触；阶段1用8 s从中心
-展开至15 mm和3°/3°/3°，阶段2用12 s下降至`z=-5 mm`并收缩至10 mm和
-1.5°/1.5°/2°，同时加入20%幅值与XY中心jitter。`online_contact_probe`同样以
-8+12 s执行完整几何路径。记录器
+调试通过后把轨迹改为 `spiral_collection_experiment`。正式profile使用16个
+确定性分层episode覆盖螺旋与三个姿态相位，并按episode逐轮发送；分层模式不再
+随机改变幅值和XY中心。命令发送器必须保持运行到采集完成或收到cancel。每轮先用
+2 s进入`z=-3 mm`浅接触；阶段1用8 s从中心展开至15 mm和3°/3°/3°，阶段2
+用12 s下降至`z=-5 mm`并收缩至10 mm和1.5°/1.5°/2°。
+`online_contact_probe`仍保留原有随机策略，以8+12 s执行完整几何路径。记录器
 按 0.01 s timer采样两个螺旋profile每个episode探索窗口内所有
 `contact_state.valid && in_contact && 1.0 N <= force_norm <= 5.0 N` 的实际 FK，
 输出 `offline_data.csv` 中连续的

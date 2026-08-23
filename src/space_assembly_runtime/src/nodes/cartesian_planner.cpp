@@ -300,6 +300,8 @@ private:
             throw std::runtime_error("spiral episode chunk is out of range");
           }
           request.profile["spiral"]["episodes"] = message->spiral_episode_count;
+          request.profile["spiral"]["episode_schedule_size"] =
+              configured_episodes;
           request.profile["spiral"]["episode_start_index"] =
               message->spiral_episode_start_index;
           request.profile["spiral"]["include_entry"] =

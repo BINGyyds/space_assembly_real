@@ -5,15 +5,69 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <random>
 #include <stdexcept>
 
 namespace space_assembly_runtime {
 
+SpiralEpisodeSamplingMode
+spiralEpisodeSamplingModeFromString(const std::string &value) {
+  if (value == "legacy" || value == "legacy_random" || value == "random") {
+    return SpiralEpisodeSamplingMode::kLegacyRandom;
+  }
+  if (value == "stratified") {
+    return SpiralEpisodeSamplingMode::kStratified;
+  }
+  throw std::runtime_error("unknown spiral episode sampling mode: " + value);
+}
+
+const char *
+spiralEpisodeSamplingModeName(SpiralEpisodeSamplingMode sampling_mode) {
+  switch (sampling_mode) {
+  case SpiralEpisodeSamplingMode::kLegacyRandom:
+    return "legacy_random";
+  case SpiralEpisodeSamplingMode::kStratified:
+    return "stratified";
+  }
+  return "unknown";
+}
+
+namespace {
+
+std::size_t coprimeStride(std::size_t schedule_size,
+                          std::size_t preferred_stride) {
+  if (schedule_size <= 1U) {
+    return 0U;
+  }
+  for (std::size_t offset = 0U; offset < schedule_size; ++offset) {
+    const std::size_t candidate =
+        1U + ((preferred_stride - 1U + offset) % (schedule_size - 1U));
+    if (std::gcd(candidate, schedule_size) == 1U) {
+      return candidate;
+    }
+  }
+  return 1U;
+}
+
+double stratifiedPhase(std::size_t episode, std::size_t schedule_size,
+                       std::size_t stride, std::size_t offset) {
+  constexpr double kTwoPi = 6.28318530717958647692;
+  const std::size_t bin =
+      (stride * episode + offset) % schedule_size;
+  return kTwoPi * (static_cast<double>(bin) + 0.5) /
+         static_cast<double>(schedule_size);
+}
+
+} // namespace
+
 SpiralEpisodeParameterVector
 generateSpiralEpisodeParameters(const SpiralEpisodeRandomization &config) {
   constexpr double kTwoPi = 6.28318530717958647692;
-  if (config.episodes == 0U || !std::isfinite(config.amplitude_jitter_ratio) ||
+  const std::size_t schedule_size =
+      config.schedule_size == 0U ? config.episodes : config.schedule_size;
+  if (config.episodes == 0U || config.episodes > schedule_size ||
+      !std::isfinite(config.amplitude_jitter_ratio) ||
       config.amplitude_jitter_ratio < 0.0 ||
       config.amplitude_jitter_ratio >= 1.0 ||
       !std::isfinite(config.center_jitter_ratio) ||
@@ -23,6 +77,46 @@ generateSpiralEpisodeParameters(const SpiralEpisodeRandomization &config) {
       !std::isfinite(config.episode_phase_step) ||
       !config.rotation_phase.allFinite()) {
     throw std::runtime_error("spiral episode randomization is invalid");
+  }
+
+  if (config.sampling_mode == SpiralEpisodeSamplingMode::kStratified) {
+    if (config.random_phase || config.amplitude_jitter_ratio != 0.0 ||
+        config.center_jitter_ratio != 0.0) {
+      throw std::runtime_error(
+          "stratified spiral sampling requires random_phase=false and zero "
+          "amplitude/center jitter");
+    }
+
+    const std::size_t strides[4] = {
+        coprimeStride(schedule_size, 1U),
+        coprimeStride(schedule_size, 5U),
+        coprimeStride(schedule_size, 7U),
+        coprimeStride(schedule_size, 11U),
+    };
+    const std::size_t offsets[4] = {
+        0U,
+        schedule_size / 4U,
+        schedule_size / 2U,
+        (3U * schedule_size) / 4U,
+    };
+
+    SpiralEpisodeParameterVector parameters;
+    parameters.reserve(config.episodes);
+    for (std::size_t episode = 0; episode < config.episodes; ++episode) {
+      SpiralEpisodeParameters value;
+      value.spiral_phase =
+          config.spiral_phase +
+          stratifiedPhase(episode, schedule_size, strides[0], offsets[0]);
+      for (Eigen::Index axis = 0; axis < 3; ++axis) {
+        const std::size_t phase_index = static_cast<std::size_t>(axis) + 1U;
+        value.rotation_phase[axis] =
+            config.rotation_phase[axis] +
+            stratifiedPhase(episode, schedule_size, strides[phase_index],
+                            offsets[phase_index]);
+      }
+      parameters.push_back(value);
+    }
+    return parameters;
   }
 
   std::mt19937_64 generator(config.seed);
@@ -819,6 +913,8 @@ struct SpiralOptions {
   Eigen::Vector3d rotation_phase = Eigen::Vector3d::Zero();
   double phase = 0.0;
   double episode_phase_step = 0.0;
+  SpiralEpisodeSamplingMode episode_sampling =
+      SpiralEpisodeSamplingMode::kLegacyRandom;
   bool random_phase = false;
   std::uint64_t episode_seed = 0U;
   double amplitude_jitter_ratio = 0.0;
@@ -827,6 +923,7 @@ struct SpiralOptions {
   double recenter_duration = 3.0;
   double settle_duration = 1.0;
   std::size_t episodes = 1U;
+  std::size_t episode_schedule_size = 1U;
   std::size_t episode_start_index = 0U;
   bool include_entry = true;
   double dt = 0.005;
@@ -918,6 +1015,8 @@ SpiralOptions parseOptions(const CartesianTrajectoryBuilderConfig &config,
   output.phase = yamlDoubleOrDefault(spiral, "spiral_phase", output.phase);
   output.episode_phase_step = yamlDoubleOrDefault(spiral, "episode_phase_step",
                                                   output.episode_phase_step);
+  output.episode_sampling = spiralEpisodeSamplingModeFromString(
+      yamlStringOrDefault(spiral, "episode_sampling", "legacy_random"));
   output.random_phase =
       yamlBoolOrDefault(spiral, "random_phase", output.random_phase);
   output.episode_seed = spiral["episode_seed"]
@@ -940,6 +1039,17 @@ SpiralOptions parseOptions(const CartesianTrajectoryBuilderConfig &config,
     }
     output.episodes = static_cast<std::size_t>(episodes);
   }
+  output.episode_schedule_size = output.episodes;
+  if (spiral["episode_schedule_size"]) {
+    const int episode_schedule_size =
+        spiral["episode_schedule_size"].as<int>();
+    if (episode_schedule_size <= 0) {
+      throw std::runtime_error(
+          "spiral.episode_schedule_size must be positive");
+    }
+    output.episode_schedule_size =
+        static_cast<std::size_t>(episode_schedule_size);
+  }
   if (spiral["episode_start_index"]) {
     const int episode_start_index = spiral["episode_start_index"].as<int>();
     if (episode_start_index < 0) {
@@ -947,6 +1057,12 @@ SpiralOptions parseOptions(const CartesianTrajectoryBuilderConfig &config,
           "spiral.episode_start_index must be nonnegative");
     }
     output.episode_start_index = static_cast<std::size_t>(episode_start_index);
+  }
+  if (output.episode_start_index > output.episode_schedule_size ||
+      output.episodes >
+          output.episode_schedule_size - output.episode_start_index) {
+    throw std::runtime_error(
+        "spiral episode range exceeds episode_schedule_size");
   }
   output.include_entry =
       yamlBoolOrDefault(spiral, "include_entry", output.include_entry);
@@ -1082,6 +1198,8 @@ void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
     throw std::runtime_error("spiral episode range overflows");
   }
   randomization.episodes = options.episode_start_index + options.episodes;
+  randomization.schedule_size = options.episode_schedule_size;
+  randomization.sampling_mode = options.episode_sampling;
   randomization.random_phase = options.random_phase;
   randomization.seed = options.episode_seed;
   randomization.amplitude_jitter_ratio = options.amplitude_jitter_ratio;
