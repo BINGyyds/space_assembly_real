@@ -20,6 +20,7 @@
 #include <space_assembly_msgs/ContactManifoldReference.h>
 #include <space_assembly_msgs/FtWrenchStamped.h>
 #include <space_assembly_msgs/ReferenceTrajectory.h>
+#include <std_msgs/String.h>
 
 #include "space_assembly_runtime/recording.h"
 
@@ -61,6 +62,9 @@ public:
     contact_manifold_reference_subscriber_ = public_node_handle.subscribe(
         interface_names_.contact_manifold_reference, 1,
         &TrajectoryTrackingRecorder::contactManifoldReferenceCallback, this);
+    output_directory_publisher_ =
+        public_node_handle.advertise<std_msgs::String>(
+            "data/trajectory_tracking_output_directory", 1, true);
     error_publisher_ =
         public_node_handle.advertise<geometry_msgs::TwistStamped>(
             interface_names_.trajectory_error, 10);
@@ -380,6 +384,9 @@ private:
                     << (group_trajectories_ ? "true" : "false") << '\n';
     active_output_dir_ = directory;
     files_open_ = true;
+    std_msgs::String output_directory_message;
+    output_directory_message.data = active_output_dir_;
+    output_directory_publisher_.publish(output_directory_message);
     ROS_INFO_STREAM("trajectory_tracking_recorder: writing " << directory);
     return true;
   }
@@ -527,6 +534,7 @@ private:
   ros::Subscriber state_subscriber_;
   ros::Subscriber contact_wrench_subscriber_;
   ros::Subscriber contact_manifold_reference_subscriber_;
+  ros::Publisher output_directory_publisher_;
   ros::Publisher error_publisher_;
   ros::Timer record_timer_;
 

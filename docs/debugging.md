@@ -172,7 +172,7 @@ tools/record_trajectory_tracking.sh run_id:=tracking_001
 tools/record_experiment.sh run_id:=experiment_001
 ```
 
-轨迹记录生成 `aligned_attachment_pose.csv`、`contact_wrench.csv`、`actual_trajectory.csv`，并保留 `desired_trajectory.csv`、`tracking_error.csv` 和 `joint_state_torque.csv` 作为诊断数据。在线流形任务还会生成 `contact_manifold_reference.csv`；进入wrench引导后，`desired_trajectory.csv` 记录在线参考而不是已被接管的probe轨迹。绘图工具仍可读取旧实验的 `ground_truth_target.csv`。输出目录由 `experiment.yaml/recording` 管理。错坐标系、超时或未收到的 contact wrench 会写成 `valid=0`，绘图时不会沿用旧样本。
+轨迹记录生成 `aligned_attachment_pose.csv`、`contact_wrench.csv`、`actual_trajectory.csv`，并保留 `desired_trajectory.csv`、`tracking_error.csv` 和 `joint_state_torque.csv` 作为诊断数据。在线流形任务还会生成 `contact_manifold_reference.csv`、仅螺旋观测窗口的 `online_spiral_contact_data.csv`，以及包含后续插入/引导/保持阶段的 `online_spiral_plus_followup_contact_data.csv`。后两者与离线 `offline_data.csv` 使用相同的 `index,xi_x,...,xi_rz` 列和 `lambda_fm` 坐标定义，点数与门控信息写在 `online_contact_points_metadata.yaml`。进入wrench引导后，`desired_trajectory.csv` 记录在线参考而不是已被接管的probe轨迹。绘图工具仍可读取旧实验的 `ground_truth_target.csv`。输出目录由 `experiment.yaml/recording` 管理。错坐标系、超时或未收到的 contact wrench 会写成 `valid=0`，绘图时不会沿用旧样本。
 
 离线接触流形采集在测得 `robot.yaml/docking_interface/position_attachment_male`
 后显式开启：

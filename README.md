@@ -200,6 +200,17 @@ tools/start_contact_manifold_task.sh method:=basic registration_backend:=legacy_
 `registration_backend`。输出目录名会包含后端，配准质量点数、法向损失、
 Jacobian秩/条件数及计算时间记录在`contact_manifold_reference.csv`中。
 
+在线任务结束或进入`hold/failed`后，同一输出目录还会生成两份与离线
+`offline_data.csv`列格式一致的接触点数据：
+
+- `online_spiral_contact_data.csv`：仅包含在线螺旋观测窗口内的有效接触点。
+- `online_spiral_plus_followup_contact_data.csv`：包含上述螺旋点以及后续直接插入、
+  wrench guide和hold阶段的有效接触点。
+
+两份数据均使用`lambda_fm=Log(^F_M T)`，并按接触源帧和配对机器人位姿去重；
+实际点数、1--5 N门控范围及写出阶段记录在
+`online_contact_points_metadata.yaml`中。
+
 不启动机器人即可执行一次离线移植检查：
 
 ```bash

@@ -3,9 +3,14 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <fstream>
+#include <iomanip>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -467,6 +472,13 @@ struct ObservationSetMetrics {
   double rotation_coverage = 0.0;
 };
 
+struct OnlineContactPoint {
+  ros::Time source_stamp;
+  std::uint64_t source_frame_number = 0U;
+  ros::Time robot_pose_source_stamp;
+  Eigen::Matrix4d transform_base_male = Eigen::Matrix4d::Identity();
+};
+
 ObservationSetMetrics
 observationSetMetrics(const estimation::TransformVector &observations) {
   ObservationSetMetrics metrics;
@@ -532,6 +544,9 @@ public:
     reference_publisher_ =
         public_node.advertise<space_assembly_msgs::ContactManifoldReference>(
             interface_names_.contact_manifold_reference, 1, true);
+    recording_directory_subscriber_ = public_node.subscribe(
+        "data/trajectory_tracking_output_directory", 1,
+        &ContactManifoldTaskNode::recordingDirectoryCallback, this);
     task_timer_ = node_handle_.createWallTimer(
         ros::WallDuration(0.05), &ContactManifoldTaskNode::taskTimerCallback,
         this);
@@ -543,6 +558,8 @@ public:
                     << manifold_->sourceSampleCount() << " samples in "
                     << config_.manifold_path);
   }
+
+  ~ContactManifoldTaskNode() { writeOnlineContactDatasets("shutdown"); }
 
 private:
   enum class Phase {
@@ -591,7 +608,7 @@ private:
             &detail)) {
       throw std::runtime_error("contact_manifold_task: " + detail);
     }
-    const Eigen::Matrix4d taught_transform_base_female =
+    transform_base_taught_female_ =
         runtime_manifold::deriveBaseFemaleTransform(
             transform_base_aligned_attachment,
             docking_interface_.transform_attachment_male);
@@ -605,9 +622,10 @@ private:
             &transform_base_bias, &detail)) {
       throw std::runtime_error("contact_manifold_task: " + detail);
     }
-    transform_base_female_ = transform_base_bias * taught_transform_base_female;
+    transform_base_female_ =
+        transform_base_bias * transform_base_taught_female_;
     const lie::Vector6d initial_female_error = lie::logTransform(
-        taught_transform_base_female.inverse() * transform_base_female_);
+        transform_base_taught_female_.inverse() * transform_base_female_);
     ROS_INFO_STREAM(
         "contact_manifold_task: method="
         << taskMethodName(config_.method) << ", registration_backend="
@@ -622,6 +640,22 @@ private:
     latest_transform_base_attachment_ = tcp_frame::transformBaseTcp(
         transform_base_ee, robot_profile_.tcp.transform_ee_tcp);
     has_state_ = true;
+  }
+
+  void recordingDirectoryCallback(const std_msgs::StringConstPtr &message) {
+    if (!message || message->data.empty()) {
+      return;
+    }
+    if (!recording_output_directory_.empty() &&
+        recording_output_directory_ != message->data) {
+      ROS_WARN_STREAM("contact_manifold_task: recording directory changed from "
+                      << recording_output_directory_ << " to "
+                      << message->data);
+    }
+    recording_output_directory_ = message->data;
+    if (phase_ == Phase::kHold || phase_ == Phase::kFailed) {
+      writeOnlineContactDatasets("recording_directory_available");
+    }
   }
 
   void taskTimerCallback(const ros::WallTimerEvent &) {
@@ -689,6 +723,11 @@ private:
     if (phase_ == Phase::kApproach) {
       startExploration();
     }
+    if (phase_ == Phase::kBasicInsert || phase_ == Phase::kGuide ||
+        phase_ == Phase::kHold) {
+      appendOnlineContactPoint(*message, false);
+      return;
+    }
     if (phase_ != Phase::kExplore ||
         (has_last_contact_source_frame_ &&
          message->source_frame_number == last_contact_source_frame_)) {
@@ -708,6 +747,7 @@ private:
         transformations::transformFromPose(message->paired_tcp_pose.pose) *
         docking_interface_.transform_attachment_male;
     observations_.push_back(observation);
+    appendOnlineContactPoint(*message, true);
     ROS_INFO_STREAM_THROTTLE(
         1.0, "contact_manifold_task: raw observations="
                  << observations_.size() << ", backend="
@@ -717,6 +757,10 @@ private:
   void startExploration() {
     observations_.clear();
     selected_observations_.clear();
+    online_spiral_contact_points_.clear();
+    online_combined_contact_points_.clear();
+    seen_online_contact_identities_.clear();
+    seen_online_robot_pose_identities_.clear();
     unique_observation_count_ = 0U;
     registration_compute_time_ = 0.0;
     has_last_contact_source_frame_ = false;
@@ -990,6 +1034,175 @@ private:
     }
   }
 
+  void appendOnlineContactPoint(
+      const space_assembly_msgs::ContactState &message,
+      bool spiral_observation) {
+    if (!message.valid || !message.in_contact || message.header.stamp.isZero() ||
+        message.paired_tcp_pose.header.stamp.isZero() ||
+        message.paired_tcp_pose.header.frame_id !=
+            robot_profile_.base_frame_id ||
+        message.force_norm < config_.min_observation_force_norm ||
+        message.force_norm > config_.max_observation_force_norm) {
+      return;
+    }
+
+    const auto contact_identity = std::make_tuple(
+        message.header.stamp.sec, message.header.stamp.nsec,
+        message.source_frame_number);
+    if (!seen_online_contact_identities_.insert(contact_identity).second) {
+      return;
+    }
+    const auto robot_pose_identity =
+        std::make_pair(message.paired_tcp_pose.header.stamp.sec,
+                       message.paired_tcp_pose.header.stamp.nsec);
+    if (!seen_online_robot_pose_identities_.insert(robot_pose_identity).second) {
+      return;
+    }
+
+    OnlineContactPoint point;
+    point.source_stamp = message.header.stamp;
+    point.source_frame_number = message.source_frame_number;
+    point.robot_pose_source_stamp = message.paired_tcp_pose.header.stamp;
+    point.transform_base_male =
+        transformations::transformFromPose(message.paired_tcp_pose.pose) *
+        docking_interface_.transform_attachment_male;
+    if (!point.transform_base_male.allFinite()) {
+      return;
+    }
+    if (spiral_observation) {
+      online_spiral_contact_points_.push_back(point);
+    }
+    online_combined_contact_points_.push_back(std::move(point));
+  }
+
+  bool writeOnlineContactCsv(
+      const std::string &path,
+      const std::vector<OnlineContactPoint> &points) const {
+    const std::string temporary_path = path + ".tmp";
+    std::ofstream stream(temporary_path, std::ios::out | std::ios::trunc);
+    if (!stream) {
+      ROS_ERROR_STREAM("contact_manifold_task: failed to open "
+                       << temporary_path);
+      return false;
+    }
+    stream << "index,xi_x,xi_y,xi_z,xi_rx,xi_ry,xi_rz\n";
+    stream << std::fixed << std::setprecision(9);
+    const Eigen::Matrix4d transform_female_base =
+        transform_base_taught_female_.inverse();
+    for (std::size_t index = 0U; index < points.size(); ++index) {
+      const lie::Vector6d coordinates = lie::logTransform(
+          transform_female_base * points[index].transform_base_male);
+      stream << index;
+      for (Eigen::Index axis = 0; axis < coordinates.size(); ++axis) {
+        stream << ',' << coordinates[axis];
+      }
+      stream << '\n';
+    }
+    stream.close();
+    if (!stream || std::rename(temporary_path.c_str(), path.c_str()) != 0) {
+      ROS_ERROR_STREAM("contact_manifold_task: failed to finalize " << path);
+      std::remove(temporary_path.c_str());
+      return false;
+    }
+    return true;
+  }
+
+  static const char *phaseName(Phase phase) {
+    switch (phase) {
+    case Phase::kWaiting:
+      return "waiting";
+    case Phase::kApproach:
+      return "approach";
+    case Phase::kExplore:
+      return "explore";
+    case Phase::kBasicInsert:
+      return "basic_direct_insert";
+    case Phase::kGuide:
+      return "wrench_guide";
+    case Phase::kHold:
+      return "hold";
+    case Phase::kFailed:
+      return "failed";
+    }
+    return "unknown";
+  }
+
+  bool writeOnlineContactMetadata(const std::string &reason) const {
+    const std::string path =
+        recording_output_directory_ + "/online_contact_points_metadata.yaml";
+    const std::string temporary_path = path + ".tmp";
+    std::ofstream stream(temporary_path, std::ios::out | std::ios::trunc);
+    if (!stream) {
+      ROS_ERROR_STREAM("contact_manifold_task: failed to open "
+                       << temporary_path);
+      return false;
+    }
+    stream << std::setprecision(17);
+    stream << "schema_version: 1\n";
+    stream << "coordinate: lambda_fm\n";
+    stream << "csv_columns: legacy_xi_alias_lambda_fm\n";
+    stream << "coordinate_convention: taught_alignment_is_identity\n";
+    stream << "sample_rule: valid_frame_matched_in_contact_force_gated_"
+              "unique_source_and_robot_pose\n";
+    stream << "followup_phases: [basic_direct_insert, wrench_guide, hold]\n";
+    stream << "spiral_data: online_spiral_contact_data.csv\n";
+    stream << "spiral_plus_followup_data: "
+              "online_spiral_plus_followup_contact_data.csv\n";
+    stream << "spiral_contact_points: "
+           << online_spiral_contact_points_.size() << '\n';
+    stream << "registration_raw_observations: " << observations_.size()
+           << '\n';
+    stream << "spiral_plus_followup_contact_points: "
+           << online_combined_contact_points_.size() << '\n';
+    stream << "followup_contact_points: "
+           << online_combined_contact_points_.size() -
+                  online_spiral_contact_points_.size()
+           << '\n';
+    stream << "force_norm_min: " << config_.min_observation_force_norm << '\n';
+    stream << "force_norm_max: " << config_.max_observation_force_norm << '\n';
+    stream << "method: " << taskMethodName(config_.method) << '\n';
+    stream << "registration_backend: "
+           << registrationBackendName(config_.registration_backend) << '\n';
+    stream << "bias_id: " << bias_id_ << '\n';
+    stream << "task_phase: " << phaseName(phase_) << '\n';
+    stream << "write_reason: " << reason << '\n';
+    stream.close();
+    if (!stream || std::rename(temporary_path.c_str(), path.c_str()) != 0) {
+      ROS_ERROR_STREAM("contact_manifold_task: failed to finalize " << path);
+      std::remove(temporary_path.c_str());
+      return false;
+    }
+    return true;
+  }
+
+  void writeOnlineContactDatasets(const std::string &reason) const {
+    if (recording_output_directory_.empty()) {
+      if (!online_combined_contact_points_.empty()) {
+        ROS_WARN("contact_manifold_task: online contact points are buffered, "
+                 "but no trajectory recording directory is available");
+      }
+      return;
+    }
+    const std::string spiral_path =
+        recording_output_directory_ + "/online_spiral_contact_data.csv";
+    const std::string combined_path = recording_output_directory_ +
+                                      "/online_spiral_plus_followup_contact_"
+                                      "data.csv";
+    const bool spiral_written =
+        writeOnlineContactCsv(spiral_path, online_spiral_contact_points_);
+    const bool combined_written =
+        writeOnlineContactCsv(combined_path, online_combined_contact_points_);
+    const bool metadata_written = writeOnlineContactMetadata(reason);
+    if (spiral_written && combined_written && metadata_written) {
+      ROS_INFO_STREAM("contact_manifold_task: wrote "
+                      << online_spiral_contact_points_.size()
+                      << " spiral and "
+                      << online_combined_contact_points_.size()
+                      << " spiral-plus-followup contact points to "
+                      << recording_output_directory_);
+    }
+  }
+
   Eigen::Matrix4d
   attachmentTarget(const Eigen::Matrix4d &transform_base_female,
                    const Eigen::Matrix4d &transform_female_male) const {
@@ -1088,31 +1301,12 @@ private:
   void setPhase(Phase phase) {
     phase_ = phase;
     std_msgs::String message;
-    switch (phase_) {
-    case Phase::kWaiting:
-      message.data = "waiting";
-      break;
-    case Phase::kApproach:
-      message.data = "approach";
-      break;
-    case Phase::kExplore:
-      message.data = "explore";
-      break;
-    case Phase::kBasicInsert:
-      message.data = "basic_direct_insert";
-      break;
-    case Phase::kGuide:
-      message.data = "wrench_guide";
-      break;
-    case Phase::kHold:
-      message.data = "hold";
-      break;
-    case Phase::kFailed:
-      message.data = "failed";
-      break;
-    }
+    message.data = phaseName(phase_);
     phase_publisher_.publish(message);
     ROS_INFO_STREAM("contact_manifold_task: phase=" << message.data);
+    if (phase_ == Phase::kHold || phase_ == Phase::kFailed) {
+      writeOnlineContactDatasets(message.data);
+    }
   }
 
   ros::NodeHandle node_handle_;
@@ -1126,11 +1320,18 @@ private:
   std::unique_ptr<estimation::ContactManifold> manifold_;
   std::unique_ptr<estimation::WrenchReferenceGenerator>
       wrench_reference_generator_;
+  Eigen::Matrix4d transform_base_taught_female_ = Eigen::Matrix4d::Identity();
   Eigen::Matrix4d transform_base_female_ = Eigen::Matrix4d::Identity();
   Eigen::Matrix4d latest_transform_base_attachment_ =
       Eigen::Matrix4d::Identity();
   estimation::TransformVector observations_;
   estimation::TransformVector selected_observations_;
+  std::vector<OnlineContactPoint> online_spiral_contact_points_;
+  std::vector<OnlineContactPoint> online_combined_contact_points_;
+  std::set<std::tuple<std::uint32_t, std::uint32_t, std::uint64_t>>
+      seen_online_contact_identities_;
+  std::set<std::pair<std::uint32_t, std::uint32_t>>
+      seen_online_robot_pose_identities_;
   estimation::CorrectionResult registration_result_;
   estimation::WrenchReferenceSample last_reference_sample_;
   std::size_t unique_observation_count_ = 0U;
@@ -1150,10 +1351,12 @@ private:
   ros::Subscriber state_subscriber_;
   ros::Subscriber contact_subscriber_;
   ros::Subscriber wrench_subscriber_;
+  ros::Subscriber recording_directory_subscriber_;
   ros::Publisher command_publisher_;
   ros::Publisher phase_publisher_;
   ros::Publisher reference_publisher_;
   ros::WallTimer task_timer_;
+  std::string recording_output_directory_;
 };
 
 int main(int argc, char **argv) {
