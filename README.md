@@ -177,17 +177,37 @@ tools/start_ft_contact_publisher.sh
 # 终端 3：启动导纳控制器和 Cartesian planner
 tools/start_control_stack.sh admittance_algorithm:=se3
 
-# 终端4：proposed；单目录记录完整任务
-tools/start_contact_manifold_task.sh method:=proposed bias_id:=B11
+# 终端4：当前完整方法；local_normal是proposed的默认配准后端
+tools/start_contact_manifold_task.sh method:=proposed registration_backend:=local_normal bias_id:=B11
 
-# basic对照；使用相同的20 s在线探索
-tools/start_contact_manifold_task.sh method:=basic bias_id:=B11
+# 只比较配准算法：保持method、bias和轨迹不变，仅切回旧配准后端
+tools/start_contact_manifold_task.sh method:=proposed registration_backend:=legacy_hard_1nn bias_id:=B11
+
+# basic任务对照；默认使用旧配准后端，配准后直接柔顺插入
+tools/start_contact_manifold_task.sh method:=basic registration_backend:=legacy_hard_1nn bias_id:=B11
 ```
 
-| `method` | 在线观测 | 固定60点选择 | 配准后动作 |
-|---|---:|---|---|
-| `proposed` | 20 s | 6维最远点覆盖 | 5 s修正目标轨迹 + 有界wrench偏移 |
-| `basic` | 20 s | 时间均匀降采样 | 修正后直接柔顺插入 |
+`method`只决定配准后的任务动作，`registration_backend`只决定数据处理与配准算法：
+
+| 参数 | 取值 | 数据处理/任务动作 |
+|---|---|---|
+| `registration_backend` | `legacy_hard_1nn` | 原始精确去重；固定60点；单最近邻均值更新 |
+| `registration_backend` | `local_normal` | 0.1 mm/0.02°位姿去重；使用全部有效点；局部法向鲁棒LM/SVD |
+| `method` | `proposed` | 配准后执行5 s目标轨迹与有界wrench引导 |
+| `method` | `basic` | 配准后直接柔顺插入 |
+
+新旧配准的严格消融必须保持`method`、`bias_id`和离线流形不变，只切换
+`registration_backend`。输出目录名会包含后端，配准质量点数、法向损失、
+Jacobian秩/条件数及计算时间记录在`contact_manifold_reference.csv`中。
+
+不启动机器人即可执行一次离线移植检查：
+
+```bash
+docker exec -it space_assembly_real_dev bash
+source devel/setup.bash
+rosrun space_assembly_estimation registration_offline_smoke \
+  src/space_assembly_estimation/lib/offline_data.csv
+```
 
 ## Reset Home
 

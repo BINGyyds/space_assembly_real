@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstddef>
+#include <limits>
+#include <string>
 #include <vector>
 
 #include <Eigen/Core>
@@ -15,6 +17,12 @@ using TransformVector =
     std::vector<Eigen::Matrix4d, Eigen::aligned_allocator<Eigen::Matrix4d>>;
 
 TransformVector deduplicateObservations(const TransformVector &observations);
+
+// 按相邻“已接收样本”的位姿变化去重；任一平移或姿态阈值达到即保留。
+TransformVector
+filterObservationsByPoseChange(const TransformVector &observations,
+                               double minimum_translation,
+                               double minimum_rotation);
 
 TransformVector selectTemporalObservations(const TransformVector &observations,
                                            std::size_t requested_count);
@@ -36,6 +44,16 @@ struct RegistrationResult {
   Eigen::Matrix4d transform_base_female = Eigen::Matrix4d::Identity();
   std::size_t iterations = 0U;
   double mean_projection_distance = 0.0;
+  std::string backend = "legacy_hard_1nn";
+  std::size_t quality_observation_count = 0U;
+  std::size_t inlier_observation_count = 0U;
+  double robust_loss_initial = std::numeric_limits<double>::quiet_NaN();
+  double robust_loss_final = std::numeric_limits<double>::quiet_NaN();
+  double median_eigenvalue_ratio = std::numeric_limits<double>::quiet_NaN();
+  double median_knn_distance = std::numeric_limits<double>::quiet_NaN();
+  std::size_t scaled_jacobian_rank = 0U;
+  double scaled_jacobian_condition = std::numeric_limits<double>::infinity();
+  bool sufficient_quality = true;
 };
 
 RegistrationResult
@@ -43,6 +61,37 @@ estimateFemalePose(const TransformVector &observations_base_male,
                    const Eigen::Matrix4d &initial_transform_base_female,
                    const ContactManifold &manifold,
                    const RegistrationOptions &options = RegistrationOptions{});
+
+struct LocalNormalRegistrationOptions {
+  std::size_t knn_neighbors = 20U;
+  double trim_fraction = 0.10;
+  double huber_delta = 0.10;
+  double damping = 0.005;
+  std::size_t iterations = 20U;
+  double translation_fd_step = 1.0e-5;
+  double rotation_fd_step = 1.0e-4;
+  double max_translation_step = 0.003;
+  double max_rotation_step = 0.017453292519943295;
+  double translation_parameter_scale = 0.002;
+  double rotation_parameter_scale = 0.017453292519943295;
+  double max_eigenvalue_ratio = 0.50;
+  double max_knn_distance = 1.50;
+  std::size_t min_quality_observations = 20U;
+  std::size_t max_lm_trials = 6U;
+  double damping_increase_factor = 10.0;
+  double damping_decrease_factor = 0.3;
+  double svd_relative_cutoff = 1.0e-6;
+  double relative_loss_tolerance = 1.0e-5;
+  double translation_tolerance = 1.0e-6;
+  double rotation_tolerance = 0.00017453292519943296;
+};
+
+RegistrationResult estimateFemalePoseLocalNormal(
+    const TransformVector &observations_base_male,
+    const Eigen::Matrix4d &initial_transform_base_female,
+    const ContactManifold &manifold,
+    const LocalNormalRegistrationOptions &options =
+        LocalNormalRegistrationOptions{});
 
 struct CorrectionOptions {
   // 平移限幅作用于 xy；z 方向估计只保留在 raw_delta 中，不下发修正。
@@ -69,5 +118,12 @@ correctFemalePose(const TransformVector &observations_base_male,
                   const ContactManifold &manifold,
                   const RegistrationOptions &registration_options,
                   const CorrectionOptions &correction_options);
+
+CorrectionResult correctFemalePoseLocalNormal(
+    const TransformVector &observations_base_male,
+    const Eigen::Matrix4d &current_transform_base_female,
+    const ContactManifold &manifold,
+    const LocalNormalRegistrationOptions &registration_options,
+    const CorrectionOptions &correction_options);
 
 } // namespace space_assembly_estimation

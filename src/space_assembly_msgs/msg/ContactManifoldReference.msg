@@ -16,9 +16,19 @@ geometry_msgs/Wrench residual_wrench_reference_male
 uint64 source_frame_number
 
 # 单次配准诊断。
+string registration_backend
 uint32 raw_observation_count
 uint32 unique_observation_count
 uint32 selected_observation_count
 float64 mean_projection_distance
+uint32 quality_observation_count
+uint32 inlier_observation_count
+float64 robust_loss_initial
+float64 robust_loss_final
+float64 median_eigenvalue_ratio
+float64 median_knn_distance
+uint32 scaled_jacobian_rank
+float64 scaled_jacobian_condition
+float64 registration_compute_time
 float64[6] raw_delta
 float64[6] applied_delta

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -41,6 +42,7 @@ constexpr double kDegreesToRadians = kPi / 180.0;
 constexpr double kMaxWrenchUpdateInterval = 0.1;
 
 enum class TaskMethod { kProposed, kBasic };
+enum class RegistrationBackend { kLegacyHard1nn, kLocalNormal };
 
 TaskMethod parseTaskMethod(const std::string &name) {
   if (name == "proposed") {
@@ -62,12 +64,36 @@ std::string taskMethodName(TaskMethod method) {
   throw std::runtime_error("unknown contact manifold task method");
 }
 
-bool isBasicMethod(TaskMethod method) {
-  return method == TaskMethod::kBasic;
+bool isBasicMethod(TaskMethod method) { return method == TaskMethod::kBasic; }
+
+RegistrationBackend parseRegistrationBackend(const std::string &name) {
+  if (name == "legacy_hard_1nn") {
+    return RegistrationBackend::kLegacyHard1nn;
+  }
+  if (name == "local_normal") {
+    return RegistrationBackend::kLocalNormal;
+  }
+  throw std::runtime_error(
+      "registration_backend must be legacy_hard_1nn or local_normal");
+}
+
+std::string registrationBackendName(RegistrationBackend backend) {
+  switch (backend) {
+  case RegistrationBackend::kLegacyHard1nn:
+    return "legacy_hard_1nn";
+  case RegistrationBackend::kLocalNormal:
+    return "local_normal";
+  }
+  throw std::runtime_error("unknown registration backend");
+}
+
+bool isLocalNormalBackend(RegistrationBackend backend) {
+  return backend == RegistrationBackend::kLocalNormal;
 }
 
 struct TaskConfig {
   TaskMethod method = TaskMethod::kProposed;
+  RegistrationBackend registration_backend = RegistrationBackend::kLocalNormal;
   std::string manifold_path;
   std::string exploration_profile = "online_contact_probe";
   bool exploration_starts_from_current_pose = false;
@@ -83,12 +109,16 @@ struct TaskConfig {
   double exploration_duration = 20.0;
   double min_observation_force_norm = 1.0;
   double max_observation_force_norm = 3.0;
+  std::size_t minimum_registration_observations = 100U;
   std::size_t registration_observations = 60U;
+  double dedup_translation = 0.0001;
+  double dedup_rotation = 0.02 * kDegreesToRadians;
   double coverage_translation_scale = 0.005;
   double coverage_rotation_scale = 2.0 * kDegreesToRadians;
   double minimum_translation_coverage = 0.005;
   double minimum_rotation_coverage = 2.0 * kDegreesToRadians;
   estimation::RegistrationOptions registration;
+  estimation::LocalNormalRegistrationOptions local_normal_registration;
   estimation::CorrectionOptions correction;
   double insertion_z = -0.03;
   estimation::WrenchReferenceConfig wrench_reference;
@@ -101,12 +131,28 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   const ros::NodeHandle common_node(node, "common");
   const ros::NodeHandle proposed_node(node, "proposed");
   const ros::NodeHandle basic_node(node, "basic");
+  const ros::NodeHandle registration_backends_node(node,
+                                                   "registration_backends");
+  const ros::NodeHandle legacy_registration_node(registration_backends_node,
+                                                 "legacy_hard_1nn");
+  const ros::NodeHandle local_normal_node(registration_backends_node,
+                                          "local_normal");
   TaskConfig config;
   std::string method_name = "proposed";
   private_node.param<std::string>("method", method_name, method_name);
   config.method = parseTaskMethod(method_name);
   const ros::NodeHandle &method_node =
       isBasicMethod(config.method) ? basic_node : proposed_node;
+  std::string backend_name =
+      isBasicMethod(config.method) ? "legacy_hard_1nn" : "local_normal";
+  method_node.param<std::string>("registration_backend", backend_name,
+                                 backend_name);
+  std::string backend_override;
+  private_node.param<std::string>("registration_backend", backend_override, "");
+  if (!backend_override.empty() && backend_override != "auto") {
+    backend_name = backend_override;
+  }
+  config.registration_backend = parseRegistrationBackend(backend_name);
   if (!private_node.getParam("manifold_path", config.manifold_path) &&
       !common_node.getParam("manifold_path", config.manifold_path)) {
     throw std::runtime_error(
@@ -154,20 +200,107 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
                      config.max_observation_force_norm);
   int registration_observations =
       static_cast<int>(config.registration_observations);
-  method_node.param("registration_observations", registration_observations,
-                    registration_observations);
+  legacy_registration_node.param("registration_observations",
+                                 registration_observations,
+                                 registration_observations);
+  int minimum_registration_observations =
+      static_cast<int>(config.minimum_registration_observations);
+  local_normal_node.param("minimum_registration_observations",
+                          minimum_registration_observations,
+                          minimum_registration_observations);
+  local_normal_node.param("dedup_translation", config.dedup_translation,
+                          config.dedup_translation);
+  double dedup_rotation_degrees = config.dedup_rotation / kDegreesToRadians;
+  local_normal_node.param("dedup_rotation_deg", dedup_rotation_degrees,
+                          dedup_rotation_degrees);
   int registration_iterations =
       static_cast<int>(config.registration.iterations);
-  common_node.param("registration_iterations", registration_iterations,
-                    registration_iterations);
-  proposed_node.param("coverage_translation_scale",
-                      config.coverage_translation_scale,
-                      config.coverage_translation_scale);
+  legacy_registration_node.param("iterations", registration_iterations,
+                                 registration_iterations);
+  legacy_registration_node.param("coverage_translation_scale",
+                                 config.coverage_translation_scale,
+                                 config.coverage_translation_scale);
   double coverage_rotation_scale_degrees =
       config.coverage_rotation_scale / kDegreesToRadians;
-  proposed_node.param("coverage_rotation_scale_deg",
-                      coverage_rotation_scale_degrees,
-                      coverage_rotation_scale_degrees);
+  legacy_registration_node.param("coverage_rotation_scale_deg",
+                                 coverage_rotation_scale_degrees,
+                                 coverage_rotation_scale_degrees);
+  int knn_neighbors =
+      static_cast<int>(config.local_normal_registration.knn_neighbors);
+  int local_normal_iterations =
+      static_cast<int>(config.local_normal_registration.iterations);
+  int min_quality_observations = static_cast<int>(
+      config.local_normal_registration.min_quality_observations);
+  int max_lm_trials =
+      static_cast<int>(config.local_normal_registration.max_lm_trials);
+  local_normal_node.param("knn_neighbors", knn_neighbors, knn_neighbors);
+  local_normal_node.param("trim_fraction",
+                          config.local_normal_registration.trim_fraction,
+                          config.local_normal_registration.trim_fraction);
+  local_normal_node.param("huber_delta",
+                          config.local_normal_registration.huber_delta,
+                          config.local_normal_registration.huber_delta);
+  local_normal_node.param("damping", config.local_normal_registration.damping,
+                          config.local_normal_registration.damping);
+  local_normal_node.param("iterations", local_normal_iterations,
+                          local_normal_iterations);
+  local_normal_node.param("translation_fd_step_m",
+                          config.local_normal_registration.translation_fd_step,
+                          config.local_normal_registration.translation_fd_step);
+  local_normal_node.param("rotation_fd_step_rad",
+                          config.local_normal_registration.rotation_fd_step,
+                          config.local_normal_registration.rotation_fd_step);
+  local_normal_node.param(
+      "max_translation_step_m",
+      config.local_normal_registration.max_translation_step,
+      config.local_normal_registration.max_translation_step);
+  double max_rotation_step_degrees =
+      config.local_normal_registration.max_rotation_step / kDegreesToRadians;
+  local_normal_node.param("max_rotation_step_deg", max_rotation_step_degrees,
+                          max_rotation_step_degrees);
+  local_normal_node.param(
+      "translation_parameter_scale_m",
+      config.local_normal_registration.translation_parameter_scale,
+      config.local_normal_registration.translation_parameter_scale);
+  double rotation_parameter_scale_degrees =
+      config.local_normal_registration.rotation_parameter_scale /
+      kDegreesToRadians;
+  local_normal_node.param("rotation_parameter_scale_deg",
+                          rotation_parameter_scale_degrees,
+                          rotation_parameter_scale_degrees);
+  local_normal_node.param(
+      "max_eigenvalue_ratio",
+      config.local_normal_registration.max_eigenvalue_ratio,
+      config.local_normal_registration.max_eigenvalue_ratio);
+  local_normal_node.param("max_knn_distance",
+                          config.local_normal_registration.max_knn_distance,
+                          config.local_normal_registration.max_knn_distance);
+  local_normal_node.param("min_quality_observations", min_quality_observations,
+                          min_quality_observations);
+  local_normal_node.param("max_lm_trials", max_lm_trials, max_lm_trials);
+  local_normal_node.param(
+      "damping_increase_factor",
+      config.local_normal_registration.damping_increase_factor,
+      config.local_normal_registration.damping_increase_factor);
+  local_normal_node.param(
+      "damping_decrease_factor",
+      config.local_normal_registration.damping_decrease_factor,
+      config.local_normal_registration.damping_decrease_factor);
+  local_normal_node.param("svd_relative_cutoff",
+                          config.local_normal_registration.svd_relative_cutoff,
+                          config.local_normal_registration.svd_relative_cutoff);
+  local_normal_node.param(
+      "relative_loss_tolerance",
+      config.local_normal_registration.relative_loss_tolerance,
+      config.local_normal_registration.relative_loss_tolerance);
+  local_normal_node.param(
+      "translation_tolerance_m",
+      config.local_normal_registration.translation_tolerance,
+      config.local_normal_registration.translation_tolerance);
+  double rotation_tolerance_degrees =
+      config.local_normal_registration.rotation_tolerance / kDegreesToRadians;
+  local_normal_node.param("rotation_tolerance_deg", rotation_tolerance_degrees,
+                          rotation_tolerance_degrees);
   common_node.param("minimum_translation_coverage",
                     config.minimum_translation_coverage,
                     config.minimum_translation_coverage);
@@ -266,13 +399,33 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   proposed_node.param("moment_sign", config.wrench_reference.moment_sign,
                       config.wrench_reference.moment_sign);
 
-  if (registration_observations <= 0 || registration_iterations <= 0) {
+  if (registration_observations <= 0 || registration_iterations <= 0 ||
+      minimum_registration_observations <= 0 || knn_neighbors <= 0 ||
+      local_normal_iterations <= 0 || min_quality_observations <= 0 ||
+      max_lm_trials <= 0) {
     throw std::runtime_error("online contact manifold counts must be positive");
   }
   config.registration_observations =
       static_cast<std::size_t>(registration_observations);
+  config.minimum_registration_observations =
+      static_cast<std::size_t>(minimum_registration_observations);
   config.registration.iterations =
       static_cast<std::size_t>(registration_iterations);
+  config.local_normal_registration.knn_neighbors =
+      static_cast<std::size_t>(knn_neighbors);
+  config.local_normal_registration.iterations =
+      static_cast<std::size_t>(local_normal_iterations);
+  config.local_normal_registration.min_quality_observations =
+      static_cast<std::size_t>(min_quality_observations);
+  config.local_normal_registration.max_lm_trials =
+      static_cast<std::size_t>(max_lm_trials);
+  config.dedup_rotation = dedup_rotation_degrees * kDegreesToRadians;
+  config.local_normal_registration.max_rotation_step =
+      max_rotation_step_degrees * kDegreesToRadians;
+  config.local_normal_registration.rotation_parameter_scale =
+      rotation_parameter_scale_degrees * kDegreesToRadians;
+  config.local_normal_registration.rotation_tolerance =
+      rotation_tolerance_degrees * kDegreesToRadians;
   config.coverage_rotation_scale =
       coverage_rotation_scale_degrees * kDegreesToRadians;
   config.minimum_rotation_coverage =
@@ -292,6 +445,7 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
       config.observation_duration > config.exploration_duration ||
       config.min_observation_force_norm <= 0.0 ||
       config.max_observation_force_norm < config.min_observation_force_norm ||
+      config.dedup_translation <= 0.0 || config.dedup_rotation <= 0.0 ||
       config.coverage_translation_scale <= 0.0 ||
       config.coverage_rotation_scale <= 0.0 ||
       config.minimum_translation_coverage <= 0.0 ||
@@ -456,7 +610,9 @@ private:
         taught_transform_base_female.inverse() * transform_base_female_);
     ROS_INFO_STREAM(
         "contact_manifold_task: method="
-        << taskMethodName(config_.method) << ", benchmark bias=" << bias_id_
+        << taskMethodName(config_.method) << ", registration_backend="
+        << registrationBackendName(config_.registration_backend)
+        << ", benchmark bias=" << bias_id_
         << ", initial_female_error=" << initial_female_error.transpose());
   }
 
@@ -552,13 +708,17 @@ private:
         transformations::transformFromPose(message->paired_tcp_pose.pose) *
         docking_interface_.transform_attachment_male;
     observations_.push_back(observation);
-    ROS_INFO_STREAM_THROTTLE(1.0, "contact_manifold_task: observations "
-                                      << observations_.size() << "/"
-                                      << config_.registration_observations);
+    ROS_INFO_STREAM_THROTTLE(
+        1.0, "contact_manifold_task: raw observations="
+                 << observations_.size() << ", backend="
+                 << registrationBackendName(config_.registration_backend));
   }
 
   void startExploration() {
     observations_.clear();
+    selected_observations_.clear();
+    unique_observation_count_ = 0U;
+    registration_compute_time_ = 0.0;
     has_last_contact_source_frame_ = false;
     registration_started_ = false;
 
@@ -591,39 +751,65 @@ private:
         ros::WallTime::now() + ros::WallDuration(observation_start_delay);
     setPhase(Phase::kExplore);
     ROS_INFO_STREAM("contact_manifold_task: method="
-                    << taskMethodName(config_.method) << " uses `"
-                    << config_.exploration_profile << "` for "
+                    << taskMethodName(config_.method) << ", backend="
+                    << registrationBackendName(config_.registration_backend)
+                    << " uses `" << config_.exploration_profile << "` for "
                     << config_.observation_duration
                     << " s, observation window starts in "
                     << observation_start_delay << " s");
   }
 
   bool observationSetReady(const ObservationSetMetrics &metrics) const {
-    return metrics.unique_count >= config_.registration_observations &&
+    const std::size_t required_count =
+        isLocalNormalBackend(config_.registration_backend)
+            ? config_.minimum_registration_observations
+            : config_.registration_observations;
+    return metrics.unique_count >= required_count &&
            metrics.translation_coverage >=
                config_.minimum_translation_coverage &&
            metrics.rotation_coverage >= config_.minimum_rotation_coverage;
   }
 
   void runRegistration() {
-    const ObservationSetMetrics metrics = observationSetMetrics(observations_);
+    const estimation::TransformVector processed_observations =
+        isLocalNormalBackend(config_.registration_backend)
+            ? estimation::filterObservationsByPoseChange(
+                  observations_, config_.dedup_translation,
+                  config_.dedup_rotation)
+            : observations_;
+    const ObservationSetMetrics metrics =
+        observationSetMetrics(processed_observations);
     unique_observation_count_ = metrics.unique_count;
-    selected_observations_ =
-        isBasicMethod(config_.method)
-            ? estimation::selectTemporalObservations(
-                  observations_, config_.registration_observations)
-            : estimation::selectCoverageObservations(
-                  observations_, config_.registration_observations,
-                  config_.coverage_translation_scale,
-                  config_.coverage_rotation_scale);
-    if (selected_observations_.size() != config_.registration_observations ||
-        !observationSetReady(metrics)) {
+    if (isLocalNormalBackend(config_.registration_backend)) {
+      // 新后端使用位姿阈值去重后的全部有效观测，不再人为限制固定点数。
+      selected_observations_ = processed_observations;
+    } else {
+      // 旧后端完整保留原实验定义：basic时间均匀60点，proposed覆盖选择60点。
+      selected_observations_ =
+          isBasicMethod(config_.method)
+              ? estimation::selectTemporalObservations(
+                    processed_observations, config_.registration_observations)
+              : estimation::selectCoverageObservations(
+                    processed_observations, config_.registration_observations,
+                    config_.coverage_translation_scale,
+                    config_.coverage_rotation_scale);
+    }
+    const std::size_t required_count =
+        isLocalNormalBackend(config_.registration_backend)
+            ? config_.minimum_registration_observations
+            : config_.registration_observations;
+    const bool selection_count_ready =
+        isLocalNormalBackend(config_.registration_backend)
+            ? selected_observations_.size() >= required_count
+            : selected_observations_.size() == required_count;
+    if (!selection_count_ready || !observationSetReady(metrics)) {
       ROS_ERROR_STREAM(
           "contact_manifold_task: "
           << taskMethodName(config_.method) << " probe produced "
           << observations_.size() << " raw / " << unique_observation_count_
-          << " unique observations; " << config_.registration_observations
-          << " are required, translation coverage="
+          << " processed observations; backend="
+          << registrationBackendName(config_.registration_backend) << ", "
+          << required_count << " are required, translation coverage="
           << 1000.0 * metrics.translation_coverage << "/"
           << 1000.0 * config_.minimum_translation_coverage
           << " mm, rotation coverage="
@@ -634,22 +820,65 @@ private:
       return;
     }
 
-    registration_result_ = estimation::correctFemalePose(
-        selected_observations_, transform_base_female_, *manifold_,
-        config_.registration, config_.correction);
+    const auto registration_start = std::chrono::steady_clock::now();
+    try {
+      registration_result_ =
+          isLocalNormalBackend(config_.registration_backend)
+              ? estimation::correctFemalePoseLocalNormal(
+                    selected_observations_, transform_base_female_, *manifold_,
+                    config_.local_normal_registration, config_.correction)
+              : estimation::correctFemalePose(
+                    selected_observations_, transform_base_female_, *manifold_,
+                    config_.registration, config_.correction);
+    } catch (const std::exception &error) {
+      registration_compute_time_ =
+          std::chrono::duration<double>(std::chrono::steady_clock::now() -
+                                        registration_start)
+              .count();
+      ROS_ERROR_STREAM("contact_manifold_task: registration failed safely: "
+                       << error.what());
+      setPhase(Phase::kFailed);
+      publishInactiveReference();
+      return;
+    }
+    registration_compute_time_ =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() -
+                                      registration_start)
+            .count();
     const estimation::CorrectionResult &result = registration_result_;
+    if (!result.registration.sufficient_quality) {
+      ROS_ERROR_STREAM(
+          "contact_manifold_task: local-normal registration rejected because "
+          "only "
+          << result.registration.inlier_observation_count << "/"
+          << selected_observations_.size()
+          << " observations passed quality and robust gates; no correction "
+             "was applied");
+      setPhase(Phase::kFailed);
+      publishInactiveReference(true);
+      return;
+    }
     transform_base_female_ = result.corrected_transform_base_female;
 
     ROS_INFO_STREAM(
         "contact_manifold_task: registration method="
         << taskMethodName(config_.method) << ", raw=" << observations_.size()
-        << ", unique=" << unique_observation_count_
+        << ", backend=" << result.registration.backend
+        << ", processed=" << unique_observation_count_
         << ", selected=" << selected_observations_.size()
         << ", translation_coverage=" << 1000.0 * metrics.translation_coverage
-        << " mm" << ", rotation_coverage="
+        << " mm"
+        << ", rotation_coverage="
         << metrics.rotation_coverage / kDegreesToRadians << " deg"
         << ", iterations=" << result.registration.iterations
         << ", mean_distance=" << result.registration.mean_projection_distance
+        << ", loss=" << result.registration.robust_loss_initial << "->"
+        << result.registration.robust_loss_final
+        << ", quality/inlier=" << result.registration.quality_observation_count
+        << "/" << result.registration.inlier_observation_count
+        << ", rank/condition=" << result.registration.scaled_jacobian_rank
+        << "/" << result.registration.scaled_jacobian_condition
+        << ", compute_time=" << registration_compute_time_ << " s"
         << ", raw_delta=" << result.raw_delta.transpose()
         << ", applied_delta=" << result.applied_delta.transpose());
 
@@ -770,6 +999,7 @@ private:
 
   void fillRegistrationDiagnostics(
       space_assembly_msgs::ContactManifoldReference *message) const {
+    message->registration_backend = registration_result_.registration.backend;
     message->raw_observation_count =
         static_cast<std::uint32_t>(observations_.size());
     message->unique_observation_count =
@@ -778,6 +1008,23 @@ private:
         static_cast<std::uint32_t>(selected_observations_.size());
     message->mean_projection_distance =
         registration_result_.registration.mean_projection_distance;
+    message->quality_observation_count = static_cast<std::uint32_t>(
+        registration_result_.registration.quality_observation_count);
+    message->inlier_observation_count = static_cast<std::uint32_t>(
+        registration_result_.registration.inlier_observation_count);
+    message->robust_loss_initial =
+        registration_result_.registration.robust_loss_initial;
+    message->robust_loss_final =
+        registration_result_.registration.robust_loss_final;
+    message->median_eigenvalue_ratio =
+        registration_result_.registration.median_eigenvalue_ratio;
+    message->median_knn_distance =
+        registration_result_.registration.median_knn_distance;
+    message->scaled_jacobian_rank = static_cast<std::uint32_t>(
+        registration_result_.registration.scaled_jacobian_rank);
+    message->scaled_jacobian_condition =
+        registration_result_.registration.scaled_jacobian_condition;
+    message->registration_compute_time = registration_compute_time_;
     for (std::size_t axis = 0U; axis < lie::kTaskDof; ++axis) {
       message->raw_delta[axis] =
           registration_result_.raw_delta[static_cast<Eigen::Index>(axis)];
@@ -791,6 +1038,8 @@ private:
     message.header.stamp = ros::Time::now();
     message.header.frame_id = robot_profile_.base_frame_id;
     message.method = taskMethodName(config_.method);
+    message.registration_backend =
+        registrationBackendName(config_.registration_backend);
     message.generation = reference_generation_;
     message.active = false;
     if (include_registration) {
@@ -811,6 +1060,8 @@ private:
     message.header.stamp = ros::Time::now();
     message.header.frame_id = robot_profile_.base_frame_id;
     message.method = taskMethodName(config_.method);
+    message.registration_backend =
+        registrationBackendName(config_.registration_backend);
     message.generation = reference_generation_;
     message.active = true;
     message.reference_pose =
@@ -883,6 +1134,7 @@ private:
   estimation::CorrectionResult registration_result_;
   estimation::WrenchReferenceSample last_reference_sample_;
   std::size_t unique_observation_count_ = 0U;
+  double registration_compute_time_ = 0.0;
   std::uint64_t last_contact_source_frame_ = 0U;
   std::uint64_t last_guidance_source_frame_ = 0U;
   std::uint32_t reference_generation_ = 0U;

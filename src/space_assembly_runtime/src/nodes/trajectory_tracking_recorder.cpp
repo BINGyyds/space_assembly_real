@@ -336,9 +336,13 @@ private:
       contact_wrench_stream_
           << "t,source_time,source_frame_number,valid,fx,fy,fz,nx,ny,nz\n";
       contact_manifold_reference_stream_
-          << "t,method,active,generation,source_frame_number,raw_observations,"
-             "unique_observations,selected_observations,mean_projection_"
-             "distance,raw_dx,raw_dy,raw_dz,raw_drx,raw_dry,raw_drz,"
+          << "t,method,registration_backend,active,generation,source_frame_"
+             "number,raw_observations,unique_observations,selected_"
+             "observations,mean_projection_distance,quality_observations,"
+             "inlier_observations,robust_loss_initial,robust_loss_final,"
+             "median_eigenvalue_ratio,median_knn_distance,scaled_jacobian_"
+             "rank,scaled_jacobian_condition,registration_compute_time,"
+             "raw_dx,raw_dy,raw_dz,raw_drx,raw_dry,raw_drz,"
              "applied_dx,applied_dy,applied_dz,applied_drx,applied_dry,"
              "applied_drz,residual_fx,residual_fy,residual_fz,residual_nx,"
              "residual_ny,residual_nz\n";
@@ -443,8 +447,8 @@ private:
     contact_manifold_reference_stream_ << std::fixed << std::setprecision(9)
                                        << elapsed;
     if (!has_contact_manifold_reference_) {
-      contact_manifold_reference_stream_ << ",unknown,0,0,0,0,0,0,0";
-      for (std::size_t index = 0U; index < 18U; ++index) {
+      contact_manifold_reference_stream_ << ",unknown,unknown,0,0,0,0,0,0";
+      for (std::size_t index = 0U; index < 28U; ++index) {
         contact_manifold_reference_stream_ << ',' << recording::kNaN;
       }
       contact_manifold_reference_stream_ << '\n';
@@ -452,12 +456,19 @@ private:
     }
     const auto &message = latest_contact_manifold_reference_;
     contact_manifold_reference_stream_
-        << ',' << message.method << ',' << (message.active ? 1 : 0) << ','
-        << message.generation << ',' << message.source_frame_number << ','
-        << message.raw_observation_count << ','
-        << message.unique_observation_count << ','
+        << ',' << message.method << ',' << message.registration_backend << ','
+        << (message.active ? 1 : 0) << ',' << message.generation << ','
+        << message.source_frame_number << ',' << message.raw_observation_count
+        << ',' << message.unique_observation_count << ','
         << message.selected_observation_count << ','
-        << message.mean_projection_distance;
+        << message.mean_projection_distance << ','
+        << message.quality_observation_count << ','
+        << message.inlier_observation_count << ','
+        << message.robust_loss_initial << ',' << message.robust_loss_final
+        << ',' << message.median_eigenvalue_ratio << ','
+        << message.median_knn_distance << ',' << message.scaled_jacobian_rank
+        << ',' << message.scaled_jacobian_condition << ','
+        << message.registration_compute_time;
     for (const double value : message.raw_delta) {
       contact_manifold_reference_stream_ << ',' << value;
     }

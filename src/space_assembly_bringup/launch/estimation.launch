@@ -2,6 +2,8 @@
   <arg name="manifold_path" default="" />
   <arg name="bias_id" default="" />
   <arg name="method" default="proposed" />
+  <arg name="registration_backend"
+       default="$(eval 'legacy_hard_1nn' if arg('method') == 'basic' else 'local_normal')" />
   <arg name="start_contact_detector" default="true" />
   <arg name="franka_state_topic"
        default="/franka_state_controller/franka_states" />
@@ -9,8 +11,10 @@
        value="$(eval arg('bias_id') if not arg('bias_id') or arg('bias_id').isascii() and arg('bias_id')[0].isalpha() and arg('bias_id').replace('_', '').isalnum() else 1 / 0)" />
   <arg name="validated_method"
        value="$(eval arg('method') if arg('method') in ['proposed', 'basic'] else 1 / 0)" />
+  <arg name="validated_registration_backend"
+       value="$(eval arg('registration_backend') if arg('registration_backend') in ['legacy_hard_1nn', 'local_normal'] else 1 / 0)" />
   <arg name="recording_run_id"
-       default="$(eval 'experiment_' + arg('validated_method') + '_' + (arg('validated_bias_id') if arg('validated_bias_id') else 'B00'))" />
+       default="$(eval 'experiment_' + arg('validated_method') + '_' + arg('validated_registration_backend') + '_' + (arg('validated_bias_id') if arg('validated_bias_id') else 'B00'))" />
 
   <!-- 接近、在线探索和后续插入阶段写入同一记录目录。 -->
   <include file="$(find space_assembly_bringup)/launch/experiment.launch">
@@ -43,6 +47,8 @@
     <param name="experiment_config_root"
            value="/space_assembly/config/experiment" />
     <param name="method" value="$(arg validated_method)" />
+    <param name="registration_backend"
+           value="$(arg validated_registration_backend)" />
     <param if="$(eval arg('manifold_path') != '')"
            name="manifold_path"
            value="$(arg manifold_path)" />

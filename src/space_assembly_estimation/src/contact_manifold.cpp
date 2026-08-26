@@ -8,6 +8,7 @@
 #include <functional>
 #include <limits>
 #include <numeric>
+#include <queue>
 #include <sstream>
 #include <stdexcept>
 #include <unordered_set>
@@ -198,11 +199,82 @@ void ContactManifold::nearest(int node_index, const Vector6d &query,
   }
 }
 
+void ContactManifold::nearestK(
+    int node_index, const Vector6d &query, std::size_t requested_count,
+    std::vector<std::pair<double, std::size_t>> *heap) const {
+  if (node_index < 0) {
+    return;
+  }
+  const KdNode &node = tree_[static_cast<std::size_t>(node_index)];
+  const Vector6d &sample = normalized_features_[node.sample_index];
+  const std::pair<double, std::size_t> candidate{(query - sample).squaredNorm(),
+                                                 node.sample_index};
+
+  const auto rebuild_heap = [heap]() {
+    std::make_heap(heap->begin(), heap->end());
+  };
+  if (heap->size() < requested_count) {
+    heap->push_back(candidate);
+    std::push_heap(heap->begin(), heap->end());
+  } else if (candidate < heap->front()) {
+    std::pop_heap(heap->begin(), heap->end());
+    heap->back() = candidate;
+    rebuild_heap();
+  }
+
+  const double difference = query[node.axis] - sample[node.axis];
+  const int near_child = difference < 0.0 ? node.left : node.right;
+  const int far_child = difference < 0.0 ? node.right : node.left;
+  nearestK(near_child, query, requested_count, heap);
+  if (heap->size() < requested_count ||
+      difference * difference <= heap->front().first) {
+    nearestK(far_child, query, requested_count, heap);
+  }
+}
+
+ContactManifold::Vector6d ContactManifold::normalizedFeature(
+    const Eigen::Matrix4d &transform_female_male) const {
+  return space_assembly_common::lie_group::logTransform(transform_female_male)
+      .cwiseQuotient(feature_scale_);
+}
+
+const ContactManifold::Vector6d &
+ContactManifold::normalizedFeature(std::size_t index) const {
+  if (index >= normalized_features_.size()) {
+    throw std::out_of_range("contact manifold feature index is out of range");
+  }
+  return normalized_features_[index];
+}
+
+const Eigen::Matrix4d &ContactManifold::transform(std::size_t index) const {
+  if (index >= transforms_.size()) {
+    throw std::out_of_range("contact manifold transform index is out of range");
+  }
+  return transforms_[index];
+}
+
+std::vector<ContactManifold::Neighbor>
+ContactManifold::nearestNeighbors(const Vector6d &query,
+                                  std::size_t requested_count) const {
+  if (requested_count == 0U || requested_count > normalized_features_.size()) {
+    throw std::runtime_error("contact manifold KNN count is invalid");
+  }
+  std::vector<std::pair<double, std::size_t>> heap;
+  heap.reserve(requested_count);
+  nearestK(root_, query, requested_count, &heap);
+  std::sort(heap.begin(), heap.end());
+
+  std::vector<Neighbor> result;
+  result.reserve(heap.size());
+  for (const auto &entry : heap) {
+    result.push_back(Neighbor{std::sqrt(entry.first), entry.second});
+  }
+  return result;
+}
+
 ContactManifold::Projection
 ContactManifold::project(const Eigen::Matrix4d &transform_female_male) const {
-  const Vector6d query =
-      space_assembly_common::lie_group::logTransform(transform_female_male)
-          .cwiseQuotient(feature_scale_);
+  const Vector6d query = normalizedFeature(transform_female_male);
   std::size_t best_index = 0U;
   double best_distance_squared = std::numeric_limits<double>::infinity();
   nearest(root_, query, &best_index, &best_distance_squared);

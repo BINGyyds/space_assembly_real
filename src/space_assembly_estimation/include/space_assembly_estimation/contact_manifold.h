@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <Eigen/Core>
@@ -22,6 +23,11 @@ public:
     std::size_t index = 0U;
   };
 
+  struct Neighbor {
+    double distance = 0.0;
+    std::size_t index = 0U;
+  };
+
   static ContactManifold loadCsv(const std::string &path);
 
   std::size_t size() const noexcept { return transforms_.size(); }
@@ -31,6 +37,15 @@ public:
   const space_assembly_common::lie_group::Vector6d &featureScale() const {
     return feature_scale_;
   }
+
+  space_assembly_common::lie_group::Vector6d
+  normalizedFeature(const Eigen::Matrix4d &transform_female_male) const;
+  const space_assembly_common::lie_group::Vector6d &
+  normalizedFeature(std::size_t index) const;
+  const Eigen::Matrix4d &transform(std::size_t index) const;
+  std::vector<Neighbor>
+  nearestNeighbors(const space_assembly_common::lie_group::Vector6d &query,
+                   std::size_t requested_count) const;
 
   Projection project(const Eigen::Matrix4d &transform_female_male) const;
 
@@ -52,6 +67,9 @@ private:
                 std::size_t end, int depth);
   void nearest(int node_index, const Vector6d &query, std::size_t *best_index,
                double *best_distance_squared) const;
+  void nearestK(int node_index, const Vector6d &query,
+                std::size_t requested_count,
+                std::vector<std::pair<double, std::size_t>> *heap) const;
 
   TransformVector transforms_;
   FeatureVector normalized_features_;
