@@ -234,7 +234,9 @@ trajectory:
         recenter_duration: 3.0
         settle_duration: 1.0
         random_phase: true
-        amplitude_jitter_ratio: 0.2
+        # 固定探索幅值，避免在线轨迹超出离线流形的名义覆盖范围。
+        amplitude_jitter_ratio: 0.0
+        # 保留固定种子下可复现的小幅中心偏移，打破局部NN对应的对称性。
         center_jitter_ratio: 0.1
 
 # =============================================================================
