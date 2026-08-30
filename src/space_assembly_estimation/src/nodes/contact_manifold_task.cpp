@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
+#include <future>
 #include <iomanip>
 #include <memory>
 #include <set>
@@ -45,41 +46,58 @@ namespace estimation = space_assembly_estimation;
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kDegreesToRadians = kPi / 180.0;
 constexpr double kMaxWrenchUpdateInterval = 0.1;
+constexpr double kMaxFreshStateAge = 0.1;
 
-enum class TaskMethod { kProposed, kBasic };
+enum class ExperimentVariant { kHardNnCmr, kNrCmr, kNrCmrWgc };
+enum class PostRegistrationPolicy { kDirectInsert, kWrenchGuided };
 enum class RegistrationBackend { kLegacyHard1nn, kLocalNormal };
 
-TaskMethod parseTaskMethod(const std::string &name) {
-  if (name == "proposed") {
-    return TaskMethod::kProposed;
+ExperimentVariant parseExperimentVariant(const std::string &name) {
+  if (name == "hard_nn_cmr") {
+    return ExperimentVariant::kHardNnCmr;
   }
-  if (name == "basic") {
-    return TaskMethod::kBasic;
+  if (name == "nr_cmr") {
+    return ExperimentVariant::kNrCmr;
   }
-  throw std::runtime_error("method must be proposed or basic");
-}
-
-std::string taskMethodName(TaskMethod method) {
-  switch (method) {
-  case TaskMethod::kProposed:
-    return "proposed";
-  case TaskMethod::kBasic:
-    return "basic";
-  }
-  throw std::runtime_error("unknown contact manifold task method");
-}
-
-bool isBasicMethod(TaskMethod method) { return method == TaskMethod::kBasic; }
-
-RegistrationBackend parseRegistrationBackend(const std::string &name) {
-  if (name == "legacy_hard_1nn") {
-    return RegistrationBackend::kLegacyHard1nn;
-  }
-  if (name == "local_normal") {
-    return RegistrationBackend::kLocalNormal;
+  if (name == "nr_cmr_wgc") {
+    return ExperimentVariant::kNrCmrWgc;
   }
   throw std::runtime_error(
-      "registration_backend must be legacy_hard_1nn or local_normal");
+      "experiment_variant must be hard_nn_cmr, nr_cmr, or nr_cmr_wgc");
+}
+
+std::string experimentVariantName(ExperimentVariant variant) {
+  switch (variant) {
+  case ExperimentVariant::kHardNnCmr:
+    return "hard_nn_cmr";
+  case ExperimentVariant::kNrCmr:
+    return "nr_cmr";
+  case ExperimentVariant::kNrCmrWgc:
+    return "nr_cmr_wgc";
+  }
+  throw std::runtime_error("unknown contact manifold experiment variant");
+}
+
+RegistrationBackend registrationBackendFor(ExperimentVariant variant) {
+  if (variant == ExperimentVariant::kHardNnCmr) {
+    return RegistrationBackend::kLegacyHard1nn;
+  }
+  return RegistrationBackend::kLocalNormal;
+}
+
+PostRegistrationPolicy postRegistrationPolicyFor(ExperimentVariant variant) {
+  return variant == ExperimentVariant::kNrCmrWgc
+             ? PostRegistrationPolicy::kWrenchGuided
+             : PostRegistrationPolicy::kDirectInsert;
+}
+
+std::string postRegistrationPolicyName(PostRegistrationPolicy policy) {
+  return policy == PostRegistrationPolicy::kWrenchGuided ? "wrench_guided"
+                                                         : "direct_insert";
+}
+
+bool usesWrenchGuidance(PostRegistrationPolicy policy) {
+  return policy == PostRegistrationPolicy::kWrenchGuided;
 }
 
 std::string registrationBackendName(RegistrationBackend backend) {
@@ -97,12 +115,15 @@ bool isLocalNormalBackend(RegistrationBackend backend) {
 }
 
 struct TaskConfig {
-  TaskMethod method = TaskMethod::kProposed;
+  ExperimentVariant experiment_variant = ExperimentVariant::kNrCmrWgc;
+  PostRegistrationPolicy post_registration_policy =
+      PostRegistrationPolicy::kWrenchGuided;
   RegistrationBackend registration_backend = RegistrationBackend::kLocalNormal;
   std::string manifold_path;
   std::string exploration_profile = "online_contact_probe";
   bool exploration_starts_from_current_pose = false;
   double observation_duration = 20.0;
+  double post_observation_wait_duration = 7.0;
   double trajectory_start_delay = 0.1;
   double preapproach_z = 0.10;
   double transfer_min_duration = 2.0;
@@ -127,15 +148,14 @@ struct TaskConfig {
   estimation::CorrectionOptions correction;
   double insertion_z = -0.03;
   estimation::WrenchReferenceConfig wrench_reference;
-  double basic_insertion_duration = 5.0;
+  double direct_insertion_duration = 5.0;
 };
 
 TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
                           const ros::NodeHandle &experiment_root) {
   const ros::NodeHandle node(experiment_root, "online_contact_manifold");
   const ros::NodeHandle common_node(node, "common");
-  const ros::NodeHandle proposed_node(node, "proposed");
-  const ros::NodeHandle basic_node(node, "basic");
+  const ros::NodeHandle wrench_guided_node(node, "wrench_guided");
   const ros::NodeHandle registration_backends_node(node,
                                                    "registration_backends");
   const ros::NodeHandle legacy_registration_node(registration_backends_node,
@@ -143,32 +163,32 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   const ros::NodeHandle local_normal_node(registration_backends_node,
                                           "local_normal");
   TaskConfig config;
-  std::string method_name = "proposed";
-  private_node.param<std::string>("method", method_name, method_name);
-  config.method = parseTaskMethod(method_name);
-  const ros::NodeHandle &method_node =
-      isBasicMethod(config.method) ? basic_node : proposed_node;
-  std::string backend_name =
-      isBasicMethod(config.method) ? "legacy_hard_1nn" : "local_normal";
-  method_node.param<std::string>("registration_backend", backend_name,
-                                 backend_name);
-  std::string backend_override;
-  private_node.param<std::string>("registration_backend", backend_override, "");
-  if (!backend_override.empty() && backend_override != "auto") {
-    backend_name = backend_override;
+  std::string experiment_variant_name;
+  if (!private_node.getParam("experiment_variant", experiment_variant_name)) {
+    throw std::runtime_error("private parameter experiment_variant is missing");
   }
-  config.registration_backend = parseRegistrationBackend(backend_name);
+  config.experiment_variant = parseExperimentVariant(experiment_variant_name);
+  config.registration_backend =
+      registrationBackendFor(config.experiment_variant);
+  config.post_registration_policy =
+      postRegistrationPolicyFor(config.experiment_variant);
   if (!private_node.getParam("manifold_path", config.manifold_path) &&
       !common_node.getParam("manifold_path", config.manifold_path)) {
     throw std::runtime_error(
         "online_contact_manifold/common/manifold_path is missing");
   }
 
-  method_node.param<std::string>("exploration_profile",
+  common_node.param<std::string>("exploration_profile",
                                  config.exploration_profile,
                                  config.exploration_profile);
-  method_node.param("observation_duration", config.observation_duration,
+  common_node.param("observation_duration", config.observation_duration,
                     config.observation_duration);
+  common_node.param("post_observation_wait_duration",
+                    config.post_observation_wait_duration,
+                    config.post_observation_wait_duration);
+  common_node.param("insertion_duration", config.direct_insertion_duration,
+                    config.direct_insertion_duration);
+  config.wrench_reference.motion_duration = config.direct_insertion_duration;
   const ros::NodeHandle planner_node(experiment_root, "trajectory/planner");
   planner_node.param("trajectory_start_delay", config.trajectory_start_delay,
                      config.trajectory_start_delay);
@@ -324,85 +344,82 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   common_node.param("max_rotation_correction_deg", max_rotation_degrees,
                     max_rotation_degrees);
   common_node.param("insertion_z", config.insertion_z, config.insertion_z);
-  proposed_node.param("insertion_duration",
-                      config.wrench_reference.motion_duration,
-                      config.wrench_reference.motion_duration);
-  basic_node.param("insertion_duration", config.basic_insertion_duration,
-                   config.basic_insertion_duration);
-
-  std::vector<double> force_velocity_gain{
-      config.wrench_reference.force_velocity_gain.x(),
-      config.wrench_reference.force_velocity_gain.y()};
-  std::vector<double> moment_velocity_gain{
-      config.wrench_reference.moment_velocity_gain.x(),
-      config.wrench_reference.moment_velocity_gain.y(),
-      config.wrench_reference.moment_velocity_gain.z()};
-  std::vector<double> wrench_deadzone(
-      config.wrench_reference.wrench_deadzone.data(),
-      config.wrench_reference.wrench_deadzone.data() + lie::kTaskDof);
-  std::vector<double> wrench_limit(config.wrench_reference.wrench_limit.data(),
-                                   config.wrench_reference.wrench_limit.data() +
-                                       lie::kTaskDof);
-  std::vector<double> max_lateral_speed{
-      config.wrench_reference.max_lateral_speed.x(),
-      config.wrench_reference.max_lateral_speed.y()};
-  std::vector<double> max_angular_speed{
-      config.wrench_reference.max_angular_speed.x(),
-      config.wrench_reference.max_angular_speed.y(),
-      config.wrench_reference.max_angular_speed.z()};
-  std::vector<double> max_lateral_offset{
-      config.wrench_reference.max_lateral_offset.x(),
-      config.wrench_reference.max_lateral_offset.y()};
-  std::vector<double> max_angular_offset_degrees{
-      config.wrench_reference.max_angular_offset.x() / kDegreesToRadians,
-      config.wrench_reference.max_angular_offset.y() / kDegreesToRadians,
-      config.wrench_reference.max_angular_offset.z() / kDegreesToRadians};
-  if (!space_assembly_common::ros_params::readVectorParam(
-          proposed_node, "force_velocity_gain", force_velocity_gain,
-          &force_velocity_gain) ||
-      !space_assembly_common::ros_params::readVectorParam(
-          proposed_node, "moment_velocity_gain", moment_velocity_gain,
-          &moment_velocity_gain) ||
-      !space_assembly_common::ros_params::readVectorParam(
-          proposed_node, "wrench_deadzone", wrench_deadzone,
-          &wrench_deadzone) ||
-      !space_assembly_common::ros_params::readVectorParam(
-          proposed_node, "wrench_limit", wrench_limit, &wrench_limit) ||
-      !space_assembly_common::ros_params::readVectorParam(
-          proposed_node, "max_lateral_speed", max_lateral_speed,
-          &max_lateral_speed) ||
-      !space_assembly_common::ros_params::readVectorParam(
-          proposed_node, "max_angular_speed", max_angular_speed,
-          &max_angular_speed) ||
-      !space_assembly_common::ros_params::readVectorParam(
-          proposed_node, "max_lateral_offset", max_lateral_offset,
-          &max_lateral_offset) ||
-      !space_assembly_common::ros_params::readVectorParam(
-          proposed_node, "max_angular_offset_deg", max_angular_offset_degrees,
-          &max_angular_offset_degrees)) {
-    throw std::runtime_error("online wrench reference vector size is invalid");
+  if (usesWrenchGuidance(config.post_registration_policy)) {
+    std::vector<double> force_velocity_gain{
+        config.wrench_reference.force_velocity_gain.x(),
+        config.wrench_reference.force_velocity_gain.y()};
+    std::vector<double> moment_velocity_gain{
+        config.wrench_reference.moment_velocity_gain.x(),
+        config.wrench_reference.moment_velocity_gain.y(),
+        config.wrench_reference.moment_velocity_gain.z()};
+    std::vector<double> wrench_deadzone(
+        config.wrench_reference.wrench_deadzone.data(),
+        config.wrench_reference.wrench_deadzone.data() + lie::kTaskDof);
+    std::vector<double> wrench_limit(
+        config.wrench_reference.wrench_limit.data(),
+        config.wrench_reference.wrench_limit.data() + lie::kTaskDof);
+    std::vector<double> max_lateral_speed{
+        config.wrench_reference.max_lateral_speed.x(),
+        config.wrench_reference.max_lateral_speed.y()};
+    std::vector<double> max_angular_speed{
+        config.wrench_reference.max_angular_speed.x(),
+        config.wrench_reference.max_angular_speed.y(),
+        config.wrench_reference.max_angular_speed.z()};
+    std::vector<double> max_lateral_offset{
+        config.wrench_reference.max_lateral_offset.x(),
+        config.wrench_reference.max_lateral_offset.y()};
+    std::vector<double> max_angular_offset_degrees{
+        config.wrench_reference.max_angular_offset.x() / kDegreesToRadians,
+        config.wrench_reference.max_angular_offset.y() / kDegreesToRadians,
+        config.wrench_reference.max_angular_offset.z() / kDegreesToRadians};
+    if (!space_assembly_common::ros_params::readVectorParam(
+            wrench_guided_node, "force_velocity_gain", force_velocity_gain,
+            &force_velocity_gain) ||
+        !space_assembly_common::ros_params::readVectorParam(
+            wrench_guided_node, "moment_velocity_gain", moment_velocity_gain,
+            &moment_velocity_gain) ||
+        !space_assembly_common::ros_params::readVectorParam(
+            wrench_guided_node, "wrench_deadzone", wrench_deadzone,
+            &wrench_deadzone) ||
+        !space_assembly_common::ros_params::readVectorParam(
+            wrench_guided_node, "wrench_limit", wrench_limit, &wrench_limit) ||
+        !space_assembly_common::ros_params::readVectorParam(
+            wrench_guided_node, "max_lateral_speed", max_lateral_speed,
+            &max_lateral_speed) ||
+        !space_assembly_common::ros_params::readVectorParam(
+            wrench_guided_node, "max_angular_speed", max_angular_speed,
+            &max_angular_speed) ||
+        !space_assembly_common::ros_params::readVectorParam(
+            wrench_guided_node, "max_lateral_offset", max_lateral_offset,
+            &max_lateral_offset) ||
+        !space_assembly_common::ros_params::readVectorParam(
+            wrench_guided_node, "max_angular_offset_deg",
+            max_angular_offset_degrees, &max_angular_offset_degrees)) {
+      throw std::runtime_error(
+          "online wrench reference vector size is invalid");
+    }
+    config.wrench_reference.force_velocity_gain =
+        Eigen::Map<const Eigen::Vector2d>(force_velocity_gain.data());
+    config.wrench_reference.moment_velocity_gain =
+        Eigen::Map<const Eigen::Vector3d>(moment_velocity_gain.data());
+    config.wrench_reference.wrench_deadzone =
+        Eigen::Map<const lie::Vector6d>(wrench_deadzone.data());
+    config.wrench_reference.wrench_limit =
+        Eigen::Map<const lie::Vector6d>(wrench_limit.data());
+    config.wrench_reference.max_lateral_speed =
+        Eigen::Map<const Eigen::Vector2d>(max_lateral_speed.data());
+    config.wrench_reference.max_angular_speed =
+        Eigen::Map<const Eigen::Vector3d>(max_angular_speed.data());
+    config.wrench_reference.max_lateral_offset =
+        Eigen::Map<const Eigen::Vector2d>(max_lateral_offset.data());
+    config.wrench_reference.max_angular_offset =
+        kDegreesToRadians *
+        Eigen::Map<const Eigen::Vector3d>(max_angular_offset_degrees.data());
+    wrench_guided_node.param("force_sign", config.wrench_reference.force_sign,
+                             config.wrench_reference.force_sign);
+    wrench_guided_node.param("moment_sign", config.wrench_reference.moment_sign,
+                             config.wrench_reference.moment_sign);
   }
-  config.wrench_reference.force_velocity_gain =
-      Eigen::Map<const Eigen::Vector2d>(force_velocity_gain.data());
-  config.wrench_reference.moment_velocity_gain =
-      Eigen::Map<const Eigen::Vector3d>(moment_velocity_gain.data());
-  config.wrench_reference.wrench_deadzone =
-      Eigen::Map<const lie::Vector6d>(wrench_deadzone.data());
-  config.wrench_reference.wrench_limit =
-      Eigen::Map<const lie::Vector6d>(wrench_limit.data());
-  config.wrench_reference.max_lateral_speed =
-      Eigen::Map<const Eigen::Vector2d>(max_lateral_speed.data());
-  config.wrench_reference.max_angular_speed =
-      Eigen::Map<const Eigen::Vector3d>(max_angular_speed.data());
-  config.wrench_reference.max_lateral_offset =
-      Eigen::Map<const Eigen::Vector2d>(max_lateral_offset.data());
-  config.wrench_reference.max_angular_offset =
-      kDegreesToRadians *
-      Eigen::Map<const Eigen::Vector3d>(max_angular_offset_degrees.data());
-  proposed_node.param("force_sign", config.wrench_reference.force_sign,
-                      config.wrench_reference.force_sign);
-  proposed_node.param("moment_sign", config.wrench_reference.moment_sign,
-                      config.wrench_reference.moment_sign);
 
   if (registration_observations <= 0 || registration_iterations <= 0 ||
       minimum_registration_observations <= 0 || knn_neighbors <= 0 ||
@@ -448,6 +465,7 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
       config.exploration_duration <= 0.0 ||
       config.observation_duration <= 0.0 ||
       config.observation_duration > config.exploration_duration ||
+      config.post_observation_wait_duration < 0.0 ||
       config.min_observation_force_norm <= 0.0 ||
       config.max_observation_force_norm < config.min_observation_force_norm ||
       config.dedup_translation <= 0.0 || config.dedup_rotation <= 0.0 ||
@@ -456,7 +474,7 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
       config.minimum_translation_coverage <= 0.0 ||
       config.minimum_rotation_coverage <= 0.0 ||
       config.wrench_reference.motion_duration <= 0.0 ||
-      config.basic_insertion_duration <= 0.0 ||
+      config.direct_insertion_duration <= 0.0 ||
       config.correction.alpha <= 0.0 || config.correction.alpha > 1.0 ||
       config.correction.max_translation < 0.0 ||
       config.correction.max_rotation < 0.0) {
@@ -477,6 +495,13 @@ struct OnlineContactPoint {
   std::uint64_t source_frame_number = 0U;
   ros::Time robot_pose_source_stamp;
   Eigen::Matrix4d transform_base_male = Eigen::Matrix4d::Identity();
+};
+
+struct TimedCorrectionResult {
+  EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+
+  estimation::CorrectionResult correction;
+  double compute_time = 0.0;
 };
 
 ObservationSetMetrics
@@ -522,9 +547,11 @@ public:
     loadParameters();
     manifold_ = std::make_unique<estimation::ContactManifold>(
         estimation::ContactManifold::loadCsv(config_.manifold_path));
-    wrench_reference_generator_ =
-        std::make_unique<estimation::WrenchReferenceGenerator>(
-            config_.wrench_reference);
+    if (usesWrenchGuidance(config_.post_registration_policy)) {
+      wrench_reference_generator_ =
+          std::make_unique<estimation::WrenchReferenceGenerator>(
+              config_.wrench_reference);
+    }
 
     ros::NodeHandle public_node(interface_namespace_);
     state_subscriber_ = node_handle_.subscribe(
@@ -559,14 +586,20 @@ public:
                     << config_.manifold_path);
   }
 
-  ~ContactManifoldTaskNode() { writeOnlineContactDatasets("shutdown"); }
+  ~ContactManifoldTaskNode() {
+    // 正常退出时显式撤销WGC在线参考，避免下一轮实验继承通道屏蔽状态。
+    publishInactiveReference(registration_completed_);
+    ros::WallDuration(0.05).sleep();
+    writeOnlineContactDatasets("shutdown");
+  }
 
 private:
   enum class Phase {
     kWaiting,
     kApproach,
     kExplore,
-    kBasicInsert,
+    kRegister,
+    kDirectInsert,
     kGuide,
     kHold,
     kFailed
@@ -608,10 +641,9 @@ private:
             &detail)) {
       throw std::runtime_error("contact_manifold_task: " + detail);
     }
-    transform_base_taught_female_ =
-        runtime_manifold::deriveBaseFemaleTransform(
-            transform_base_aligned_attachment,
-            docking_interface_.transform_attachment_male);
+    transform_base_taught_female_ = runtime_manifold::deriveBaseFemaleTransform(
+        transform_base_aligned_attachment,
+        docking_interface_.transform_attachment_male);
     config_ = loadTaskConfig(private_node_handle_, experiment_node);
     std::string requested_bias_id;
     private_node_handle_.param<std::string>("bias_id", requested_bias_id, "");
@@ -627,8 +659,11 @@ private:
     const lie::Vector6d initial_female_error = lie::logTransform(
         transform_base_taught_female_.inverse() * transform_base_female_);
     ROS_INFO_STREAM(
-        "contact_manifold_task: method="
-        << taskMethodName(config_.method) << ", registration_backend="
+        "contact_manifold_task: experiment_variant="
+        << experimentVariantName(config_.experiment_variant)
+        << ", post_registration_policy="
+        << postRegistrationPolicyName(config_.post_registration_policy)
+        << ", registration_backend="
         << registrationBackendName(config_.registration_backend)
         << ", benchmark bias=" << bias_id_
         << ", initial_female_error=" << initial_female_error.transpose());
@@ -639,6 +674,7 @@ private:
         transformations::transformFromFrankaArray(message->O_T_EE);
     latest_transform_base_attachment_ = tcp_frame::transformBaseTcp(
         transform_base_ee, robot_profile_.tcp.transform_ee_tcp);
+    latest_state_wall_time_ = ros::WallTime::now();
     has_state_ = true;
   }
 
@@ -666,10 +702,19 @@ private:
       startApproach();
       return;
     }
-    if (phase_ == Phase::kBasicInsert) {
-      if (ros::WallTime::now() >= basic_insertion_end_time_) {
+    if (phase_ == Phase::kDirectInsert) {
+      if (ros::WallTime::now() >= direct_insertion_end_time_) {
         setPhase(Phase::kHold);
+        publishInactiveReference(true);
       }
+      return;
+    }
+    if (phase_ == Phase::kRegister) {
+      finishRegistration();
+      return;
+    }
+    if (phase_ == Phase::kGuide) {
+      updateWrenchGuidance(ros::WallTime::now(), last_guidance_source_frame_);
       return;
     }
     if (phase_ != Phase::kExplore || registration_started_) {
@@ -684,7 +729,7 @@ private:
       return;
     }
     registration_started_ = true;
-    runRegistration();
+    startRegistration();
   }
 
   void startApproach() {
@@ -697,8 +742,8 @@ private:
     command.bias_id = bias_id_;
     command.hold_last_point = true;
     command_publisher_.publish(command);
-    publishInactiveReference();
     setPhase(Phase::kApproach);
+    publishInactiveReference();
   }
 
   void
@@ -723,8 +768,8 @@ private:
     if (phase_ == Phase::kApproach) {
       startExploration();
     }
-    if (phase_ == Phase::kBasicInsert || phase_ == Phase::kGuide ||
-        phase_ == Phase::kHold) {
+    if (phase_ == Phase::kRegister || phase_ == Phase::kDirectInsert ||
+        phase_ == Phase::kGuide || phase_ == Phase::kHold) {
       appendOnlineContactPoint(*message, false);
       return;
     }
@@ -756,6 +801,7 @@ private:
 
   void startExploration() {
     observations_.clear();
+    processed_observations_.clear();
     selected_observations_.clear();
     online_spiral_contact_points_.clear();
     online_combined_contact_points_.clear();
@@ -763,8 +809,11 @@ private:
     seen_online_robot_pose_identities_.clear();
     unique_observation_count_ = 0U;
     registration_compute_time_ = 0.0;
+    registration_result_ = estimation::CorrectionResult{};
     has_last_contact_source_frame_ = false;
     registration_started_ = false;
+    registration_result_ready_ = false;
+    registration_completed_ = false;
 
     space_assembly_msgs::TrajectoryCommand command;
     command.header.stamp = ros::Time::now();
@@ -776,7 +825,6 @@ private:
     command.spiral_episode_count = 1U;
     command.hold_last_point = true;
     command_publisher_.publish(command);
-    publishInactiveReference();
 
     double observation_start_delay =
         config_.trajectory_start_delay + config_.contact_establish_duration;
@@ -794,13 +842,14 @@ private:
     exploration_start_time_ =
         ros::WallTime::now() + ros::WallDuration(observation_start_delay);
     setPhase(Phase::kExplore);
-    ROS_INFO_STREAM("contact_manifold_task: method="
-                    << taskMethodName(config_.method) << ", backend="
-                    << registrationBackendName(config_.registration_backend)
-                    << " uses `" << config_.exploration_profile << "` for "
-                    << config_.observation_duration
-                    << " s, observation window starts in "
-                    << observation_start_delay << " s");
+    publishInactiveReference();
+    ROS_INFO_STREAM(
+        "contact_manifold_task: experiment_variant="
+        << experimentVariantName(config_.experiment_variant)
+        << ", backend=" << registrationBackendName(config_.registration_backend)
+        << " uses `" << config_.exploration_profile << "` for "
+        << config_.observation_duration << " s, observation window starts in "
+        << observation_start_delay << " s");
   }
 
   bool observationSetReady(const ObservationSetMetrics &metrics) const {
@@ -814,29 +863,28 @@ private:
            metrics.rotation_coverage >= config_.minimum_rotation_coverage;
   }
 
-  void runRegistration() {
-    const estimation::TransformVector processed_observations =
+  void startRegistration() {
+    // 恢复窗口从冻结观测的绝对时刻开始，不能随后端预处理耗时漂移。
+    registration_action_earliest_time_ =
+        exploration_start_time_ +
+        ros::WallDuration(config_.observation_duration +
+                          config_.post_observation_wait_duration);
+    processed_observations_ =
         isLocalNormalBackend(config_.registration_backend)
             ? estimation::filterObservationsByPoseChange(
                   observations_, config_.dedup_translation,
                   config_.dedup_rotation)
             : observations_;
-    const ObservationSetMetrics metrics =
-        observationSetMetrics(processed_observations);
-    unique_observation_count_ = metrics.unique_count;
+    registration_metrics_ = observationSetMetrics(processed_observations_);
+    unique_observation_count_ = registration_metrics_.unique_count;
     if (isLocalNormalBackend(config_.registration_backend)) {
       // 新后端使用位姿阈值去重后的全部有效观测，不再人为限制固定点数。
-      selected_observations_ = processed_observations;
+      selected_observations_ = processed_observations_;
     } else {
-      // 旧后端完整保留原实验定义：basic时间均匀60点，proposed覆盖选择60点。
-      selected_observations_ =
-          isBasicMethod(config_.method)
-              ? estimation::selectTemporalObservations(
-                    processed_observations, config_.registration_observations)
-              : estimation::selectCoverageObservations(
-                    processed_observations, config_.registration_observations,
-                    config_.coverage_translation_scale,
-                    config_.coverage_rotation_scale);
+      // Hard-NN后端固定使用覆盖采样60点，不再由后续是否启用WGC隐式改变。
+      selected_observations_ = estimation::selectCoverageObservations(
+          processed_observations_, config_.registration_observations,
+          config_.coverage_translation_scale, config_.coverage_rotation_scale);
     }
     const std::size_t required_count =
         isLocalNormalBackend(config_.registration_backend)
@@ -846,74 +894,145 @@ private:
         isLocalNormalBackend(config_.registration_backend)
             ? selected_observations_.size() >= required_count
             : selected_observations_.size() == required_count;
-    if (!selection_count_ready || !observationSetReady(metrics)) {
+    if (!selection_count_ready || !observationSetReady(registration_metrics_)) {
       ROS_ERROR_STREAM(
           "contact_manifold_task: "
-          << taskMethodName(config_.method) << " probe produced "
-          << observations_.size() << " raw / " << unique_observation_count_
-          << " processed observations; backend="
+          << experimentVariantName(config_.experiment_variant)
+          << " probe produced " << observations_.size() << " raw / "
+          << unique_observation_count_ << " processed observations; backend="
           << registrationBackendName(config_.registration_backend) << ", "
           << required_count << " are required, translation coverage="
-          << 1000.0 * metrics.translation_coverage << "/"
+          << 1000.0 * registration_metrics_.translation_coverage << "/"
           << 1000.0 * config_.minimum_translation_coverage
           << " mm, rotation coverage="
-          << metrics.rotation_coverage / kDegreesToRadians << "/"
+          << registration_metrics_.rotation_coverage / kDegreesToRadians << "/"
           << config_.minimum_rotation_coverage / kDegreesToRadians << " deg");
       setPhase(Phase::kFailed);
       publishInactiveReference(true);
       return;
     }
 
-    const auto registration_start = std::chrono::steady_clock::now();
+    setPhase(Phase::kRegister);
+    publishInactiveReference();
+
+    const estimation::TransformVector selected_observations =
+        selected_observations_;
+    const Eigen::Matrix4d initial_transform_base_female =
+        transform_base_female_;
+    const estimation::ContactManifold *const manifold = manifold_.get();
+    const RegistrationBackend backend = config_.registration_backend;
+    const estimation::RegistrationOptions registration_options =
+        config_.registration;
+    const estimation::LocalNormalRegistrationOptions local_normal_options =
+        config_.local_normal_registration;
+    const estimation::CorrectionOptions correction_options = config_.correction;
     try {
-      registration_result_ =
-          isLocalNormalBackend(config_.registration_backend)
-              ? estimation::correctFemalePoseLocalNormal(
-                    selected_observations_, transform_base_female_, *manifold_,
-                    config_.local_normal_registration, config_.correction)
-              : estimation::correctFemalePose(
-                    selected_observations_, transform_base_female_, *manifold_,
-                    config_.registration, config_.correction);
+      registration_future_ = std::async(
+          std::launch::async,
+          [selected_observations, initial_transform_base_female, manifold,
+           backend, registration_options, local_normal_options,
+           correction_options]() -> TimedCorrectionResult {
+            const auto start = std::chrono::steady_clock::now();
+            TimedCorrectionResult timed_result;
+            timed_result.correction =
+                isLocalNormalBackend(backend)
+                    ? estimation::correctFemalePoseLocalNormal(
+                          selected_observations, initial_transform_base_female,
+                          *manifold, local_normal_options, correction_options)
+                    : estimation::correctFemalePose(
+                          selected_observations, initial_transform_base_female,
+                          *manifold, registration_options, correction_options);
+            timed_result.compute_time =
+                std::chrono::duration<double>(std::chrono::steady_clock::now() -
+                                              start)
+                    .count();
+            return timed_result;
+          });
     } catch (const std::exception &error) {
-      registration_compute_time_ =
-          std::chrono::duration<double>(std::chrono::steady_clock::now() -
-                                        registration_start)
-              .count();
-      ROS_ERROR_STREAM("contact_manifold_task: registration failed safely: "
-                       << error.what());
-      setPhase(Phase::kFailed);
-      publishInactiveReference();
-      return;
-    }
-    registration_compute_time_ =
-        std::chrono::duration<double>(std::chrono::steady_clock::now() -
-                                      registration_start)
-            .count();
-    const estimation::CorrectionResult &result = registration_result_;
-    if (!result.registration.sufficient_quality) {
       ROS_ERROR_STREAM(
-          "contact_manifold_task: local-normal registration rejected because "
-          "only "
-          << result.registration.inlier_observation_count << "/"
-          << selected_observations_.size()
-          << " observations passed quality and robust gates; no correction "
-             "was applied");
+          "contact_manifold_task: failed to start registration worker: "
+          << error.what());
       setPhase(Phase::kFailed);
       publishInactiveReference(true);
       return;
     }
+    ROS_INFO_STREAM("contact_manifold_task: frozen "
+                    << selected_observations_.size()
+                    << " observations; registration runs "
+                       "in the background during the "
+                    << config_.post_observation_wait_duration
+                    << " s shared recovery window");
+  }
+
+  void finishRegistration() {
+    if (!registration_result_ready_) {
+      if (!registration_future_.valid()) {
+        ROS_ERROR("contact_manifold_task: registration future is invalid");
+        setPhase(Phase::kFailed);
+        publishInactiveReference(true);
+        return;
+      }
+      if (registration_future_.wait_for(std::chrono::seconds(0)) !=
+          std::future_status::ready) {
+        if (ros::WallTime::now() >= registration_action_earliest_time_) {
+          ROS_WARN_STREAM_THROTTLE(
+              1.0, "contact_manifold_task: registration exceeded the shared "
+                   "recovery window; holding until the result is ready");
+        }
+        return;
+      }
+      try {
+        TimedCorrectionResult timed_result = registration_future_.get();
+        registration_result_ = std::move(timed_result.correction);
+        registration_compute_time_ = timed_result.compute_time;
+        registration_result_ready_ = true;
+      } catch (const std::exception &error) {
+        ROS_ERROR_STREAM("contact_manifold_task: registration failed safely: "
+                         << error.what());
+        setPhase(Phase::kFailed);
+        publishInactiveReference(true);
+        return;
+      }
+
+      if (!registration_result_.registration.sufficient_quality) {
+        ROS_ERROR_STREAM(
+            "contact_manifold_task: local-normal registration rejected "
+            "because only "
+            << registration_result_.registration.inlier_observation_count << "/"
+            << selected_observations_.size()
+            << " observations passed quality and robust gates; no correction "
+               "was applied");
+        setPhase(Phase::kFailed);
+        publishInactiveReference(true);
+        return;
+      }
+    }
+
+    if (ros::WallTime::now() < registration_action_earliest_time_) {
+      return;
+    }
+    if (!has_state_ || latest_state_wall_time_.isZero() ||
+        (ros::WallTime::now() - latest_state_wall_time_).toSec() >
+            kMaxFreshStateAge) {
+      ROS_WARN_STREAM_THROTTLE(
+          1.0, "contact_manifold_task: registration is ready but the latest "
+               "robot state is stale; holding before the follow-up action");
+      return;
+    }
+
+    const estimation::CorrectionResult &result = registration_result_;
     transform_base_female_ = result.corrected_transform_base_female;
+    registration_completed_ = true;
 
     ROS_INFO_STREAM(
-        "contact_manifold_task: registration method="
-        << taskMethodName(config_.method) << ", raw=" << observations_.size()
-        << ", backend=" << result.registration.backend
-        << ", processed=" << unique_observation_count_
-        << ", selected=" << selected_observations_.size()
-        << ", translation_coverage=" << 1000.0 * metrics.translation_coverage
-        << " mm"
+        "contact_manifold_task: registration experiment_variant="
+        << experimentVariantName(config_.experiment_variant) << ", raw="
+        << observations_.size() << ", backend=" << result.registration.backend
+        << ", processed=" << unique_observation_count_ << ", selected="
+        << selected_observations_.size() << ", translation_coverage="
+        << 1000.0 * registration_metrics_.translation_coverage << " mm"
         << ", rotation_coverage="
-        << metrics.rotation_coverage / kDegreesToRadians << " deg"
+        << registration_metrics_.rotation_coverage / kDegreesToRadians << " deg"
         << ", iterations=" << result.registration.iterations
         << ", mean_distance=" << result.registration.mean_projection_distance
         << ", loss=" << result.registration.robust_loss_initial << "->"
@@ -926,8 +1045,8 @@ private:
         << ", raw_delta=" << result.raw_delta.transpose()
         << ", applied_delta=" << result.applied_delta.transpose());
 
-    if (isBasicMethod(config_.method)) {
-      startBasicInsertion();
+    if (!usesWrenchGuidance(config_.post_registration_policy)) {
+      startDirectInsertion();
       return;
     }
 
@@ -938,25 +1057,27 @@ private:
                                        transform_base_reference_male,
                                        malePose(0.0, 0.0, config_.insertion_z));
     last_reference_sample_ =
-        wrench_reference_generator_->update(0.0, lie::Vector6d::Zero());
+        wrench_reference_generator_->update(0.0, 0.0, lie::Vector6d::Zero());
     ++reference_generation_;
     if (reference_generation_ == 0U) {
       ++reference_generation_;
     }
     has_last_guidance_source_frame_ = false;
     has_last_guidance_time_ = false;
+    has_latest_guidance_wrench_ = false;
+    guidance_start_time_ = ros::WallTime::now();
     setPhase(Phase::kGuide);
     publishReference(0U);
   }
 
-  void startBasicInsertion() {
+  void startDirectInsertion() {
     const Eigen::Matrix4d inserted_male =
         malePose(0.0, 0.0, config_.insertion_z);
 
     space_assembly_msgs::TrajectoryCommand command;
     command.header.stamp = ros::Time::now();
     command.header.frame_id = robot_profile_.base_frame_id;
-    command.command_id = "basic_direct_insert";
+    command.command_id = "cmr_direct_insert";
     command.mode = space_assembly_msgs::TrajectoryCommand::MODE_MULTI_CARTESIAN;
     command.target_type =
         space_assembly_msgs::TrajectoryCommand::TARGET_TYPE_ABSOLUTE;
@@ -969,16 +1090,16 @@ private:
       command.waypoints.push_back(waypoint);
     };
     append_waypoint(attachmentTarget(transform_base_female_, inserted_male),
-                    config_.basic_insertion_duration);
+                    config_.direct_insertion_duration);
     command_publisher_.publish(command);
-    basic_insertion_end_time_ =
+    direct_insertion_end_time_ =
         ros::WallTime::now() +
         ros::WallDuration(config_.trajectory_start_delay +
-                          config_.basic_insertion_duration);
-    setPhase(Phase::kBasicInsert);
+                          config_.direct_insertion_duration);
+    setPhase(Phase::kDirectInsert);
     publishInactiveReference(true);
     ROS_INFO_STREAM("contact_manifold_task: "
-                    << taskMethodName(config_.method)
+                    << experimentVariantName(config_.experiment_variant)
                     << " follows registration with direct compliant insertion");
   }
 
@@ -1015,29 +1136,52 @@ private:
             transform_reference_male_actual_male, wrench_actual_male);
 
     const ros::WallTime now = ros::WallTime::now();
-    const double dt = has_last_guidance_time_
-                          ? std::clamp((now - last_guidance_time_).toSec(), 0.0,
-                                       kMaxWrenchUpdateInterval)
-                          : 0.0;
+    latest_guidance_wrench_reference_male_ = wrench_reference_male;
+    latest_guidance_wrench_time_ = now;
+    has_latest_guidance_wrench_ = true;
+    updateWrenchGuidance(now, message->source_frame_number);
+  }
+
+  void updateWrenchGuidance(const ros::WallTime &now,
+                            std::uint64_t source_frame_number) {
+    if (phase_ != Phase::kGuide || guidance_start_time_.isZero()) {
+      return;
+    }
+    const double raw_dt =
+        has_last_guidance_time_
+            ? std::max(0.0, (now - last_guidance_time_).toSec())
+            : 0.0;
+    const double wrench_integration_dt =
+        std::min(raw_dt, kMaxWrenchUpdateInterval);
+    const bool wrench_fresh = has_latest_guidance_wrench_ &&
+                              !latest_guidance_wrench_time_.isZero() &&
+                              (now - latest_guidance_wrench_time_).toSec() <=
+                                  kMaxWrenchUpdateInterval;
+    const lie::Vector6d wrench_reference_male =
+        wrench_fresh ? latest_guidance_wrench_reference_male_
+                     : lie::Vector6d::Zero();
+    const double motion_elapsed =
+        std::max(0.0, (now - guidance_start_time_).toSec());
     last_guidance_time_ = now;
     has_last_guidance_time_ = true;
-    last_reference_sample_ =
-        wrench_reference_generator_->update(dt, wrench_reference_male);
+    last_reference_sample_ = wrench_reference_generator_->update(
+        wrench_integration_dt, motion_elapsed, wrench_reference_male);
     if (last_reference_sample_.motion_finished) {
       last_reference_sample_.reference_male_body_twist.setZero();
-    }
-    publishReference(message->source_frame_number);
-    if (last_reference_sample_.motion_finished) {
       setPhase(Phase::kHold);
+    }
+    publishReference(source_frame_number);
+    if (last_reference_sample_.motion_finished) {
       ROS_INFO("contact_manifold_task: wrench-guided insertion finished; "
                "holding the final online reference");
     }
   }
 
-  void appendOnlineContactPoint(
-      const space_assembly_msgs::ContactState &message,
-      bool spiral_observation) {
-    if (!message.valid || !message.in_contact || message.header.stamp.isZero() ||
+  void
+  appendOnlineContactPoint(const space_assembly_msgs::ContactState &message,
+                           bool spiral_observation) {
+    if (!message.valid || !message.in_contact ||
+        message.header.stamp.isZero() ||
         message.paired_tcp_pose.header.stamp.isZero() ||
         message.paired_tcp_pose.header.frame_id !=
             robot_profile_.base_frame_id ||
@@ -1046,16 +1190,17 @@ private:
       return;
     }
 
-    const auto contact_identity = std::make_tuple(
-        message.header.stamp.sec, message.header.stamp.nsec,
-        message.source_frame_number);
+    const auto contact_identity =
+        std::make_tuple(message.header.stamp.sec, message.header.stamp.nsec,
+                        message.source_frame_number);
     if (!seen_online_contact_identities_.insert(contact_identity).second) {
       return;
     }
     const auto robot_pose_identity =
         std::make_pair(message.paired_tcp_pose.header.stamp.sec,
                        message.paired_tcp_pose.header.stamp.nsec);
-    if (!seen_online_robot_pose_identities_.insert(robot_pose_identity).second) {
+    if (!seen_online_robot_pose_identities_.insert(robot_pose_identity)
+             .second) {
       return;
     }
 
@@ -1075,9 +1220,9 @@ private:
     online_combined_contact_points_.push_back(std::move(point));
   }
 
-  bool writeOnlineContactCsv(
-      const std::string &path,
-      const std::vector<OnlineContactPoint> &points) const {
+  bool
+  writeOnlineContactCsv(const std::string &path,
+                        const std::vector<OnlineContactPoint> &points) const {
     const std::string temporary_path = path + ".tmp";
     std::ofstream stream(temporary_path, std::ios::out | std::ios::trunc);
     if (!stream) {
@@ -1107,6 +1252,38 @@ private:
     return true;
   }
 
+  bool writeRegistrationObservationCsv(
+      const std::string &path,
+      const estimation::TransformVector &observations) const {
+    const std::string temporary_path = path + ".tmp";
+    std::ofstream stream(temporary_path, std::ios::out | std::ios::trunc);
+    if (!stream) {
+      ROS_ERROR_STREAM("contact_manifold_task: failed to open "
+                       << temporary_path);
+      return false;
+    }
+    stream << "index,xi_x,xi_y,xi_z,xi_rx,xi_ry,xi_rz\n";
+    stream << std::fixed << std::setprecision(9);
+    const Eigen::Matrix4d transform_female_base =
+        transform_base_taught_female_.inverse();
+    for (std::size_t index = 0U; index < observations.size(); ++index) {
+      const lie::Vector6d coordinates =
+          lie::logTransform(transform_female_base * observations[index]);
+      stream << index;
+      for (Eigen::Index axis = 0; axis < coordinates.size(); ++axis) {
+        stream << ',' << coordinates[axis];
+      }
+      stream << '\n';
+    }
+    stream.close();
+    if (!stream || std::rename(temporary_path.c_str(), path.c_str()) != 0) {
+      ROS_ERROR_STREAM("contact_manifold_task: failed to finalize " << path);
+      std::remove(temporary_path.c_str());
+      return false;
+    }
+    return true;
+  }
+
   static const char *phaseName(Phase phase) {
     switch (phase) {
     case Phase::kWaiting:
@@ -1115,8 +1292,10 @@ private:
       return "approach";
     case Phase::kExplore:
       return "explore";
-    case Phase::kBasicInsert:
-      return "basic_direct_insert";
+    case Phase::kRegister:
+      return "register";
+    case Phase::kDirectInsert:
+      return "direct_insert";
     case Phase::kGuide:
       return "wrench_guide";
     case Phase::kHold:
@@ -1138,20 +1317,31 @@ private:
       return false;
     }
     stream << std::setprecision(17);
-    stream << "schema_version: 1\n";
+    stream << "schema_version: 2\n";
     stream << "coordinate: lambda_fm\n";
     stream << "csv_columns: legacy_xi_alias_lambda_fm\n";
     stream << "coordinate_convention: taught_alignment_is_identity\n";
     stream << "sample_rule: valid_frame_matched_in_contact_force_gated_"
               "unique_source_and_robot_pose\n";
-    stream << "followup_phases: [basic_direct_insert, wrench_guide, hold]\n";
+    stream << "followup_phases: "
+           << (usesWrenchGuidance(config_.post_registration_policy)
+                   ? "[register, wrench_guide, hold]\n"
+                   : "[register, direct_insert, hold]\n");
     stream << "spiral_data: online_spiral_contact_data.csv\n";
     stream << "spiral_plus_followup_data: "
               "online_spiral_plus_followup_contact_data.csv\n";
-    stream << "spiral_contact_points: "
-           << online_spiral_contact_points_.size() << '\n';
-    stream << "registration_raw_observations: " << observations_.size()
+    stream << "registration_raw_data: registration_raw_observations.csv\n";
+    stream << "registration_processed_data: "
+              "registration_processed_observations.csv\n";
+    stream << "registration_selected_data: "
+              "registration_selected_observations.csv\n";
+    stream << "spiral_contact_points: " << online_spiral_contact_points_.size()
            << '\n';
+    stream << "registration_raw_observations: " << observations_.size() << '\n';
+    stream << "registration_processed_observations: "
+           << processed_observations_.size() << '\n';
+    stream << "registration_selected_observations: "
+           << selected_observations_.size() << '\n';
     stream << "spiral_plus_followup_contact_points: "
            << online_combined_contact_points_.size() << '\n';
     stream << "followup_contact_points: "
@@ -1160,10 +1350,24 @@ private:
            << '\n';
     stream << "force_norm_min: " << config_.min_observation_force_norm << '\n';
     stream << "force_norm_max: " << config_.max_observation_force_norm << '\n';
-    stream << "method: " << taskMethodName(config_.method) << '\n';
+    stream << "experiment_variant: "
+           << experimentVariantName(config_.experiment_variant) << '\n';
+    stream << "post_registration_policy: "
+           << postRegistrationPolicyName(config_.post_registration_policy)
+           << '\n';
     stream << "registration_backend: "
            << registrationBackendName(config_.registration_backend) << '\n';
     stream << "bias_id: " << bias_id_ << '\n';
+    stream << "manifold_path: " << config_.manifold_path << '\n';
+    stream << "manifold_source_samples: " << manifold_->sourceSampleCount()
+           << '\n';
+    stream << "manifold_unique_poses: " << manifold_->size() << '\n';
+    stream << "exploration_profile: " << config_.exploration_profile << '\n';
+    stream << "observation_duration: " << config_.observation_duration << '\n';
+    stream << "post_observation_wait_duration: "
+           << config_.post_observation_wait_duration << '\n';
+    stream << "followup_motion_duration: " << config_.direct_insertion_duration
+           << '\n';
     stream << "task_phase: " << phaseName(phase_) << '\n';
     stream << "write_reason: " << reason << '\n';
     stream.close();
@@ -1188,17 +1392,33 @@ private:
     const std::string combined_path = recording_output_directory_ +
                                       "/online_spiral_plus_followup_contact_"
                                       "data.csv";
+    const std::string registration_raw_path =
+        recording_output_directory_ + "/registration_raw_observations.csv";
+    const std::string registration_processed_path =
+        recording_output_directory_ + "/registration_processed_"
+                                      "observations.csv";
+    const std::string registration_selected_path = recording_output_directory_ +
+                                                   "/registration_selected_"
+                                                   "observations.csv";
     const bool spiral_written =
         writeOnlineContactCsv(spiral_path, online_spiral_contact_points_);
     const bool combined_written =
         writeOnlineContactCsv(combined_path, online_combined_contact_points_);
+    const bool registration_raw_written =
+        writeRegistrationObservationCsv(registration_raw_path, observations_);
+    const bool registration_processed_written = writeRegistrationObservationCsv(
+        registration_processed_path, processed_observations_);
+    const bool registration_selected_written = writeRegistrationObservationCsv(
+        registration_selected_path, selected_observations_);
     const bool metadata_written = writeOnlineContactMetadata(reason);
-    if (spiral_written && combined_written && metadata_written) {
+    if (spiral_written && combined_written && registration_raw_written &&
+        registration_processed_written && registration_selected_written &&
+        metadata_written) {
       ROS_INFO_STREAM("contact_manifold_task: wrote "
-                      << online_spiral_contact_points_.size()
-                      << " spiral and "
+                      << online_spiral_contact_points_.size() << " spiral and "
                       << online_combined_contact_points_.size()
-                      << " spiral-plus-followup contact points to "
+                      << " spiral-plus-followup contact points plus exact "
+                         "raw/processed/selected registration inputs to "
                       << recording_output_directory_);
     }
   }
@@ -1212,7 +1432,10 @@ private:
 
   void fillRegistrationDiagnostics(
       space_assembly_msgs::ContactManifoldReference *message) const {
-    message->registration_backend = registration_result_.registration.backend;
+    message->registration_backend =
+        registration_result_ready_
+            ? registration_result_.registration.backend
+            : registrationBackendName(config_.registration_backend);
     message->raw_observation_count =
         static_cast<std::uint32_t>(observations_.size());
     message->unique_observation_count =
@@ -1250,7 +1473,10 @@ private:
     space_assembly_msgs::ContactManifoldReference message;
     message.header.stamp = ros::Time::now();
     message.header.frame_id = robot_profile_.base_frame_id;
-    message.method = taskMethodName(config_.method);
+    message.method = experimentVariantName(config_.experiment_variant);
+    message.experiment_variant = message.method;
+    message.registration_completed = registration_completed_;
+    message.task_phase = phaseName(phase_);
     message.registration_backend =
         registrationBackendName(config_.registration_backend);
     message.generation = reference_generation_;
@@ -1272,7 +1498,10 @@ private:
     space_assembly_msgs::ContactManifoldReference message;
     message.header.stamp = ros::Time::now();
     message.header.frame_id = robot_profile_.base_frame_id;
-    message.method = taskMethodName(config_.method);
+    message.method = experimentVariantName(config_.experiment_variant);
+    message.experiment_variant = message.method;
+    message.registration_completed = registration_completed_;
+    message.task_phase = phaseName(phase_);
     message.registration_backend =
         registrationBackendName(config_.registration_backend);
     message.generation = reference_generation_;
@@ -1325,6 +1554,7 @@ private:
   Eigen::Matrix4d latest_transform_base_attachment_ =
       Eigen::Matrix4d::Identity();
   estimation::TransformVector observations_;
+  estimation::TransformVector processed_observations_;
   estimation::TransformVector selected_observations_;
   std::vector<OnlineContactPoint> online_spiral_contact_points_;
   std::vector<OnlineContactPoint> online_combined_contact_points_;
@@ -1333,7 +1563,10 @@ private:
   std::set<std::pair<std::uint32_t, std::uint32_t>>
       seen_online_robot_pose_identities_;
   estimation::CorrectionResult registration_result_;
+  ObservationSetMetrics registration_metrics_;
+  std::future<TimedCorrectionResult> registration_future_;
   estimation::WrenchReferenceSample last_reference_sample_;
+  lie::Vector6d latest_guidance_wrench_reference_male_ = lie::Vector6d::Zero();
   std::size_t unique_observation_count_ = 0U;
   double registration_compute_time_ = 0.0;
   std::uint64_t last_contact_source_frame_ = 0U;
@@ -1342,12 +1575,19 @@ private:
   bool has_last_contact_source_frame_ = false;
   bool has_last_guidance_source_frame_ = false;
   bool has_last_guidance_time_ = false;
+  bool has_latest_guidance_wrench_ = false;
   bool registration_started_ = false;
+  bool registration_result_ready_ = false;
+  bool registration_completed_ = false;
   bool has_state_ = false;
   Phase phase_ = Phase::kWaiting;
   ros::WallTime exploration_start_time_;
-  ros::WallTime basic_insertion_end_time_;
+  ros::WallTime registration_action_earliest_time_;
+  ros::WallTime direct_insertion_end_time_;
   ros::WallTime last_guidance_time_;
+  ros::WallTime latest_guidance_wrench_time_;
+  ros::WallTime guidance_start_time_;
+  ros::WallTime latest_state_wall_time_;
   ros::Subscriber state_subscriber_;
   ros::Subscriber contact_subscriber_;
   ros::Subscriber wrench_subscriber_;

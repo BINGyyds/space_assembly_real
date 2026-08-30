@@ -51,6 +51,7 @@ public:
             const space_assembly_common::InterfaceNames &interface_names,
             const TrajectoryValidationLimits &validation_limits);
   void starting() noexcept;
+  void discardActiveTrajectory() noexcept;
 
   TrajectorySelection
   select(const TrajectorySteadyClock::time_point &steady_now,

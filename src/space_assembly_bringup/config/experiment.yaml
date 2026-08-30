@@ -193,7 +193,7 @@ trajectory:
         center_jitter_ratio: 0.0
 
     # 在线单次配准探测：首次接触位姿即为probe原点，不重复预接近/接近；
-    # proposed与basic共用同一条20 s两阶段轨迹，断触期间暂停取样，
+    # 三个CMR变体共用同一条20 s两阶段轨迹，断触期间暂停取样，
     # 恢复接触后继续累计有效观测。
     online_contact_probe:
       mode: spiral_exploration
@@ -255,12 +255,17 @@ offline_contact_manifold:
   max_contact_samples: 20000
 
 # 3.2 在线配准任务
-# 初始female位姿直接复用benchmark的Bxx相机偏差。启动时以method选择
-# proposed或basic；两者共用20 s在线探索轨迹与观测窗口。
+# 初始female位姿直接复用benchmark的Bxx相机偏差。正式入口将实验变体唯一映射为：
+# Hard-NN CMR、NR-CMR或NR-CMR+WGC，禁止自由拼接算法和后续策略。
 online_contact_manifold:
   common:
-    # 两种任务方法和两个配准后端使用同一个离线流形与修正约束。
+    # 三种CMR系统严格共用离线流形、探索、观测窗和修正约束。
     manifold_path: /home/developer/catkin_ws/src/space_assembly_estimation/lib/offline_data.csv
+    exploration_profile: online_contact_probe
+    observation_duration: 20.0
+    # 观测结束后统一等待现有3+3+1 s恢复段，同时在后台完成配准。
+    post_observation_wait_duration: 7.0
+    insertion_duration: 5.0
     correction_alpha: 1.0
     # 窗口结束时所有方法都必须同时满足唯一点数和SE(3)覆盖范围。
     minimum_translation_coverage: 0.005
@@ -270,10 +275,10 @@ online_contact_manifold:
     max_rotation_correction_deg: 2.0
     insertion_z: 0.0
 
-  # 配准后端与配准后的任务动作相互独立，便于只替换配准算法做真机消融。
+  # Hard-NN固定采用覆盖采样60点；NR-CMR使用去重后的全部有效点。
   registration_backends:
     legacy_hard_1nn:
-      # 完整保留旧方法：固定60点和单最近邻均值更新。
+      # Hard-NN CMR：覆盖采样60点和单最近邻均值更新。
       registration_observations: 60
       iterations: 50
       coverage_translation_scale: 0.005
@@ -308,15 +313,10 @@ online_contact_manifold:
       translation_tolerance_m: 0.000001
       rotation_tolerance_deg: 0.01
 
-  proposed:
-    # 默认使用新配准后端；启动参数可覆盖，以保持后续动作不变进行消融。
-    registration_backend: local_normal
-    exploration_profile: online_contact_probe
-    observation_duration: 20.0
-
+  wrench_guided:
+    # 仅nr_cmr_wgc使用；nr_cmr与它的采样/配准配置和代码路径相同。
     # 从当前接触位姿五次过渡到修正后的完整SE(3)目标，并叠加有界wrench偏移。
     # Fz不进入外层；轴向只跟随修正目标轨迹。
-    insertion_duration: 5.0
     force_velocity_gain: [0.04, 0.04]
     moment_velocity_gain: [5.0, 5.0, 5.0]
     # contact_wrench 是环境作用在机器人上的外部wrench；同向更新参考以释放接触载荷。
@@ -330,14 +330,6 @@ online_contact_manifold:
                         0.00872664625997165]
     max_lateral_offset: [0.01, 0.01]
     max_angular_offset_deg: [2.0, 2.0, 2.0]
-
-  basic:
-    # 默认完整保留旧配准；也可显式切换到local_normal做交叉验证。
-    registration_backend: legacy_hard_1nn
-    exploration_profile: online_contact_probe
-    observation_duration: 20.0
-    # 配准后从当前接触位姿直接运动到修正后的插入目标。
-    insertion_duration: 5.0
 
 # =============================================================================
 # 4. 接触信号链

@@ -1,10 +1,10 @@
-# 接触流形任务状态与配准诊断；proposed模式还连续发布attachment参考。
+# 接触流形任务状态与配准诊断；NR-CMR+WGC还连续发布attachment参考。
 # header.frame_id 是机器人 base frame；active时reference_pose表示 ^B_A_r T。
 std_msgs/Header header
 
-# proposed或basic。
+# 兼容旧记录器的字段名；其值为正式实验变体。
 string method
-# 每次由探索切换到 wrench 引导时递增。控制器据此只清零一次导纳状态。
+# 每次由探索切换到WGC时递增。控制器据此只清零一次导纳状态。
 uint32 generation
 bool active
 
@@ -32,3 +32,8 @@ float64 scaled_jacobian_condition
 float64 registration_compute_time
 float64[6] raw_delta
 float64[6] applied_delta
+
+# 新日志使用的明确实验身份与状态；active只表示在线参考是否启用。
+string experiment_variant
+bool registration_completed
+string task_phase

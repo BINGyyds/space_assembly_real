@@ -64,12 +64,15 @@ void WrenchReferenceGenerator::reset(
 }
 
 WrenchReferenceSample
-WrenchReferenceGenerator::update(double dt,
+WrenchReferenceGenerator::update(double wrench_integration_dt,
+                                 double motion_elapsed,
                                  const lie::Vector6d &wrench_reference_male) {
   if (!initialized_) {
     throw std::runtime_error("wrench reference generator is not initialized");
   }
-  if (!std::isfinite(dt) || dt < 0.0 || !wrench_reference_male.allFinite()) {
+  if (!std::isfinite(wrench_integration_dt) || wrench_integration_dt < 0.0 ||
+      !std::isfinite(motion_elapsed) || motion_elapsed < 0.0 ||
+      !wrench_reference_male.allFinite()) {
     throw std::runtime_error("wrench reference update input is invalid");
   }
 
@@ -94,18 +97,21 @@ WrenchReferenceGenerator::update(double dt,
   const Eigen::Vector3d lateral_velocity_female =
       previous_rotation * Eigen::Vector3d(lateral_velocity_body.x(),
                                           lateral_velocity_body.y(), 0.0);
-  wrench_lateral_offset_female_ += dt * lateral_velocity_female.head<2>();
+  wrench_lateral_offset_female_ +=
+      wrench_integration_dt * lateral_velocity_female.head<2>();
   wrench_lateral_offset_female_ =
       wrench_lateral_offset_female_.cwiseMax(-config_.max_lateral_offset)
           .cwiseMin(config_.max_lateral_offset);
 
-  wrench_rotation_offset_ *= lie::expRotation(dt * angular_velocity_body);
+  wrench_rotation_offset_ *=
+      lie::expRotation(wrench_integration_dt * angular_velocity_body);
   Eigen::Vector3d angular_offset = lie::logRotation(wrench_rotation_offset_);
   angular_offset = angular_offset.cwiseMax(-config_.max_angular_offset)
                        .cwiseMin(config_.max_angular_offset);
   wrench_rotation_offset_ = lie::expRotation(angular_offset);
 
-  motion_elapsed_ = std::min(config_.motion_duration, motion_elapsed_ + dt);
+  const double previous_motion_elapsed = motion_elapsed_;
+  motion_elapsed_ = std::clamp(motion_elapsed, 0.0, config_.motion_duration);
   const double blend = quinticBlend(motion_elapsed_ / config_.motion_duration);
   const Eigen::Matrix4d nominal_transform_female_male =
       transformations::interpolateTransform(transform_female_start_male_,
@@ -119,11 +125,13 @@ WrenchReferenceGenerator::update(double dt,
   WrenchReferenceSample sample;
   sample.transform_base_reference_male =
       transform_base_female_ * transform_female_reference_male_;
-  if (dt > 0.0) {
+  const double reference_dt = std::max(
+      wrench_integration_dt, motion_elapsed_ - previous_motion_elapsed);
+  if (reference_dt > 0.0) {
     sample.reference_male_body_twist =
         lie::logTransform(previous_transform_female_reference_male.inverse() *
                           transform_female_reference_male_) /
-        dt;
+        reference_dt;
   }
   sample.residual_wrench_reference_male = residual;
   sample.motion_finished = motion_elapsed_ >= config_.motion_duration;

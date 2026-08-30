@@ -1,25 +1,27 @@
 <launch>
   <arg name="manifold_path" default="" />
   <arg name="bias_id" default="" />
-  <arg name="method" default="proposed" />
-  <arg name="registration_backend"
-       default="$(eval 'legacy_hard_1nn' if arg('method') == 'basic' else 'local_normal')" />
+  <!-- 正式实验只允许三种CMR系统；内部策略与后端由节点唯一映射。 -->
+  <arg name="experiment_variant" />
   <arg name="start_contact_detector" default="true" />
   <arg name="franka_state_topic"
        default="/franka_state_controller/franka_states" />
   <arg name="validated_bias_id"
        value="$(eval arg('bias_id') if not arg('bias_id') or arg('bias_id').isascii() and arg('bias_id')[0].isalpha() and arg('bias_id').replace('_', '').isalnum() else 1 / 0)" />
-  <arg name="validated_method"
-       value="$(eval arg('method') if arg('method') in ['proposed', 'basic'] else 1 / 0)" />
-  <arg name="validated_registration_backend"
-       value="$(eval arg('registration_backend') if arg('registration_backend') in ['legacy_hard_1nn', 'local_normal'] else 1 / 0)" />
+  <arg name="resolved_bias_id"
+       value="$(eval arg('validated_bias_id') if arg('validated_bias_id') else 'B00')" />
+  <arg name="validated_experiment_variant"
+       value="$(eval arg('experiment_variant') if arg('experiment_variant') in ['hard_nn_cmr', 'nr_cmr', 'nr_cmr_wgc'] else 1 / 0)" />
   <arg name="recording_run_id"
-       default="$(eval 'experiment_' + arg('validated_method') + '_' + arg('validated_registration_backend') + '_' + (arg('validated_bias_id') if arg('validated_bias_id') else 'B00'))" />
+       default="$(eval arg('validated_experiment_variant') + '_' + arg('resolved_bias_id'))" />
 
   <!-- 接近、在线探索和后续插入阶段写入同一记录目录。 -->
   <include file="$(find space_assembly_bringup)/launch/experiment.launch">
     <arg name="recording" value="trajectory" />
     <arg name="run_id" value="$(arg recording_run_id)" />
+    <arg name="experiment_variant"
+         value="$(arg validated_experiment_variant)" />
+    <arg name="bias_id" value="$(arg resolved_bias_id)" />
     <arg name="group_trajectories" value="true" />
     <arg name="franka_state_topic" value="$(arg franka_state_topic)" />
   </include>
@@ -46,15 +48,12 @@
     <param name="robot_config_root" value="/space_assembly/config/robot" />
     <param name="experiment_config_root"
            value="/space_assembly/config/experiment" />
-    <param name="method" value="$(arg validated_method)" />
-    <param name="registration_backend"
-           value="$(arg validated_registration_backend)" />
+    <param name="experiment_variant"
+           value="$(arg validated_experiment_variant)" />
     <param if="$(eval arg('manifold_path') != '')"
            name="manifold_path"
            value="$(arg manifold_path)" />
-    <param if="$(eval arg('validated_bias_id') != '')"
-           name="bias_id"
-           value="$(arg validated_bias_id)" />
+    <param name="bias_id" value="$(arg resolved_bias_id)" />
     <remap from="franka_states" to="$(arg franka_state_topic)" />
   </node>
 </launch>

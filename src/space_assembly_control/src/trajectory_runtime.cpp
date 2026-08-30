@@ -45,6 +45,10 @@ void TrajectoryRuntime::starting() noexcept {
   cancel_requested_.store(false, std::memory_order_release);
 }
 
+void TrajectoryRuntime::discardActiveTrajectory() noexcept {
+  trajectory_mailbox_.clearActive();
+}
+
 TrajectorySelection
 TrajectoryRuntime::select(const TrajectorySteadyClock::time_point &steady_now,
                           const math::KinematicData &model_data,

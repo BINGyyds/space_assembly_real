@@ -48,7 +48,7 @@ public:
              const Eigen::Matrix4d &transform_female_goal_male);
 
   WrenchReferenceSample update(
-      double dt,
+      double wrench_integration_dt, double motion_elapsed,
       const space_assembly_common::lie_group::Vector6d &wrench_reference_male);
 
   bool initialized() const noexcept { return initialized_; }

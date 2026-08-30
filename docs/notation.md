@@ -642,8 +642,8 @@ $T_c$；真机 SE(3) admittance 则以 $T_r$ 为输入并生成 $T_c$。同一 w
 
 真机当前实现已冻结为互补通道：外层只消费 $x,y,\mathrm{rpy}$ wrench 并生成
 $T_r,V_r$；内层 admittance 在这些通道关闭 wrench 注入，只保留独立的 $z$ 通道。
-接近与probe期间仍使用原六轴内层导纳；只有 `proposed` 的在线参考激活后才动态切换
-通道分工。`basic` 对照在配准后继续使用原六轴内层导纳。
+接近与probe期间仍使用原六轴内层导纳；只有`nr_cmr_wgc`的在线参考激活后才动态
+切换通道分工。`hard_nn_cmr`与`nr_cmr`在配准后继续使用原六轴内层导纳。
 
 ### 6.1 导纳偏移
 
@@ -889,7 +889,10 @@ ${\widehat{{}^{\mathrm B}_{\mathrm A}T}}^{\,v}$ 构造，而不能把估计目�
 `transform_base_aligned_attachment` 和
 `transform_base_estimated_aligned_attachment`。
 
-对于本文“有偏先验—短探索粗估计—执行期锚定式更新”的故事，female interface
+> **Future-work notation：** 以下`60+40`锚定式二次配准没有进入2026-08-30冻结的
+> 四组真机协议，仅保留为历史/后续研究记号，不得用于解释当前实验。
+
+对于历史候选“有偏先验—短探索粗估计—执行期锚定式更新”的故事，female interface
 目标位姿统一写为
 
 $$

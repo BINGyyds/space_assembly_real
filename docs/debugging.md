@@ -98,7 +98,8 @@ tools/send_trajectory_command.sh trajectory:=circle_test \
 笛卡尔五次时间律，并通过导纳+DLS执行：
 
 ```bash
-tools/record_trajectory_tracking.sh run_id:=benchmark_B03
+tools/record_trajectory_tracking.sh run_id:=benchmark_B03 \
+  experiment_variant:=benchmark bias_id:=B03
 tools/send_trajectory_command.sh trajectory:=benchmark \
   bias_id:=B03 run_id:=benchmark_B03
 ```
@@ -110,33 +111,28 @@ tools/send_trajectory_command.sh trajectory:=benchmark \
 在线接触流形实验直接复用同一组 Bxx 相机偏差：
 
 ```bash
-tools/start_contact_manifold_task.sh method:=proposed bias_id:=B11
-tools/start_contact_manifold_task.sh method:=basic bias_id:=B11
+tools/start_contact_manifold_task.sh experiment_variant:=hard_nn_cmr bias_id:=B11
+tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr bias_id:=B11
+tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr_wgc bias_id:=B11
 ```
 
-脚本同时启动轨迹记录器，整轮只创建一个 `experiment_<method>_<Bxx>` 目录；不要再
-单独运行 `record_trajectory_tracking.sh`。所有模式的接近段直接复用 benchmark
-profile，有效观测只取窗口内唯一源帧和1--5 N接触力范围，少于60个唯一位姿时节点
-输出 `phase=failed`。
+脚本同时启动轨迹记录器，整轮只创建一个 `<experiment_variant>_<Bxx>` 目录；不要再
+单独运行 `record_trajectory_tracking.sh`。所有变体的接近段直接复用 benchmark
+profile，有效观测只取窗口内唯一源帧和1--5 N接触力范围。Hard-NN少于60点、
+NR-CMR位姿去重后少于100点，或任一后端覆盖不足时，节点输出`phase=failed`。
 
 首次接触后，所有在线probe都以当前接触位姿为局部原点，不再返回预接近点。
 各profile先用2 s进入`z=-3 mm`浅接触，再执行浅层展开、深层收缩的两阶段探索；
-观察窗口从接触建立段结束时开始，短时断触只暂停取样。`proposed`和`basic`均使用
-`online_contact_probe` 完成20 s探索；前者按5 mm/2 deg尺度覆盖选择60点，后者时间
-均匀选择60点。窗口结束时必须满足60个唯一位姿及5 mm/2 deg覆盖要求，两个方法都
-不会提前配准。`basic`配准后直接运动到修正后的固定插入目标，不做
-额外回撤和平面对齐中间段；它们不激活在线wrench参考，内层仍使用常规六轴导纳。
+观察窗口从接触建立段结束时开始，短时断触只暂停取样。所有CMR变体均使用
+`online_contact_probe`完成20 s探索，窗口结束时必须满足最小样本数及5 mm/2 deg
+覆盖要求，不会提前配准。Hard-NN后端固定按5 mm/2 deg尺度覆盖选择60点；NR-CMR
+对位姿去重后的全部有效点求解。
 
-`proposed` 配准后z修正同样固定为0，并在5 s内从当前接触位姿五次过渡到修正后的
-完整SE(3)目标，同时叠加由 `Fx/Fy/Nx/Ny/Nz` 生成的有界偏移；内层导纳只消费Fz。
-最终状态为 `hold`。
-`contact_manifold_reference.csv` 的 `method` 列用于区分实验组，并记录点数、配准量
-和残余wrench；`basic`的配准诊断在 `active=0` 时仍会保留。
-
-注意：Negi等原文的配准使用流形/观测法向量、对称点到面误差和多初值优化，且在
-平面对齐和插入阶段动态切换阻抗。当前 `basic` 只保留时间降采样和直接插入对照；
-配准后改为直接插入，且配准器、禁止z修正和共享导纳执行层保持为本仓库设置。因此`basic`
-只是本平台基础对照，不是参考论文算法的严格复现。
+`hard_nn_cmr`和`nr_cmr`在配准后直接运动到修正后的固定目标，不激活在线wrench参考；
+`nr_cmr_wgc`使用相同的NR-CMR采样与配准配置，然后在5 s内叠加由
+`Fx/Fy/Nx/Ny/Nz`生成的有界参考偏移。三者的z修正均固定为0；WGC激活后，外层消费
+横向力与力矩，内层导纳只保留Fz，避免同一wrench通道被双重使用。CSV中的
+`registration_completed`用于判断配准是否成功，不能用只表示在线参考的`active`替代。
 
 估计节点日志中的 `initial_female_error` 是该相机偏差换算到 female 局部坐标后的
 六维初值误差。B00--B12中的最大xy误差约9.86 mm，因此在线xy修正限幅为12 mm。

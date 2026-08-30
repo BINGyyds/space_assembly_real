@@ -114,9 +114,9 @@ wrench 与 `ContactState` 事件汇合后写入一次。`robot_timeseries.csv` �
    z跟踪误差显著高于x/y。当前实现恢复两阶段但采用真机缩放：阶段1在`z=-2 mm`
    展开至8 mm和3°，阶段2下降至`z=-5 mm`并收缩至4 mm和1.5°/1.5°/2°；
    该设置取代第6--7项的单阶段配置，1--5 N有效力区间保持不变。
-9. 2026-08-06 在线Experiment收敛为`proposed`和`basic`两组。两者共用完整20 s
-   两阶段探索与固定观察窗口，不再保留6/8/10 s组或提前配准；差异只保留60点选择
-   方式及配准后的wrench引导/直接插入策略。
+9. 2026-08-30 正式实验收敛为Benchmark、Hard-NN CMR、NR-CMR和NR-CMR+WGC。
+   三种CMR系统共用完整20 s两阶段探索与固定观察窗口；Hard-NN与NR-CMR的直接插入
+   结果比较完整配准后端，NR-CMR与NR-CMR+WGC比较完整WGC策略模块的任务增益。
 
 正式数据验收：`accepted_contact_samples` 必须等于20,000；离线CSV索引连续且无
 NaN/Inf；contact源身份严格唯一；重复机器人状态比例应足够低；全程无成段

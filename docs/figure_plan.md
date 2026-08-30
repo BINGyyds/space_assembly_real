@@ -4,8 +4,12 @@
 > 本文档定义投稿版 Fig. 1–Fig. 6、补充图、视觉语义、统计口径和交付门槛。
 > 当前 `output/paper_figures` 中的文件仅是候选图或诊断图，不等于已经获得投稿证据。
 >
-> **2026-08-06 真机边界**：当前Experiment只提供固定20 s探索的`basic/proposed`
-> 成对比较。任何“缩短探索”结论仍需独立budget sweep，不能由当前真机两组推出。
+> **2026-08-30 真机边界**：正式实验固定为Benchmark、Hard-NN CMR、NR-CMR和
+> NR-CMR+WGC。任何“缩短探索”结论仍需独立budget sweep，不能由当前真机结果推出。
+>
+> **Archived pre-freeze design：** 下文凡将3 s、matched $2\times2$、60+40、8:2、
+> `basic`、`proposed`或wrench-only作为当前正式实验的要求，均为冻结前历史候选，
+> 不属于本轮四组证据。单纯表示子图布局的`2×2`不受此说明影响。
 
 ## 1. 图表要服务的唯一故事
 

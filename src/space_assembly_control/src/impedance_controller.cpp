@@ -20,6 +20,7 @@ namespace transformations = space_assembly_common::transformations;
 
 constexpr double kHardwareSafetyStatusWaitTimeoutSeconds = 15.0;
 constexpr double kOnlineReferenceFreshTimeoutSeconds = 0.1;
+constexpr double kOnlineReferenceLivenessTimeoutSeconds = 0.5;
 constexpr double kTorqueRatePeriodCapSeconds = 0.002;
 
 const char *hardwareSafetyStatusName(HardwareSafetyMatchStatus status) {
@@ -299,11 +300,20 @@ ImpedanceController::selectReference(const math::KinematicData &model_data) {
   if (online_ptr != nullptr) {
     online_sample = *online_ptr;
   }
-  if (online_sample.active) {
-    const double reference_age = std::max(
-        0.0,
-        std::chrono::duration<double>(now_steady - online_sample.receipt_steady)
-            .count());
+  const double reference_age =
+      online_sample.active
+          ? std::max(0.0, std::chrono::duration<double>(
+                              now_steady - online_sample.receipt_steady)
+                              .count())
+          : kOnlineReferenceLivenessTimeoutSeconds + 1.0;
+  const bool online_reference_live =
+      online_sample.active &&
+      reference_age <= kOnlineReferenceLivenessTimeoutSeconds;
+  if (online_reference_live) {
+    if (!online_reference_active_) {
+      // 在线WGC接管后不允许旧probe的hold_last_point在退出时重新生效。
+      trajectory_runtime_.discardActiveTrajectory();
+    }
     if (reference_age <= kOnlineReferenceFreshTimeoutSeconds) {
       reference.transform_base_reference_attachment =
           online_sample.transform_base_reference_attachment *
@@ -318,6 +328,7 @@ ImpedanceController::selectReference(const math::KinematicData &model_data) {
     }
     online_reference_active_ = true;
   } else if (online_reference_active_) {
+    // WGC发布器退出或停止更新时自动撤销在线参考，防止污染下一轮实验。
     online_reference_active_ = false;
     static_reference_transform_ = model_data.transform_base_attachment;
     reference.transform_base_reference_attachment = static_reference_transform_;

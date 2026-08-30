@@ -123,6 +123,9 @@ private:
     recorder_nh.param("write_header", write_header_, write_header_);
     // run_id 是单次记录标识，只允许由 launch 在启动时覆盖。
     private_node_handle_.param<std::string>("run_id", run_id_, run_id_);
+    private_node_handle_.param<std::string>(
+        "experiment_variant", experiment_variant_, experiment_variant_);
+    private_node_handle_.param<std::string>("bias_id", bias_id_, bias_id_);
     private_node_handle_.param("group_trajectories", group_trajectories_,
                                group_trajectories_);
     record_interval_ = std::max(0.001, record_interval_);
@@ -340,7 +343,8 @@ private:
       contact_wrench_stream_
           << "t,source_time,source_frame_number,valid,fx,fy,fz,nx,ny,nz\n";
       contact_manifold_reference_stream_
-          << "t,method,registration_backend,active,generation,source_frame_"
+          << "t,method,registration_backend,active,generation,"
+             "source_frame_"
              "number,raw_observations,unique_observations,selected_"
              "observations,mean_projection_distance,quality_observations,"
              "inlier_observations,robust_loss_initial,robust_loss_final,"
@@ -349,7 +353,8 @@ private:
              "raw_dx,raw_dy,raw_dz,raw_drx,raw_dry,raw_drz,"
              "applied_dx,applied_dy,applied_dz,applied_drx,applied_dry,"
              "applied_drz,residual_fx,residual_fy,residual_fz,residual_nx,"
-             "residual_ny,residual_nz\n";
+             "residual_ny,residual_nz,experiment_variant,registration_"
+             "completed,task_phase\n";
       if (group_trajectories_) {
         segment_stream_ << "start_t,trajectory_id,planned_duration\n";
       }
@@ -366,8 +371,12 @@ private:
                         << aligned_orientation.y() << ','
                         << aligned_orientation.z() << ','
                         << aligned_orientation.w() << '\n';
+    metadata_stream << "trajectory_recording_schema_version: 2\n";
     metadata_stream << "base_frame_id: " << robot_profile_.base_frame_id
                     << '\n';
+    metadata_stream << "run_id: " << run_id_ << '\n';
+    metadata_stream << "experiment_variant: " << experiment_variant_ << '\n';
+    metadata_stream << "bias_id: " << bias_id_ << '\n';
     metadata_stream << "tcp_frame_id: " << robot_profile_.tcp.frame_id << '\n';
     metadata_stream << "aligned_attachment_pose_frame_id: "
                     << aligned_pose_frame_id_ << '\n';
@@ -458,7 +467,7 @@ private:
       for (std::size_t index = 0U; index < 28U; ++index) {
         contact_manifold_reference_stream_ << ',' << recording::kNaN;
       }
-      contact_manifold_reference_stream_ << '\n';
+      contact_manifold_reference_stream_ << ",unknown,0,unknown\n";
       return;
     }
     const auto &message = latest_contact_manifold_reference_;
@@ -486,7 +495,9 @@ private:
     contact_manifold_reference_stream_
         << ',' << wrench.force.x << ',' << wrench.force.y << ','
         << wrench.force.z << ',' << wrench.torque.x << ',' << wrench.torque.y
-        << ',' << wrench.torque.z << '\n';
+        << ',' << wrench.torque.z << ',' << message.experiment_variant << ','
+        << (message.registration_completed ? 1 : 0) << ',' << message.task_phase
+        << '\n';
   }
 
   void writeContactWrenchSample(double elapsed, const ros::Time &ros_now,
@@ -542,6 +553,8 @@ private:
   std::string output_root_{
       "/home/developer/catkin_ws/output/trajectory_tracking"};
   std::string run_id_{"trajectory"};
+  std::string experiment_variant_{"unknown"};
+  std::string bias_id_;
   double record_interval_{0.01};
   double post_record_duration_{0.0};
   bool write_header_{true};

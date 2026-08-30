@@ -1,6 +1,8 @@
 <launch>
   <arg name="recording" default="experiment" />
   <arg name="run_id" default="experiment" />
+  <arg name="experiment_variant" default="unknown" />
+  <arg name="bias_id" default="" />
   <arg name="group_trajectories" default="false" />
   <arg name="contact_manifold_collection" default="false" />
   <arg name="franka_state_topic"
@@ -56,6 +58,8 @@
         clear_params="true"
         output="screen">
     <param name="run_id" value="$(arg run_id)" />
+    <param name="experiment_variant" value="$(arg experiment_variant)" />
+    <param name="bias_id" value="$(arg bias_id)" />
     <param name="group_trajectories" value="$(arg group_trajectories)" />
     <param name="interface_namespace" value="/space_assembly" />
     <param name="robot_config_root"

@@ -142,8 +142,9 @@ tools/start_ft_contact_publisher.sh
 # 终端 3：启动导纳控制器和 Cartesian planner
 tools/start_control_stack.sh admittance_algorithm:=se3
 
-# 终端 4：启动记录器；run_id 建议写入本轮 bias，便于结果追溯
-tools/record_trajectory_tracking.sh run_id:=benchmark_B11
+# 终端 4：记录器与轨迹命令必须使用同一个Bxx
+tools/record_trajectory_tracking.sh run_id:=benchmark_B11 \
+  experiment_variant:=benchmark bias_id:=B11
 
 # 终端 5：发布基本轨迹
 tools/send_trajectory_command.sh trajectory:=benchmark bias_id:=B11
@@ -177,39 +178,59 @@ tools/start_ft_contact_publisher.sh
 # 终端 3：启动导纳控制器和 Cartesian planner
 tools/start_control_stack.sh admittance_algorithm:=se3
 
-# 终端4：当前完整方法；local_normal是proposed的默认配准后端
-tools/start_contact_manifold_task.sh method:=proposed registration_backend:=local_normal bias_id:=B11
-
-# 只比较配准算法：保持method、bias和轨迹不变，仅切回旧配准后端
-tools/start_contact_manifold_task.sh method:=proposed registration_backend:=legacy_hard_1nn bias_id:=B11
-
-# basic任务对照；默认使用旧配准后端，配准后直接柔顺插入
-tools/start_contact_manifold_task.sh method:=basic registration_backend:=legacy_hard_1nn bias_id:=B11
+# 终端4：每轮只执行下面一个正式变体
+tools/start_contact_manifold_task.sh experiment_variant:=hard_nn_cmr bias_id:=B11
+tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr bias_id:=B11
+tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr_wgc bias_id:=B11
 ```
 
-`method`只决定配准后的任务动作，`registration_backend`只决定数据处理与配准算法：
+论文使用四组递进实验。Benchmark按上一节的独立命令运行；三个CMR变体由
+`experiment_variant`唯一确定，正式入口不再允许自由组合配准器和后续策略：
 
-| 参数 | 取值 | 数据处理/任务动作 |
+| 实验组 | 配准 | 配准后动作 |
 |---|---|---|
-| `registration_backend` | `legacy_hard_1nn` | 原始精确去重；固定60点；单最近邻均值更新 |
-| `registration_backend` | `local_normal` | 0.1 mm/0.02°位姿去重；使用全部有效点；局部法向鲁棒LM/SVD |
-| `method` | `proposed` | 配准后执行5 s目标轨迹与有界wrench引导 |
-| `method` | `basic` | 配准后直接柔顺插入 |
+| Benchmark | 无 | 直接柔顺对接 |
+| `hard_nn_cmr` | 覆盖采样60点；Hard-1NN均值更新 | 5 s直接柔顺对接 |
+| `nr_cmr` | 位姿去重后的全部有效点；NR-CMR | 5 s直接柔顺对接 |
+| `nr_cmr_wgc` | 与`nr_cmr`相同的NR-CMR | 5 s WGC |
 
-新旧配准的严格消融必须保持`method`、`bias_id`和离线流形不变，只切换
-`registration_backend`。输出目录名会包含后端，配准质量点数、法向损失、
-Jacobian秩/条件数及计算时间记录在`contact_manifold_reference.csv`中。
+三个CMR变体严格共用离线流形、Bxx偏差、接近轨迹、20 s在线探索、1--5 N
+样本门控、覆盖要求、修正限幅和5 s后续动作时长。`hard_nn_cmr`与`nr_cmr`
+用于比较完整配准后端；`nr_cmr`与`nr_cmr_wgc`用于比较完整WGC策略的任务增益。
+Hard-NN的覆盖采样规则固定在后端内，不会随后续策略改变。
+
+20 s观测窗结束时，三种CMR系统均冻结配准输入，并在统一的7 s回撤、回中与稳定段
+内后台求解；该7 s从观测窗结束时绝对计时，恢复段结束且机器人状态足够新后，才启动
+5 s后续动作。WGC的名义进度由墙钟时间驱动，wrench只积分有界偏移；配准计算耗时或
+短暂wrench丢帧因此不会改变各方法的后续起点和名义动作时长。
+
+这里的WGC策略包含外层参考修正及与内层导纳的互补通道分配；因此第3--4组是模块级
+系统消融，不应表述成“只改变一个增益”。两组使用相同的NR-CMR采样与配准配置。
+
+输出目录分别为`<timestamp>_hard_nn_cmr_B11`、`<timestamp>_nr_cmr_B11`和
+`<timestamp>_nr_cmr_wgc_B11`。配准点数、法向损失、Jacobian秩/条件数及计算
+时间记录在`contact_manifold_reference.csv`中；其`experiment_variant`列应与目录名一致。
 
 在线任务结束或进入`hold/failed`后，同一输出目录还会生成两份与离线
 `offline_data.csv`列格式一致的接触点数据：
 
 - `online_spiral_contact_data.csv`：仅包含在线螺旋观测窗口内的有效接触点。
-- `online_spiral_plus_followup_contact_data.csv`：包含上述螺旋点以及后续直接插入、
-  wrench guide和hold阶段的有效接触点。
+- `online_spiral_plus_followup_contact_data.csv`：包含上述螺旋点以及统一恢复/配准段、
+  本变体实际执行的direct insert或wrench guide与hold阶段有效接触点。
 
 两份数据均使用`lambda_fm=Log(^F_M T)`，并按接触源帧和配对机器人位姿去重；
 实际点数、1--5 N门控范围及写出阶段记录在
 `online_contact_points_metadata.yaml`中。
+
+为精确复算当次配准，另保存三份同为7列的输入快照：
+
+- `registration_raw_observations.csv`：20 s观测窗冻结时的原始配准输入；
+- `registration_processed_observations.csv`：后端预处理后的输入；
+- `registration_selected_observations.csv`：实际交给求解器的数据。
+
+配准算法对比应使用这三份快照，不应使用包含后续动作接触的
+`online_spiral_plus_followup_contact_data.csv`。新消息字段会改变ROS1消息MD5，因此拉取
+本版本后必须完整重编译并重启所有发布/订阅节点，不能与旧二进制混用。
 
 不启动机器人即可执行一次离线移植检查：
 
