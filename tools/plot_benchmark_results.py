@@ -486,8 +486,8 @@ def parse_args(argv):
     parser.add_argument(
         "--pose-detail-start",
         type=float,
-        default=35.0,
-        help="start time in seconds for the detailed pose-deviation plot (default: 35)",
+        default=40.0,
+        help="start time in seconds for the detailed pose-deviation plot (default: 40)",
     )
     parser.add_argument("--show", action="store_true")
     return parser.parse_args(argv)

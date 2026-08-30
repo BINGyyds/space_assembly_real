@@ -144,19 +144,21 @@ attachment原点的补偿wrench先精确变换到实际male中心，再由当前
 wrench_A -> wrench_M -> wrench_Mr
 ```
 
-外层只使用 $F_x,F_y,N_x,N_y,N_z$ 生成有界横向/姿态body rate；z参考由独立5 s
-五次轨迹给出，$F_z$ 不参与外层。参考male再通过固定安装外参换回在线attachment
-参考，并发布到 `/space_assembly/estimation/contact_manifold_reference`。
+三个CMR变体的最终10 s先以名义轨迹捕获接触；轴向压缩力连续达到阈值后冻结名义z，
+再使用 $F_z$ 生成有界轴向参考，并从捕获力渐进过渡到设定接触力；
+`nr_cmr_wgc`再使用 $F_x,F_y,N_x,N_y,N_z$ 生成有界横向/姿态body rate。参考male
+通过固定安装外参换回在线attachment参考，并发布到
+`/space_assembly/estimation/contact_manifold_reference`。
 
-导纳模式收到新generation时只清零一次导纳状态。在线阶段x/y/姿态由外层参考负责，
-内层导纳动态屏蔽这些wrench通道、只保留z；DLS和关节位置积分保持不变。阻抗模式
+导纳模式收到新generation时只清零一次导纳状态。在线最终阶段的wrench由外层参考
+统一消费，内层导纳动态屏蔽全部wrench通道；DLS和关节位置积分保持不变。阻抗模式
 直接跟踪同一在线pose/twist参考，不使用内层wrench。两种模式均在消息间隔内按body
 twist外推，超过100 ms则保持最近参考。
 
 所有在线probe在首次接触后从当前位姿连续起步，不重复预接近和接近。
-`hard_nn_cmr`与`nr_cmr`不发布活动在线参考；它们在单次配准后直接生成固定深度插入
-目标，并继续使用共享控制器。`nr_cmr_wgc`使用与`nr_cmr`相同的观测预处理和配准，
-只把后续固定目标替换为在线wrench引导参考。
+`hard_nn_cmr`与`nr_cmr`在单次配准后发布只含轴向力保持的活动在线参考。
+`nr_cmr_wgc`使用与`nr_cmr`相同的观测预处理、配准和轴向力保持，只额外开放
+横向与姿态wrench引导。
 
 配准后的目标构型仍定义为：
 

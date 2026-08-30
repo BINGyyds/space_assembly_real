@@ -225,7 +225,8 @@ Franka 位姿同样使用 50 ms source/receipt TTL，并在 FT source stamp 两�
 
 轨迹消息只包含 pose、body twist 和 body acceleration，不携带力命令。普通轨迹激活时，
 contact wrench 会转换到当前reference attachment frame后驱动柔顺偏移；在线流形参考
-激活后，外层另行消费Fx/Fy/Nx/Ny/Nz生成参考，控制器内层只保留Fz导纳通道。
+激活后，外层统一消费wrench并生成参考，控制器内层不再重复注入wrench。三个CMR
+变体共享最终轴向力保持，只有`nr_cmr_wgc`额外使用Fx/Fy/Nx/Ny/Nz引导。
 
 ## 验证
 

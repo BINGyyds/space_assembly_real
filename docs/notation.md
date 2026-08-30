@@ -640,10 +640,10 @@ $T_c$；真机 SE(3) admittance 则以 $T_r$ 为输入并生成 $T_c$。同一 w
 在 $T_n\rightarrow T_r$ 和 $T_r\rightarrow T_c$ 的同一自由度中被重复消费，除非
 论文显式建模并分析双环耦合。
 
-真机当前实现已冻结为互补通道：外层只消费 $x,y,\mathrm{rpy}$ wrench 并生成
-$T_r,V_r$；内层 admittance 在这些通道关闭 wrench 注入，只保留独立的 $z$ 通道。
-接近与probe期间仍使用原六轴内层导纳；只有`nr_cmr_wgc`的在线参考激活后才动态
-切换通道分工。`hard_nn_cmr`与`nr_cmr`在配准后继续使用原六轴内层导纳。
+真机最终阶段采用互补通道：三个CMR变体的外层均消费 $F_z$ 并生成受限轴向参考，
+`nr_cmr_wgc`的外层再消费 $x,y,\mathrm{rpy}$ wrench；在线参考激活时，内层
+admittance关闭全部wrench注入。接近与probe期间仍使用原六轴内层导纳，轴向目标力
+不会泄漏到这些阶段。
 
 ### 6.1 导纳偏移
 

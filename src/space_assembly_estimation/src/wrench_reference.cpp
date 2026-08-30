@@ -37,6 +37,21 @@ WrenchReferenceGenerator::WrenchReferenceGenerator(WrenchReferenceConfig config)
       !finiteNonnegative(config_.max_angular_speed) ||
       !finiteNonnegative(config_.max_lateral_offset) ||
       !finiteNonnegative(config_.max_angular_offset) ||
+      !std::isfinite(config_.target_axial_force) ||
+      !std::isfinite(config_.axial_force_activation_duration) ||
+      config_.axial_force_activation_duration <= 0.0 ||
+      !std::isfinite(config_.axial_force_hold_duration) ||
+      config_.axial_force_hold_duration < 0.0 ||
+      !std::isfinite(config_.axial_force_velocity_gain) ||
+      config_.axial_force_velocity_gain < 0.0 ||
+      !std::isfinite(config_.axial_force_deadzone) ||
+      config_.axial_force_deadzone < 0.0 ||
+      !std::isfinite(config_.axial_force_limit) ||
+      config_.axial_force_limit <= 0.0 ||
+      !std::isfinite(config_.max_axial_speed) ||
+      config_.max_axial_speed <= 0.0 ||
+      !std::isfinite(config_.max_axial_offset) ||
+      config_.max_axial_offset <= 0.0 ||
       !std::isfinite(config_.motion_duration) ||
       config_.motion_duration <= 0.0) {
     throw std::runtime_error("wrench reference config is invalid");
@@ -58,25 +73,57 @@ void WrenchReferenceGenerator::reset(
   transform_female_reference_male_ = transform_female_start_male_;
   transform_female_goal_male_ = transform_female_goal_male;
   wrench_lateral_offset_female_.setZero();
+  wrench_axial_offset_female_ = 0.0;
+  frozen_nominal_axial_female_ = 0.0;
+  axial_force_at_contact_ = 0.0;
   wrench_rotation_offset_.setIdentity();
   motion_elapsed_ = 0.0;
+  axial_contact_established_ = false;
   initialized_ = true;
 }
 
-WrenchReferenceSample
-WrenchReferenceGenerator::update(double wrench_integration_dt,
-                                 double motion_elapsed,
-                                 const lie::Vector6d &wrench_reference_male) {
+WrenchReferenceSample WrenchReferenceGenerator::update(
+    double wrench_integration_dt, double motion_elapsed,
+    const lie::Vector6d &wrench_reference_male, bool wrench_valid,
+    bool axial_contact_established, double axial_contact_elapsed) {
   if (!initialized_) {
     throw std::runtime_error("wrench reference generator is not initialized");
   }
   if (!std::isfinite(wrench_integration_dt) || wrench_integration_dt < 0.0 ||
       !std::isfinite(motion_elapsed) || motion_elapsed < 0.0 ||
-      !wrench_reference_male.allFinite()) {
+      !wrench_reference_male.allFinite() ||
+      !std::isfinite(axial_contact_elapsed) || axial_contact_elapsed < 0.0) {
     throw std::runtime_error("wrench reference update input is invalid");
   }
 
-  const lie::Vector6d residual = processWrench(wrench_reference_male);
+  if (axial_contact_established && !axial_contact_established_) {
+    if (!wrench_valid) {
+      throw std::runtime_error(
+          "axial contact cannot be established without a valid wrench");
+    }
+    axial_contact_established_ = true;
+    frozen_nominal_axial_female_ = transform_female_reference_male_(2, 3);
+    axial_force_at_contact_ = wrench_reference_male.z();
+    wrench_axial_offset_female_ = 0.0;
+  }
+
+  lie::Vector6d residual = wrench_valid ? processWrench(wrench_reference_male)
+                                        : lie::Vector6d::Zero();
+  residual.z() = 0.0;
+  if (wrench_valid && axial_contact_established_) {
+    const double force_blend = quinticBlend(
+        axial_contact_elapsed / config_.axial_force_activation_duration);
+    const double ramped_target_axial_force =
+        axial_force_at_contact_ +
+        force_blend * (config_.target_axial_force - axial_force_at_contact_);
+    const double axial_error =
+        ramped_target_axial_force - wrench_reference_male.z();
+    const double deadzoned_axial_error = std::copysign(
+        std::max(0.0, std::abs(axial_error) - config_.axial_force_deadzone),
+        axial_error);
+    residual.z() = std::clamp(deadzoned_axial_error, -config_.axial_force_limit,
+                              config_.axial_force_limit);
+  }
   Eigen::Vector2d lateral_velocity_body =
       config_.force_sign *
       config_.force_velocity_gain.cwiseProduct(residual.head<2>());
@@ -89,6 +136,9 @@ WrenchReferenceGenerator::update(double wrench_integration_dt,
   angular_velocity_body =
       angular_velocity_body.cwiseMax(-config_.max_angular_speed)
           .cwiseMin(config_.max_angular_speed);
+  const double axial_velocity_female =
+      std::clamp(-config_.axial_force_velocity_gain * residual.z(),
+                 -config_.max_axial_speed, config_.max_axial_speed);
 
   const Eigen::Matrix4d previous_transform_female_reference_male =
       transform_female_reference_male_;
@@ -102,6 +152,10 @@ WrenchReferenceGenerator::update(double wrench_integration_dt,
   wrench_lateral_offset_female_ =
       wrench_lateral_offset_female_.cwiseMax(-config_.max_lateral_offset)
           .cwiseMin(config_.max_lateral_offset);
+  wrench_axial_offset_female_ =
+      std::clamp(wrench_axial_offset_female_ +
+                     wrench_integration_dt * axial_velocity_female,
+                 -config_.max_axial_offset, config_.max_axial_offset);
 
   wrench_rotation_offset_ *=
       lie::expRotation(wrench_integration_dt * angular_velocity_body);
@@ -117,8 +171,12 @@ WrenchReferenceGenerator::update(double wrench_integration_dt,
       transformations::interpolateTransform(transform_female_start_male_,
                                             transform_female_goal_male_, blend);
   transform_female_reference_male_ = nominal_transform_female_male;
+  if (axial_contact_established_) {
+    transform_female_reference_male_(2, 3) = frozen_nominal_axial_female_;
+  }
   transform_female_reference_male_.block<2, 1>(0, 3) +=
       wrench_lateral_offset_female_;
+  transform_female_reference_male_(2, 3) += wrench_axial_offset_female_;
   transform_female_reference_male_.block<3, 3>(0, 0) =
       nominal_transform_female_male.block<3, 3>(0, 0) * wrench_rotation_offset_;
 
@@ -134,7 +192,11 @@ WrenchReferenceGenerator::update(double wrench_integration_dt,
         reference_dt;
   }
   sample.residual_wrench_reference_male = residual;
-  sample.motion_finished = motion_elapsed_ >= config_.motion_duration;
+  sample.motion_finished =
+      motion_elapsed_ >= config_.motion_duration &&
+      (!axial_contact_established_ ||
+       axial_contact_elapsed >= config_.axial_force_activation_duration +
+                                    config_.axial_force_hold_duration);
   return sample;
 }
 
@@ -145,7 +207,6 @@ WrenchReferenceGenerator::processWrench(const lie::Vector6d &wrench) const {
       (wrench.array().abs() - config_.wrench_deadzone.array()).max(0.0);
   residual =
       residual.cwiseMax(-config_.wrench_limit).cwiseMin(config_.wrench_limit);
-  residual.z() = 0.0;
   return residual;
 }
 

@@ -275,10 +275,9 @@ void AdmittanceController::update(const ros::Time & /*time*/,
       measured_wrench_reference_frame = transformations::wrenchInTargetFrame(
           transform_reference_actual, wrench_sample.measured_wrench_attachment);
       if (online_reference_active_) {
-        // 外层 wrench 参考生成器负责 x/y 与姿态；内层导纳仅保留插入轴 z。
-        measured_wrench_reference_frame.x() = 0.0;
-        measured_wrench_reference_frame.y() = 0.0;
-        measured_wrench_reference_frame.tail<3>().setZero();
+        // 最终在线参考统一负责轴向力保持；WGC变体还负责x/y与姿态。
+        // 内层导纳不再重复使用wrench，避免零力平衡点抵消外层接触目标。
+        measured_wrench_reference_frame.setZero();
       }
     }
   }

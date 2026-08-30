@@ -267,7 +267,7 @@ online_contact_manifold:
     observation_duration: 20.0
     # 观测结束后统一等待现有3+3+1 s恢复段，同时在后台完成配准。
     post_observation_wait_duration: 7.0
-    insertion_duration: 5.0
+    insertion_duration: 10.0
     correction_alpha: 1.0
     # 窗口结束时所有方法都必须同时满足唯一点数和SE(3)覆盖范围。
     minimum_translation_coverage: 0.005
@@ -276,6 +276,22 @@ online_contact_manifold:
     max_translation_correction: 0.012
     max_rotation_correction_deg: 2.0
     insertion_z: 0.0
+
+  # 三种CMR共享的最终轴向接触控制。目标力表达在attachment坐标系中，
+  # 最终阶段先按位置缓慢捕获接触；轴向压缩力连续达到阈值后冻结名义z，
+  # 再从捕获瞬间的实测力平滑升到目标力。不影响approach、探索或离线流形。
+  final_contact:
+    target_force_z_attachment: -2.0
+    capture_force_z: 0.8
+    capture_debounce_duration: 0.05
+    target_ramp_duration: 2.0
+    force_hold_duration: 5.0
+    axial_force_velocity_gain: 0.0003
+    force_deadzone: 0.15
+    force_error_limit: 5.0
+    max_axial_speed: 0.0005
+    max_axial_offset: 0.002
+    abort_force_norm: 5.0
 
   # Hard-NN固定采用覆盖采样60点；NR-CMR使用去重后的全部有效点。
   registration_backends:
@@ -317,8 +333,7 @@ online_contact_manifold:
 
   wrench_guided:
     # 仅nr_cmr_wgc使用；nr_cmr与它的采样/配准配置和代码路径相同。
-    # 从当前接触位姿五次过渡到修正后的完整SE(3)目标，并叠加有界wrench偏移。
-    # Fz不进入外层；轴向只跟随修正目标轨迹。
+    # 三种CMR均使用final_contact保持轴向接触；本段只增加XY与姿态wrench偏移。
     force_velocity_gain: [0.04, 0.04]
     moment_velocity_gain: [5.0, 5.0, 5.0]
     # contact_wrench 是环境作用在机器人上的外部wrench；同向更新参考以释放接触载荷。
@@ -368,5 +383,5 @@ recording:
     output_root: /home/developer/catkin_ws/output/trajectory_tracking
     record_interval: 0.01
     # 轨迹结束后继续记录一段收敛过程，单位 s。
-    post_record_duration: 10.0
+    post_record_duration: 20.0
     write_header: true

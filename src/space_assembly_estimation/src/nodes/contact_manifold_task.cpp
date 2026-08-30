@@ -21,7 +21,6 @@
 #include <space_assembly_common/geometry.h>
 #include <space_assembly_common/robot_config.h>
 #include <space_assembly_common/ros_utils.h>
-#include <space_assembly_msgs/CartesianWaypoint.h>
 #include <space_assembly_msgs/ContactManifoldReference.h>
 #include <space_assembly_msgs/ContactState.h>
 #include <space_assembly_msgs/FtWrenchStamped.h>
@@ -148,6 +147,10 @@ struct TaskConfig {
   estimation::CorrectionOptions correction;
   double insertion_z = -0.03;
   estimation::WrenchReferenceConfig wrench_reference;
+  double target_force_z_attachment = -2.0;
+  double final_contact_capture_force_z = 0.8;
+  double final_contact_capture_debounce = 0.05;
+  double final_contact_abort_force_norm = 5.0;
   double direct_insertion_duration = 5.0;
 };
 
@@ -155,6 +158,7 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
                           const ros::NodeHandle &experiment_root) {
   const ros::NodeHandle node(experiment_root, "online_contact_manifold");
   const ros::NodeHandle common_node(node, "common");
+  const ros::NodeHandle final_contact_node(node, "final_contact");
   const ros::NodeHandle wrench_guided_node(node, "wrench_guided");
   const ros::NodeHandle registration_backends_node(node,
                                                    "registration_backends");
@@ -344,6 +348,40 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   common_node.param("max_rotation_correction_deg", max_rotation_degrees,
                     max_rotation_degrees);
   common_node.param("insertion_z", config.insertion_z, config.insertion_z);
+  final_contact_node.param("target_force_z_attachment",
+                           config.target_force_z_attachment,
+                           config.target_force_z_attachment);
+  final_contact_node.param("capture_force_z",
+                           config.final_contact_capture_force_z,
+                           config.final_contact_capture_force_z);
+  final_contact_node.param("capture_debounce_duration",
+                           config.final_contact_capture_debounce,
+                           config.final_contact_capture_debounce);
+  final_contact_node.param(
+      "target_ramp_duration",
+      config.wrench_reference.axial_force_activation_duration,
+      config.wrench_reference.axial_force_activation_duration);
+  final_contact_node.param("force_hold_duration",
+                           config.wrench_reference.axial_force_hold_duration,
+                           config.wrench_reference.axial_force_hold_duration);
+  final_contact_node.param("axial_force_velocity_gain",
+                           config.wrench_reference.axial_force_velocity_gain,
+                           config.wrench_reference.axial_force_velocity_gain);
+  final_contact_node.param("force_deadzone",
+                           config.wrench_reference.axial_force_deadzone,
+                           config.wrench_reference.axial_force_deadzone);
+  final_contact_node.param("force_error_limit",
+                           config.wrench_reference.axial_force_limit,
+                           config.wrench_reference.axial_force_limit);
+  final_contact_node.param("max_axial_speed",
+                           config.wrench_reference.max_axial_speed,
+                           config.wrench_reference.max_axial_speed);
+  final_contact_node.param("max_axial_offset",
+                           config.wrench_reference.max_axial_offset,
+                           config.wrench_reference.max_axial_offset);
+  final_contact_node.param("abort_force_norm",
+                           config.final_contact_abort_force_norm,
+                           config.final_contact_abort_force_norm);
   if (usesWrenchGuidance(config.post_registration_policy)) {
     std::vector<double> force_velocity_gain{
         config.wrench_reference.force_velocity_gain.x(),
@@ -473,6 +511,32 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
       config.coverage_rotation_scale <= 0.0 ||
       config.minimum_translation_coverage <= 0.0 ||
       config.minimum_rotation_coverage <= 0.0 ||
+      !std::isfinite(config.target_force_z_attachment) ||
+      config.target_force_z_attachment == 0.0 ||
+      !std::isfinite(config.final_contact_capture_force_z) ||
+      config.final_contact_capture_force_z <= 0.0 ||
+      config.final_contact_capture_force_z >=
+          std::abs(config.target_force_z_attachment) ||
+      !std::isfinite(config.final_contact_capture_debounce) ||
+      config.final_contact_capture_debounce <= 0.0 ||
+      !std::isfinite(config.final_contact_abort_force_norm) ||
+      config.final_contact_abort_force_norm <= 0.0 ||
+      std::abs(config.target_force_z_attachment) >=
+          config.final_contact_abort_force_norm ||
+      !std::isfinite(config.wrench_reference.axial_force_activation_duration) ||
+      config.wrench_reference.axial_force_activation_duration <= 0.0 ||
+      !std::isfinite(config.wrench_reference.axial_force_hold_duration) ||
+      config.wrench_reference.axial_force_hold_duration < 0.0 ||
+      !std::isfinite(config.wrench_reference.axial_force_velocity_gain) ||
+      config.wrench_reference.axial_force_velocity_gain <= 0.0 ||
+      !std::isfinite(config.wrench_reference.axial_force_deadzone) ||
+      config.wrench_reference.axial_force_deadzone < 0.0 ||
+      !std::isfinite(config.wrench_reference.axial_force_limit) ||
+      config.wrench_reference.axial_force_limit <= 0.0 ||
+      !std::isfinite(config.wrench_reference.max_axial_speed) ||
+      config.wrench_reference.max_axial_speed <= 0.0 ||
+      !std::isfinite(config.wrench_reference.max_axial_offset) ||
+      config.wrench_reference.max_axial_offset <= 0.0 ||
       config.wrench_reference.motion_duration <= 0.0 ||
       config.direct_insertion_duration <= 0.0 ||
       config.correction.alpha <= 0.0 || config.correction.alpha > 1.0 ||
@@ -547,11 +611,9 @@ public:
     loadParameters();
     manifold_ = std::make_unique<estimation::ContactManifold>(
         estimation::ContactManifold::loadCsv(config_.manifold_path));
-    if (usesWrenchGuidance(config_.post_registration_policy)) {
-      wrench_reference_generator_ =
-          std::make_unique<estimation::WrenchReferenceGenerator>(
-              config_.wrench_reference);
-    }
+    wrench_reference_generator_ =
+        std::make_unique<estimation::WrenchReferenceGenerator>(
+            config_.wrench_reference);
 
     ros::NodeHandle public_node(interface_namespace_);
     state_subscriber_ = node_handle_.subscribe(
@@ -645,6 +707,13 @@ private:
         transform_base_aligned_attachment,
         docking_interface_.transform_attachment_male);
     config_ = loadTaskConfig(private_node_handle_, experiment_node);
+    lie::Vector6d target_wrench_attachment = lie::Vector6d::Zero();
+    target_wrench_attachment.z() = config_.target_force_z_attachment;
+    const lie::Vector6d target_wrench_male =
+        transformations::wrenchInTargetFrame(
+            docking_interface_.transform_attachment_male.inverse(),
+            target_wrench_attachment);
+    config_.wrench_reference.target_axial_force = target_wrench_male.z();
     std::string requested_bias_id;
     private_node_handle_.param<std::string>("bias_id", requested_bias_id, "");
     Eigen::Matrix4d transform_base_bias = Eigen::Matrix4d::Identity();
@@ -666,7 +735,9 @@ private:
         << ", registration_backend="
         << registrationBackendName(config_.registration_backend)
         << ", benchmark bias=" << bias_id_
-        << ", initial_female_error=" << initial_female_error.transpose());
+        << ", initial_female_error=" << initial_female_error.transpose()
+        << ", final_contact_fz_attachment=" << config_.target_force_z_attachment
+        << " N");
   }
 
   void stateCallback(const franka_msgs::FrankaStateConstPtr &message) {
@@ -702,18 +773,11 @@ private:
       startApproach();
       return;
     }
-    if (phase_ == Phase::kDirectInsert) {
-      if (ros::WallTime::now() >= direct_insertion_end_time_) {
-        setPhase(Phase::kHold);
-        publishInactiveReference(true);
-      }
-      return;
-    }
     if (phase_ == Phase::kRegister) {
       finishRegistration();
       return;
     }
-    if (phase_ == Phase::kGuide) {
+    if (phase_ == Phase::kDirectInsert || phase_ == Phase::kGuide) {
       updateWrenchGuidance(ros::WallTime::now(), last_guidance_source_frame_);
       return;
     }
@@ -1045,19 +1109,24 @@ private:
         << ", raw_delta=" << result.raw_delta.transpose()
         << ", applied_delta=" << result.applied_delta.transpose());
 
-    if (!usesWrenchGuidance(config_.post_registration_policy)) {
-      startDirectInsertion();
-      return;
-    }
+    startFinalContactReference(
+        usesWrenchGuidance(config_.post_registration_policy)
+            ? Phase::kGuide
+            : Phase::kDirectInsert);
+  }
 
+  void startFinalContactReference(Phase phase) {
+    if (phase != Phase::kDirectInsert && phase != Phase::kGuide) {
+      throw std::runtime_error("invalid final contact phase");
+    }
     const Eigen::Matrix4d transform_base_reference_male =
         latest_transform_base_attachment_ *
         docking_interface_.transform_attachment_male;
     wrench_reference_generator_->reset(transform_base_female_,
                                        transform_base_reference_male,
                                        malePose(0.0, 0.0, config_.insertion_z));
-    last_reference_sample_ =
-        wrench_reference_generator_->update(0.0, 0.0, lie::Vector6d::Zero());
+    last_reference_sample_ = wrench_reference_generator_->update(
+        0.0, 0.0, lie::Vector6d::Zero(), false, false, 0.0);
     ++reference_generation_;
     if (reference_generation_ == 0U) {
       ++reference_generation_;
@@ -1065,47 +1134,26 @@ private:
     has_last_guidance_source_frame_ = false;
     has_last_guidance_time_ = false;
     has_latest_guidance_wrench_ = false;
+    final_axial_contact_established_ = false;
+    final_axial_contact_candidate_start_ = ros::WallTime{};
+    final_axial_contact_established_time_ = ros::WallTime{};
     guidance_start_time_ = ros::WallTime::now();
-    setPhase(Phase::kGuide);
+    setPhase(phase);
     publishReference(0U);
-  }
-
-  void startDirectInsertion() {
-    const Eigen::Matrix4d inserted_male =
-        malePose(0.0, 0.0, config_.insertion_z);
-
-    space_assembly_msgs::TrajectoryCommand command;
-    command.header.stamp = ros::Time::now();
-    command.header.frame_id = robot_profile_.base_frame_id;
-    command.command_id = "cmr_direct_insert";
-    command.mode = space_assembly_msgs::TrajectoryCommand::MODE_MULTI_CARTESIAN;
-    command.target_type =
-        space_assembly_msgs::TrajectoryCommand::TARGET_TYPE_ABSOLUTE;
-    command.hold_last_point = true;
-    const auto append_waypoint = [&command](const Eigen::Matrix4d &transform,
-                                            double duration) {
-      space_assembly_msgs::CartesianWaypoint waypoint;
-      waypoint.pose = transformations::poseFromTransform(transform);
-      waypoint.duration_from_previous = ros::Duration(duration);
-      command.waypoints.push_back(waypoint);
-    };
-    append_waypoint(attachmentTarget(transform_base_female_, inserted_male),
-                    config_.direct_insertion_duration);
-    command_publisher_.publish(command);
-    direct_insertion_end_time_ =
-        ros::WallTime::now() +
-        ros::WallDuration(config_.trajectory_start_delay +
-                          config_.direct_insertion_duration);
-    setPhase(Phase::kDirectInsert);
-    publishInactiveReference(true);
-    ROS_INFO_STREAM("contact_manifold_task: "
-                    << experimentVariantName(config_.experiment_variant)
-                    << " follows registration with direct compliant insertion");
+    ROS_INFO_STREAM(
+        "contact_manifold_task: "
+        << experimentVariantName(config_.experiment_variant)
+        << " starts shared final contact control, target Fz(attachment)="
+        << config_.target_force_z_attachment
+        << " N, capture=" << config_.final_contact_capture_force_z << " N for "
+        << config_.final_contact_capture_debounce << " s, policy="
+        << postRegistrationPolicyName(config_.post_registration_policy));
   }
 
   void
   wrenchCallback(const space_assembly_msgs::FtWrenchStampedConstPtr &message) {
-    if (phase_ != Phase::kGuide || message == nullptr ||
+    if ((phase_ != Phase::kDirectInsert && phase_ != Phase::kGuide) ||
+        message == nullptr ||
         message->header.frame_id != robot_profile_.tcp.frame_id ||
         message->paired_tcp_pose.header.frame_id !=
             robot_profile_.base_frame_id ||
@@ -1116,6 +1164,7 @@ private:
     last_guidance_source_frame_ = message->source_frame_number;
     has_last_guidance_source_frame_ = true;
 
+    const ros::WallTime now = ros::WallTime::now();
     const Eigen::Matrix4d transform_base_actual_attachment =
         transformations::transformFromPose(message->paired_tcp_pose.pose);
     const Eigen::Matrix4d transform_base_actual_male =
@@ -1128,14 +1177,49 @@ private:
         transform_base_actual_male;
     const lie::Vector6d wrench_attachment =
         transformations::vectorFromWrench(message->wrench);
+    const double force_norm = wrench_attachment.head<3>().norm();
+    if (!std::isfinite(force_norm) ||
+        force_norm >= config_.final_contact_abort_force_norm) {
+      ROS_ERROR_STREAM("contact_manifold_task: final contact force norm "
+                       << force_norm << " N reached abort threshold "
+                       << config_.final_contact_abort_force_norm
+                       << " N; stopping online reference");
+      setPhase(Phase::kFailed);
+      publishInactiveReference(true);
+      return;
+    }
+    if (!final_axial_contact_established_) {
+      const double target_direction =
+          std::copysign(1.0, config_.target_force_z_attachment);
+      const double directed_axial_force =
+          target_direction * wrench_attachment.z();
+      if (directed_axial_force >= config_.final_contact_capture_force_z) {
+        if (final_axial_contact_candidate_start_.isZero()) {
+          final_axial_contact_candidate_start_ = now;
+        } else if ((now - final_axial_contact_candidate_start_).toSec() >=
+                   config_.final_contact_capture_debounce) {
+          final_axial_contact_established_ = true;
+          final_axial_contact_established_time_ = now;
+          ROS_INFO_STREAM(
+              "contact_manifold_task: final axial contact captured at Fz="
+              << wrench_attachment.z()
+              << " N; freezing nominal z and ramping target force");
+        }
+      } else {
+        final_axial_contact_candidate_start_ = ros::WallTime{};
+      }
+    }
     const lie::Vector6d wrench_actual_male =
         transformations::wrenchInTargetFrame(transform_actual_male_attachment,
                                              wrench_attachment);
-    const lie::Vector6d wrench_reference_male =
-        transformations::wrenchInTargetFrame(
-            transform_reference_male_actual_male, wrench_actual_male);
+    lie::Vector6d wrench_reference_male = transformations::wrenchInTargetFrame(
+        transform_reference_male_actual_male, wrench_actual_male);
+    if (phase_ == Phase::kDirectInsert) {
+      wrench_reference_male.x() = 0.0;
+      wrench_reference_male.y() = 0.0;
+      wrench_reference_male.tail<3>().setZero();
+    }
 
-    const ros::WallTime now = ros::WallTime::now();
     latest_guidance_wrench_reference_male_ = wrench_reference_male;
     latest_guidance_wrench_time_ = now;
     has_latest_guidance_wrench_ = true;
@@ -1144,7 +1228,8 @@ private:
 
   void updateWrenchGuidance(const ros::WallTime &now,
                             std::uint64_t source_frame_number) {
-    if (phase_ != Phase::kGuide || guidance_start_time_.isZero()) {
+    if ((phase_ != Phase::kDirectInsert && phase_ != Phase::kGuide) ||
+        guidance_start_time_.isZero()) {
       return;
     }
     const double raw_dt =
@@ -1162,19 +1247,36 @@ private:
                      : lie::Vector6d::Zero();
     const double motion_elapsed =
         std::max(0.0, (now - guidance_start_time_).toSec());
+    const double axial_contact_elapsed =
+        final_axial_contact_established_ &&
+                !final_axial_contact_established_time_.isZero()
+            ? std::max(0.0,
+                       (now - final_axial_contact_established_time_).toSec())
+            : 0.0;
     last_guidance_time_ = now;
     has_last_guidance_time_ = true;
     last_reference_sample_ = wrench_reference_generator_->update(
-        wrench_integration_dt, motion_elapsed, wrench_reference_male);
+        wrench_integration_dt, motion_elapsed, wrench_reference_male,
+        wrench_fresh, final_axial_contact_established_, axial_contact_elapsed);
     if (last_reference_sample_.motion_finished) {
+      if (!final_axial_contact_established_) {
+        ROS_ERROR_STREAM(
+            "contact_manifold_task: no axial contact captured within "
+            << config_.direct_insertion_duration
+            << " s; stopping final contact action");
+        setPhase(Phase::kFailed);
+        publishInactiveReference(true);
+        return;
+      }
+      const Phase finished_phase = phase_;
       last_reference_sample_.reference_male_body_twist.setZero();
       setPhase(Phase::kHold);
+      ROS_INFO_STREAM(
+          "contact_manifold_task: shared final contact control finished; "
+          "holding online reference after "
+          << phaseName(finished_phase));
     }
     publishReference(source_frame_number);
-    if (last_reference_sample_.motion_finished) {
-      ROS_INFO("contact_manifold_task: wrench-guided insertion finished; "
-               "holding the final online reference");
-    }
   }
 
   void
@@ -1368,6 +1470,28 @@ private:
            << config_.post_observation_wait_duration << '\n';
     stream << "followup_motion_duration: " << config_.direct_insertion_duration
            << '\n';
+    stream << "final_contact_target_force_z_attachment: "
+           << config_.target_force_z_attachment << '\n';
+    stream << "final_contact_capture_force_z: "
+           << config_.final_contact_capture_force_z << '\n';
+    stream << "final_contact_capture_debounce_duration: "
+           << config_.final_contact_capture_debounce << '\n';
+    stream << "final_contact_target_ramp_duration: "
+           << config_.wrench_reference.axial_force_activation_duration << '\n';
+    stream << "final_contact_force_hold_duration: "
+           << config_.wrench_reference.axial_force_hold_duration << '\n';
+    stream << "final_contact_axial_force_velocity_gain: "
+           << config_.wrench_reference.axial_force_velocity_gain << '\n';
+    stream << "final_contact_force_deadzone: "
+           << config_.wrench_reference.axial_force_deadzone << '\n';
+    stream << "final_contact_max_axial_speed: "
+           << config_.wrench_reference.max_axial_speed << '\n';
+    stream << "final_contact_max_axial_offset: "
+           << config_.wrench_reference.max_axial_offset << '\n';
+    stream << "final_contact_abort_force_norm: "
+           << config_.final_contact_abort_force_norm << '\n';
+    stream << "final_contact_established: "
+           << (final_axial_contact_established_ ? "true" : "false") << '\n';
     stream << "task_phase: " << phaseName(phase_) << '\n';
     stream << "write_reason: " << reason << '\n';
     stream.close();
@@ -1576,6 +1700,7 @@ private:
   bool has_last_guidance_source_frame_ = false;
   bool has_last_guidance_time_ = false;
   bool has_latest_guidance_wrench_ = false;
+  bool final_axial_contact_established_ = false;
   bool registration_started_ = false;
   bool registration_result_ready_ = false;
   bool registration_completed_ = false;
@@ -1583,10 +1708,11 @@ private:
   Phase phase_ = Phase::kWaiting;
   ros::WallTime exploration_start_time_;
   ros::WallTime registration_action_earliest_time_;
-  ros::WallTime direct_insertion_end_time_;
   ros::WallTime last_guidance_time_;
   ros::WallTime latest_guidance_wrench_time_;
   ros::WallTime guidance_start_time_;
+  ros::WallTime final_axial_contact_candidate_start_;
+  ros::WallTime final_axial_contact_established_time_;
   ros::WallTime latest_state_wall_time_;
   ros::Subscriber state_subscriber_;
   ros::Subscriber contact_subscriber_;
