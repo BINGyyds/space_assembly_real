@@ -5,6 +5,7 @@
 #include <xmlrpcpp/XmlRpcValue.h>
 
 #include "space_assembly_control/admittance_algorithm.h"
+#include "space_assembly_control/axial_contact_support.h"
 #include "space_assembly_control/control_types.h"
 #include "space_assembly_control/joint_reference.h"
 #include "space_assembly_control/trajectory_command.h"
@@ -31,6 +32,7 @@ struct AdmittanceControllerConfiguration {
   DifferentialIkConfig ik;
   JointReferenceLimiterConfig joint_reference;
   TrajectoryValidationLimits trajectory_validation;
+  AxialContactSupportConfig axial_contact_support;
   double wrench_fresh_timeout = 0.2;
 };
 

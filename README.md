@@ -158,6 +158,24 @@ python tools/plot_benchmark_results.py --show
 
 ## Offline Contact Manifold Collection
 
+离线正式采集与在线 `online_contact_probe` 共用有界轴向接触支持。它读取25 Hz
+检测链发布的 `ContactState`，只在“接触建立+螺旋探索”轨迹点生效：首次可靠接触前
+不主动下压，低于弱接触阈值并持续50 ms后以0.10 mm/s补入，恢复到1.2 N并持续
+100 ms后保持当前偏移；超过3.5 N并持续30 ms后以0.20 mm/s卸载。补入/卸载累计
+分别限制为1.0/0.5 mm，`ContactState`超过100 ms未更新时冻结积分，达到5 N则取消
+当前探索。该策略用于减少断触，不是严格的2 N目标力控制，原有1--5 N样本门控不变。
+
+`control.yaml`同时将共同导纳的z向刚度由100提高到300 N/m、z向wrench死区由
+0.5提高到0.8 N，以减小接触时平衡点被动后退。正式重采离线流形前，建议先运行
+单轮调试轨迹确认坐标方向和限幅：
+
+```bash
+tools/send_trajectory_command.sh trajectory:=spiral_collection_debug
+```
+
+验收时重点看断触占比、最长连续断触、5 N超限次数和补偿是否在撤离段关闭；不要以
+“是否严格保持2 N”作为验收标准。确认后再执行正式16轮采集。
+
 ```bash
 # 终端 4：记录有效接触样本
 tools/record_experiment.sh contact_manifold_collection:=true run_id:=offline_collection_001

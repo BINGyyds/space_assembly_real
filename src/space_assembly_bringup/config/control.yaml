@@ -28,7 +28,8 @@ admittance:
   dynamics:
     virtual_inertia: [5.0, 5.0, 5.0, 5, 5, 5]
     damping: [500.0, 500.0, 800.0, 20.0, 20.0, 20.0]
-    stiffness: [10.0, 10.0, 100.0, 5.0, 5.0, 5.0]
+    # z轴提高到300 N/m，减小零wrench导纳在约2 N接触下的静态退让。
+    stiffness: [10.0, 10.0, 300.0, 5.0, 5.0, 5.0]
     select: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
     integration_max_step: 0.001
     # controller、导纳积分和关节参考共用这一控制周期上限。
@@ -41,9 +42,27 @@ admittance:
   wrench:
     sign: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
     reference: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-    deadzone: [0.5, 0.5, 0.5, 0.02, 0.02, 0.02]
+    deadzone: [0.5, 0.5, 0.8, 0.02, 0.02, 0.02]
     loss_decay_time_constant: 0.008
     fresh_timeout: 0.20
+
+  # 螺旋接触建立/探索阶段的有界轴向接触支持：不是2 N目标力跟踪。
+  # 首次可靠接触前不主动下压；弱接触时缓慢沿male -z补偿，高载时反向卸载。
+  # ContactState来自25 Hz检测滤波，超时后保持当前偏移且停止积分。
+  axial_contact_support:
+    weak_force_norm: 1.0
+    recovered_force_norm: 1.2
+    high_release_force_norm: 3.0
+    high_force_norm: 3.5
+    abort_force_norm: 5.0
+    weak_dwell: 0.05
+    recovered_dwell: 0.10
+    high_dwell: 0.03
+    insertion_speed: 0.00010
+    release_speed: 0.00020
+    max_insertion_offset: 0.0010
+    max_release_offset: 0.0005
+    source_timeout: 0.10
 
   # 微分 IK 参数：
   # - tracking_error_gain 将 lambda_trk=Log(T^-1*T_c) 转成闭环 body twist。

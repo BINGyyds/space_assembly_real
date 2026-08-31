@@ -193,6 +193,65 @@ bool parseWrench(const XmlValue &value,
   return true;
 }
 
+bool parseAxialContactSupport(const XmlValue &value,
+                              AxialContactSupportConfig *output,
+                              std::string *detail) {
+  const std::string path = "admittance.axial_contact_support";
+  if (!hasOnlyKeys(
+          value,
+          {"weak_force_norm", "recovered_force_norm", "high_release_force_norm",
+           "high_force_norm", "abort_force_norm", "weak_dwell",
+           "recovered_dwell", "high_dwell", "insertion_speed", "release_speed",
+           "max_insertion_offset", "max_release_offset", "source_timeout"},
+          path, detail) ||
+      !requireKeys(
+          value,
+          {"weak_force_norm", "recovered_force_norm", "high_release_force_norm",
+           "high_force_norm", "abort_force_norm", "weak_dwell",
+           "recovered_dwell", "high_dwell", "insertion_speed", "release_speed",
+           "max_insertion_offset", "max_release_offset", "source_timeout"},
+          path, detail)) {
+    return false;
+  }
+  AxialContactSupportConfig candidate;
+  if (!parseNonnegative(value["weak_force_norm"], path + ".weak_force_norm",
+                        &candidate.weak_force_norm, detail) ||
+      !parsePositive(value["recovered_force_norm"],
+                     path + ".recovered_force_norm",
+                     &candidate.recovered_force_norm, detail) ||
+      !parsePositive(value["high_release_force_norm"],
+                     path + ".high_release_force_norm",
+                     &candidate.high_release_force_norm, detail) ||
+      !parsePositive(value["high_force_norm"], path + ".high_force_norm",
+                     &candidate.high_force_norm, detail) ||
+      !parsePositive(value["abort_force_norm"], path + ".abort_force_norm",
+                     &candidate.abort_force_norm, detail) ||
+      !parsePositive(value["weak_dwell"], path + ".weak_dwell",
+                     &candidate.weak_dwell, detail) ||
+      !parsePositive(value["recovered_dwell"], path + ".recovered_dwell",
+                     &candidate.recovered_dwell, detail) ||
+      !parsePositive(value["high_dwell"], path + ".high_dwell",
+                     &candidate.high_dwell, detail) ||
+      !parsePositive(value["insertion_speed"], path + ".insertion_speed",
+                     &candidate.insertion_speed, detail) ||
+      !parsePositive(value["release_speed"], path + ".release_speed",
+                     &candidate.release_speed, detail) ||
+      !parsePositive(value["max_insertion_offset"],
+                     path + ".max_insertion_offset",
+                     &candidate.max_insertion_offset, detail) ||
+      !parsePositive(value["max_release_offset"], path + ".max_release_offset",
+                     &candidate.max_release_offset, detail) ||
+      !parsePositive(value["source_timeout"], path + ".source_timeout",
+                     &candidate.source_timeout, detail)) {
+    return false;
+  }
+  if (!AxialContactSupport(candidate).valid()) {
+    return fail(detail, path + ": thresholds or bounds are inconsistent");
+  }
+  *output = candidate;
+  return true;
+}
+
 bool parseIk(const XmlValue &value, DifferentialIkConfig *output,
              std::string *detail) {
   const std::string path = "admittance.differential_ik";
@@ -291,11 +350,11 @@ bool parseAdmittanceControllerConfiguration(
   }
   if (!hasOnlyKeys(root,
                    {"dynamics", "wrench", "differential_ik", "joint_reference",
-                    "trajectory_validation"},
+                    "trajectory_validation", "axial_contact_support"},
                    "admittance", detail) ||
       !requireKeys(root,
                    {"dynamics", "wrench", "differential_ik", "joint_reference",
-                    "trajectory_validation"},
+                    "trajectory_validation", "axial_contact_support"},
                    "admittance", detail)) {
     return false;
   }
@@ -305,6 +364,8 @@ bool parseAdmittanceControllerConfiguration(
   if (!parseDynamics(root["dynamics"], &candidate.algorithm, detail) ||
       !parseWrench(root["wrench"], &candidate, detail) ||
       !parseIk(root["differential_ik"], &candidate.ik, detail) ||
+      !parseAxialContactSupport(root["axial_contact_support"],
+                                &candidate.axial_contact_support, detail) ||
       !parseJointReference(root["joint_reference"], &candidate.joint_reference,
                            detail) ||
       !parseTrajectoryValidation(root["trajectory_validation"],

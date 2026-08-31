@@ -53,8 +53,7 @@ std::size_t coprimeStride(std::size_t schedule_size,
 double stratifiedPhase(std::size_t episode, std::size_t schedule_size,
                        std::size_t stride, std::size_t offset) {
   constexpr double kTwoPi = 6.28318530717958647692;
-  const std::size_t bin =
-      (stride * episode + offset) % schedule_size;
+  const std::size_t bin = (stride * episode + offset) % schedule_size;
   return kTwoPi * (static_cast<double>(bin) + 0.5) /
          static_cast<double>(schedule_size);
 }
@@ -397,7 +396,8 @@ void checkDelta(const CartesianTrajectoryBuilderConfig &config,
 
 space_assembly_msgs::ReferenceTrajectoryPoint
 makeTrajectoryPoint(double time_from_start,
-                    const DecoupledTrajectorySample &sample) {
+                    const DecoupledTrajectorySample &sample,
+                    bool axial_contact_support) {
   space_assembly_msgs::ReferenceTrajectoryPoint point;
   point.time_from_start = ros::Duration(time_from_start);
   point.pose = transformations::poseFromTransform(sample.transform);
@@ -413,6 +413,7 @@ makeTrajectoryPoint(double time_from_start,
   point.body_acceleration.angular.x = sample.body_acceleration[3];
   point.body_acceleration.angular.y = sample.body_acceleration[4];
   point.body_acceleration.angular.z = sample.body_acceleration[5];
+  point.axial_contact_support = axial_contact_support;
   return point;
 }
 
@@ -890,6 +891,7 @@ struct SpiralStageOptions {
 };
 
 struct SpiralOptions {
+  bool axial_contact_support = false;
   bool start_from_current_pose = false;
   double preapproach_z = 0.10;
   double sample_start_z = 0.01;
@@ -937,6 +939,8 @@ SpiralOptions parseOptions(const CartesianTrajectoryBuilderConfig &config,
         "spiral_exploration profile requires a `spiral` map");
   }
   SpiralOptions output;
+  output.axial_contact_support = yamlBoolOrDefault(
+      spiral, "axial_contact_support", output.axial_contact_support);
   output.start_from_current_pose = yamlBoolOrDefault(
       spiral, "start_from_current_pose", output.start_from_current_pose);
   output.preapproach_z =
@@ -1041,11 +1045,9 @@ SpiralOptions parseOptions(const CartesianTrajectoryBuilderConfig &config,
   }
   output.episode_schedule_size = output.episodes;
   if (spiral["episode_schedule_size"]) {
-    const int episode_schedule_size =
-        spiral["episode_schedule_size"].as<int>();
+    const int episode_schedule_size = spiral["episode_schedule_size"].as<int>();
     if (episode_schedule_size <= 0) {
-      throw std::runtime_error(
-          "spiral.episode_schedule_size must be positive");
+      throw std::runtime_error("spiral.episode_schedule_size must be positive");
     }
     output.episode_schedule_size =
         static_cast<std::size_t>(episode_schedule_size);
@@ -1273,7 +1275,8 @@ void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
               : std::min(options.contact_establish_duration,
                          static_cast<double>(index) * options.dt);
       trajectory->points.push_back(makeTrajectoryPoint(
-          trajectory_time + time, contact_establishment.sample(time)));
+          trajectory_time + time, contact_establishment.sample(time),
+          options.axial_contact_support));
     }
     trajectory_time += options.contact_establish_duration;
 
@@ -1329,7 +1332,8 @@ void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
       sample.body_acceleration.tail<3>() =
           rotation.transpose() * world_accelerations[index].tail<3>();
       trajectory->points.push_back(
-          makeTrajectoryPoint(trajectory_time + times[index], sample));
+          makeTrajectoryPoint(trajectory_time + times[index], sample,
+                              options.axial_contact_support));
     }
     trajectory_time += exploration_duration;
 

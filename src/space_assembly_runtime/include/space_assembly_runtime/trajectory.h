@@ -216,7 +216,8 @@ void checkDelta(const CartesianTrajectoryBuilderConfig &config,
                 const space_assembly_common::lie_group::Vector6d &delta_body);
 space_assembly_msgs::ReferenceTrajectoryPoint
 makeTrajectoryPoint(double time_from_start,
-                    const DecoupledTrajectorySample &sample);
+                    const DecoupledTrajectorySample &sample,
+                    bool axial_contact_support = false);
 Eigen::Matrix3d rotationFromRollPitchYaw(const Eigen::Vector3d &rpy);
 Eigen::Vector3d
 angularVelocityFromFiniteDifference(const Eigen::Matrix3d &rotation_prev,

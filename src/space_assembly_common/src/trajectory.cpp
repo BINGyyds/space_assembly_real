@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <iterator>
 
-
 namespace space_assembly_common {
 namespace reference_trajectory {
 namespace {
@@ -17,6 +16,7 @@ pointFromMessage(const space_assembly_msgs::ReferenceTrajectoryPoint &point) {
   sample.body_twist = transformations::vectorFromTwist(point.body_twist);
   sample.body_acceleration =
       transformations::vectorFromAccel(point.body_acceleration);
+  sample.axial_contact_support = point.axial_contact_support;
   return sample;
 }
 
@@ -74,6 +74,9 @@ bool sample(const space_assembly_msgs::ReferenceTrajectory &trajectory,
       (1.0 - alpha) * lower_sample.body_twist + alpha * upper_sample.body_twist;
   result.body_acceleration = (1.0 - alpha) * lower_sample.body_acceleration +
                              alpha * upper_sample.body_acceleration;
+  // 仅在相邻点均允许时启用，进入撤离区间后立即关闭补偿。
+  result.axial_contact_support =
+      lower_sample.axial_contact_support && upper_sample.axial_contact_support;
   *output = result;
   return true;
 }

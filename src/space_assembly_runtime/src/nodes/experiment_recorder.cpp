@@ -55,6 +55,7 @@ struct PendingContactState {
 };
 
 struct CollectionProfileTiming {
+  bool axial_contact_support = false;
   double entry_duration = 0.0;
   double preapproach_z = 0.0;
   double sample_start_z = 0.0;
@@ -270,13 +271,16 @@ private:
       double center_jitter_ratio = 0.0;
       std::string episode_sampling = "legacy_random";
       bool random_phase = false;
+      bool axial_contact_support = false;
       int episode_seed = 0;
       int episodes = 0;
       std::vector<double> stage1_rotation_amplitude;
       std::vector<double> stage2_rotation_amplitude;
       std::vector<double> rotation_frequency;
       std::vector<double> rotation_phase{0.0, 0.0, 0.0};
-      if (!spiral_node.getParam("preapproach_z", preapproach_z) ||
+      if (!spiral_node.getParam("axial_contact_support",
+                                axial_contact_support) ||
+          !spiral_node.getParam("preapproach_z", preapproach_z) ||
           !spiral_node.getParam("sample_start_z", sample_start_z) ||
           !spiral_node.getParam("transfer_min_duration",
                                 transfer_min_duration) ||
@@ -354,8 +358,7 @@ private:
       };
       spiral_node.param("spiral_phase", spiral_phase, spiral_phase);
       spiral_node.param("rotation_phase", rotation_phase, rotation_phase);
-      spiral_node.param("episode_sampling", episode_sampling,
-                        episode_sampling);
+      spiral_node.param("episode_sampling", episode_sampling, episode_sampling);
       const auto episode_sampling_mode =
           space_assembly_runtime::spiralEpisodeSamplingModeFromString(
               episode_sampling);
@@ -368,6 +371,7 @@ private:
                                  " has invalid phase parameters");
       }
       CollectionProfileTiming timing;
+      timing.axial_contact_support = axial_contact_support;
       timing.preapproach_z = preapproach_z;
       timing.sample_start_z = sample_start_z;
       timing.approach_duration = approach_duration;
@@ -522,14 +526,19 @@ private:
       metadata_stream_ << "contact_sample_force_norm_max: "
                        << contact_manifold_config_.max_sample_force_norm
                        << '\n';
-      metadata_stream_ << "contact_sample_force_norm_source: "
-                          "contact_state_from_high_bandwidth_detection_wrench\n";
+      metadata_stream_
+          << "contact_sample_force_norm_source: "
+             "contact_state_from_high_bandwidth_detection_wrench\n";
       metadata_stream_
           << "contact_sample_window: two_stage_spiral_after_contact_"
              "establishment\n";
       metadata_stream_ << "collection_profiles:\n";
       for (const auto &entry : collection_profile_timings_) {
         metadata_stream_ << "  " << entry.first << ":\n";
+        metadata_stream_ << "    axial_contact_support: "
+                         << (entry.second.axial_contact_support ? "true"
+                                                                : "false")
+                         << '\n';
         metadata_stream_ << "    episodes: " << entry.second.episodes << '\n';
         metadata_stream_ << "    episode_sampling: "
                          << entry.second.episode_sampling << '\n';

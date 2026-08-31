@@ -14,6 +14,7 @@
 #include <ros/node_handle.h>
 #include <ros/subscriber.h>
 #include <space_assembly_msgs/ContactManifoldReference.h>
+#include <space_assembly_msgs/ContactState.h>
 #include <space_assembly_msgs/FtWrenchStamped.h>
 
 #include "space_assembly_common/robot_config.h"
@@ -68,11 +69,21 @@ private:
     bool active = false;
   };
 
+  struct ContactStateSample {
+    SteadyClock::time_point receipt_steady{};
+    double force_norm = 0.0;
+    std::uint64_t source_frame_number = 0U;
+    bool valid = false;
+    bool in_contact = false;
+  };
+
   bool loadParameters(ros::NodeHandle &node_handle);
   bool verifyHardwareSafetyStatus(ros::NodeHandle &node_handle);
   bool initHandles(hardware_interface::RobotHW *robot_hw);
   void
   wrenchCallback(const space_assembly_msgs::FtWrenchStampedConstPtr &message);
+  void contactStateCallback(
+      const space_assembly_msgs::ContactStateConstPtr &message);
   void onlineReferenceCallback(
       const space_assembly_msgs::ContactManifoldReferenceConstPtr &message);
   bool solveDifferentialIk(
@@ -90,6 +101,7 @@ private:
   HardwareSafetyExpectation hardware_safety_expectation_;
 
   std::unique_ptr<AdmittanceAlgorithm> admittance_algorithm_;
+  std::unique_ptr<AxialContactSupport> axial_contact_support_;
   std::unique_ptr<JointReferenceLimiter> joint_reference_limiter_;
   TrajectoryRuntime trajectory_runtime_;
 
@@ -99,11 +111,14 @@ private:
 
   realtime_tools::RealtimeBuffer<WrenchSample> wrench_buffer_;
   ros::Subscriber wrench_subscriber_;
+  realtime_tools::RealtimeBuffer<ContactStateSample> contact_state_buffer_;
+  ros::Subscriber contact_state_subscriber_;
   realtime_tools::RealtimeBuffer<OnlineReferenceSample>
       online_reference_buffer_;
   ros::Subscriber online_reference_subscriber_;
 
   Eigen::Matrix4d static_reference_transform_ = Eigen::Matrix4d::Identity();
+  Eigen::Matrix4d transform_attachment_male_ = Eigen::Matrix4d::Identity();
   Eigen::Matrix4d last_online_reference_transform_ =
       Eigen::Matrix4d::Identity();
   AdmittanceOutput admittance_output_;

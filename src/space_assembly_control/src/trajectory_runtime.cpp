@@ -119,6 +119,7 @@ TrajectoryRuntime::select(const TrajectorySteadyClock::time_point &steady_now,
 
   result.transform_base_reference_attachment = sample.transform;
   result.reference_body_twist = sample.body_twist;
+  result.axial_contact_support = sample.axial_contact_support;
   result.elapsed = elapsed;
   result.active = true;
   return result;

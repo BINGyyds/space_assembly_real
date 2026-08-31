@@ -34,6 +34,7 @@ struct TrajectorySelection {
   std::uint64_t generation = 0;
   double elapsed = 0.0;
   bool active = false;
+  bool axial_contact_support = false;
 };
 
 /**

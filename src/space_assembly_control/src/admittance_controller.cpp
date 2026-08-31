@@ -69,6 +69,114 @@ Eigen::Matrix4d rigidInverse(const Eigen::Matrix4d &transform) noexcept {
   return inverse;
 }
 
+bool xmlNumber(const XmlRpc::XmlRpcValue &value, const std::string &path,
+               double *output, std::string *detail) {
+  double candidate = 0.0;
+  if (value.getType() == XmlRpc::XmlRpcValue::TypeInt) {
+    candidate = static_cast<int>(value);
+  } else if (value.getType() == XmlRpc::XmlRpcValue::TypeDouble) {
+    candidate = static_cast<double>(value);
+  } else {
+    if (detail != nullptr) {
+      *detail = path + ": expected numeric value";
+    }
+    return false;
+  }
+  if (!std::isfinite(candidate)) {
+    if (detail != nullptr) {
+      *detail = path + ": value must be finite";
+    }
+    return false;
+  }
+  *output = candidate;
+  return true;
+}
+
+bool parseAttachmentMaleTransform(const XmlRpc::XmlRpcValue &robot_root,
+                                  const std::string &attachment_frame_id,
+                                  Eigen::Matrix4d *transform,
+                                  std::string *detail) {
+  constexpr double kSo3Tolerance = 1.0e-6;
+  const std::string path = "robot_profile.docking_interface";
+  if (transform == nullptr ||
+      robot_root.getType() != XmlRpc::XmlRpcValue::TypeStruct ||
+      !robot_root.hasMember("docking_interface")) {
+    if (detail != nullptr) {
+      *detail = path + ": missing required configuration";
+    }
+    return false;
+  }
+  const XmlRpc::XmlRpcValue &value = robot_root["docking_interface"];
+  if (value.getType() != XmlRpc::XmlRpcValue::TypeStruct ||
+      !value.hasMember("attachment_frame_id") ||
+      !value.hasMember("male_frame_id") ||
+      !value.hasMember("rotation_attachment_male") ||
+      !value.hasMember("position_attachment_male")) {
+    if (detail != nullptr) {
+      *detail = path + ": incomplete configuration";
+    }
+    return false;
+  }
+  if (value["attachment_frame_id"].getType() !=
+          XmlRpc::XmlRpcValue::TypeString ||
+      static_cast<std::string>(value["attachment_frame_id"]) !=
+          attachment_frame_id ||
+      value["male_frame_id"].getType() != XmlRpc::XmlRpcValue::TypeString ||
+      static_cast<std::string>(value["male_frame_id"]).empty()) {
+    if (detail != nullptr) {
+      *detail = path + ": frame ids are invalid or inconsistent with TCP";
+    }
+    return false;
+  }
+  const XmlRpc::XmlRpcValue &rotation_values =
+      value["rotation_attachment_male"];
+  const XmlRpc::XmlRpcValue &position_values =
+      value["position_attachment_male"];
+  if (rotation_values.getType() != XmlRpc::XmlRpcValue::TypeArray ||
+      rotation_values.size() != 9 ||
+      position_values.getType() != XmlRpc::XmlRpcValue::TypeArray ||
+      position_values.size() != 3) {
+    if (detail != nullptr) {
+      *detail = path + ": expected rotation[9] and position[3]";
+    }
+    return false;
+  }
+
+  Eigen::Matrix4d candidate = Eigen::Matrix4d::Identity();
+  for (int index = 0; index < 9; ++index) {
+    double element = 0.0;
+    if (!xmlNumber(rotation_values[index],
+                   path + ".rotation_attachment_male[" + std::to_string(index) +
+                       "]",
+                   &element, detail)) {
+      return false;
+    }
+    candidate(index / 3, index % 3) = element;
+  }
+  for (int index = 0; index < 3; ++index) {
+    if (!xmlNumber(position_values[index],
+                   path + ".position_attachment_male[" + std::to_string(index) +
+                       "]",
+                   &candidate(index, 3), detail)) {
+      return false;
+    }
+  }
+  const Eigen::Matrix3d rotation = candidate.block<3, 3>(0, 0);
+  const double orthogonality_error =
+      (rotation.transpose() * rotation - Eigen::Matrix3d::Identity()).norm();
+  const double determinant_error = std::abs(rotation.determinant() - 1.0);
+  if (!std::isfinite(orthogonality_error) ||
+      orthogonality_error >= kSo3Tolerance ||
+      !std::isfinite(determinant_error) || determinant_error >= kSo3Tolerance) {
+    if (detail != nullptr) {
+      *detail = path + ".rotation_attachment_male: invalid SO(3) matrix";
+    }
+    return false;
+  }
+  *transform = candidate;
+  return true;
+}
+
 } // namespace
 
 bool AdmittanceController::init(hardware_interface::RobotHW *robot_hw,
@@ -85,9 +193,12 @@ bool AdmittanceController::init(hardware_interface::RobotHW *robot_hw,
 
   admittance_algorithm_ =
       std::make_unique<AdmittanceAlgorithm>(configuration_.algorithm);
+  axial_contact_support_ = std::make_unique<AxialContactSupport>(
+      configuration_.axial_contact_support);
   joint_reference_limiter_ =
       std::make_unique<JointReferenceLimiter>(configuration_.joint_reference);
-  if (!admittance_algorithm_->valid() || !joint_reference_limiter_->valid()) {
+  if (!admittance_algorithm_->valid() || !axial_contact_support_->valid() ||
+      !joint_reference_limiter_->valid()) {
     ROS_ERROR("AdmittanceController: invalid minimal control configuration");
     return false;
   }
@@ -104,6 +215,10 @@ bool AdmittanceController::init(hardware_interface::RobotHW *robot_hw,
         &AdmittanceController::wrenchCallback, this,
         ros::TransportHints().reliable().tcpNoDelay());
   }
+  contact_state_subscriber_ = public_node_handle.subscribe(
+      interface_names_.contact_state, 1,
+      &AdmittanceController::contactStateCallback, this,
+      ros::TransportHints().reliable().tcpNoDelay());
   online_reference_subscriber_ = public_node_handle.subscribe(
       interface_names_.contact_manifold_reference, 1,
       &AdmittanceController::onlineReferenceCallback, this,
@@ -114,6 +229,7 @@ bool AdmittanceController::init(hardware_interface::RobotHW *robot_hw,
       << algorithmName(configuration_.algorithm.type)
       << ", equilibrium=current " << robot_profile_.tcp.frame_id << ", wrench="
       << (wrench_required_ ? interface_names_.contact_wrench : "disabled")
+      << ", contact_state=" << interface_names_.contact_state
       << ", trajectory=" << trajectory_runtime_.trajectoryTopic()
       << ", online_reference=" << interface_names_.contact_manifold_reference);
   return true;
@@ -144,6 +260,7 @@ void AdmittanceController::starting(const ros::Time & /*time*/) {
   static_reference_transform_ = model_data.transform_base_attachment;
   trajectory_runtime_.starting();
   admittance_algorithm_->reset();
+  axial_contact_support_->reset();
   online_reference_active_ = false;
   online_reference_generation_ = 0U;
   AdmittanceInput initial_input;
@@ -187,6 +304,7 @@ void AdmittanceController::update(const ros::Time & /*time*/,
       trajectory.event == TrajectoryEvent::kPreempt) {
     // 新轨迹接管时清零相对柔顺偏移。
     admittance_algorithm_->reset();
+    axial_contact_support_->reset();
   } else if (trajectory.event == TrajectoryEvent::kCompleted ||
              trajectory.event == TrajectoryEvent::kCancelled ||
              trajectory.event == TrajectoryEvent::kReferenceFault) {
@@ -196,7 +314,9 @@ void AdmittanceController::update(const ros::Time & /*time*/,
         static_reference_transform_;
     trajectory.reference_body_twist.setZero();
     trajectory.active = false;
+    trajectory.axial_contact_support = false;
     admittance_algorithm_->reset();
+    axial_contact_support_->reset();
   }
 
   const SteadyClock::time_point now_steady = SteadyClock::now();
@@ -249,7 +369,70 @@ void AdmittanceController::update(const ros::Time & /*time*/,
         static_reference_transform_;
     trajectory.reference_body_twist.setZero();
     trajectory.active = false;
+    trajectory.axial_contact_support = false;
     admittance_algorithm_->reset();
+    axial_contact_support_->reset();
+  }
+
+  // 只在轨迹点显式标记的接触建立/探索区间启用；WGC接管后完全退出。
+  ContactStateSample contact_state_sample;
+  const ContactStateSample *contact_state_ptr =
+      contact_state_buffer_.readFromRT();
+  if (contact_state_ptr != nullptr) {
+    contact_state_sample = *contact_state_ptr;
+  }
+  const double contact_state_age =
+      contact_state_sample.valid
+          ? std::max(0.0, std::chrono::duration<double>(
+                              now_steady - contact_state_sample.receipt_steady)
+                              .count())
+          : configuration_.axial_contact_support.source_timeout + 1.0;
+  AxialContactSupportInput support_input;
+  support_input.enabled = trajectory.active &&
+                          trajectory.axial_contact_support &&
+                          !online_reference_active_;
+  support_input.measurement_valid =
+      contact_state_sample.valid &&
+      contact_state_age <= configuration_.axial_contact_support.source_timeout;
+  support_input.in_contact = contact_state_sample.in_contact;
+  support_input.force_norm = contact_state_sample.force_norm;
+  support_input.dt = dt;
+  AxialContactSupportOutput support_output;
+  if (!axial_contact_support_->update(support_input, &support_output)) {
+    freezeJointReference();
+    return;
+  }
+  if (support_input.enabled && support_output.force_limit_exceeded) {
+    // 5 N超限时终止当前探索，转为当前实测位姿的静态导纳，避免轨迹继续扫过尖角。
+    trajectory_runtime_.discardActiveTrajectory();
+    static_reference_transform_ = model_data.transform_base_attachment;
+    trajectory.transform_base_reference_attachment =
+        static_reference_transform_;
+    trajectory.reference_body_twist.setZero();
+    trajectory.active = false;
+    trajectory.axial_contact_support = false;
+    admittance_algorithm_->reset();
+    axial_contact_support_->reset();
+    ROS_ERROR_THROTTLE(
+        1.0, "AdmittanceController: axial contact support cancelled the "
+             "active exploration because force_norm reached the configured "
+             "limit");
+  } else if (support_input.enabled) {
+    Eigen::Matrix4d delta_male = Eigen::Matrix4d::Identity();
+    delta_male(2, 3) = support_output.offset_male_z;
+    const Eigen::Matrix4d delta_attachment =
+        transform_attachment_male_ * delta_male *
+        rigidInverse(transform_attachment_male_);
+    trajectory.transform_base_reference_attachment *= delta_attachment;
+
+    math::Vector6d support_body_twist = math::Vector6d::Zero();
+    support_body_twist.head<3>() =
+        transform_attachment_male_.block<3, 3>(0, 0) *
+        (Eigen::Vector3d::UnitZ() * support_output.velocity_male_z);
+    trajectory.reference_body_twist =
+        lie::adjoint(rigidInverse(delta_attachment)) *
+            trajectory.reference_body_twist +
+        support_body_twist;
   }
 
   bool wrench_fresh = false;
@@ -352,6 +535,13 @@ bool AdmittanceController::loadParameters(ros::NodeHandle &node_handle) {
     ROS_ERROR_STREAM("AdmittanceController: invalid robot profile: " << detail);
     return false;
   }
+  Eigen::Matrix4d transform_attachment_male = Eigen::Matrix4d::Identity();
+  if (!parseAttachmentMaleTransform(robot_root, robot_profile.tcp.frame_id,
+                                    &transform_attachment_male, &detail)) {
+    ROS_ERROR_STREAM(
+        "AdmittanceController: invalid docking interface: " << detail);
+    return false;
+  }
 
   ros::NodeHandle controller_nh(kAdmittanceConfigNamespace);
   AdmittanceControllerConfiguration configuration;
@@ -371,6 +561,7 @@ bool AdmittanceController::loadParameters(ros::NodeHandle &node_handle) {
   interface_namespace_ = kInterfaceNamespace;
   interface_names_ = std::move(interface_names);
   robot_profile_ = std::move(robot_profile);
+  transform_attachment_male_ = transform_attachment_male;
   configuration_ = std::move(configuration);
   wrench_required_ =
       configuration_.algorithm.select.cwiseAbs().maxCoeff() > 0.0;
@@ -455,6 +646,27 @@ void AdmittanceController::wrenchCallback(
   if (sample.valid) {
     wrench_buffer_.writeFromNonRT(sample);
   }
+}
+
+void AdmittanceController::contactStateCallback(
+    const space_assembly_msgs::ContactStateConstPtr &message) {
+  ContactStateSample sample;
+  sample.receipt_steady = SteadyClock::now();
+  if (message == nullptr ||
+      message->header.frame_id != robot_profile_.tcp.frame_id) {
+    contact_state_buffer_.writeFromNonRT(sample);
+    ROS_WARN_STREAM_THROTTLE(
+        1.0, "AdmittanceController: rejected contact state frame `"
+                 << (message == nullptr ? "<null>" : message->header.frame_id)
+                 << "`, expected `" << robot_profile_.tcp.frame_id << "`");
+    return;
+  }
+  sample.force_norm = message->force_norm;
+  sample.source_frame_number = message->source_frame_number;
+  sample.valid = message->valid && sample.source_frame_number > 0U &&
+                 std::isfinite(sample.force_norm) && sample.force_norm >= 0.0;
+  sample.in_contact = sample.valid && message->in_contact;
+  contact_state_buffer_.writeFromNonRT(sample);
 }
 
 void AdmittanceController::onlineReferenceCallback(

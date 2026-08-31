@@ -7,7 +7,6 @@
 #include <ros/time.h>
 #include <space_assembly_msgs/ReferenceTrajectory.h>
 
-
 namespace space_assembly_common {
 namespace reference_trajectory {
 
@@ -16,6 +15,7 @@ struct ReferenceTrajectorySample {
   Eigen::Matrix4d transform = Eigen::Matrix4d::Identity();
   lie_group::Vector6d body_twist = lie_group::Vector6d::Zero();
   lie_group::Vector6d body_acceleration = lie_group::Vector6d::Zero();
+  bool axial_contact_support = false;
 };
 
 bool sample(const space_assembly_msgs::ReferenceTrajectory &trajectory,

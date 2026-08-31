@@ -105,6 +105,7 @@ trajectory:
     spiral_collection_debug:
       mode: spiral_exploration
       spiral:
+        axial_contact_support: true
         trajectory_dt: 0.02
         preapproach_z: 0.10
         sample_start_z: 0.0
@@ -151,6 +152,8 @@ trajectory:
     spiral_collection_experiment:
       mode: spiral_exploration
       spiral:
+        # 与在线probe共享同一轴向接触支持；只作用于建立接触和探索段。
+        axial_contact_support: true
         trajectory_dt: 0.02
         preapproach_z: 0.10
         sample_start_z: 0.0
@@ -198,6 +201,7 @@ trajectory:
     online_contact_probe:
       mode: spiral_exploration
       spiral:
+        axial_contact_support: true
         trajectory_dt: 0.02
         start_from_current_pose: true
         preapproach_z: 0.10
