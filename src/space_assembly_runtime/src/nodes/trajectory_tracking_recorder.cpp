@@ -309,15 +309,10 @@ private:
                          std::ios::out | std::ios::trunc);
     actual_stream_.open(directory + "/actual_trajectory.csv",
                         std::ios::out | std::ios::trunc);
-    error_stream_.open(directory + "/tracking_error.csv",
-                       std::ios::out | std::ios::trunc);
-    joint_stream_.open(directory + "/joint_state_torque.csv",
-                       std::ios::out | std::ios::trunc);
     contact_wrench_stream_.open(directory + "/contact_wrench.csv",
                                 std::ios::out | std::ios::trunc);
-    contact_manifold_reference_stream_.open(
-        directory + "/contact_manifold_reference.csv",
-        std::ios::out | std::ios::trunc);
+    task_event_stream_.open(directory + "/task_events.csv",
+                            std::ios::out | std::ios::trunc);
     if (group_trajectories_) {
       segment_stream_.open(directory + "/trajectory_segments.csv",
                            std::ios::out | std::ios::trunc);
@@ -327,9 +322,8 @@ private:
                                       std::ios::out | std::ios::trunc);
     std::ofstream metadata_stream(directory + "/metadata.yaml",
                                   std::ios::out | std::ios::trunc);
-    if (!desired_stream_ || !actual_stream_ || !error_stream_ ||
-        !joint_stream_ || !contact_wrench_stream_ ||
-        !contact_manifold_reference_stream_ ||
+    if (!desired_stream_ || !actual_stream_ || !contact_wrench_stream_ ||
+        !task_event_stream_ ||
         (group_trajectories_ && !segment_stream_) || !aligned_pose_stream ||
         !metadata_stream) {
       closeFiles();
@@ -338,22 +332,18 @@ private:
     if (write_header_) {
       recording::writePoseCsvHeader(desired_stream_);
       recording::writePoseCsvHeader(actual_stream_);
-      recording::writePoseCsvHeader(error_stream_);
-      recording::writeJointStateTorqueCsvHeader(joint_stream_);
       contact_wrench_stream_
           << "t,source_time,source_frame_number,valid,fx,fy,fz,nx,ny,nz\n";
-      contact_manifold_reference_stream_
+      task_event_stream_
           << "t,method,registration_backend,active,generation,"
-             "source_frame_"
-             "number,raw_observations,unique_observations,selected_"
+             "raw_observations,unique_observations,selected_"
              "observations,mean_projection_distance,quality_observations,"
              "inlier_observations,robust_loss_initial,robust_loss_final,"
              "median_eigenvalue_ratio,median_knn_distance,scaled_jacobian_"
              "rank,scaled_jacobian_condition,registration_compute_time,"
              "raw_dx,raw_dy,raw_dz,raw_drx,raw_dry,raw_drz,"
              "applied_dx,applied_dy,applied_dz,applied_drx,applied_dry,"
-             "applied_drz,residual_fx,residual_fy,residual_fz,residual_nx,"
-             "residual_ny,residual_nz,experiment_variant,registration_"
+             "applied_drz,experiment_variant,registration_"
              "completed,task_phase\n";
       if (group_trajectories_) {
         segment_stream_ << "start_t,trajectory_id,planned_duration\n";
@@ -391,8 +381,12 @@ private:
     metadata_stream << "time_axis: uniform_sample_index\n";
     metadata_stream << "group_trajectories: "
                     << (group_trajectories_ ? "true" : "false") << '\n';
+    metadata_stream << "recorded_files: [desired_trajectory.csv, "
+                       "actual_trajectory.csv, contact_wrench.csv, "
+                       "task_events.csv]\n";
     active_output_dir_ = directory;
     files_open_ = true;
+    has_written_task_event_ = false;
     std_msgs::String output_directory_message;
     output_directory_message.data = active_output_dir_;
     output_directory_publisher_.publish(output_directory_message);
@@ -403,10 +397,8 @@ private:
   void closeFiles() {
     desired_stream_.close();
     actual_stream_.close();
-    error_stream_.close();
-    joint_stream_.close();
     contact_wrench_stream_.close();
-    contact_manifold_reference_stream_.close();
+    task_event_stream_.close();
     segment_stream_.close();
     files_open_ = false;
   }
@@ -450,32 +442,34 @@ private:
 
     recording::writePoseCsvRow(desired_stream_, desired);
     recording::writePoseCsvRow(actual_stream_, actual);
-    recording::writePoseCsvRow(error_stream_, error);
-    recording::writeJointStateTorqueCsvRow(
-        joint_stream_, recording::jointStateTorqueRowFromFrankaState(
-                           latest_state_, sample_time));
     writeContactWrenchSample(sample_time, ros::Time::now(), steadyNowSeconds());
-    writeContactManifoldReferenceSample(sample_time);
+    writeTaskEvent(sample_time);
     publishError(stamp, error);
   }
 
-  void writeContactManifoldReferenceSample(double elapsed) {
-    contact_manifold_reference_stream_ << std::fixed << std::setprecision(9)
-                                       << elapsed;
+  void writeTaskEvent(double elapsed) {
     if (!has_contact_manifold_reference_) {
-      contact_manifold_reference_stream_ << ",unknown,unknown,0,0,0,0,0,0";
-      for (std::size_t index = 0U; index < 28U; ++index) {
-        contact_manifold_reference_stream_ << ',' << recording::kNaN;
-      }
-      contact_manifold_reference_stream_ << ",unknown,0,unknown\n";
       return;
     }
     const auto &message = latest_contact_manifold_reference_;
-    contact_manifold_reference_stream_
+    const bool event_changed =
+        !has_written_task_event_ || message.method != last_event_method_ ||
+        message.registration_backend != last_event_registration_backend_ ||
+        message.active != last_event_active_ ||
+        message.generation != last_event_generation_ ||
+        message.raw_observation_count != last_event_raw_observations_ ||
+        message.unique_observation_count != last_event_unique_observations_ ||
+        message.selected_observation_count != last_event_selected_observations_ ||
+        message.registration_completed != last_event_registration_completed_ ||
+        message.task_phase != last_event_task_phase_;
+    if (!event_changed) {
+      return;
+    }
+    task_event_stream_ << std::fixed << std::setprecision(9) << elapsed
         << ',' << message.method << ',' << message.registration_backend << ','
         << (message.active ? 1 : 0) << ',' << message.generation << ','
-        << message.source_frame_number << ',' << message.raw_observation_count
-        << ',' << message.unique_observation_count << ','
+        << message.raw_observation_count << ','
+        << message.unique_observation_count << ','
         << message.selected_observation_count << ','
         << message.mean_projection_distance << ','
         << message.quality_observation_count << ','
@@ -486,18 +480,25 @@ private:
         << ',' << message.scaled_jacobian_condition << ','
         << message.registration_compute_time;
     for (const double value : message.raw_delta) {
-      contact_manifold_reference_stream_ << ',' << value;
+      task_event_stream_ << ',' << value;
     }
     for (const double value : message.applied_delta) {
-      contact_manifold_reference_stream_ << ',' << value;
+      task_event_stream_ << ',' << value;
     }
-    const auto &wrench = message.residual_wrench_reference_male;
-    contact_manifold_reference_stream_
-        << ',' << wrench.force.x << ',' << wrench.force.y << ','
-        << wrench.force.z << ',' << wrench.torque.x << ',' << wrench.torque.y
-        << ',' << wrench.torque.z << ',' << message.experiment_variant << ','
+    task_event_stream_ << ',' << message.experiment_variant << ','
         << (message.registration_completed ? 1 : 0) << ',' << message.task_phase
         << '\n';
+    task_event_stream_.flush();
+    has_written_task_event_ = true;
+    last_event_method_ = message.method;
+    last_event_registration_backend_ = message.registration_backend;
+    last_event_active_ = message.active;
+    last_event_generation_ = message.generation;
+    last_event_raw_observations_ = message.raw_observation_count;
+    last_event_unique_observations_ = message.unique_observation_count;
+    last_event_selected_observations_ = message.selected_observation_count;
+    last_event_registration_completed_ = message.registration_completed;
+    last_event_task_phase_ = message.task_phase;
   }
 
   void writeContactWrenchSample(double elapsed, const ros::Time &ros_now,
@@ -576,11 +577,19 @@ private:
   bool files_open_{false};
   std::ofstream desired_stream_;
   std::ofstream actual_stream_;
-  std::ofstream error_stream_;
-  std::ofstream joint_stream_;
   std::ofstream contact_wrench_stream_;
-  std::ofstream contact_manifold_reference_stream_;
+  std::ofstream task_event_stream_;
   std::ofstream segment_stream_;
+  bool has_written_task_event_{false};
+  std::string last_event_method_;
+  std::string last_event_registration_backend_;
+  bool last_event_active_{false};
+  std::uint64_t last_event_generation_{0U};
+  std::uint64_t last_event_raw_observations_{0U};
+  std::uint64_t last_event_unique_observations_{0U};
+  std::uint64_t last_event_selected_observations_{0U};
+  bool last_event_registration_completed_{false};
+  std::string last_event_task_phase_;
 };
 
 } // namespace

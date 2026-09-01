@@ -5,13 +5,10 @@ The script reads one run directory produced by trajectory_tracking_recorder:
 
   desired_trajectory.csv
   actual_trajectory.csv
-  tracking_error.csv
-  joint_state_torque.csv (optional)
 
 It always writes text/CSV summaries. If matplotlib is installed, it writes a
-publication-oriented TCP overview PNG and, when joint data is available, a
-joint position and velocity PNG into an analysis/ subdirectory. With --show, the
-saved figures are also displayed together in the Matplotlib GUI.
+publication-oriented TCP overview PNG into an analysis/ subdirectory. With
+--show, the saved figures are also displayed together in the Matplotlib GUI.
 """
 
 import argparse
@@ -75,8 +72,8 @@ def find_latest_run(output_root):
     for path in output_root.iterdir():
         if not path.is_dir():
             continue
-        if (path / "desired_trajectory.csv").is_file() and (path / "actual_trajectory.csv").is_file() and (
-            path / "tracking_error.csv"
+        if (path / "desired_trajectory.csv").is_file() and (
+            path / "actual_trajectory.csv"
         ).is_file():
             candidates.append(path)
 
@@ -98,6 +95,30 @@ def read_pose_csv(path):
             rows.append(row)
     if not rows:
         raise ValueError(f"{path} has no data rows")
+    return rows
+
+
+def normalize_angle(value):
+    normalized = (value + math.pi) % (2.0 * math.pi) - math.pi
+    if normalized == -math.pi and value > 0.0:
+        return math.pi
+    return normalized
+
+
+def pose_error_rows(desired, actual):
+    rows = []
+    for desired_row, actual_row in zip(desired, actual):
+        rows.append(
+            {
+                "t": desired_row["t"],
+                "x": desired_row["x"] - actual_row["x"],
+                "y": desired_row["y"] - actual_row["y"],
+                "z": desired_row["z"] - actual_row["z"],
+                "roll": normalize_angle(desired_row["roll"] - actual_row["roll"]),
+                "pitch": normalize_angle(desired_row["pitch"] - actual_row["pitch"]),
+                "yaw": normalize_angle(desired_row["yaw"] - actual_row["yaw"]),
+            }
+        )
     return rows
 
 
@@ -688,7 +709,7 @@ def parse_args(argv):
         "run_dir",
         nargs="?",
         type=Path,
-        help="Run directory containing desired_trajectory.csv, actual_trajectory.csv, and tracking_error.csv. "
+        help="Run directory containing desired_trajectory.csv and actual_trajectory.csv. "
         "Defaults to the newest run under output/trajectory_tracking.",
     )
     parser.add_argument(
@@ -721,13 +742,12 @@ def main(argv):
 
     desired = read_pose_csv(run_dir / "desired_trajectory.csv")
     actual = read_pose_csv(run_dir / "actual_trajectory.csv")
-    error = read_pose_csv(run_dir / "tracking_error.csv")
-    joint_csv_path = run_dir / "joint_state_torque.csv"
-    joint_rows = read_joint_state_torque_csv(joint_csv_path) if joint_csv_path.is_file() else None
+    error = pose_error_rows(desired, actual)
+    joint_rows = None
 
-    if not (len(desired) == len(actual) == len(error)):
+    if len(desired) != len(actual):
         print(
-            f"warning: row count mismatch desired={len(desired)}, actual={len(actual)}, error={len(error)}",
+            f"warning: row count mismatch desired={len(desired)}, actual={len(actual)}; using paired prefix",
             file=sys.stderr,
         )
 

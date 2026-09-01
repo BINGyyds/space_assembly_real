@@ -1436,11 +1436,7 @@ private:
     stream << "spiral_data: online_spiral_contact_data.csv\n";
     stream << "spiral_plus_followup_data: "
               "online_spiral_plus_followup_contact_data.csv\n";
-    stream << "registration_raw_data: registration_raw_observations.csv\n";
-    stream << "registration_processed_data: "
-              "registration_processed_observations.csv\n";
-    stream << "registration_selected_data: "
-              "registration_selected_observations.csv\n";
+    stream << "registration_used_data: registration_used_observations.csv\n";
     stream << "spiral_contact_points: " << online_spiral_contact_points_.size()
            << '\n';
     stream << "registration_raw_observations: " << observations_.size() << '\n';
@@ -1528,33 +1524,22 @@ private:
     const std::string combined_path = recording_output_directory_ +
                                       "/online_spiral_plus_followup_contact_"
                                       "data.csv";
-    const std::string registration_raw_path =
-        recording_output_directory_ + "/registration_raw_observations.csv";
-    const std::string registration_processed_path =
-        recording_output_directory_ + "/registration_processed_"
-                                      "observations.csv";
-    const std::string registration_selected_path = recording_output_directory_ +
-                                                   "/registration_selected_"
-                                                   "observations.csv";
+    const std::string registration_used_path =
+        recording_output_directory_ + "/registration_used_observations.csv";
     const bool spiral_written =
         writeOnlineContactCsv(spiral_path, online_spiral_contact_points_);
     const bool combined_written =
         writeOnlineContactCsv(combined_path, online_combined_contact_points_);
-    const bool registration_raw_written =
-        writeRegistrationObservationCsv(registration_raw_path, observations_);
-    const bool registration_processed_written = writeRegistrationObservationCsv(
-        registration_processed_path, processed_observations_);
-    const bool registration_selected_written = writeRegistrationObservationCsv(
-        registration_selected_path, selected_observations_);
+    const bool registration_used_written = writeRegistrationObservationCsv(
+        registration_used_path, selected_observations_);
     const bool metadata_written = writeOnlineContactMetadata(reason);
-    if (spiral_written && combined_written && registration_raw_written &&
-        registration_processed_written && registration_selected_written &&
+    if (spiral_written && combined_written && registration_used_written &&
         metadata_written) {
       ROS_INFO_STREAM("contact_manifold_task: wrote "
                       << online_spiral_contact_points_.size() << " spiral and "
                       << online_combined_contact_points_.size()
-                      << " spiral-plus-followup contact points plus exact "
-                         "raw/processed/selected registration inputs to "
+                      << " spiral-plus-followup contact points plus the exact "
+                         "registration input to "
                       << recording_output_directory_);
     }
   }

@@ -188,6 +188,20 @@ tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr bias_id:=B11
 tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr_wgc bias_id:=B11
 ```
 
+当前调试阶段每轮只保留可直接用于配准回放、WGC与最终误差分析的数据：
+
+- `actual_trajectory.csv` / `desired_trajectory.csv`：实际与期望位姿，跟踪误差由二者重算；
+- `contact_wrench.csv`：接触wrench与捕获时序；
+- `task_events.csv`：任务阶段和配准结果的变化事件；
+- `online_spiral_contact_data.csv`：在线探索原始有效点；
+- `online_spiral_plus_followup_contact_data.csv`：探索与后续捕获的全部有效点；
+- `registration_used_observations.csv`：优化器实际使用的点；
+- `metadata.yaml`、`online_contact_points_metadata.yaml`、`aligned_attachment_pose.csv`
+  和 `trajectory_segments.csv`：实验设置、点数、真值与阶段索引。
+
+不再重复写入可推导的 `tracking_error.csv`、当前问题无关的
+`joint_state_torque.csv`，也不再生成重复的raw/processed/selected三份配准点集。
+
 ## Reset Home
 
 ```bash
