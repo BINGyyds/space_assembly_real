@@ -912,8 +912,12 @@ private:
         << experimentVariantName(config_.experiment_variant)
         << ", backend=" << registrationBackendName(config_.registration_backend)
         << " uses `" << config_.exploration_profile << "` for "
-        << config_.observation_duration << " s, observation window starts in "
-        << observation_start_delay << " s");
+        << config_.observation_duration << " s, probe_origin="
+        << (config_.exploration_starts_from_current_pose
+                ? "first_contact_pose"
+                : "estimated_female")
+        << ", observation window starts in " << observation_start_delay
+        << " s");
   }
 
   bool observationSetReady(const ObservationSetMetrics &metrics) const {
@@ -1465,6 +1469,14 @@ private:
            << '\n';
     stream << "manifold_unique_poses: " << manifold_->size() << '\n';
     stream << "exploration_profile: " << config_.exploration_profile << '\n';
+    stream << "exploration_start_from_current_pose: "
+           << (config_.exploration_starts_from_current_pose ? "true" : "false")
+           << '\n';
+    stream << "exploration_probe_origin: "
+           << (config_.exploration_starts_from_current_pose
+                   ? "first_contact_pose"
+                   : "estimated_female")
+           << '\n';
     stream << "observation_duration: " << config_.observation_duration << '\n';
     stream << "post_observation_wait_duration: "
            << config_.post_observation_wait_duration << '\n';
