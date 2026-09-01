@@ -142,12 +142,13 @@ tools/start_ft_contact_publisher.sh
 # 终端 3：启动导纳控制器和 Cartesian planner
 tools/start_control_stack.sh admittance_algorithm:=se3
 
-# 终端 4：记录器与轨迹命令必须使用同一个Bxx
-tools/record_trajectory_tracking.sh run_id:=benchmark_B11 \
-  experiment_variant:=benchmark bias_id:=B11
+# 终端 4：记录器与轨迹命令必须使用同一个bias_set/Bxx
+tools/record_trajectory_tracking.sh run_id:=benchmark_target_matrix_B11 \
+  experiment_variant:=benchmark bias_set:=target_matrix bias_id:=B11
 
 # 终端 5：发布基本轨迹
-tools/send_trajectory_command.sh trajectory:=benchmark bias_id:=B11
+tools/send_trajectory_command.sh trajectory:=benchmark \
+  bias_set:=target_matrix bias_id:=B11
 ```
 
 实验结果绘图分析 宿主机执行：
@@ -182,11 +183,23 @@ tools/start_ft_contact_publisher.sh
 # 终端 3：启动导纳控制器和 Cartesian planner
 tools/start_control_stack.sh admittance_algorithm:=se3
 
-# 终端4：每轮只执行下面一个正式变体
-tools/start_contact_manifold_task.sh experiment_variant:=hard_nn_cmr bias_id:=B11
-tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr bias_id:=B11
-tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr_wgc bias_id:=B11
+# 终端4：论文主矩阵；每轮只执行下面一个正式变体
+tools/start_contact_manifold_task.sh experiment_variant:=hard_nn_cmr \
+  bias_set:=target_matrix bias_id:=B11
+tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr \
+  bias_set:=target_matrix bias_id:=B11
+tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr_wgc \
+  bias_set:=target_matrix bias_id:=B11
+
+# 真实相机误差验证：算法与控制参数不变，只切换误差生成模型
+tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr_wgc \
+  bias_set:=camera_conjugated bias_id:=B11
 ```
+
+`target_matrix`直接在female目标系定义解耦偏差，用于B00--B12主定量比较；
+`camera_conjugated`在固定相机系中注入观测偏差，再经相机外参换算到female，允许
+平移与旋转耦合。两套结果必须分别统计。输出目录自动包含
+`<experiment_variant>_<bias_set>_<Bxx>`，metadata同时保存`bias_set`与`bias_id`。
 
 当前调试阶段每轮只保留可直接用于配准回放、WGC与最终误差分析的数据：
 

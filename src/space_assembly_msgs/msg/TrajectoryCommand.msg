@@ -9,7 +9,8 @@ uint8 mode
 
 # MODE_PROFILE 从 experiment.yaml 的命名轨迹配置解析全部参数。
 string profile_name
-# benchmark profile 可选的固定虚拟相机观测偏置；空字符串使用配置中的默认偏置。
+# benchmark/在线探索的偏差集合与集合内编号；空字符串使用配置默认值。
+string bias_set
 string bias_id
 # spiral_exploration profile 的 episode 覆盖值；0 表示使用 profile 配置。
 uint32 spiral_episode_count

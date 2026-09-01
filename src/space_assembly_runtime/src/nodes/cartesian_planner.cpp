@@ -34,6 +34,7 @@ struct BenchmarkTrajectoryPlan {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
   YAML::Node cartesian_profile;
+  std::string bias_set;
   std::string bias_id;
   Eigen::Vector3d command_offset_base = Eigen::Vector3d::Zero();
 };
@@ -156,6 +157,7 @@ private:
 
   BenchmarkTrajectoryPlan
   benchmarkTrajectoryPlan(const YAML::Node &profile,
+                          const std::string &requested_bias_set,
                           const std::string &requested_bias_id) const {
     if (!profile || !profile.IsMap() || !profile["mode"] ||
         profile["mode"].as<std::string>() != "benchmark" ||
@@ -185,20 +187,31 @@ private:
           "offset must be finite, with durations and distance positive");
     }
 
+    if (!docking_interface_.complete()) {
+      throw std::runtime_error(
+          "benchmark requires measured "
+          "robot.yaml/docking_interface/position_attachment_male");
+    }
+    const Eigen::Matrix4d transform_base_taught_female =
+        contact_manifold::deriveBaseFemaleTransform(
+            transform_base_aligned_attachment_,
+            docking_interface_.transform_attachment_male);
+    std::string bias_set;
     std::string bias_id;
-    Eigen::Matrix4d transform_base_observation_bias =
-        Eigen::Matrix4d::Identity();
+    Eigen::Matrix4d transform_target_bias = Eigen::Matrix4d::Identity();
     std::string detail;
-    if (!contact_manifold::loadBenchmarkBiasTransform(
+    if (!contact_manifold::loadBenchmarkTargetBiasTransform(
             ros::NodeHandle(kExperimentConfigRoot),
             robot_profile_.base_frame_id, transform_base_aligned_attachment_,
-            requested_bias_id, &bias_id, &transform_base_observation_bias,
+            transform_base_taught_female, requested_bias_set,
+            requested_bias_id, &bias_set, &bias_id, &transform_target_bias,
             &detail)) {
       throw std::runtime_error("cartesian_planner: " + detail);
     }
-    // benchmark 与在线流形实验共用这一相机偏差到 base 左乘变换的定义。
+    // Bxx 在female目标系中右乘；再用同一安装外参反推attachment控制目标。
     const Eigen::Matrix4d transform_base_estimated_aligned_attachment =
-        transform_base_observation_bias * transform_base_aligned_attachment_;
+        transform_base_taught_female * transform_target_bias *
+        docking_interface_.transform_attachment_male.inverse();
 
     // Keep aligned_attachment_pose as the physical/evaluation target. This
     // base-frame offset affects only the command trajectory.
@@ -240,6 +253,7 @@ private:
 
     BenchmarkTrajectoryPlan plan;
     plan.cartesian_profile = cartesian_profile;
+    plan.bias_set = bias_set;
     plan.bias_id = bias_id;
     plan.command_offset_base = command_offset_base;
     return plan;
@@ -312,16 +326,19 @@ private:
         }
         if (profile_name == "benchmark") {
           const BenchmarkTrajectoryPlan benchmark_plan =
-              benchmarkTrajectoryPlan(request.profile, message->bias_id);
+              benchmarkTrajectoryPlan(request.profile, message->bias_set,
+                                      message->bias_id);
           request.profile = benchmark_plan.cartesian_profile;
-          ROS_INFO_STREAM("cartesian_planner: applied fixed benchmark camera "
-                          "observation, bias="
+          ROS_INFO_STREAM("cartesian_planner: applied benchmark "
+                          "bias=" << benchmark_plan.bias_set << "/"
                           << benchmark_plan.bias_id << ", command_offset_base=["
                           << benchmark_plan.command_offset_base.transpose()
                           << "] m");
-        } else if (!message->bias_id.empty() && !spiral_collection_profile) {
-          throw std::runtime_error("bias_id is only supported by benchmark and "
-                                   "spiral_exploration profiles");
+        } else if ((!message->bias_set.empty() || !message->bias_id.empty()) &&
+                   !spiral_collection_profile) {
+          throw std::runtime_error(
+              "bias_set/bias_id are only supported by benchmark and "
+              "spiral_exploration profiles");
         }
         if (spiral_collection_profile) {
           if (!docking_interface_.complete()) {
@@ -338,27 +355,30 @@ private:
                   transform_base_aligned_attachment_,
                   docking_interface_.transform_attachment_male);
           request.transform_base_female = taught_transform_base_female;
-          if (!message->bias_id.empty()) {
+          if (!message->bias_set.empty() || !message->bias_id.empty()) {
+            std::string resolved_bias_set;
             std::string resolved_bias_id;
-            Eigen::Matrix4d transform_base_bias = Eigen::Matrix4d::Identity();
+            Eigen::Matrix4d transform_target_bias = Eigen::Matrix4d::Identity();
             std::string detail;
-            if (!contact_manifold::loadBenchmarkBiasTransform(
+            if (!contact_manifold::loadBenchmarkTargetBiasTransform(
                     ros::NodeHandle(kExperimentConfigRoot),
                     robot_profile_.base_frame_id,
-                    transform_base_aligned_attachment_, message->bias_id,
-                    &resolved_bias_id, &transform_base_bias, &detail)) {
+                    transform_base_aligned_attachment_,
+                    taught_transform_base_female, message->bias_set,
+                    message->bias_id, &resolved_bias_set, &resolved_bias_id,
+                    &transform_target_bias, &detail)) {
               throw std::runtime_error("cartesian_planner: " + detail);
             }
             request.transform_base_female =
-                transform_base_bias * taught_transform_base_female;
-            ROS_INFO_STREAM("cartesian_planner: applied spiral camera bias="
-                            << resolved_bias_id);
+                taught_transform_base_female * transform_target_bias;
+            ROS_INFO_STREAM("cartesian_planner: applied spiral bias="
+                            << resolved_bias_set << "/" << resolved_bias_id);
           }
         }
-      } else if (!message->bias_id.empty() ||
+      } else if (!message->bias_set.empty() || !message->bias_id.empty() ||
                  message->spiral_episode_count > 0U) {
         throw std::runtime_error(
-            "bias_id and spiral_episode_count require mode=profile");
+            "bias_set, bias_id and spiral_episode_count require mode=profile");
       }
 
       const space_assembly_runtime::CartesianTrajectoryBuilder builder(

@@ -12,38 +12,53 @@ benchmark:
     position: [0.561789635, -0.131338483, 0.188952801]
     orientation_rotation_vector: [0.313557237, 3.101943075, -0.014543741]
 
-  # 假设粗导航已将虚拟相机置于真实 attachment 目标原点的世界 +z 上方。
-  # 相机在此执行一次观测且不再更新；Rx(180 deg) 令光轴 +z 指向世界 -z。
-  # 暂无真实视觉标记外参，故虚拟视觉目标中心与示教对准的 attachment 原点重合。
-  virtual_camera:
-    frame_id: panda_link0
-    observation_height: 0.5
-    orientation_rpy_deg: [180.0, 0.0, 0.0]
+  # bias_set与bias_id共同定义一次实验。默认使用论文主矩阵。
+  default_bias_set: target_matrix
+  bias_sets:
+    # 主定量矩阵：偏差直接定义在示教female目标坐标系中，隔离各误差分量。
+    # ^B T_Fhat = ^B T_F ^F T_delta。平移单位m；旋转为旋转向量、单位deg。
+    target_matrix:
+      representation: target_rotation_vector
+      default_bias_id: B00
+      bias_profiles:
+        B00: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
+        B01: {translation_target: [0.006, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
+        B02: {translation_target: [-0.006, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
+        B03: {translation_target: [0.0, 0.006, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
+        B04: {translation_target: [0.0, -0.006, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
+        B05: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [1.5, 0.0, 0.0]}
+        B06: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [-1.5, 0.0, 0.0]}
+        B07: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, 1.5, 0.0]}
+        B08: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, -1.5, 0.0]}
+        B09: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, 1.5]}
+        B10: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, -1.5]}
+        B11: {translation_target: [0.003, -0.003, 0.0], rotation_vector_target_deg: [0.5, -0.5, 1.0]}
+        B12: {translation_target: [-0.003, 0.003, 0.0], rotation_vector_target_deg: [-0.5, 0.5, -1.0]}
 
-  # 未传入 bias_id 时使用零偏置。偏置均表达在固定的观测相机 frame 中：
-  # translation_camera 单位 m，rpy_camera_deg 使用 ZYX roll/pitch/yaw、单位 deg。
-  default_bias_id: B00
-  bias_profiles:
-    # 零偏置
-    B00: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
-
-    # 单轴平移偏置
-    B01: {translation_camera: [0.004, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
-    B02: {translation_camera: [-0.004, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
-    B03: {translation_camera: [0.0, 0.004, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
-    B04: {translation_camera: [0.0, -0.004, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
-
-    # 单轴旋转偏置
-    B05: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [1.0, 0.0, 0.0]}
-    B06: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [-1.0, 0.0, 0.0]}
-    B07: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 1.0, 0.0]}
-    B08: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, -1.0, 0.0]}
-    B09: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 1.0]}
-    B10: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, -1.0]}
-
-    # 平移与旋转混合偏置
-    B11: {translation_camera: [0.002, -0.002, 0.0], rpy_camera_deg: [0.5, -0.5, 1.0]}
-    B12: {translation_camera: [-0.002, 0.002, 0.0], rpy_camera_deg: [-0.5, 0.5, -1.0]}
+    # 真实感知验证：在固定观测相机系中左乘误差，随后换算为female目标偏差。
+    # 该集合允许因相机视距产生平移--旋转耦合，不与主矩阵合并统计。
+    camera_conjugated:
+      representation: camera_left_rpy
+      default_bias_id: B00
+      camera:
+        frame_id: panda_link0
+        # 相机原点相对示教attachment目标原点的base系平移。
+        position_offset_base: [0.0, 0.0, 0.5]
+        orientation_rpy_base_deg: [180.0, 0.0, 0.0]
+      bias_profiles:
+        B00: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
+        B01: {translation_camera: [0.004, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
+        B02: {translation_camera: [-0.004, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
+        B03: {translation_camera: [0.0, 0.004, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
+        B04: {translation_camera: [0.0, -0.004, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
+        B05: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [1.0, 0.0, 0.0]}
+        B06: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [-1.0, 0.0, 0.0]}
+        B07: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 1.0, 0.0]}
+        B08: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, -1.0, 0.0]}
+        B09: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 1.0]}
+        B10: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, -1.0]}
+        B11: {translation_camera: [0.002, -0.002, 0.0], rpy_camera_deg: [0.5, -0.5, 1.0]}
+        B12: {translation_camera: [-0.002, 0.002, 0.0], rpy_camera_deg: [-0.5, 0.5, -1.0]}
 
 # =============================================================================
 # 2. 轨迹规划、命令与运动profile
@@ -263,7 +278,7 @@ offline_contact_manifold:
   max_contact_samples: 20000
 
 # 3.2 在线配准任务
-# 初始female位姿直接复用benchmark的Bxx相机偏差。正式入口将实验变体唯一映射为：
+# 初始female位姿直接复用benchmark所选bias_set/Bxx的等价目标偏差。正式入口将实验变体唯一映射为：
 # Hard-NN CMR、NR-CMR或NR-CMR+WGC，禁止自由拼接算法和后续策略。
 online_contact_manifold:
   common:

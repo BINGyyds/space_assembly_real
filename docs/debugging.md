@@ -88,35 +88,38 @@ tools/send_trajectory_command.sh trajectory:=circle_test \
 ```
 
 论文 benchmark 使用 `experiment.yaml/trajectory/profiles/benchmark`。该 profile 只配置
-预接近距离和两段笛卡尔轨迹时长，不再重复手写绝对 waypoint。
-虚拟视觉目标中心假定与 `aligned_attachment_pose` 原点重合；planner 将观测相机固定在
-该点世界 +z 上方 0.5 m、光轴指向世界 -z，并在该相机 frame 中左乘所选视线
-偏差。偏差先生成唯一的估计目标，再由估计目标生成世界 +z 上方
-`command_offset_base` 只叠加到下发目标，不修改供记录和绘图使用的
+预接近距离和两段笛卡尔轨迹时长，不再重复手写绝对 waypoint。`target_matrix`中的
+B00--B12直接在示教female目标系定义，并按
+`T_base_female_est = T_base_female_taught * T_female_bias`右乘施加；
+`camera_conjugated`先在相机系中左乘观测误差，再换算为等价的female局部偏差。
+planner再由同一male安装外参反推attachment控制目标，因此benchmark、在线探索和
+估计节点严格共用同一个有偏female目标。`command_offset_base`只叠加到下发目标，不修改供记录和绘图使用的
 `aligned_attachment_pose`。planner 再生成控制目标世界 +z 上方 0.10 m 的
 预接近点。当前 TCP 到预接近点、预接近点到控制目标均使用
 笛卡尔五次时间律，并通过导纳+DLS执行：
 
 ```bash
-tools/record_trajectory_tracking.sh run_id:=benchmark_B03 \
-  experiment_variant:=benchmark bias_id:=B03
+tools/record_trajectory_tracking.sh run_id:=benchmark_target_matrix_B03 \
+  experiment_variant:=benchmark bias_set:=target_matrix bias_id:=B03
 tools/send_trajectory_command.sh trajectory:=benchmark \
-  bias_id:=B03 run_id:=benchmark_B03
+  bias_set:=target_matrix bias_id:=B03 run_id:=benchmark_target_matrix_B03
 ```
 
-省略 `bias_id` 时使用零偏置 `B00`。未知 bias、在非 benchmark profile 上传入
-`bias_id` 或未批准的对准位姿时，planner 均拒绝生成轨迹。对比不同 bias 时
+命令入口可省略bias配置并使用`target_matrix/B00`，正式CMR入口则要求显式指定
+`bias_set`和`bias_id`。未知bias、在非benchmark profile上传入偏差或未批准的
+对准位姿时，planner均拒绝生成轨迹。对比不同bias时
 应从同一初始 TCP 位姿发送命令。
 
-在线接触流形实验直接复用同一组 Bxx 相机偏差：
+在线接触流形实验显式选择误差集合：
 
 ```bash
-tools/start_contact_manifold_task.sh experiment_variant:=hard_nn_cmr bias_id:=B11
-tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr bias_id:=B11
-tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr_wgc bias_id:=B11
+tools/start_contact_manifold_task.sh experiment_variant:=hard_nn_cmr bias_set:=target_matrix bias_id:=B11
+tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr bias_set:=target_matrix bias_id:=B11
+tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr_wgc bias_set:=camera_conjugated bias_id:=B11
 ```
 
-脚本同时启动轨迹记录器，整轮只创建一个 `<experiment_variant>_<Bxx>` 目录；不要再
+脚本同时启动轨迹记录器，整轮只创建一个
+`<experiment_variant>_<bias_set>_<Bxx>`目录；不要再
 单独运行 `record_trajectory_tracking.sh`。所有变体的接近段直接复用 benchmark
 profile，有效观测只取窗口内唯一源帧和1--5 N接触力范围。Hard-NN少于60点、
 NR-CMR位姿去重后少于100点，或任一后端覆盖不足时，节点输出`phase=failed`。
@@ -137,8 +140,11 @@ NR-CMR位姿去重后少于100点，或任一后端覆盖不足时，节点输�
 CSV中的
 `registration_completed`用于判断配准是否成功，不能用只表示在线参考的`active`替代。
 
-估计节点日志中的 `initial_female_error` 是该相机偏差换算到 female 局部坐标后的
-六维初值误差。B00--B12中的最大xy误差约9.86 mm，因此在线xy修正限幅为12 mm。
+对`target_matrix`，估计节点日志中的`initial_female_error`对应配置的female局部
+六维初值误差：B01--B04为纯`+-6 mm`横向平移，B05--B10为纯`+-1.5 deg`
+单轴旋转，B11/B12为`[+-3, -+3] mm`与
+`[+-0.5, -+0.5, +-1] deg`混合偏差。`camera_conjugated`中的同名Bxx不是这些
+解耦误差，必须按日志中的实际female初值误差统计。在线xy修正限幅保持12 mm。
 `raw_delta` 保留完整配准结果，`applied_delta` 的 z 分量固定为0。
 
 ## 5. FT 传感器

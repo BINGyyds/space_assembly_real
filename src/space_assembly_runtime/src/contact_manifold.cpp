@@ -382,64 +382,121 @@ bool loadAlignedAttachmentPose(
   return true;
 }
 
-bool loadBenchmarkBiasTransform(
+bool loadBenchmarkTargetBiasTransform(
     const ros::NodeHandle &experiment_config_root,
     const std::string &expected_base_frame,
     const Eigen::Matrix4d &transform_base_aligned_attachment,
-    const std::string &requested_bias_id, std::string *resolved_bias_id,
-    Eigen::Matrix4d *transform_base_bias, std::string *detail) {
-  if (resolved_bias_id == nullptr || transform_base_bias == nullptr) {
+    const Eigen::Matrix4d &transform_base_taught_female,
+    const std::string &requested_bias_set,
+    const std::string &requested_bias_id, std::string *resolved_bias_set,
+    std::string *resolved_bias_id,
+    Eigen::Matrix4d *transform_target_bias, std::string *detail) {
+  if (resolved_bias_set == nullptr || resolved_bias_id == nullptr ||
+      transform_target_bias == nullptr) {
     return fail(detail, "benchmark bias output pointer is null");
   }
 
   const ros::NodeHandle benchmark_node(experiment_config_root, "benchmark");
-  const ros::NodeHandle camera_node(benchmark_node, "virtual_camera");
-  std::string camera_frame;
-  double observation_height = 0.0;
-  std::vector<double> camera_rpy_values;
-  if (!camera_node.getParam("frame_id", camera_frame) ||
-      !camera_node.getParam("observation_height", observation_height) ||
-      !camera_node.getParam("orientation_rpy_deg", camera_rpy_values) ||
-      camera_rpy_values.size() != 3U || camera_frame != expected_base_frame ||
-      !std::isfinite(observation_height) || observation_height <= 0.0) {
-    return fail(detail, "experiment.benchmark.virtual_camera is invalid");
+  std::string bias_set = requested_bias_set;
+  if (bias_set.empty() &&
+      !benchmark_node.getParam("default_bias_set", bias_set)) {
+    bias_set = "target_matrix";
   }
-  const Eigen::Vector3d camera_rpy_degrees(
-      camera_rpy_values[0], camera_rpy_values[1], camera_rpy_values[2]);
-  if (!camera_rpy_degrees.allFinite()) {
-    return fail(detail, "experiment.benchmark.virtual_camera is invalid");
+  const ros::NodeHandle bias_set_node(benchmark_node,
+                                      "bias_sets/" + bias_set);
+  std::string representation;
+  if (!bias_set_node.getParam("representation", representation)) {
+    return fail(detail, "unknown benchmark bias set: " + bias_set);
   }
 
   std::string bias_id = requested_bias_id;
-  if (bias_id.empty() && !benchmark_node.getParam("default_bias_id", bias_id)) {
+  if (bias_id.empty() &&
+      !bias_set_node.getParam("default_bias_id", bias_id)) {
     bias_id = "B00";
   }
-  const ros::NodeHandle bias_node(benchmark_node, "bias_profiles/" + bias_id);
-  std::vector<double> translation_values;
-  std::vector<double> rpy_values;
-  if (!bias_node.getParam("translation_camera", translation_values) ||
-      !bias_node.getParam("rpy_camera_deg", rpy_values) ||
-      translation_values.size() != 3U || rpy_values.size() != 3U) {
-    return fail(detail, "unknown benchmark bias profile: " + bias_id);
+  Eigen::Matrix4d candidate = Eigen::Matrix4d::Identity();
+  const ros::NodeHandle bias_node(bias_set_node,
+                                  "bias_profiles/" + bias_id);
+  if (representation == "target_rotation_vector") {
+    std::vector<double> translation_values;
+    std::vector<double> rotation_vector_values;
+    if (!bias_node.getParam("translation_target", translation_values) ||
+        !bias_node.getParam("rotation_vector_target_deg",
+                            rotation_vector_values) ||
+        translation_values.size() != 3U ||
+        rotation_vector_values.size() != 3U) {
+      return fail(detail, "unknown benchmark bias profile: " + bias_set +
+                              "/" + bias_id);
+    }
+    const Eigen::Vector3d bias_translation(
+        translation_values[0], translation_values[1], translation_values[2]);
+    const Eigen::Vector3d bias_rotation_vector_degrees(
+        rotation_vector_values[0], rotation_vector_values[1],
+        rotation_vector_values[2]);
+    if (!bias_translation.allFinite() ||
+        !bias_rotation_vector_degrees.allFinite()) {
+      return fail(detail, "benchmark bias profile must be finite");
+    }
+    candidate.block<3, 3>(0, 0) =
+        space_assembly_common::lie_group::expRotation(
+            bias_rotation_vector_degrees * kDegreesToRadians);
+    candidate.block<3, 1>(0, 3) = bias_translation;
+  } else if (representation == "camera_left_rpy") {
+    const ros::NodeHandle camera_node(bias_set_node, "camera");
+    std::string camera_frame;
+    std::vector<double> camera_position_offset_values;
+    std::vector<double> camera_orientation_values;
+    std::vector<double> translation_values;
+    std::vector<double> rpy_values;
+    if (!camera_node.getParam("frame_id", camera_frame) ||
+        camera_frame != expected_base_frame ||
+        !camera_node.getParam("position_offset_base",
+                             camera_position_offset_values) ||
+        !camera_node.getParam("orientation_rpy_base_deg",
+                             camera_orientation_values) ||
+        !bias_node.getParam("translation_camera", translation_values) ||
+        !bias_node.getParam("rpy_camera_deg", rpy_values) ||
+        camera_position_offset_values.size() != 3U ||
+        camera_orientation_values.size() != 3U ||
+        translation_values.size() != 3U || rpy_values.size() != 3U) {
+      return fail(detail, "invalid camera benchmark bias profile: " +
+                              bias_set + "/" + bias_id);
+    }
+    const Eigen::Vector3d camera_position_offset(
+        camera_position_offset_values[0], camera_position_offset_values[1],
+        camera_position_offset_values[2]);
+    const Eigen::Vector3d camera_orientation_degrees(
+        camera_orientation_values[0], camera_orientation_values[1],
+        camera_orientation_values[2]);
+    const Eigen::Vector3d bias_translation(
+        translation_values[0], translation_values[1], translation_values[2]);
+    const Eigen::Vector3d bias_rpy_degrees(rpy_values[0], rpy_values[1],
+                                           rpy_values[2]);
+    if (!camera_position_offset.allFinite() ||
+        !camera_orientation_degrees.allFinite() ||
+        !bias_translation.allFinite() || !bias_rpy_degrees.allFinite()) {
+      return fail(detail, "camera benchmark bias profile must be finite");
+    }
+    const Eigen::Vector3d camera_position =
+        transform_base_aligned_attachment.block<3, 1>(0, 3) +
+        camera_position_offset;
+    const Eigen::Matrix4d transform_base_camera =
+        transformFromPositionRpyDegrees(camera_position,
+                                        camera_orientation_degrees);
+    const Eigen::Matrix4d transform_camera_bias =
+        transformFromPositionRpyDegrees(bias_translation, bias_rpy_degrees);
+    const Eigen::Matrix4d transform_base_biased_female =
+        transform_base_camera * transform_camera_bias *
+        transform_base_camera.inverse() * transform_base_taught_female;
+    candidate = transform_base_taught_female.inverse() *
+                transform_base_biased_female;
+  } else {
+    return fail(detail, "unsupported benchmark bias representation: " +
+                            representation);
   }
-  const Eigen::Vector3d bias_translation(
-      translation_values[0], translation_values[1], translation_values[2]);
-  const Eigen::Vector3d bias_rpy_degrees(rpy_values[0], rpy_values[1],
-                                         rpy_values[2]);
-  if (!bias_translation.allFinite() || !bias_rpy_degrees.allFinite()) {
-    return fail(detail, "benchmark bias profile must be finite");
-  }
-
-  Eigen::Vector3d camera_position =
-      transform_base_aligned_attachment.block<3, 1>(0, 3);
-  camera_position.z() += observation_height;
-  const Eigen::Matrix4d transform_base_camera =
-      transformFromPositionRpyDegrees(camera_position, camera_rpy_degrees);
-  const Eigen::Matrix4d transform_camera_bias =
-      transformFromPositionRpyDegrees(bias_translation, bias_rpy_degrees);
+  *resolved_bias_set = bias_set;
   *resolved_bias_id = bias_id;
-  *transform_base_bias = transform_base_camera * transform_camera_bias *
-                         transform_base_camera.inverse();
+  *transform_target_bias = candidate;
   if (detail != nullptr) {
     detail->clear();
   }

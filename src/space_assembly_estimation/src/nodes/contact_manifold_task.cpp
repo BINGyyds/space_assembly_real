@@ -714,17 +714,25 @@ private:
             docking_interface_.transform_attachment_male.inverse(),
             target_wrench_attachment);
     config_.wrench_reference.target_axial_force = target_wrench_male.z();
+    std::string requested_bias_set;
     std::string requested_bias_id;
+    private_node_handle_.param<std::string>("bias_set", requested_bias_set,
+                                            "");
     private_node_handle_.param<std::string>("bias_id", requested_bias_id, "");
-    Eigen::Matrix4d transform_base_bias = Eigen::Matrix4d::Identity();
-    if (!runtime_manifold::loadBenchmarkBiasTransform(
+    Eigen::Matrix4d transform_target_bias = Eigen::Matrix4d::Identity();
+    if (!runtime_manifold::loadBenchmarkTargetBiasTransform(
             experiment_node, robot_profile_.base_frame_id,
-            transform_base_aligned_attachment, requested_bias_id, &bias_id_,
-            &transform_base_bias, &detail)) {
+            transform_base_aligned_attachment, transform_base_taught_female_,
+            requested_bias_set, requested_bias_id, &bias_set_, &bias_id_,
+            &transform_target_bias, &detail)) {
       throw std::runtime_error("contact_manifold_task: " + detail);
     }
     transform_base_female_ =
-        transform_base_bias * transform_base_taught_female_;
+        transform_base_taught_female_ * transform_target_bias;
+    initial_bias_translation_target_ =
+        transform_target_bias.block<3, 1>(0, 3);
+    initial_bias_rotation_vector_target_ =
+        lie::logRotation(transform_target_bias.block<3, 3>(0, 0));
     const lie::Vector6d initial_female_error = lie::logTransform(
         transform_base_taught_female_.inverse() * transform_base_female_);
     ROS_INFO_STREAM(
@@ -734,7 +742,7 @@ private:
         << postRegistrationPolicyName(config_.post_registration_policy)
         << ", registration_backend="
         << registrationBackendName(config_.registration_backend)
-        << ", benchmark bias=" << bias_id_
+        << ", benchmark bias=" << bias_set_ << "/" << bias_id_
         << ", initial_female_error=" << initial_female_error.transpose()
         << ", final_contact_fz_attachment=" << config_.target_force_z_attachment
         << " N");
@@ -803,6 +811,7 @@ private:
     command.command_id = "contact_manifold_approach";
     command.mode = space_assembly_msgs::TrajectoryCommand::MODE_PROFILE;
     command.profile_name = "benchmark";
+    command.bias_set = bias_set_;
     command.bias_id = bias_id_;
     command.hold_last_point = true;
     command_publisher_.publish(command);
@@ -885,6 +894,7 @@ private:
     command.command_id = "contact_manifold_explore";
     command.mode = space_assembly_msgs::TrajectoryCommand::MODE_PROFILE;
     command.profile_name = config_.exploration_profile;
+    command.bias_set = bias_set_;
     command.bias_id = bias_id_;
     command.spiral_episode_count = 1U;
     command.hold_last_point = true;
@@ -1459,7 +1469,16 @@ private:
            << '\n';
     stream << "registration_backend: "
            << registrationBackendName(config_.registration_backend) << '\n';
+    stream << "bias_set: " << bias_set_ << '\n';
     stream << "bias_id: " << bias_id_ << '\n';
+    stream << "bias_translation_target_m: ["
+           << initial_bias_translation_target_.x() << ", "
+           << initial_bias_translation_target_.y() << ", "
+           << initial_bias_translation_target_.z() << "]\n";
+    stream << "bias_rotation_vector_target_rad: ["
+           << initial_bias_rotation_vector_target_.x() << ", "
+           << initial_bias_rotation_vector_target_.y() << ", "
+           << initial_bias_rotation_vector_target_.z() << "]\n";
     stream << "manifold_path: " << config_.manifold_path << '\n';
     stream << "manifold_source_samples: " << manifold_->sourceSampleCount()
            << '\n';
@@ -1662,7 +1681,11 @@ private:
   ros::NodeHandle node_handle_;
   ros::NodeHandle private_node_handle_;
   std::string interface_namespace_;
+  std::string bias_set_;
   std::string bias_id_;
+  Eigen::Vector3d initial_bias_translation_target_ = Eigen::Vector3d::Zero();
+  Eigen::Vector3d initial_bias_rotation_vector_target_ =
+      Eigen::Vector3d::Zero();
   space_assembly_common::InterfaceNames interface_names_;
   space_assembly_common::RobotKinematicsProfile robot_profile_;
   runtime_manifold::DockingInterfaceConfig docking_interface_;

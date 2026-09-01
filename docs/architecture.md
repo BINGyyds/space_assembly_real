@@ -129,7 +129,9 @@ $$
 仅这两条正式采集路径fail closed。
 
 在线任务只加载一个 $^{\mathrm F}_{\mathrm M}T$ 流形，并去除文件内的精确重复位姿。
-初值直接复用benchmark的Bxx相机偏差到base左乘变换；配准保留六维 `raw_delta`，
+初值直接复用benchmark所选bias set换算后的female目标系右乘偏差；
+`target_matrix`用于解耦主矩阵，`camera_conjugated`用于相机系误差验证，两者不合并统计。
+配准保留六维 `raw_delta`，
 但应用修正时固定令插入轴`applied_delta.z=0`。三个CMR变体共用同一20 s probe轨迹
 与完整观察窗口。Hard-NN CMR按六维覆盖固定选择60点并执行单最近邻均值更新；
 NR-CMR与NR-CMR+WGC均对观测做位姿阈值去重，并将全部有效点送入同一NR-CMR求解器。

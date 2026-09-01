@@ -58,15 +58,19 @@ bool loadAlignedAttachmentPose(
     Eigen::Matrix4d *transform_base_aligned_attachment, std::string *detail);
 
 /**
- * 读取 benchmark 的 Bxx 相机偏差，并返回它在 base 下对应的左乘变换。
- * requested_bias_id 为空时使用 benchmark/default_bias_id。
+ * 从指定bias set读取Bxx，并统一返回female目标系右乘变换：
+ * ^B T_Fhat = ^B T_F ^F T_delta。camera set会先通过已配置的相机观测
+ * 模型换算为等价的^F T_delta。
  */
-bool loadBenchmarkBiasTransform(
+bool loadBenchmarkTargetBiasTransform(
     const ros::NodeHandle &experiment_config_root,
     const std::string &expected_base_frame,
     const Eigen::Matrix4d &transform_base_aligned_attachment,
-    const std::string &requested_bias_id, std::string *resolved_bias_id,
-    Eigen::Matrix4d *transform_base_bias, std::string *detail);
+    const Eigen::Matrix4d &transform_base_taught_female,
+    const std::string &requested_bias_set,
+    const std::string &requested_bias_id, std::string *resolved_bias_set,
+    std::string *resolved_bias_id,
+    Eigen::Matrix4d *transform_target_bias, std::string *detail);
 
 /**
  * 由示教对准时的 attachment 位姿定义 female 位姿。

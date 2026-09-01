@@ -125,6 +125,7 @@ private:
     private_node_handle_.param<std::string>("run_id", run_id_, run_id_);
     private_node_handle_.param<std::string>(
         "experiment_variant", experiment_variant_, experiment_variant_);
+    private_node_handle_.param<std::string>("bias_set", bias_set_, bias_set_);
     private_node_handle_.param<std::string>("bias_id", bias_id_, bias_id_);
     private_node_handle_.param("group_trajectories", group_trajectories_,
                                group_trajectories_);
@@ -366,6 +367,7 @@ private:
                     << '\n';
     metadata_stream << "run_id: " << run_id_ << '\n';
     metadata_stream << "experiment_variant: " << experiment_variant_ << '\n';
+    metadata_stream << "bias_set: " << bias_set_ << '\n';
     metadata_stream << "bias_id: " << bias_id_ << '\n';
     metadata_stream << "tcp_frame_id: " << robot_profile_.tcp.frame_id << '\n';
     metadata_stream << "aligned_attachment_pose_frame_id: "
@@ -555,6 +557,7 @@ private:
       "/home/developer/catkin_ws/output/trajectory_tracking"};
   std::string run_id_{"trajectory"};
   std::string experiment_variant_{"unknown"};
+  std::string bias_set_;
   std::string bias_id_;
   double record_interval_{0.01};
   double post_record_duration_{0.0};

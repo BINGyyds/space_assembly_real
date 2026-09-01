@@ -185,6 +185,7 @@ private:
         !startup_trajectory.empty()) {
       trajectory_profile_ = startup_trajectory;
     }
+    private_node_handle_.param<std::string>("bias_set", bias_set_, bias_set_);
     private_node_handle_.param<std::string>("bias_id", bias_id_, bias_id_);
     private_node_handle_.param<std::string>("mode", mode_name_, mode_name_);
     loadSenderSection(trajectory_node);
@@ -207,13 +208,13 @@ private:
         mode == space_assembly_msgs::TrajectoryCommand::MODE_SINGLE_CARTESIAN &&
         !relative_delta_body_.allFinite();
     const bool invalid_bias_target =
-        !bias_id_.empty() &&
+        (!bias_set_.empty() || !bias_id_.empty()) &&
         (mode != space_assembly_msgs::TrajectoryCommand::MODE_PROFILE ||
          trajectory_profile_ != "benchmark");
     if (invalid_bias_target) {
       throw std::invalid_argument(
-          "planner_command_sender bias_id requires trajectory=benchmark and "
-          "mode=profile");
+          "planner_command_sender bias_set/bias_id require "
+          "trajectory=benchmark and mode=profile");
     }
     if (missing_profile || invalid_single_delta || command_id_.empty() ||
         !std::isfinite(controller_wait_timeout_) ||
@@ -309,6 +310,7 @@ private:
 
     if (command.mode == space_assembly_msgs::TrajectoryCommand::MODE_PROFILE) {
       command.profile_name = trajectory_profile_;
+      command.bias_set = bias_set_;
       command.bias_id = bias_id_;
       command.target_type = space_assembly_msgs::TrajectoryCommand::
           TARGET_TYPE_RELATIVE_TO_CURRENT_TCP;
@@ -430,6 +432,7 @@ private:
   std::string default_profile_ = "circle_test";
   std::string command_id_ = "trajectory_command";
   std::string trajectory_profile_;
+  std::string bias_set_;
   std::string bias_id_;
   std::string mode_name_ = "profile";
   std::string target_type_name_ = "relative_to_current_tcp";
