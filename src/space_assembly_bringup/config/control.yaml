@@ -54,6 +54,7 @@ admittance:
     recovered_force_norm: 1.2
     high_release_force_norm: 3.0
     high_force_norm: 3.5
+    # 历史参数名保留兼容；当前仅触发高载警告和有界卸载，不再取消探索轨迹。
     abort_force_norm: 5.0
     weak_dwell: 0.05
     recovered_dwell: 0.10

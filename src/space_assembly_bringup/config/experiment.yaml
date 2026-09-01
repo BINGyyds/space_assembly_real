@@ -9,8 +9,8 @@ benchmark:
     approved: true
     frame_id: panda_link0
     tcp_frame_id: attachment
-    position: [0.561756286, -0.131773493, 0.189613834]
-    orientation_rotation_vector: [0.321443885, 3.096077688, -0.018644654]
+    position: [0.561789635, -0.131338483, 0.188952801]
+    orientation_rotation_vector: [0.313557237, 3.101943075, -0.014543741]
 
   # 假设粗导航已将虚拟相机置于真实 attachment 目标原点的世界 +z 上方。
   # 相机在此执行一次观测且不再更新；Rx(180 deg) 令光轴 +z 指向世界 -z。

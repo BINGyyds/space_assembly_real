@@ -1,123 +1,108 @@
 # 真机实验问题
 
-1. [x] 关节 PTP 已移除，benchmark 恢复为全程笛卡尔轨迹规划。
-2. [ ] 将 `/space_assembly/ft_sensor/contact_wrench` 的有效新源帧输出稳定到
-   100 Hz。2026-07-26 两次采集均约为 56.35 Hz：debug 为 56.359 Hz，正式
-   采集为 56.344 Hz；与此同时 `source_frame_number` 斜率约为 1000 Hz、相邻
-   输出平均跳过 17.75 个源帧。这说明传感器原始采集没有慢到 56 Hz，丢帧更可能
-   发生在 raw wrench 与 Franka state 配对/发布链路。按 56.35 Hz 计算，16轮×20 s
-   最多只有约18,032个唯一输出帧，尚未经过接触/力阈值筛选，因此修好100 Hz之前
-   正式profile不可能达到20,000个唯一接触样本。
-3. [ ] 正式接触流形采集以16个、每个20 s的episode作为首批预算；不足时使用固定
-   基础种子和连续全局episode编号确定性续批，最终写满20,000个唯一接触源帧后，
-   在当前episode完成退出、回中和稳定段后安全停止。
+## 2026-09-01 CMR yaw 配准方向与幅值异常
 
-## 调试记录
+状态：未解决。当前证据不支持“底层统一把 yaw 符号写反”，更符合在线/离线
+接触分布不一致以及五维联合优化耦合导致的错误极小值。
 
-### FT 有效新帧 100 Hz
+### 复现实验
 
-先在机器人静止、控制器不执行轨迹时，分别开终端连续观察至少60 s：
+使用同一份当前离线流形，分别执行纯 yaw 正负偏置：
 
-```bash
-rostopic hz /space_assembly/ft_sensor/raw
-rostopic hz /franka_state_controller/franka_states
-rostopic hz /space_assembly/ft_sensor/contact_wrench
-rostopic delay /franka_state_controller/franka_states
-rostopic delay /space_assembly/ft_sensor/contact_wrench
-rosparam get /franka_state_controller/publish_rate
-```
+- B09：相机 yaw 偏置 `+1 deg`，在 female 局部坐标中的理想修正约为
+  `+0.9997 deg`。
+- B10：相机 yaw 偏置 `-1 deg`，在 female 局部坐标中的理想修正约为
+  `-0.9997 deg`。
+- 在线结果目录：
+  `output/trajectory_tracking/20260901_093619_hard_nn_cmr_B09` 和
+  `output/trajectory_tracking/20260901_093905_hard_nn_cmr_B10`。
 
-按下面的分支定位，不要先改低通滤波截止频率；
-`experiment.yaml/ft_contact/control_filter_cutoff_hz` 与 `detection_filter_cutoff_hz` 分别控制两路信号带宽，不决定消息发布频率。
+在线观测本身保留了正确的正负差异：B09 原始观测平均 `rz=-0.963 deg`，
+B10 为 `rz=+0.735 deg`。因此 Franka state、attachment 到 male 外参以及在线
+观测写入链路没有表现出统一 yaw 反号。
 
-- raw 约 1000 Hz、Franka state 约 100 Hz、contact 约 56 Hz：重点检查
-  `FtSamplePairer`。2026-07-27 已将单个 `pending_raw_` 改为有界 raw 历史队列，
-  并以 Franka state 为输出节拍选择最近且未使用的 raw；真机复测应确认 contact
-  与 state 基本同频，且 `source_frame_number` 严格递增。
-- Franka state 本身约 56 Hz：先检查 `publish_rate`、state controller 是否超载，
-  以及同机 ROS callback 是否被长任务阻塞。目标是先让 state 稳定在 95--105 Hz。
-- raw 本身约 56 Hz：检查力传感器 SDK 的输出模式、USB/串口链路、驱动轮询周期和
-  进程调度；这时不要改配对器。
-- 三个 topic 单独都达标、一起运行才下降：检查 CPU 占用、回调队列和日志/CSV
-  同步刷盘造成的阻塞，并在关闭 recorder 后复测作对照。
+Hard-NN 对两组数据却都给出负 yaw 修正：
 
-`experiment.yaml/ft_contact/output_rate_hz: 94.0` 只是均匀发布器的启动周期估计；
-后续周期会按 Franka state 的源时间间隔更新，它不是永久的94 Hz上限。仅把该参数
-改成100不能修复配对丢帧。
+| 偏置 | 理想 yaw 修正 | Hard-NN yaw 修正 | 最终位置误差 | 最终姿态误差 |
+| --- | ---: | ---: | ---: | ---: |
+| B09 | +1.000 deg | -0.623 deg | 2.411 mm | 1.781 deg |
+| B10 | -1.000 deg | -0.776 deg | 3.147 mm | 0.622 deg |
 
-如果 state 保持95--105 Hz且延迟正常，但 contact 延迟接近或超过50 ms，优先检查
-contact发布器的预缓存。2026-07-29 已从两帧调整为一帧，以减少约10 ms等待并
-保留均匀释放队列；不要先增大50 ms新鲜度阈值，否则会把陈旧力数据送入接触检测
-和导纳控制。
+B09/B10 都是纯旋转偏置，理论平移修正接近零，但 Hard-NN 分别产生约
+`2.82 mm` 和 `3.23 mm` 的平移修正。两组修正后的观测被拉向相近的正 yaw
+区域，说明 Hard-NN 主要在拟合在线/离线数据的共同系统偏差，没有可靠辨识
+注入的 yaw 正负。
 
-同日正式采集复测发现，32帧paced queue会在系统短时高负载后保留约4帧积压：
-topic频率仍约94 Hz，但源年龄平均44 ms并持续触发50 ms stale门限。输出队列现已
-限制为2帧，满队列时丢弃最旧帧，并在发布前丢弃源年龄超过40 ms的帧。该策略保留
-均匀输出，但以新鲜度优先；出现丢帧日志时应排查负载，不得重新加深队列。
+### NR-CMR 离线回放
 
-2026-07-29 已进一步取消 recorder 对离线样本的100 Hz“最新值轮询”：contact
-publisher 在 `FtWrenchStamped.paired_tcp_pose` 中携带实际参与补偿的 Franka state
-时间戳和 attachment 位姿；recorder 按 `(source stamp, source frame number)` 将
-wrench 与 `ContactState` 事件汇合后写入一次。`robot_timeseries.csv` 仍按100 Hz
-记录诊断数据，但不再决定 `offline_data.csv` 是否漏帧或复用姿态。离线CSV改为
-每100行或1 s批量刷新，避免逐帧同步刷盘阻塞单线程回调。
+使用上述 B09/B10 的全部处理后在线观测，分别对比：
 
-修复后的验收条件：连续 60 s 内 raw 约 1000 Hz、state 约 100 Hz、contact
-保持 95--105 Hz；`source_frame_number` 与源时间戳严格递增，无成段 stale/skew
-拒绝，也没有相同源身份被重复当成新采样。正式采集前再跑一次
-`spiral_collection_debug`，检查 `metadata.yaml` 中的
-`duplicate_source_samples_rejected`、`duplicate_robot_pose_samples_rejected`、
-`expired_contact_wrench_joins`、`expired_contact_state_joins` 和
-`pending_contact_join_evictions`；队列溢出应为0，`offline_data.csv` 索引应连续。
+- 当前流形：`src/space_assembly_estimation/lib/offline_data.csv`，19,345 点，
+  来源为 `output/runs/20260831_224127_offline_collection_002`。
+- 旧流形：
+  `output/runs/20260831_212313_offline_collection_001/offline_data.csv`，
+  15,893 点。
 
-### 2026-07-27 正式采集复盘
+原生五维 NR-CMR 回放结果：
 
-数据目录：`output/output/20260727_195134_offline_collection_001`。本次文件在
-20:01写完，而raw历史队列和均匀发布修复提交 `f557740` 在20:04才完成，所以该批
-数据属于修复前链路，不能用于确认当前FT修复已经生效。
+| 流形 | 偏置 | 理想 yaw 修正 | NR yaw 修正 | 剩余 yaw | 剩余旋转范数 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 当前 | B09 | +1.000 deg | -0.216 deg | -1.216 deg | 1.302 deg |
+| 当前 | B10 | -1.000 deg | -0.083 deg | +0.917 deg | 0.917 deg |
+| 212313 | B09 | +1.000 deg | +0.003 deg | -0.997 deg | 0.997 deg |
+| 212313 | B10 | -1.000 deg | +0.000 deg | +1.000 deg | 1.000 deg |
 
-- 16轮共320 s探索只写入9,606个有效接触源帧，另拒绝438次重复源身份；距离
-  20,000点目标还差10,394点。
-- 探索窗口内共有25,833个有效新FT输出，平均80.73 Hz；第7--12轮降至平均
-  63.2 Hz，并出现96次大于50 ms的源帧间隔。断流会重置接触去抖，因此这几轮中
-  存在较多“力范数已经大于1 N、但 `in_contact=false`”的样本。
-- contact源年龄中位数40.35 ms，95分位48.66 ms，已经紧贴50 ms新鲜度上限。
-- 9,606行中有2,734行接触流形坐标与前一行完全相同，占28.5%。这些行的FT源身份
-  不同，但复用了同一机器人位姿；当前定义满足“唯一FT源帧”，却会降低流形的有效
-  位姿覆盖率。
-- stage1写入2,823点，stage2写入6,783点，后者贡献70.6%的有效样本。即使FT稳定
-  到100 Hz，仅靠16轮也大概率不能达到20,000点，不能用放宽力阈值或新鲜度阈值
-  代替增加有效探索时间。
+四组回放均通过现有 quality/inlier 门控，缩放 Jacobian rank 均为 5，条件数约
+`6.3--8.8`。因此现有质量指标只能说明数值系统可求，不能判断估计是否具有正确
+的物理方向。
 
-### 后续采集策略
+212313 流形基本不修正两种 yaw；当前流形至少包含一定双向 yaw 信息，不应直接
+回退到 212313，但当前五维 NR 对 B09 会把结果进一步带向错误方向。
 
-1. 重新编译并重启当前FT节点，先完成60 s静止验收，再跑一次20 s的
-   `spiral_collection_debug`；debug未通过前不再执行完整正式采集。
-2. 正式采集保留首批16轮。首批结束仍不足20,000点时，在同一recorder进程和同一
-   计数器下继续发送每批4--8轮的轨迹；随机参数使用固定基础种子和连续的全局
-   episode编号生成，禁止每批重新从episode 0开始而重复同一组轨迹。
-3. 以本次30.0个有效样本/s估算约需34轮；FT稳定后预计约需27--34轮。批次方式
-   可以避免一次发送约40轮、超过当前25,000点和500 s控制器校验上限的大消息。
-4. recorder达到20,000点后不再写入新行，并复用现有安全取消逻辑，在本轮恢复、
-   回中和稳定段完成后取消控制器轨迹。
-5. 2026-07-29 已把配对结果的机器人状态时间戳和 TCP 位姿直接放入 contact
-   message；同一机器人状态最多接受一个接触样本。metadata记录重复身份、汇合超时
-   和队列溢出；继续用debug复测，不使用浮点位姿直接判等作为主去重身份。
-6. 2026-08-03 曾尝试固定z单阶段探索，后续已由两阶段轨迹取代。当前在线观察允许
-   间歇断触，只累计1--5 N范围内的有效唯一观测；窗口结束时按点数和SE(3)覆盖范围
-   验收，避免短时卸载丢弃整轮数据。
-7. 2026-08-03 按仿真20,000点与8月2日真机10,805点的1--99%六维覆盖拟合，并扣除
-   旧两阶段轨迹切换到当前单阶段轨迹自身带来的增量后，将四个采集/probe profile
-   统一调整为13 mm、4°/4°/3.7°，频率0.15 Hz和0.167/0.167/0.30 Hz。放大姿态
-   的同时降低频率，使峰值线速度和角速度不高于原配置；保持5 mm接触深度和20% jitter。
-8. 2026-08-05 的真机数据表明固定深度单阶段探索产生大量短接触片段，且接触期间
-   z跟踪误差显著高于x/y。当前实现恢复两阶段但采用真机缩放：阶段1在`z=-2 mm`
-   展开至8 mm和3°，阶段2下降至`z=-5 mm`并收缩至4 mm和1.5°/1.5°/2°；
-   该设置取代第6--7项的单阶段配置，1--5 N有效力区间保持不变。
-9. 2026-08-30 正式实验收敛为Benchmark、Hard-NN CMR、NR-CMR和NR-CMR+WGC。
-   三种CMR系统共用完整20 s两阶段探索与固定观察窗口；Hard-NN与NR-CMR的直接插入
-   结果比较完整配准后端，NR-CMR与NR-CMR+WGC比较完整WGC策略模块的任务增益。
+### Yaw 损失扫描
 
-正式数据验收：`accepted_contact_samples` 必须等于20,000；离线CSV索引连续且无
-NaN/Inf；contact源身份严格唯一；重复机器人状态比例应足够低；全程无成段
-stale/skew拒绝，且接触力和力矩不超过既定安全范围。
+使用全部在线观测，在 `[-2 deg, +2 deg]` 内以 `0.125 deg` 间隔扫描与 NR-CMR
+相同的局部法向 robust loss。
+
+固定其他修正为零时：
+
+| 流形 | B09 最低损失 yaw | B10 最低损失 yaw |
+| --- | ---: | ---: |
+| 当前 | +0.50 deg | -0.50 deg |
+| 212313 | 0.00 deg | -0.75 deg |
+
+当前流形能正确区分 B09/B10 的 yaw 方向，但倾向于只恢复真实幅值的一半；物理
+真值 `+/-1 deg` 的 robust loss 反而高于 `+/-0.5 deg`。这说明真实位姿不是当前
+在线数据与离线流形构成的目标函数最低点，仅增加迭代次数或调整 LM damping
+不能解决该问题。
+
+固定 NR 已估计的 x/y/roll/pitch 后重新扫描，当前流形的 B09 最低点从
+`+0.50 deg` 变为 `-0.125 deg`，B10 保持在 `-0.50 deg`。B09 的 yaw 反向由
+x/y/roll/pitch、最近邻选择、局部法向和裁剪门控的耦合共同产生，不是单独 yaw
+数值雅可比的固定符号错误。
+
+以 yaw 扫描最低点作为 NR 初值后，当前流形 B09 保持 `+0.50 deg`，剩余 yaw
+约 `0.50 deg`；B10 最终总修正约 `-0.382 deg`，剩余约 `0.618 deg`。分阶段
+初始化优于直接五维 NR，但尚不能恢复完整偏置。
+
+### 同批实验的接触问题
+
+两次实验的笛卡尔跟踪误差较小，最终误差主要来自错误配准目标，而非控制器没有
+跟上目标。但最终 `-2 N` 轴向接触没有保持到记录结束：B09/B10 最后一次达到
+`0.8 N` 分别在 `81.79 s` 和 `82.03 s`，记录均在 `88.60 s` 结束；最后 5 s
+平均力模只有 `0.092 N` 和 `0.084 N`。`final_contact_established: true` 目前只
+表示曾经建立过接触，不能作为最终持续接触的验收条件。
+
+### 后续处理
+
+1. 保留当前 19,345 点流形，不回退到 212313 流形。
+2. 在继续真机实验前增加可重复的离线回放验收：B09/B10 必须分别输出正、负 yaw
+   修正，并报告相对已知偏置的残差，而不能只检查 loss、rank 和 inlier 数。
+3. 将配准改为分阶段求解：先做一维 yaw 粗搜索，再固定 yaw 优化
+   x/y/roll/pitch；后续 yaw 微调不得跨越粗搜索确认的方向。该方案只能先消除
+   五维耦合反向，不能替代流形数据问题的修复。
+4. 检查在线以首次接触 male 位姿为 probe frame、离线以示教 female 位姿为
+   probe frame 的差异。应优先验证相同确定性 episode、相同阶段和相同接触力区间
+   下的对应观测，必要时采用按轨迹阶段/相位匹配的流形，而不是无条件混合全部点。
+5. 单独修正最终轴向接触保持逻辑：任务结束条件必须验证接触力持续收敛，不能只
+   依赖曾经越过建立接触阈值。

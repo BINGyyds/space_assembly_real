@@ -402,22 +402,14 @@ void AdmittanceController::update(const ros::Time & /*time*/,
     freezeJointReference();
     return;
   }
-  if (support_input.enabled && support_output.force_limit_exceeded) {
-    // 5 N超限时终止当前探索，转为当前实测位姿的静态导纳，避免轨迹继续扫过尖角。
-    trajectory_runtime_.discardActiveTrajectory();
-    static_reference_transform_ = model_data.transform_base_attachment;
-    trajectory.transform_base_reference_attachment =
-        static_reference_transform_;
-    trajectory.reference_body_twist.setZero();
-    trajectory.active = false;
-    trajectory.axial_contact_support = false;
-    admittance_algorithm_->reset();
-    axial_contact_support_->reset();
-    ROS_ERROR_THROTTLE(
-        1.0, "AdmittanceController: axial contact support cancelled the "
-             "active exploration because force_norm reached the configured "
-             "limit");
-  } else if (support_input.enabled) {
+  if (support_input.enabled) {
+    if (support_output.force_limit_exceeded) {
+      // 超出离线样本门控范围时继续有界卸载，不在控制器内部丢弃整轮探索。
+      ROS_WARN_THROTTLE(
+          1.0, "AdmittanceController: axial contact force_norm exceeds the "
+               "offline sample limit; continuing bounded release without "
+               "cancelling the active exploration");
+    }
     Eigen::Matrix4d delta_male = Eigen::Matrix4d::Identity();
     delta_male(2, 3) = support_output.offset_male_z;
     const Eigen::Matrix4d delta_attachment =
