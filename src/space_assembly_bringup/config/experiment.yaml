@@ -101,6 +101,17 @@ trajectory:
       approach_duration: 30.0
       insertion_duration: 10.0
 
+    # 在线接触流形任务的第一段只到有偏female目标的局部+z预接近点。
+    # 到位并稳定后由任务节点下发online_contact_probe，后者负责唯一一次
+    # 下降、建立接触和探索；不要在这里重复执行插入段。
+    contact_manifold_preapproach:
+      mode: benchmark
+      preapproach_only: true
+      preapproach_frame: female_z
+      trajectory_dt: 0.01
+      preapproach_distance: 0.10
+      approach_duration: 30.0
+
     # 基础笛卡尔轨迹跟踪测试
     circle_test:
       mode: circle_xy
@@ -284,7 +295,13 @@ online_contact_manifold:
   common:
     # 三种CMR系统严格共用离线流形、探索、观测窗和修正约束。
     manifold_path: /home/developer/catkin_ws/src/space_assembly_estimation/lib/offline_data.csv
+    approach_profile: contact_manifold_preapproach
     exploration_profile: online_contact_probe
+    # 初始轨迹完成后还必须满足实际attachment位姿容差并连续稳定，才允许下降。
+    approach_position_tolerance: 0.002
+    approach_rotation_tolerance_deg: 0.5
+    approach_settle_duration: 0.25
+    approach_timeout_margin: 10.0
     observation_duration: 20.0
     # 观测结束后统一等待现有3+3+1 s恢复段，同时在后台完成配准。
     post_observation_wait_duration: 7.0

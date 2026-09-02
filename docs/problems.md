@@ -1,5 +1,113 @@
 # 真机实验问题
 
+## 2026-09-02 B11 六组对照：最终对接成功，但配准偏差仍被 WGC 掩盖
+
+状态：最终 `NR-CMR + WGC` 方法已经能稳定到达真实对齐位姿，阶段衔接修复也已
+生效；当前主要问题收敛为配准本身的系统偏差。不能再用最终 WGC 对齐误差代替
+配准误差评价。
+
+### 实验与计算口径
+
+0902 共完成 6 次 B11 对照，覆盖 `target_matrix` 和 `camera_conjugated` 两种
+偏差模型，以及 `Hard-NN CMR`、`NR-CMR`、`NR-CMR + WGC` 三种方法：
+
+- `output/trajectory_tracking/20260902_093604_hard_nn_cmr_target_matrix_B11`
+- `output/trajectory_tracking/20260902_093811_nr_cmr_target_matrix_B11`
+- `output/trajectory_tracking/20260902_094029_nr_cmr_wgc_target_matrix_B11`
+- `output/trajectory_tracking/20260902_094347_nr_cmr_wgc_camera_conjugated_B11`
+- `output/trajectory_tracking/20260902_094640_nr_cmr_camera_conjugated_B11`
+- `output/trajectory_tracking/20260902_094857_hard_nn_cmr_camera_conjugated_B11`
+
+六次实验都依次到达 approach、explore、register、direct_insert/wrench_guide、
+hold，`final_contact_established` 均为 true。初始 approach 的计划时长均为
+`30 s`，任务在 `29.61--30.35 s` 切换到 explore，说明初始阶段现在只到
+female 局部 `+z` 预接近点，再由 `online_contact_probe` 执行唯一一次下降。
+
+配准残差按真实变换组合计算，而不是直接把六维向量相加：
+
+```text
+T_residual = T_bias * Exp(applied_delta)
+```
+
+其中平移残差表达在示教 female 目标坐标系中，姿态使用 SO(3) rotation vector。
+最终误差从 `task_phase=hold` 开始到记录结束，以
+`aligned_attachment_pose.csv` 为真值计算位姿误差范数 RMS。整段
+`benchmark_summary` 包含 0.10 m 预接近运动及不同初始位置，不能用其全程 RMS
+比较最终对齐精度；例如第一组全程平移 RMS 为 `163.4 mm`，但 hold 段只有
+`1.98 mm`。
+
+### 配准与最终对齐结果
+
+每个“偏差模型 + 方法”组合本次只有一次，下面结果可以定位系统性现象，但还不能
+作为统计显著性结论。NR 和 NR+WGC 在配准完成前使用相同的 local-normal 后端与
+流程，两者配准结果的差异属于不同次真机采样的重复性差异，不是 WGC 改善了配准。
+
+| 偏差模型 | 方法 | 初始偏差 平移/旋转 | 配准后残差 平移/旋转 | hold 实际误差 RMS 平移/旋转 |
+| --- | --- | ---: | ---: | ---: |
+| target B11 | Hard-NN | 4.243 mm / 1.225 deg | **1.713 mm / 0.493 deg** | 1.983 mm / 0.495 deg |
+| target B11 | NR | 4.243 mm / 1.225 deg | 2.079 mm / 1.226 deg | 3.220 mm / 1.234 deg |
+| target B11 | NR + WGC | 4.243 mm / 1.225 deg | 1.826 mm / 1.232 deg | **0.318 mm / 0.090 deg** |
+| camera B11 | Hard-NN | 7.546 mm / 1.227 deg | 2.779 mm / 1.872 deg | 2.033 mm / 1.863 deg |
+| camera B11 | NR | 7.546 mm / 1.227 deg | **2.819 mm / 1.753 deg** | 2.124 mm / 1.749 deg |
+| camera B11 | NR + WGC | 7.546 mm / 1.227 deg | 2.946 mm / 1.781 deg | **0.256 mm / 0.068 deg** |
+
+两次 WGC 的 hold 段平均实际残差分别为：
+
+- target B11：平移 `[-0.226, -0.135, -0.131] mm`，rotation vector
+  `[+0.016, +0.007, +0.084] deg`。
+- camera B11：平移 `[-0.156, +0.162, -0.099] mm`，rotation vector
+  `[+0.012, +0.007, +0.064] deg`。
+
+因此最终方法的物理对齐效果已经成立，但两组 WGC 在进入接触引导前的配准残差
+仍有 `1.83--2.95 mm` 和 `1.23--1.78 deg`。最终小误差主要由接触约束和 WGC
+继续修正得到，不能作为 NR 配准准确的证据。
+
+### 主要配准偏差
+
+1. 本批 `target_matrix/B11` 单次对照中，Hard-NN 的姿态修正明显优于 NR。
+   已知初始 yaw 为
+   `+1.000 deg`；Hard-NN 下发 `-0.633 deg`，剩余约 `+0.365 deg`，方向正确。
+   NR 和 NR+WGC 却分别下发 `+0.054 deg`、`+0.087 deg`，使剩余 yaw 达到
+   `+1.055 deg`、`+1.088 deg`。NR 在这组数据上几乎没有辨识 yaw，且微小修正
+   方向错误。
+2. `camera_conjugated/B11` 的初始 yaw 约为 `-1.008 deg`。Hard-NN、NR、
+   NR+WGC 分别又下发约 `-0.600 deg`、`-0.572 deg`、`-0.616 deg`，最终 yaw
+   残差扩大到 `-1.58--1.63 deg`。三种后端方向一致地错误，说明这不是简单的
+   NR 权重问题，更像在线/离线接触分布或 camera 偏差到 female 坐标的目标函数
+   不一致。
+3. 横向平移虽然都有改善，但 female `y` 修正幅值持续不足。target B11 的
+   `y=-3 mm` 最终仍残留约 `-1.3--1.9 mm`；camera B11 的 `y=-6.27 mm`
+   仍残留约 `-2.78--2.87 mm`。这是跨后端存在的系统欠修正，不应靠增加 NR
+   迭代次数解决。
+4. NR 的数值诊断表面健康：处理后有 `912--954` 个观测，quality/inlier 比例
+   较高，缩放 Jacobian rank 为 5，条件数约 `5.17--6.34`，robust loss 也下降。
+   但真实姿态残差没有下降，再次证明 rank、condition、inlier 和 loss 只能说明
+   优化问题数值可求，不能证明修正方向物理正确。
+
+### 接触与数据质量旁证
+
+- 每次探索得到 `1069--1191` 个有效接触点，当前失败不是简单的“样本数量太少”；
+  但数量充足不等于空间方向与轨迹相位覆盖充分。
+- 全程最大力模为 `10.48--10.92 N`，高于采样有效区间上限 `5 N`；这些尖峰没有
+  进入配准样本，但仍需作为真机接触安全与轨迹平滑性指标监控。
+- hold 段平均力模只有 `0.28--0.36 N`，平均 `Fz` 约 `-0.20--0.29 N`。
+  `final_contact_established=true` 仍只表示曾建立接触，不表示记录结束时持续保持
+  `-2 N`。这不影响本次位姿残差比较，但不能用于“持续目标力已收敛”的结论。
+
+### 下一步
+
+1. 冻结当前能够成功的 WGC、导纳参数、预接近和在线探索轨迹；后续只改配准算法
+   或离线流形，避免控制效果与配准效果混在一起。
+2. 把 `T_bias * Exp(applied_delta)` 的真值残差作为离线回放和真机实验的第一验收
+   指标。WGC 前报告配准残差，WGC 后单独报告最终物理对齐误差。
+3. 先对 `B00、B09、B10、B11` 各重复至少 3 次，区分固定系统偏差和重复性噪声。
+   参数确定后冻结标定集，再使用独立测试集，不能用同一批数据同时拟合和报结果。
+4. 优先解决 yaw：保留 0901 提出的分阶段 yaw 粗搜索和方向约束，并要求
+   target/camera 两套 B09/B10 离线回放都能给出正确正负方向。当前 camera B11
+   三种方法同向错误，不能仅靠调 rotation 权重处理。
+5. 对照在线与离线相同 episode、相同轨迹相位及相同 `1--5 N` 接触区间，定位
+   female `y` 欠修正和 camera yaw 同向错误来自数据分布还是坐标映射。
+
 ## 2026-09-01 CMR yaw 配准方向与幅值异常
 
 状态：未解决。当前证据不支持“底层统一把 yaw 符号写反”，更符合在线/离线

@@ -4,6 +4,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <franka_msgs/FrankaState.h>
 #include <ros/ros.h>
@@ -161,30 +162,42 @@ private:
                           const std::string &requested_bias_id) const {
     if (!profile || !profile.IsMap() || !profile["mode"] ||
         profile["mode"].as<std::string>() != "benchmark" ||
-        !profile["preapproach_distance"] || !profile["approach_duration"] ||
-        !profile["insertion_duration"]) {
+        !profile["preapproach_distance"] || !profile["approach_duration"]) {
       throw std::runtime_error(
-          "benchmark profile requires preapproach_distance, "
-          "approach_duration and insertion_duration");
+          "benchmark profile requires preapproach_distance and "
+          "approach_duration");
     }
+    const bool preapproach_only =
+        profile["preapproach_only"]
+            ? profile["preapproach_only"].as<bool>()
+            : false;
+    const std::string preapproach_frame =
+        profile["preapproach_frame"]
+            ? profile["preapproach_frame"].as<std::string>()
+            : "base_z";
     const double preapproach_distance =
         profile["preapproach_distance"].as<double>();
     const double approach_duration = profile["approach_duration"].as<double>();
-    const double insertion_duration =
-        profile["insertion_duration"].as<double>();
+    const double insertion_duration = profile["insertion_duration"]
+                                          ? profile["insertion_duration"]
+                                                .as<double>()
+                                          : 0.0;
     const Eigen::Vector3d command_offset_base =
         profile["command_offset_base"]
             ? trajectory_internal::yamlVector3(
                   profile["command_offset_base"],
                   "benchmark profile command_offset_base")
             : Eigen::Vector3d::Zero();
-    if (!std::isfinite(preapproach_distance) || preapproach_distance <= 0.0 ||
+    if ((preapproach_frame != "base_z" &&
+         preapproach_frame != "female_z") ||
+        !std::isfinite(preapproach_distance) || preapproach_distance <= 0.0 ||
         !std::isfinite(approach_duration) || approach_duration <= 0.0 ||
-        !std::isfinite(insertion_duration) || insertion_duration <= 0.0 ||
+        !std::isfinite(insertion_duration) ||
+        (!preapproach_only && insertion_duration <= 0.0) ||
         !command_offset_base.allFinite()) {
       throw std::runtime_error(
-          "benchmark motion durations, preapproach distance and command "
-          "offset must be finite, with durations and distance positive");
+          "benchmark motion durations, preapproach settings and command "
+          "offset are invalid");
     }
 
     if (!docking_interface_.complete()) {
@@ -220,11 +233,21 @@ private:
     transform_base_commanded_attachment.block<3, 1>(0, 3) +=
         command_offset_base;
 
-    // 预接近点只由本轮 bias 对应的估计目标生成：世界 +z
-    // 上方固定距离，姿态与估计目标相同。
-    Eigen::Matrix4d transform_base_preapproach =
-        transform_base_commanded_attachment;
-    transform_base_preapproach(2, 3) += preapproach_distance;
+    Eigen::Matrix4d transform_base_preapproach = Eigen::Matrix4d::Identity();
+    if (preapproach_frame == "female_z") {
+      Eigen::Matrix4d transform_female_preapproach_male =
+          Eigen::Matrix4d::Identity();
+      transform_female_preapproach_male(2, 3) = preapproach_distance;
+      transform_base_preapproach =
+          transform_base_taught_female * transform_target_bias *
+          transform_female_preapproach_male *
+          docking_interface_.transform_attachment_male.inverse();
+      transform_base_preapproach.block<3, 1>(0, 3) += command_offset_base;
+    } else {
+      // 普通benchmark保持原有语义：沿base +z移动到预接近点。
+      transform_base_preapproach = transform_base_commanded_attachment;
+      transform_base_preapproach(2, 3) += preapproach_distance;
+    }
 
     YAML::Node cartesian_profile(YAML::NodeType::Map);
     cartesian_profile["mode"] = "multi_cartesian";
@@ -232,7 +255,9 @@ private:
     cartesian_profile["orientation_type"] = "rotation_vector";
     cartesian_profile["prepend_current_pose"] = true;
     cartesian_profile["segment_durations"].push_back(approach_duration);
-    cartesian_profile["segment_durations"].push_back(insertion_duration);
+    if (!preapproach_only) {
+      cartesian_profile["segment_durations"].push_back(insertion_duration);
+    }
     if (profile["hold_last_point"]) {
       cartesian_profile["hold_last_point"] =
           profile["hold_last_point"].as<bool>();
@@ -241,8 +266,12 @@ private:
       cartesian_profile["trajectory_dt"] =
           profile["trajectory_dt"].as<double>();
     }
-    for (const Eigen::Matrix4d &waypoint :
-         {transform_base_preapproach, transform_base_commanded_attachment}) {
+    std::vector<Eigen::Matrix4d, Eigen::aligned_allocator<Eigen::Matrix4d>>
+        waypoints{transform_base_preapproach};
+    if (!preapproach_only) {
+      waypoints.push_back(transform_base_commanded_attachment);
+    }
+    for (const Eigen::Matrix4d &waypoint : waypoints) {
       YAML::Node waypoint_node(YAML::NodeType::Map);
       waypoint_node["position"] =
           math_utils::vectorToStd(waypoint.block<3, 1>(0, 3));
@@ -280,6 +309,7 @@ private:
       request.start_transform = currentTcpTransform();
       std::string resolved_profile_name;
       bool spiral_collection_profile = false;
+      bool benchmark_profile = false;
       std::uint32_t spiral_sequence_size = 0U;
       std::uint32_t spiral_sequence_index = 0U;
       if (message->mode ==
@@ -297,6 +327,9 @@ private:
             configured_profile["mode"] &&
             configured_profile["mode"].as<std::string>() ==
                 "spiral_exploration";
+        benchmark_profile =
+            configured_profile["mode"] &&
+            configured_profile["mode"].as<std::string>() == "benchmark";
         request.profile = YAML::Clone(configured_profile);
         if (message->spiral_episode_count > 0U) {
           if (!spiral_collection_profile) {
@@ -324,7 +357,7 @@ private:
               static_cast<std::uint32_t>(configured_episodes);
           spiral_sequence_index = message->spiral_episode_start_index;
         }
-        if (profile_name == "benchmark") {
+        if (benchmark_profile) {
           const BenchmarkTrajectoryPlan benchmark_plan =
               benchmarkTrajectoryPlan(request.profile, message->bias_set,
                                       message->bias_id);

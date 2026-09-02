@@ -119,11 +119,17 @@ struct TaskConfig {
       PostRegistrationPolicy::kWrenchGuided;
   RegistrationBackend registration_backend = RegistrationBackend::kLocalNormal;
   std::string manifold_path;
+  std::string approach_profile = "contact_manifold_preapproach";
   std::string exploration_profile = "online_contact_probe";
   bool exploration_starts_from_current_pose = false;
   double observation_duration = 20.0;
   double post_observation_wait_duration = 7.0;
   double trajectory_start_delay = 0.1;
+  double initial_approach_duration = 30.0;
+  double approach_position_tolerance = 0.002;
+  double approach_rotation_tolerance = 0.5 * kDegreesToRadians;
+  double approach_settle_duration = 0.25;
+  double approach_timeout_margin = 10.0;
   double preapproach_z = 0.10;
   double transfer_min_duration = 2.0;
   double transfer_max_duration = 20.0;
@@ -182,9 +188,24 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
         "online_contact_manifold/common/manifold_path is missing");
   }
 
+  common_node.param<std::string>("approach_profile", config.approach_profile,
+                                 config.approach_profile);
   common_node.param<std::string>("exploration_profile",
                                  config.exploration_profile,
                                  config.exploration_profile);
+  common_node.param("approach_position_tolerance",
+                    config.approach_position_tolerance,
+                    config.approach_position_tolerance);
+  double approach_rotation_tolerance_degrees =
+      config.approach_rotation_tolerance / kDegreesToRadians;
+  common_node.param("approach_rotation_tolerance_deg",
+                    approach_rotation_tolerance_degrees,
+                    approach_rotation_tolerance_degrees);
+  common_node.param("approach_settle_duration",
+                    config.approach_settle_duration,
+                    config.approach_settle_duration);
+  common_node.param("approach_timeout_margin", config.approach_timeout_margin,
+                    config.approach_timeout_margin);
   common_node.param("observation_duration", config.observation_duration,
                     config.observation_duration);
   common_node.param("post_observation_wait_duration",
@@ -221,6 +242,27 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
                     config.contact_establish_duration);
   spiral_node.param("exploration_duration", config.exploration_duration,
                     config.exploration_duration);
+  const ros::NodeHandle approach_profile_node(
+      experiment_root, "trajectory/profiles/" + config.approach_profile);
+  std::string approach_mode;
+  std::string preapproach_frame;
+  bool preapproach_only = false;
+  double initial_preapproach_distance = 0.0;
+  if (!approach_profile_node.getParam("mode", approach_mode) ||
+      !approach_profile_node.getParam("preapproach_only", preapproach_only) ||
+      !approach_profile_node.getParam("preapproach_frame",
+                                     preapproach_frame) ||
+      !approach_profile_node.getParam("preapproach_distance",
+                                     initial_preapproach_distance) ||
+      !approach_profile_node.getParam("approach_duration",
+                                     config.initial_approach_duration) ||
+      approach_mode != "benchmark" || !preapproach_only ||
+      preapproach_frame != "female_z" ||
+      std::abs(initial_preapproach_distance - config.preapproach_z) > 1.0e-9) {
+    throw std::runtime_error(
+        "online approach profile must be a female_z benchmark "
+        "preapproach_only profile matching online_contact_probe.preapproach_z");
+  }
   const ros::NodeHandle offline_node(experiment_root,
                                      "offline_contact_manifold");
   offline_node.param("min_sample_force_norm", config.min_observation_force_norm,
@@ -491,9 +533,22 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   config.minimum_rotation_coverage =
       minimum_rotation_coverage_degrees * kDegreesToRadians;
   config.correction.max_rotation = max_rotation_degrees * kDegreesToRadians;
+  config.approach_rotation_tolerance =
+      approach_rotation_tolerance_degrees * kDegreesToRadians;
 
-  if (config.manifold_path.empty() || config.exploration_profile.empty() ||
+  if (config.manifold_path.empty() || config.approach_profile.empty() ||
+      config.exploration_profile.empty() ||
       config.trajectory_start_delay < 0.0 || config.preapproach_z <= 0.0 ||
+      !std::isfinite(config.initial_approach_duration) ||
+      config.initial_approach_duration <= 0.0 ||
+      !std::isfinite(config.approach_position_tolerance) ||
+      config.approach_position_tolerance <= 0.0 ||
+      !std::isfinite(config.approach_rotation_tolerance) ||
+      config.approach_rotation_tolerance <= 0.0 ||
+      !std::isfinite(config.approach_settle_duration) ||
+      config.approach_settle_duration < 0.0 ||
+      !std::isfinite(config.approach_timeout_margin) ||
+      config.approach_timeout_margin <= 0.0 ||
       config.transfer_min_duration <= 0.0 ||
       config.transfer_max_duration < config.transfer_min_duration ||
       config.transfer_max_translation_speed <= 0.0 ||
@@ -781,6 +836,10 @@ private:
       startApproach();
       return;
     }
+    if (phase_ == Phase::kApproach) {
+      updateApproach();
+      return;
+    }
     if (phase_ == Phase::kRegister) {
       finishRegistration();
       return;
@@ -805,18 +864,104 @@ private:
   }
 
   void startApproach() {
+    expected_preapproach_transform_ = attachmentTarget(
+        transform_base_female_, malePose(0.0, 0.0, config_.preapproach_z));
+    const ros::WallTime now = ros::WallTime::now();
+    approach_transition_earliest_time_ =
+        now + ros::WallDuration(config_.trajectory_start_delay +
+                                config_.initial_approach_duration);
+    approach_deadline_ = approach_transition_earliest_time_ +
+                         ros::WallDuration(config_.approach_timeout_margin);
+    approach_pose_reached_since_ = ros::WallTime();
     space_assembly_msgs::TrajectoryCommand command;
     command.header.stamp = ros::Time::now();
     command.header.frame_id = robot_profile_.base_frame_id;
     command.command_id = "contact_manifold_approach";
     command.mode = space_assembly_msgs::TrajectoryCommand::MODE_PROFILE;
-    command.profile_name = "benchmark";
+    command.profile_name = config_.approach_profile;
     command.bias_set = bias_set_;
     command.bias_id = bias_id_;
     command.hold_last_point = true;
     command_publisher_.publish(command);
     setPhase(Phase::kApproach);
     publishInactiveReference();
+    ROS_INFO_STREAM(
+        "contact_manifold_task: moving only to estimated-female "
+        "preapproach with `"
+        << config_.approach_profile << "` for "
+        << config_.initial_approach_duration
+        << " s; online probe will own the single descent and contact");
+  }
+
+  void updateApproach() {
+    const ros::WallTime now = ros::WallTime::now();
+    if (now < approach_transition_earliest_time_) {
+      return;
+    }
+    if (!has_state_ || latest_state_wall_time_.isZero() ||
+        (now - latest_state_wall_time_).toSec() > kMaxFreshStateAge) {
+      if (now >= approach_deadline_) {
+        ROS_ERROR("contact_manifold_task: preapproach timed out with stale "
+                  "robot state; refusing to start the contact descent");
+        setPhase(Phase::kFailed);
+        publishInactiveReference();
+      } else {
+        ROS_WARN_STREAM_THROTTLE(
+            1.0, "contact_manifold_task: waiting for fresh robot state before "
+                 "starting the contact descent");
+      }
+      return;
+    }
+
+    const double translation_error =
+        (latest_transform_base_attachment_.block<3, 1>(0, 3) -
+         expected_preapproach_transform_.block<3, 1>(0, 3))
+            .norm();
+    const double rotation_error =
+        lie::logRotation(
+            expected_preapproach_transform_.block<3, 3>(0, 0).transpose() *
+            latest_transform_base_attachment_.block<3, 3>(0, 0))
+            .norm();
+    const bool pose_reached =
+        translation_error <= config_.approach_position_tolerance &&
+        rotation_error <= config_.approach_rotation_tolerance;
+    if (!pose_reached) {
+      approach_pose_reached_since_ = ros::WallTime();
+      if (now >= approach_deadline_) {
+        ROS_ERROR_STREAM(
+            "contact_manifold_task: preapproach pose not reached before "
+            "timeout, translation_error="
+            << 1000.0 * translation_error << " mm, rotation_error="
+            << rotation_error / kDegreesToRadians
+            << " deg; refusing to start the contact descent");
+        setPhase(Phase::kFailed);
+        publishInactiveReference();
+      } else {
+        ROS_INFO_STREAM_THROTTLE(
+            1.0, "contact_manifold_task: waiting for preapproach pose, "
+                 "translation_error="
+                     << 1000.0 * translation_error
+                     << " mm, rotation_error="
+                     << rotation_error / kDegreesToRadians << " deg");
+      }
+      return;
+    }
+
+    if (approach_pose_reached_since_.isZero()) {
+      approach_pose_reached_since_ = now;
+      return;
+    }
+    if ((now - approach_pose_reached_since_).toSec() <
+        config_.approach_settle_duration) {
+      return;
+    }
+    ROS_INFO_STREAM(
+        "contact_manifold_task: preapproach pose settled, "
+        "translation_error="
+        << 1000.0 * translation_error << " mm, rotation_error="
+        << rotation_error / kDegreesToRadians
+        << " deg; starting the single descent and exploration");
+    startExploration();
   }
 
   void
@@ -825,6 +970,13 @@ private:
       return;
     }
     const ros::WallTime now = ros::WallTime::now();
+    if (phase_ == Phase::kApproach) {
+      ROS_WARN_STREAM_THROTTLE(
+          1.0, "contact_manifold_task: contact detected during the "
+               "preapproach-only stage; stage transition remains gated by "
+               "the planned preapproach pose");
+      return;
+    }
     if (phase_ == Phase::kExplore && now >= exploration_start_time_ &&
         (now - exploration_start_time_).toSec() <
             config_.observation_duration &&
@@ -837,9 +989,6 @@ private:
     }
     if (!message->in_contact) {
       return;
-    }
-    if (phase_ == Phase::kApproach) {
-      startExploration();
     }
     if (phase_ == Phase::kRegister || phase_ == Phase::kDirectInsert ||
         phase_ == Phase::kGuide || phase_ == Phase::kHold) {
@@ -1697,6 +1846,8 @@ private:
   Eigen::Matrix4d transform_base_female_ = Eigen::Matrix4d::Identity();
   Eigen::Matrix4d latest_transform_base_attachment_ =
       Eigen::Matrix4d::Identity();
+  Eigen::Matrix4d expected_preapproach_transform_ =
+      Eigen::Matrix4d::Identity();
   estimation::TransformVector observations_;
   estimation::TransformVector processed_observations_;
   estimation::TransformVector selected_observations_;
@@ -1727,6 +1878,9 @@ private:
   bool has_state_ = false;
   Phase phase_ = Phase::kWaiting;
   ros::WallTime exploration_start_time_;
+  ros::WallTime approach_transition_earliest_time_;
+  ros::WallTime approach_deadline_;
+  ros::WallTime approach_pose_reached_since_;
   ros::WallTime registration_action_earliest_time_;
   ros::WallTime last_guidance_time_;
   ros::WallTime latest_guidance_wrench_time_;
