@@ -202,6 +202,10 @@ tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr_wgc \
   bias_set:=target_matrix bias_id:=B11
 
 # 真实相机误差验证：算法与控制参数不变，只切换误差生成模型
+tools/start_contact_manifold_task.sh experiment_variant:=hard_nn_cmr \
+  bias_set:=camera_conjugated bias_id:=B11
+tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr \
+  bias_set:=camera_conjugated bias_id:=B11
 tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr_wgc \
   bias_set:=camera_conjugated bias_id:=B11
 ```
