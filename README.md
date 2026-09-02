@@ -159,17 +159,27 @@ python tools/plot_benchmark_results.py --show
 
 ## Offline Contact Manifold Collection
 
+单轮轨迹与接触支持验收仍使用：
+
 ```bash
 tools/send_trajectory_command.sh trajectory:=spiral_collection_debug
 ```
 
 ```bash
-# 终端 4：记录有效接触样本
-tools/record_experiment.sh contact_manifold_collection:=true run_id:=offline_collection_001
+# 终端 4：记录有效接触样本；主CSV始终表达在示教female真值坐标系中
+tools/record_experiment.sh contact_manifold_collection:=true \
+  run_id:=offline_multicenter_001
 
-# 终端 5：执行确定性分层覆盖的正式采集；发送器按 episode 自动分段
-tools/send_trajectory_command.sh trajectory:=spiral_collection_experiment
+# 终端 5：执行多中心正式采集。B00--B12逐轮切换采集中心，
+# 每轮都会先抬升到安全预接近点，再执行与在线相同的固定相位探索。
+tools/send_trajectory_command.sh trajectory:=spiral_collection_multicenter
 ```
+
+`spiral_collection_experiment`保留为旧的“真实中心、16个分层相位”采集，便于
+回归对照，不与新流形混用。新模式生成的`offline_data.csv`仍保持原七列格式，
+可直接交给现有CMR；`offline_sample_metadata.csv`额外记录每个样本所属episode、
+`target_matrix/Bxx`中心、检测力和episode内时间。采集中心只改变下发轨迹，
+不会改变样本的真实female坐标标签。
 
 ## Experiment
 
@@ -196,24 +206,12 @@ tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr_wgc \
   bias_set:=camera_conjugated bias_id:=B11
 ```
 
+三个CMR变体共享同一条在线标准探索：单episode固定相位、无随机相位、无幅值
+抖动、无额外中心抖动；轨迹仅围绕本轮有偏female估计生成。在线与新的多中心
+离线模式使用相同的20 s两阶段轨迹、导纳参数、轴向接触支持和1--5 N采样门控。
+
 `target_matrix`直接在female目标系定义解耦偏差，用于B00--B12主定量比较；
-`camera_conjugated`在固定相机系中注入观测偏差，再经相机外参换算到female，允许
-平移与旋转耦合。两套结果必须分别统计。输出目录自动包含
-`<experiment_variant>_<bias_set>_<Bxx>`，metadata同时保存`bias_set`与`bias_id`。
-
-当前调试阶段每轮只保留可直接用于配准回放、WGC与最终误差分析的数据：
-
-- `actual_trajectory.csv` / `desired_trajectory.csv`：实际与期望位姿，跟踪误差由二者重算；
-- `contact_wrench.csv`：接触wrench与捕获时序；
-- `task_events.csv`：任务阶段和配准结果的变化事件；
-- `online_spiral_contact_data.csv`：在线探索原始有效点；
-- `online_spiral_plus_followup_contact_data.csv`：探索与后续捕获的全部有效点；
-- `registration_used_observations.csv`：优化器实际使用的点；
-- `metadata.yaml`、`online_contact_points_metadata.yaml`、`aligned_attachment_pose.csv`
-  和 `trajectory_segments.csv`：实验设置、点数、真值与阶段索引。
-
-不再重复写入可推导的 `tracking_error.csv`、当前问题无关的
-`joint_state_torque.csv`，也不再生成重复的raw/processed/selected三份配准点集。
+`camera_conjugated`在固定相机系中注入观测偏差，再经相机外参换算到female，允许平移与旋转耦合。两套结果必须分别统计。输出目录自动包含`<experiment_variant>_<bias_set>_<Bxx>`，metadata同时保存`bias_set`与`bias_id`。
 
 ## Reset Home
 

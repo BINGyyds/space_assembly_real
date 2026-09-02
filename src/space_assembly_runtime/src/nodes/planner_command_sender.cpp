@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <controller_manager_msgs/ListControllers.h>
 #include <ros/names.h>
@@ -152,6 +153,31 @@ private:
     spiral_episode_total_ = static_cast<std::uint32_t>(episodes);
     spiral_episodes_per_trajectory_ =
         static_cast<std::uint32_t>(episodes_per_trajectory);
+
+    std::string episode_bias_set;
+    std::vector<std::string> episode_bias_ids;
+    const bool has_episode_bias_set =
+        spiral_node.getParam("episode_bias_set", episode_bias_set);
+    const bool has_episode_bias_ids =
+        spiral_node.getParam("episode_bias_ids", episode_bias_ids);
+    if (has_episode_bias_set != has_episode_bias_ids) {
+      throw std::invalid_argument(
+          "planner_command_sender spiral center-bias schedule requires both "
+          "episode_bias_set and episode_bias_ids");
+    }
+    if (has_episode_bias_set) {
+      if (episode_bias_set.empty() ||
+          episode_bias_ids.size() != static_cast<std::size_t>(episodes) ||
+          std::any_of(episode_bias_ids.begin(), episode_bias_ids.end(),
+                      [](const std::string &value) { return value.empty(); }) ||
+          episodes_per_trajectory != 1) {
+        throw std::invalid_argument(
+            "planner_command_sender spiral center-bias schedule must contain "
+            "one nonempty bias id per single-episode trajectory");
+      }
+      spiral_episode_bias_set_ = episode_bias_set;
+      spiral_episode_bias_ids_ = std::move(episode_bias_ids);
+    }
   }
 
   void loadParameters() {
@@ -210,11 +236,17 @@ private:
     const bool invalid_bias_target =
         (!bias_set_.empty() || !bias_id_.empty()) &&
         (mode != space_assembly_msgs::TrajectoryCommand::MODE_PROFILE ||
-         trajectory_profile_ != "benchmark");
+         (trajectory_profile_ != "benchmark" && spiral_episode_total_ == 0U));
     if (invalid_bias_target) {
       throw std::invalid_argument(
           "planner_command_sender bias_set/bias_id require "
-          "trajectory=benchmark and mode=profile");
+          "a benchmark or spiral profile in mode=profile");
+    }
+    if (!spiral_episode_bias_ids_.empty() &&
+        (!bias_set_.empty() || !bias_id_.empty())) {
+      throw std::invalid_argument(
+          "planner_command_sender explicit bias arguments conflict with the "
+          "spiral episode center-bias schedule");
     }
     if (missing_profile || invalid_single_delta || command_id_.empty() ||
         !std::isfinite(controller_wait_timeout_) ||
@@ -376,12 +408,20 @@ private:
       auto command = makeCommand(suffix.str());
       command.spiral_episode_start_index = start;
       command.spiral_episode_count = count;
+      if (!spiral_episode_bias_ids_.empty()) {
+        command.bias_set = spiral_episode_bias_set_;
+        command.bias_id = spiral_episode_bias_ids_.at(start);
+      }
 
       expected_sequence_index_ = start;
       waiting_for_sequence_trajectory_ = true;
       sequence_trajectory_received_ = false;
       ROS_INFO_STREAM("planner_command_sender: sending spiral episode "
-                      << (start + 1U) << "/" << spiral_episode_total_);
+                      << (start + 1U) << "/" << spiral_episode_total_
+                      << (spiral_episode_bias_ids_.empty()
+                              ? std::string{}
+                              : ", center_bias=" + command.bias_set + "/" +
+                                    command.bias_id));
       command_publisher_.publish(command);
       if (!waitForResult(command.command_id) || !waitForSequenceTrajectory()) {
         return cancel_requested_;
@@ -444,6 +484,8 @@ private:
   bool has_status_ = false;
   std::uint32_t spiral_episode_total_ = 0U;
   std::uint32_t spiral_episodes_per_trajectory_ = 0U;
+  std::string spiral_episode_bias_set_;
+  std::vector<std::string> spiral_episode_bias_ids_;
   std::uint32_t expected_sequence_index_ = 0U;
   bool waiting_for_sequence_trajectory_ = false;
   bool sequence_trajectory_received_ = false;

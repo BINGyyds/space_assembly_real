@@ -221,6 +221,64 @@ trajectory:
         amplitude_jitter_ratio: 0.0
         center_jitter_ratio: 0.0
 
+    # 多中心离线流形：依次围绕target_matrix/B00--B12执行与在线完全相同的
+    # 固定相位轨迹。每个episode都先抬升到安全预接近点，再转移到新中心；
+    # 采集记录器仍使用示教female真值写入 ^F T_M，不能使用有偏中心写标签。
+    spiral_collection_multicenter:
+      mode: spiral_exploration
+      spiral:
+        axial_contact_support: true
+        trajectory_dt: 0.02
+        preapproach_z: 0.10
+        sample_start_z: 0.0
+        transfer_min_duration: 2.0
+        transfer_max_duration: 20.0
+        transfer_max_translation_speed: 0.03
+        transfer_max_rotation_speed: 0.30
+        approach_duration: 5.0
+        episodes: 13
+        episodes_per_trajectory: 1
+        # 中心改变时禁止从上一中心的接触面直接横移。
+        entry_each_episode: true
+        episode_bias_set: target_matrix
+        episode_bias_ids: [B00, B01, B02, B03, B04, B05, B06,
+                           B07, B08, B09, B10, B11, B12]
+        contact_establish_duration: 2.0
+        exploration_duration: 20.0
+        stage1:
+          duration: 8.0
+          z: -0.003
+          radius: 0.015
+          rotation_amplitude: [0.0523598775598299,
+                               0.0523598775598299,
+                               0.0523598775598299]
+        stage2:
+          duration: 12.0
+          z: -0.005
+          radius: 0.010
+          rotation_amplitude: [0.0261799387799149,
+                               0.0261799387799149,
+                               0.0349065850398866]
+        spiral_frequency: 0.2
+        rotation_frequency: [0.1666666666666667,
+                             0.1666666666666667,
+                             0.30]
+        retract_duration: 3.0
+        recenter_duration: 3.0
+        settle_duration: 1.0
+        # legacy_random + random_phase=false允许所有episode显式复用同一相位。
+        # 该相位与单episode stratified在线轨迹生成出的pi相位严格一致。
+        episode_sampling: legacy_random
+        spiral_phase: 3.141592653589793
+        rotation_phase: [3.141592653589793,
+                         3.141592653589793,
+                         3.141592653589793]
+        episode_phase_step: 0.0
+        episode_seed: 0
+        random_phase: false
+        amplitude_jitter_ratio: 0.0
+        center_jitter_ratio: 0.0
+
     # 在线单次配准探测：以当前有偏female位姿估计为probe原点，
     # 使在线探索与离线流形共享同一female坐标系定义。为避免接触状态下参考跳变，
     # 轨迹会先从当前位姿平滑转移到估计female上方，再下降建立浅接触。
@@ -240,6 +298,8 @@ trajectory:
         transfer_max_rotation_speed: 0.30
         approach_duration: 5.0
         episodes: 1
+        # 单episode分层轨迹产生固定pi相位；在线重复实验不再改变相位或中心。
+        episode_sampling: stratified
         episode_seed: 0
         episode_phase_step: 0.0
         contact_establish_duration: 2.0
@@ -265,11 +325,11 @@ trajectory:
         retract_duration: 3.0
         recenter_duration: 3.0
         settle_duration: 1.0
-        random_phase: true
+        random_phase: false
         # 固定探索幅值，避免在线轨迹超出离线流形的名义覆盖范围。
         amplitude_jitter_ratio: 0.0
-        # 保留固定种子下可复现的小幅中心偏移，打破局部NN对应的对称性。
-        center_jitter_ratio: 0.1
+        # 探索严格围绕当前有偏female估计，不再叠加最多1.5 mm的隐藏中心偏移。
+        center_jitter_ratio: 0.0
 
 # =============================================================================
 # 3. 接触流形：离线采集与在线配准
@@ -285,8 +345,9 @@ offline_contact_manifold:
   # 离线记录与在线配准共用同一有效接触力区间。
   min_sample_force_norm: 1.0
   max_sample_force_norm: 5.0
-  # 以(source timestamp, source frame number)去重，达到目标后安全收尾。
-  max_contact_samples: 20000
+  # 以(source timestamp, source frame number)去重。13轮、20 s/轮在94 Hz下
+  # 理论上最多约24440点；上限留出余量，避免在B11/B12前提前停止。
+  max_contact_samples: 30000
 
 # 3.2 在线配准任务
 # 初始female位姿直接复用benchmark所选bias_set/Bxx的等价目标偏差。正式入口将实验变体唯一映射为：

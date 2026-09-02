@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include <Eigen/StdVector>
 #include <franka_msgs/FrankaState.h>
 #include <ros/ros.h>
 #include <space_assembly_common/geometry.h>
@@ -33,6 +34,7 @@ namespace reference_trajectory = space_assembly_common::reference_trajectory;
 namespace tcp_frame = space_assembly_common::tcp_frame;
 namespace transformations = space_assembly_common::transformations;
 namespace contact_manifold = space_assembly_runtime::contact_manifold;
+namespace lie = space_assembly_common::lie_group;
 
 constexpr const char *kRobotConfigRoot = "/space_assembly/config/robot";
 constexpr const char *kExperimentConfigRoot =
@@ -56,6 +58,7 @@ struct PendingContactState {
 
 struct CollectionProfileTiming {
   bool axial_contact_support = false;
+  bool entry_each_episode = false;
   double entry_duration = 0.0;
   double preapproach_z = 0.0;
   double sample_start_z = 0.0;
@@ -84,6 +87,12 @@ struct CollectionProfileTiming {
   std::uint64_t episode_seed = 0U;
   double amplitude_jitter_ratio = 0.0;
   double center_jitter_ratio = 0.0;
+  std::string episode_bias_set;
+  std::vector<std::string> episode_bias_ids;
+  std::vector<Eigen::Matrix4d, Eigen::aligned_allocator<Eigen::Matrix4d>>
+      episode_center_transforms;
+  std::vector<lie::Vector6d, Eigen::aligned_allocator<lie::Vector6d>>
+      episode_bias_coordinates;
   space_assembly_runtime::SpiralEpisodeParameterVector episode_parameters;
 
   double episodeDuration() const {
@@ -241,7 +250,8 @@ private:
         docking_interface_.transform_attachment_male);
 
     for (const std::string &profile_name :
-         {"spiral_collection_debug", "spiral_collection_experiment"}) {
+         {"spiral_collection_debug", "spiral_collection_experiment",
+          "spiral_collection_multicenter"}) {
       ros::NodeHandle spiral_node(
           experiment_node, "trajectory/profiles/" + profile_name + "/spiral");
       ros::NodeHandle stage1_node(spiral_node, "stage1");
@@ -270,8 +280,11 @@ private:
       double amplitude_jitter_ratio = 0.0;
       double center_jitter_ratio = 0.0;
       std::string episode_sampling = "legacy_random";
+      std::string episode_bias_set;
+      std::vector<std::string> episode_bias_ids;
       bool random_phase = false;
       bool axial_contact_support = false;
+      bool entry_each_episode = false;
       int episode_seed = 0;
       int episodes = 0;
       std::vector<double> stage1_rotation_amplitude;
@@ -359,6 +372,22 @@ private:
       spiral_node.param("spiral_phase", spiral_phase, spiral_phase);
       spiral_node.param("rotation_phase", rotation_phase, rotation_phase);
       spiral_node.param("episode_sampling", episode_sampling, episode_sampling);
+      spiral_node.param("entry_each_episode", entry_each_episode,
+                        entry_each_episode);
+      const bool has_episode_bias_set =
+          spiral_node.getParam("episode_bias_set", episode_bias_set);
+      const bool has_episode_bias_ids =
+          spiral_node.getParam("episode_bias_ids", episode_bias_ids);
+      if (has_episode_bias_set != has_episode_bias_ids ||
+          (has_episode_bias_set &&
+           (episode_bias_set.empty() ||
+            episode_bias_ids.size() != static_cast<std::size_t>(episodes) ||
+            !entry_each_episode))) {
+        throw std::runtime_error(
+            "contact manifold collection profile " + profile_name +
+            " has an invalid center-bias schedule; multi-center collection "
+            "requires one bias id per episode and entry_each_episode=true");
+      }
       const auto episode_sampling_mode =
           space_assembly_runtime::spiralEpisodeSamplingModeFromString(
               episode_sampling);
@@ -372,6 +401,7 @@ private:
       }
       CollectionProfileTiming timing;
       timing.axial_contact_support = axial_contact_support;
+      timing.entry_each_episode = entry_each_episode;
       timing.preapproach_z = preapproach_z;
       timing.sample_start_z = sample_start_z;
       timing.approach_duration = approach_duration;
@@ -406,6 +436,30 @@ private:
       timing.episode_seed = static_cast<std::uint64_t>(episode_seed);
       timing.amplitude_jitter_ratio = amplitude_jitter_ratio;
       timing.center_jitter_ratio = center_jitter_ratio;
+      timing.episode_bias_set = episode_bias_set;
+      timing.episode_bias_ids = episode_bias_ids;
+      for (const std::string &episode_bias_id : episode_bias_ids) {
+        std::string resolved_bias_set;
+        std::string resolved_bias_id;
+        Eigen::Matrix4d transform_target_bias = Eigen::Matrix4d::Identity();
+        std::string bias_detail;
+        if (!contact_manifold::loadBenchmarkTargetBiasTransform(
+                experiment_node, robot_profile_.base_frame_id,
+                transform_base_aligned_attachment, transform_base_female_,
+                episode_bias_set, episode_bias_id, &resolved_bias_set,
+                &resolved_bias_id, &transform_target_bias, &bias_detail)) {
+          throw std::runtime_error("contact manifold collection profile " +
+                                   profile_name + ": " + bias_detail);
+        }
+        timing.episode_center_transforms.push_back(transform_base_female_ *
+                                                   transform_target_bias);
+        lie::Vector6d bias_coordinates =
+            lie::logTransform(transform_target_bias);
+        // 配置中的translation_target是齐次变换的直接平移；SE(3) log的
+        // 平移分量会与旋转耦合，不能用于元数据复述该配置。
+        bias_coordinates.head<3>() = transform_target_bias.block<3, 1>(0, 3);
+        timing.episode_bias_coordinates.push_back(bias_coordinates);
+      }
       space_assembly_runtime::SpiralEpisodeRandomization randomization;
       randomization.episodes = timing.episodes;
       randomization.schedule_size = timing.episodes;
@@ -438,16 +492,21 @@ private:
     if (collect_contact_manifold_) {
       offline_stream_.open(output_directory_ + "/offline_data.csv",
                            std::ios::out | std::ios::trunc);
+      offline_sample_metadata_stream_.open(output_directory_ +
+                                               "/offline_sample_metadata.csv",
+                                           std::ios::out | std::ios::trunc);
     }
     metadata_stream_.open(output_directory_ + "/metadata.yaml",
                           std::ios::out | std::ios::trunc);
     if (!robot_stream_ || !metadata_stream_ ||
-        (collect_contact_manifold_ && !offline_stream_)) {
+        (collect_contact_manifold_ &&
+         (!offline_stream_ || !offline_sample_metadata_stream_))) {
       throw std::runtime_error("experiment_recorder failed to open files in " +
                                output_directory_);
     }
     robot_stream_ << std::fixed << std::setprecision(9);
     offline_stream_ << std::fixed << std::setprecision(9);
+    offline_sample_metadata_stream_ << std::fixed << std::setprecision(9);
     metadata_stream_ << std::setprecision(17);
   }
 
@@ -505,6 +564,8 @@ private:
                      << controller_cancel_publisher_.getTopic() << '\n';
     if (collect_contact_manifold_) {
       metadata_stream_ << "offline_data: offline_data.csv\n";
+      metadata_stream_
+          << "offline_sample_metadata: offline_sample_metadata.csv\n";
       metadata_stream_ << "offline_coordinates: lambda_fm\n";
       metadata_stream_ << "offline_csv_columns: legacy_xi_alias_lambda_fm\n";
       metadata_stream_ << "offline_coordinate_convention: "
@@ -539,6 +600,9 @@ private:
                          << (entry.second.axial_contact_support ? "true"
                                                                 : "false")
                          << '\n';
+        metadata_stream_ << "    entry_each_episode: "
+                         << (entry.second.entry_each_episode ? "true" : "false")
+                         << '\n';
         metadata_stream_ << "    episodes: " << entry.second.episodes << '\n';
         metadata_stream_ << "    episode_sampling: "
                          << entry.second.episode_sampling << '\n';
@@ -551,6 +615,24 @@ private:
                          << entry.second.amplitude_jitter_ratio << '\n';
         metadata_stream_ << "    center_jitter_ratio: "
                          << entry.second.center_jitter_ratio << '\n';
+        if (!entry.second.episode_bias_ids.empty()) {
+          metadata_stream_ << "    episode_bias_set: "
+                           << entry.second.episode_bias_set << '\n';
+          metadata_stream_ << "    episode_center_biases:\n";
+          for (std::size_t index = 0U;
+               index < entry.second.episode_bias_ids.size(); ++index) {
+            const lie::Vector6d &bias =
+                entry.second.episode_bias_coordinates.at(index);
+            metadata_stream_ << "      - episode_index: " << index << '\n';
+            metadata_stream_ << "        bias_id: "
+                             << entry.second.episode_bias_ids.at(index) << '\n';
+            metadata_stream_ << "        translation_target_m: [" << bias.x()
+                             << ", " << bias.y() << ", " << bias.z() << "]\n";
+            metadata_stream_ << "        rotation_vector_target_rad: ["
+                             << bias[3] << ", " << bias[4] << ", " << bias[5]
+                             << "]\n";
+          }
+        }
         metadata_stream_ << "    entry_duration: adaptive\n";
         metadata_stream_ << "    transfer_duration_min: "
                          << entry.second.transfer_min_duration << '\n';
@@ -647,7 +729,12 @@ private:
 
     if (collect_contact_manifold_) {
       offline_stream_ << "index,xi_x,xi_y,xi_z,xi_rx,xi_ry,xi_rz\n";
+      offline_sample_metadata_stream_
+          << "index,profile,episode_index,bias_set,bias_id,contact_source_"
+             "time,contact_source_frame_number,detection_force_norm,"
+             "elapsed_in_episode\n";
       offline_stream_.flush();
+      offline_sample_metadata_stream_.flush();
       last_offline_flush_steady_seconds_ = steadyNowSeconds();
     }
   }
@@ -738,7 +825,8 @@ private:
     if (timing_iterator != collection_profile_timings_.end()) {
       CollectionProfileTiming &timing = timing_iterator->second;
       if (active_trajectory_.sequence_size > 0U &&
-          active_trajectory_.sequence_index > 0U) {
+          active_trajectory_.sequence_index > 0U &&
+          !timing.entry_each_episode) {
         timing.entry_duration = 0.0;
         ROS_INFO_STREAM("experiment_recorder: "
                         << active_trajectory_.trajectory_id << " episode "
@@ -752,9 +840,24 @@ private:
       preapproach_relative(2, 3) = timing.preapproach_z;
       const Eigen::Matrix4d transform_male_attachment =
           docking_interface_.transform_attachment_male.inverse();
-      const Eigen::Matrix4d preapproach_transform = transform_base_female_ *
-                                                    preapproach_relative *
-                                                    transform_male_attachment;
+      Eigen::Matrix4d transform_base_episode_center = transform_base_female_;
+      if (!timing.episode_center_transforms.empty()) {
+        const std::size_t global_episode =
+            active_trajectory_.sequence_size > 0U
+                ? static_cast<std::size_t>(active_trajectory_.sequence_index)
+                : 0U;
+        if (global_episode >= timing.episode_center_transforms.size()) {
+          ROS_ERROR("experiment_recorder: trajectory episode exceeds the "
+                    "configured center-bias schedule");
+          active_trajectory_valid_ = false;
+          return;
+        }
+        transform_base_episode_center =
+            timing.episode_center_transforms.at(global_episode);
+      }
+      const Eigen::Matrix4d preapproach_transform =
+          transform_base_episode_center * preapproach_relative *
+          transform_male_attachment;
       try {
         const double transfer_duration =
             space_assembly_runtime::adaptiveQuinticDuration(
@@ -976,6 +1079,7 @@ private:
       return;
     }
     offline_stream_.flush();
+    offline_sample_metadata_stream_.flush();
     offline_stream_dirty_ = false;
     offline_rows_since_flush_ = 0U;
     last_offline_flush_steady_seconds_ = steady_now_seconds;
@@ -1120,6 +1224,14 @@ private:
         !collectionWindowActive(sample.contact_source_stamp)) {
       return;
     }
+    std::size_t global_episode = 0U;
+    const CollectionProfileTiming *timing = nullptr;
+    double elapsed_in_episode = 0.0;
+    if (!resolveCollectionEpisode(sample.contact_source_stamp, &timing,
+                                  &global_episode, &elapsed_in_episode) ||
+        timing == nullptr) {
+      return;
+    }
     if (!contact_sample_counter_.accept(sample.contact_source_stamp,
                                         sample.contact_source_frame_number,
                                         sample.robot_pose_source_stamp)) {
@@ -1129,11 +1241,23 @@ private:
         contact_manifold::offlineMaleInFemaleCoordinates(
             sample.transform, transform_base_female_,
             docking_interface_.transform_attachment_male);
-    offline_stream_ << contact_sample_counter_.acceptedCount() - 1U;
+    const std::size_t sample_index =
+        contact_sample_counter_.acceptedCount() - 1U;
+    offline_stream_ << sample_index;
     for (Eigen::Index index = 0; index < coordinates.size(); ++index) {
       offline_stream_ << ',' << coordinates[index];
     }
     offline_stream_ << '\n';
+    const std::string bias_id =
+        global_episode < timing->episode_bias_ids.size()
+            ? timing->episode_bias_ids.at(global_episode)
+            : std::string{};
+    offline_sample_metadata_stream_
+        << sample_index << ',' << active_trajectory_.trajectory_id << ','
+        << global_episode << ',' << timing->episode_bias_set << ',' << bias_id
+        << ',' << sample.contact_source_stamp.toSec() << ','
+        << sample.contact_source_frame_number << ','
+        << sample.detection_force_norm << ',' << elapsed_in_episode << '\n';
     offline_stream_dirty_ = true;
     ++offline_rows_since_flush_;
     if (contact_sample_counter_.targetReached()) {
@@ -1196,7 +1320,29 @@ private:
   }
 
   bool collectionWindowActive(const ros::Time &stamp) const {
-    if (!active_trajectory_valid_ || stamp.isZero()) {
+    const CollectionProfileTiming *timing = nullptr;
+    std::size_t global_episode = 0U;
+    double elapsed_in_episode = 0.0;
+    if (!resolveCollectionEpisode(stamp, &timing, &global_episode,
+                                  &elapsed_in_episode) ||
+        timing == nullptr) {
+      return false;
+    }
+    (void)global_episode;
+    constexpr double kTimeTolerance = 1.0e-6;
+    return elapsed_in_episode >=
+               timing->contact_establish_duration - kTimeTolerance &&
+           elapsed_in_episode <= timing->contact_establish_duration +
+                                     timing->exploration_duration +
+                                     kTimeTolerance;
+  }
+
+  bool resolveCollectionEpisode(const ros::Time &stamp,
+                                const CollectionProfileTiming **timing_out,
+                                std::size_t *global_episode_out,
+                                double *elapsed_in_episode_out) const {
+    if (!active_trajectory_valid_ || stamp.isZero() || timing_out == nullptr ||
+        global_episode_out == nullptr || elapsed_in_episode_out == nullptr) {
       return false;
     }
     const auto timing_iterator =
@@ -1205,27 +1351,35 @@ private:
       return false;
     }
     const CollectionProfileTiming &timing = timing_iterator->second;
-    constexpr double kTimeTolerance = 1.0e-6;
     const double elapsed = (stamp - active_trajectory_.header.stamp).toSec();
-    if (!std::isfinite(elapsed) ||
-        elapsed < timing.entry_duration - kTimeTolerance) {
+    if (!std::isfinite(elapsed) || elapsed < timing.entry_duration) {
+      return false;
+    }
+    if (active_trajectory_.points.empty() ||
+        elapsed >
+            active_trajectory_.points.back().time_from_start.toSec() + 1.0e-6) {
       return false;
     }
     const double episode_time = timing.episodeDuration();
-    const double collection_elapsed =
-        std::max(0.0, elapsed - timing.entry_duration);
-    const std::size_t episode =
-        static_cast<std::size_t>(std::floor(collection_elapsed / episode_time));
-    if (episode >= timing.episodes) {
+    if (!std::isfinite(episode_time) || episode_time <= 0.0) {
       return false;
     }
-    const double elapsed_in_episode =
-        collection_elapsed - static_cast<double>(episode) * episode_time;
-    return elapsed_in_episode >=
-               timing.contact_establish_duration - kTimeTolerance &&
-           elapsed_in_episode <= timing.contact_establish_duration +
-                                     timing.exploration_duration +
-                                     kTimeTolerance;
+    const double collection_elapsed = elapsed - timing.entry_duration;
+    const std::size_t local_episode =
+        static_cast<std::size_t>(std::floor(collection_elapsed / episode_time));
+    const std::size_t sequence_offset =
+        active_trajectory_.sequence_size > 0U
+            ? static_cast<std::size_t>(active_trajectory_.sequence_index)
+            : 0U;
+    const std::size_t global_episode = sequence_offset + local_episode;
+    if (global_episode >= timing.episodes) {
+      return false;
+    }
+    *timing_out = &timing;
+    *global_episode_out = global_episode;
+    *elapsed_in_episode_out =
+        collection_elapsed - static_cast<double>(local_episode) * episode_time;
+    return true;
   }
 
   ros::NodeHandle node_handle_;
@@ -1256,6 +1410,7 @@ private:
 
   std::ofstream robot_stream_;
   std::ofstream offline_stream_;
+  std::ofstream offline_sample_metadata_stream_;
   std::ofstream metadata_stream_;
   bool offline_stream_dirty_{false};
   std::size_t offline_rows_since_flush_{0U};

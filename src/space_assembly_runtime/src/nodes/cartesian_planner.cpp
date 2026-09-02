@@ -351,8 +351,12 @@ private:
               configured_episodes;
           request.profile["spiral"]["episode_start_index"] =
               message->spiral_episode_start_index;
+          const bool entry_each_episode =
+              request.profile["spiral"]["entry_each_episode"]
+                  ? request.profile["spiral"]["entry_each_episode"].as<bool>()
+                  : false;
           request.profile["spiral"]["include_entry"] =
-              message->spiral_episode_start_index == 0U;
+              message->spiral_episode_start_index == 0U || entry_each_episode;
           spiral_sequence_size =
               static_cast<std::uint32_t>(configured_episodes);
           spiral_sequence_index = message->spiral_episode_start_index;
