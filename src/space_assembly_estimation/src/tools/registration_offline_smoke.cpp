@@ -56,7 +56,7 @@ void verifyKnn(const estimation::ContactManifold &manifold) {
 
 int main(int argc, char **argv) {
   try {
-    if (argc != 2 && argc != 3) {
+    if (argc < 2 || argc > 3) {
       throw std::runtime_error(
           "usage: registration_offline_smoke MANIFOLD_CSV [SAMPLE_COUNT]");
     }
@@ -64,7 +64,7 @@ int main(int argc, char **argv) {
         estimation::ContactManifold::loadCsv(argv[1]);
     verifyKnn(manifold);
     const std::size_t requested = std::min<std::size_t>(
-        argc == 3 ? std::stoul(argv[2]) : 600U, manifold.size());
+        argc >= 3 ? std::stoul(argv[2]) : 600U, manifold.size());
     if (requested < 100U) {
       throw std::runtime_error("SAMPLE_COUNT must be at least 100");
     }
@@ -92,29 +92,31 @@ int main(int argc, char **argv) {
         1.0 * kPi / 180.0;
     const Eigen::Matrix4d initial = truth * lie::expTransform(initial_delta);
 
-    estimation::RegistrationOptions legacy_options;
-    legacy_options.iterations = 50U;
-    const auto legacy_start = std::chrono::steady_clock::now();
-    const estimation::RegistrationResult legacy =
-        estimation::estimateFemalePose(
-            estimation::selectCoverageObservations(observations, 60U, 0.005,
-                                                   2.0 * kPi / 180.0),
-            initial, manifold, legacy_options);
-    const double legacy_time =
+    estimation::LocalNormalRegistrationOptions shared_normal_options;
+    shared_normal_options.knn_neighbors = 80U;
+    estimation::LocalNormalRegistrationOptions symmetric_options =
+        shared_normal_options;
+    // 论文基线给足迭代预算；其余尺度、步长与收敛阈值仍与NR-CMR一致。
+    symmetric_options.iterations = 100U;
+    const auto symmetric_start = std::chrono::steady_clock::now();
+    const estimation::RegistrationResult symmetric =
+        estimation::estimateFemalePoseSymmetricCmr(observations, initial,
+                                                   manifold, symmetric_options);
+    const double symmetric_time =
         std::chrono::duration<double>(std::chrono::steady_clock::now() -
-                                      legacy_start)
+                                      symmetric_start)
             .count();
     const auto local_start = std::chrono::steady_clock::now();
     const estimation::RegistrationResult local =
-        estimation::estimateFemalePoseLocalNormal(observations, initial,
-                                                  manifold);
+        estimation::estimateFemalePoseLocalNormal(
+            observations, initial, manifold, shared_normal_options);
     const double local_time =
         std::chrono::duration<double>(std::chrono::steady_clock::now() -
                                       local_start)
             .count();
-
     const auto initial_error = errorNorms(initial, truth);
-    const auto legacy_error = errorNorms(legacy.transform_base_female, truth);
+    const auto symmetric_error =
+        errorNorms(symmetric.transform_base_female, truth);
     const auto local_error = errorNorms(local.transform_base_female, truth);
     const double radians_to_degrees = 180.0 / kPi;
     std::cout << "raw_observations=" << raw_observations.size()
@@ -126,16 +128,24 @@ int main(int argc, char **argv) {
               << "initial," << 1000.0 * initial_error.first << ','
               << radians_to_degrees * initial_error.second
               << ",0,nan,nan,0,0,0\n"
-              << "legacy_hard_1nn," << 1000.0 * legacy_error.first << ','
-              << radians_to_degrees * legacy_error.second << ','
-              << legacy.iterations << ",nan,nan,0,0," << legacy_time << '\n'
+              << "symmetric_cmr_single_start," << 1000.0 * symmetric_error.first
+              << ',' << radians_to_degrees * symmetric_error.second << ','
+              << symmetric.iterations << ",nan,"
+              << symmetric.mean_projection_distance << ','
+              << symmetric.quality_observation_count << ','
+              << symmetric.inlier_observation_count << ',' << symmetric_time
+              << '\n'
               << "local_normal," << 1000.0 * local_error.first << ','
               << radians_to_degrees * local_error.second << ','
               << local.iterations << ',' << local.robust_loss_initial << ','
               << local.robust_loss_final << ','
               << local.quality_observation_count << ','
               << local.inlier_observation_count << ',' << local_time << '\n';
-    if (!local.sufficient_quality ||
+    if (!symmetric.transform_base_female.allFinite() ||
+        !std::isfinite(symmetric.mean_projection_distance) ||
+        symmetric.quality_observation_count != observations.size() ||
+        symmetric.inlier_observation_count != observations.size() ||
+        !local.sufficient_quality ||
         !(local.robust_loss_final <= local.robust_loss_initial)) {
       return 2;
     }

@@ -168,18 +168,11 @@ tools/send_trajectory_command.sh trajectory:=spiral_collection_debug
 ```bash
 # 终端 4：记录有效接触样本；主CSV始终表达在示教female真值坐标系中
 tools/record_experiment.sh contact_manifold_collection:=true \
-  run_id:=offline_multicenter_001
+  run_id:=offline_stratified_001
 
-# 终端 5：执行多中心正式采集。B00--B12逐轮切换采集中心，
-# 每轮都会先抬升到安全预接近点，再执行与在线相同的固定相位探索。
-tools/send_trajectory_command.sh trajectory:=spiral_collection_multicenter
+# 终端 5：若需要重新采集论文离线流形，执行16轮确定性分层相位探索。
+tools/send_trajectory_command.sh trajectory:=spiral_collection_experiment
 ```
-
-`spiral_collection_experiment`保留为旧的“真实中心、16个分层相位”采集，便于
-回归对照，不与新流形混用。新模式生成的`offline_data.csv`仍保持原七列格式，
-可直接交给现有CMR；`offline_sample_metadata.csv`额外记录每个样本所属episode、
-`target_matrix/Bxx`中心、检测力和episode内时间。采集中心只改变下发轨迹，
-不会改变样本的真实female坐标标签。
 
 ## Experiment
 
@@ -193,16 +186,20 @@ tools/start_ft_contact_publisher.sh
 # 终端 3：启动导纳控制器和 Cartesian planner
 tools/start_control_stack.sh admittance_algorithm:=se3
 
-# 终端4：论文主矩阵；每轮只执行下面一个正式变体
-tools/start_contact_manifold_task.sh experiment_variant:=hard_nn_cmr \
+# 终端 4：Symmetric CMR（论文配准基线）
+tools/start_contact_manifold_task.sh experiment_variant:=symmetric_cmr \
   bias_set:=target_matrix bias_id:=B11
+
+# 终端 4：NR-CMR（本文配准方法）
 tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr \
   bias_set:=target_matrix bias_id:=B11
+
+# 终端 4：NR-CMR+WGRA（本文完整方法）
 tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr_wgc \
   bias_set:=target_matrix bias_id:=B11
 
 # 真实相机误差验证：算法与控制参数不变，只切换误差生成模型
-tools/start_contact_manifold_task.sh experiment_variant:=hard_nn_cmr \
+tools/start_contact_manifold_task.sh experiment_variant:=symmetric_cmr \
   bias_set:=camera_conjugated bias_id:=B11
 tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr \
   bias_set:=camera_conjugated bias_id:=B11
@@ -210,12 +207,97 @@ tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr_wgc \
   bias_set:=camera_conjugated bias_id:=B11
 ```
 
-三个CMR变体共享同一条在线标准探索：单episode固定相位、无随机相位、无幅值
-抖动、无额外中心抖动；轨迹仅围绕本轮有偏female估计生成。在线与新的多中心
-离线模式使用相同的20 s两阶段轨迹、导纳参数、轴向接触支持和1--5 N采样门控。
-
 `target_matrix`直接在female目标系定义解耦偏差，用于B00--B12主定量比较；
-`camera_conjugated`在固定相机系中注入观测偏差，再经相机外参换算到female，允许平移与旋转耦合。两套结果必须分别统计。输出目录自动包含`<experiment_variant>_<bias_set>_<Bxx>`，metadata同时保存`bias_set`与`bias_id`。
+`camera_conjugated`在固定相机系中注入观测偏差，再经相机外参换算到female，允许平移与旋转耦合。
+
+## 论文真机实验清单
+
+下面是用于最终RA-L论文的冻结方案。正式数据开始采集后，不再修改离线流形、
+控制参数、接触门限、探索轨迹、配准参数、WGRA增益或成功判据。调参数据与正式
+测试数据必须存入不同目录，不能在看到正式结果后继续选参数。
+
+### 0. 正式实验前检查
+
+- [ ] 确认四个公开入口均可运行：`benchmark`、`symmetric_cmr`、`nr_cmr`、
+  `nr_cmr_wgc`。
+- [ ] 冻结并记录代码commit、四个YAML、离线流形哈希、female真值标定、工具/TCP、
+  FT标定、导纳参数和所有配准/WGRA参数。
+- [ ] 独立测量真值重复性：至少重复示教或外部测量female/对齐位姿5次，报告位置和
+  姿态标准差。真值只用于评价，不进入配准、控制或参数选择。
+- [ ] 用非正式pilot数据检查所有方法均能在35 s内结束、记录文件完整、力矩限幅有效；
+  pilot数据不得计入论文统计。
+
+### 1. 配准算法的配对比较（必须）
+
+这部分只比较接触流形配准误差，不执行后续捕获。由于所有算法都在探索结束后运行，
+每个`工况-重复`只需采集一次公共在线探索数据，再离线回放全部算法，形成严格配对比较。
+
+| 项目 | 冻结设置 |
+| --- | --- |
+| 偏差 | `target_matrix`的B00--B12 |
+| 重复 | 每个工况5次独立重新接近和探索，共65段真机探索 |
+| 方法 | Prior、Symmetric CMR (single-start)、NR-CMR |
+| 数据边界 | 只用`online_spiral_contact_data.csv`；严禁使用`online_spiral_plus_followup_contact_data.csv` |
+| 指标 | $e_{xy}$、$e_R$、$e_N=\max(e_{xy}/0.5\,\mathrm{mm},e_R/0.5^\circ)$、双阈值达标率、计算时间和失败次数 |
+
+这一组用于回答NR-CMR能否在相同探索数据和相同初值下优于原始Symmetric CMR。
+B00必须保留，用于量化正确先验下由探索和配准引入的漂移。multi-start及内部求解器
+消融仅在仿真中进行，不扩展真机正式入口。
+
+### 2. 端到端主系统比较（必须）
+
+论文主系统固定为四组：
+
+1. `benchmark`：不配准，直接对有偏目标执行相同名义柔顺捕获；
+2. `symmetric_cmr`：采用single-start Symmetric CMR后执行名义柔顺捕获；
+3. `nr_cmr`：采用NR-CMR后执行名义柔顺捕获；
+4. `nr_cmr_wgc`：采用同一NR-CMR结果，并在捕获阶段启用WGRA。
+
+建议先完成紧凑但有正负方向的主集合：B00、B01/B02、B09/B10和B11/B12，每种系统、
+每个工况重复5次，共$7\times4\times5=140$次。该集合分别覆盖无偏、横向平移、yaw
+和混合偏差；若时间允许，再补齐B03--B08，形成B00--B12全矩阵
+（$13\times4\times5=260$次）。每个重复内随机打乱四种系统的执行顺序，但在线探索
+轨迹本身仍使用冻结的固定标准轨迹。
+
+| 类别 | 必须报告的指标 |
+| --- | --- |
+| 配准 | 配准后的$e_p$与$e_R$；`benchmark`记为不适用 |
+| 任务 | 最后1 s的$e_p$与$e_R$、双阈值成功数/总数、达到阈值的时间 |
+| 接触安全 | 探索与捕获阶段分别报告力峰值、力$p_{95}$、力冲量、力矩峰值和过载次数 |
+| 控制状态 | 接触占空比/最长断触、速度或参考修正饱和比例、保护停机及失败原因 |
+
+成功判据在采集前固定为：最后1 s的三维位置误差$e_p\leq0.5$ mm且SO(3)测地姿态
+误差$e_R\leq0.5^\circ$，同时没有保护停机或安全限值违规。论文同时报告逐工况
+中位数/IQR、汇总成功率及二项置信区间，不能只保留成功试验。
+
+### 3. 相机偏差验证（必须）
+
+完成并冻结`target_matrix`主实验后，保持所有算法和控制参数不变，只把偏差模型切换为
+`camera_conjugated`。至少测试B11/B12，每种主系统各5次，共40次。该结果单独成表，
+用于证明方法能够处理经相机外参映射后平移与旋转耦合的真实偏差；不得与
+`target_matrix`结果合并计算统计量。
+
+### 4. 未见偏差泛化（强烈建议）
+
+正式离线流形只围绕示教对准中心采集，B00--B12不是离线采集中心，因此不存在
+逐工况轨迹模板重放。为了验证对离散测试矩阵之外偏差的泛化，仍建议在正式测试前
+额外冻结至少一对不属于B00--B12、且未用于调参的安全混合偏差，正负方向各5次。
+四个主系统均应运行，共至少40次；偏差须位于已验证的安全捕获域内，并在测试前写入
+配置和protocol文件。
+
+### 5. 每日执行与数据验收
+
+每个实验日按以下顺序执行：
+
+1. FT传感器预热、tare和零载噪声记录；
+2. 回零并运行一次非正式B00，检查轨迹跟踪、接触门控与过载保护；
+3. 按预先生成的随机顺序执行当天正式试验，中途只允许回零和必要冷却；
+4. 每次试验后立即检查metadata、在线探索CSV、目标历史、实际位姿和wrench时序是否完整；
+5. 若发生硬件异常，只按预先定义的规则标记失败或整块作废，不能仅删除异常曲线；
+6. 当天结束后只做盲汇总，不再根据结果修改参数。
+
+最终结果目录至少应能追溯：方法、`bias_set`、`bias_id`、重复编号、时间戳、代码commit、
+配置及流形哈希、真实偏差、配准输出、最终误差、接触载荷、安全状态和失败原因。
 
 ## Reset Home
 

@@ -24,27 +24,13 @@ filterObservationsByPoseChange(const TransformVector &observations,
                                double minimum_translation,
                                double minimum_rotation);
 
-TransformVector selectTemporalObservations(const TransformVector &observations,
-                                           std::size_t requested_count);
-
-TransformVector selectCoverageObservations(const TransformVector &observations,
-                                           std::size_t requested_count,
-                                           double translation_scale,
-                                           double rotation_scale);
-
-struct RegistrationOptions {
-  std::size_t iterations = 50U;
-  double translation_tolerance = 1.0e-7;
-  double rotation_tolerance = 1.7453292519943296e-5;
-};
-
 struct RegistrationResult {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
   Eigen::Matrix4d transform_base_female = Eigen::Matrix4d::Identity();
   std::size_t iterations = 0U;
   double mean_projection_distance = 0.0;
-  std::string backend = "legacy_hard_1nn";
+  std::string backend;
   std::size_t quality_observation_count = 0U;
   std::size_t inlier_observation_count = 0U;
   double robust_loss_initial = std::numeric_limits<double>::quiet_NaN();
@@ -56,14 +42,8 @@ struct RegistrationResult {
   bool sufficient_quality = true;
 };
 
-RegistrationResult
-estimateFemalePose(const TransformVector &observations_base_male,
-                   const Eigen::Matrix4d &initial_transform_base_female,
-                   const ContactManifold &manifold,
-                   const RegistrationOptions &options = RegistrationOptions{});
-
 struct LocalNormalRegistrationOptions {
-  std::size_t knn_neighbors = 20U;
+  std::size_t knn_neighbors = 80U;
   double trim_fraction = 0.10;
   double huber_delta = 0.10;
   double damping = 0.005;
@@ -85,6 +65,16 @@ struct LocalNormalRegistrationOptions {
   double translation_tolerance = 1.0e-6;
   double rotation_tolerance = 0.00017453292519943296;
 };
+
+// 本任务中的single-start Symmetric CMR基线：在线侧和参考侧均由局部PCA估计
+// 法向，对称点到面投影直接聚合为五自由度右乘更新。该后端不使用门控、
+// trim、Huber、LM接受规则或SVD方向截断。
+RegistrationResult estimateFemalePoseSymmetricCmr(
+    const TransformVector &observations_base_male,
+    const Eigen::Matrix4d &initial_transform_base_female,
+    const ContactManifold &manifold,
+    const LocalNormalRegistrationOptions &options =
+        LocalNormalRegistrationOptions{});
 
 RegistrationResult estimateFemalePoseLocalNormal(
     const TransformVector &observations_base_male,
@@ -112,12 +102,12 @@ struct CorrectionResult {
   RegistrationResult registration;
 };
 
-CorrectionResult
-correctFemalePose(const TransformVector &observations_base_male,
-                  const Eigen::Matrix4d &current_transform_base_female,
-                  const ContactManifold &manifold,
-                  const RegistrationOptions &registration_options,
-                  const CorrectionOptions &correction_options);
+CorrectionResult correctFemalePoseSymmetricCmr(
+    const TransformVector &observations_base_male,
+    const Eigen::Matrix4d &current_transform_base_female,
+    const ContactManifold &manifold,
+    const LocalNormalRegistrationOptions &registration_options,
+    const CorrectionOptions &correction_options);
 
 CorrectionResult correctFemalePoseLocalNormal(
     const TransformVector &observations_base_male,

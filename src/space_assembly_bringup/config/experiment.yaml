@@ -351,10 +351,12 @@ offline_contact_manifold:
 
 # 3.2 在线配准任务
 # 初始female位姿直接复用benchmark所选bias_set/Bxx的等价目标偏差。正式入口将实验变体唯一映射为：
-# Hard-NN CMR、NR-CMR或NR-CMR+WGC，禁止自由拼接算法和后续策略。
+# Symmetric CMR、NR-CMR与NR-CMR+WGC由名称唯一映射后端与后续策略，
+# 禁止自由拼接算法和后续策略。
 online_contact_manifold:
   common:
-    # 三种CMR系统严格共用离线流形、探索、观测窗和修正约束。
+    # 所有CMR系统严格共用19,345点、16个分层相位的真机离线流形，
+    # 探索、观测窗和修正约束也保持一致。
     manifold_path: /home/developer/catkin_ws/src/space_assembly_estimation/lib/offline_data.csv
     approach_profile: contact_manifold_preapproach
     exploration_profile: online_contact_probe
@@ -376,7 +378,7 @@ online_contact_manifold:
     max_rotation_correction_deg: 2.0
     insertion_z: 0.0
 
-  # 三种CMR共享的最终轴向接触控制。目标力表达在attachment坐标系中，
+  # 三种CMR系统共享的最终轴向接触控制。目标力表达在attachment坐标系中，
   # 最终阶段先按位置缓慢捕获接触；轴向压缩力连续达到阈值后冻结名义z，
   # 再从捕获瞬间的实测力平滑升到目标力。不影响approach、探索或离线流形。
   final_contact:
@@ -392,21 +394,23 @@ online_contact_manifold:
     max_axial_offset: 0.002
     abort_force_norm: 5.0
 
-  # Hard-NN固定采用覆盖采样60点；NR-CMR使用去重后的全部有效点。
+  # 两种配准算法共享相同的观测输入；区别仅来自残差与求解算法。
   registration_backends:
-    legacy_hard_1nn:
-      # Hard-NN CMR：覆盖采样60点和单最近邻均值更新。
-      registration_observations: 60
-      iterations: 50
-      coverage_translation_scale: 0.005
-      coverage_rotation_scale_deg: 2.0
-
-    local_normal:
+    common:
       # 力门控后的原始点按相邻已接收样本的位姿变化去重，随后全部参与配准。
       minimum_registration_observations: 100
       dedup_translation: 0.0001
       dedup_rotation_deg: 0.02
-      knn_neighbors: 20
+      # Symmetric CMR与NR-CMR的局部法向均使用同一个K值。
+      knn_neighbors: 80
+
+    symmetric_cmr:
+      # 原始Symmetric CMR采用相同观测及K=80局部邻域，允许充分迭代。
+      iterations: 100
+
+    local_normal:
+      # 19,345点真机流形由多条稠密轨迹束组成。K=80仍位于现有距离门限内，
+      # 但能跨越相邻轨迹束，避免K=20只沿单条采样轨迹估计出伪法向。
       trim_fraction: 0.10
       huber_delta: 0.10
       damping: 0.005
@@ -431,8 +435,7 @@ online_contact_manifold:
       rotation_tolerance_deg: 0.01
 
   wrench_guided:
-    # 仅nr_cmr_wgc使用；nr_cmr与它的采样/配准配置和代码路径相同。
-    # 三种CMR均使用final_contact保持轴向接触；本段只增加XY与姿态wrench偏移。
+    # 仅nr_cmr_wgc使用；本段只增加XY与姿态wrench偏移。
     force_velocity_gain: [0.04, 0.04]
     moment_velocity_gain: [5.0, 5.0, 5.0]
     # contact_wrench 是环境作用在机器人上的外部wrench；同向更新参考以释放接触载荷。

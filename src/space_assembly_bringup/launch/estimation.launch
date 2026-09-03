@@ -2,7 +2,7 @@
   <arg name="manifold_path" default="" />
   <arg name="bias_set" default="target_matrix" />
   <arg name="bias_id" default="" />
-  <!-- 正式实验只允许三种CMR系统；内部策略与后端由节点唯一映射。 -->
+  <!-- 实验变体由节点唯一映射配准后端与后续策略。 -->
   <arg name="experiment_variant" />
   <arg name="start_contact_detector" default="true" />
   <arg name="franka_state_topic"
@@ -14,7 +14,7 @@
   <arg name="validated_bias_set"
        value="$(eval arg('bias_set') if arg('bias_set') in ['target_matrix', 'camera_conjugated'] else 1 / 0)" />
   <arg name="validated_experiment_variant"
-       value="$(eval arg('experiment_variant') if arg('experiment_variant') in ['hard_nn_cmr', 'nr_cmr', 'nr_cmr_wgc'] else 1 / 0)" />
+       value="$(eval arg('experiment_variant') if arg('experiment_variant') in ['symmetric_cmr', 'nr_cmr', 'nr_cmr_wgc'] else 1 / 0)" />
   <arg name="recording_run_id"
        default="$(eval arg('validated_experiment_variant') + '_' + arg('validated_bias_set') + '_' + arg('resolved_bias_id'))" />
 
