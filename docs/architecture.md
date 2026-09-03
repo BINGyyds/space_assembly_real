@@ -132,10 +132,9 @@ $$
 初值直接复用benchmark所选bias set换算后的female目标系右乘偏差；
 `target_matrix`用于解耦主矩阵，`camera_conjugated`用于相机系误差验证，两者不合并统计。
 配准保留六维 `raw_delta`，
-但应用修正时固定令插入轴`applied_delta.z=0`。三个CMR变体共用同一20 s probe轨迹、
-19,345点离线流形、$K=80$与完整观察窗口。Symmetric CMR和NR-CMR均对观测做位姿
-阈值去重并使用全部有效点；前者采用single-start双侧法向对称投影，后者采用参考侧
-法向残差与鲁棒LM/SVD求解。NR-CMR与NR-CMR+WGRA使用同一NR-CMR结果。
+但应用修正时固定令插入轴`applied_delta.z=0`。三个CMR变体共用同一20 s probe轨迹
+与完整观察窗口。Hard-NN CMR按六维覆盖固定选择60点并执行单最近邻均值更新；
+NR-CMR与NR-CMR+WGC均对观测做位姿阈值去重，并将全部有效点送入同一NR-CMR求解器。
 在线观察从2 s接触建立段结束时开始；短时断触仅暂停取样，恢复接触后继续累计。
 窗口结束时数据集不达标才终止本轮，不提前配准或延长probe。
 
@@ -158,9 +157,8 @@ wrench_A -> wrench_M -> wrench_Mr
 直接跟踪同一在线pose/twist参考，不使用内层wrench。两种模式均在消息间隔内按body
 twist外推，超过100 ms则保持最近参考。
 
-所有在线probe均围绕本轮有偏female目标估计生成；首次接触只触发接触状态，
-不重新定义探索中心。
-`symmetric_cmr`与`nr_cmr`在单次配准后发布只含轴向力保持的活动在线参考。
+所有在线probe在首次接触后从当前位姿连续起步，不重复预接近和接近。
+`hard_nn_cmr`与`nr_cmr`在单次配准后发布只含轴向力保持的活动在线参考。
 `nr_cmr_wgc`使用与`nr_cmr`相同的观测预处理、配准和轴向力保持，只额外开放
 横向与姿态wrench引导。
 

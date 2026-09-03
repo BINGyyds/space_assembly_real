@@ -14,7 +14,7 @@ fi
 # 需先启动 hardware、contact wrench 和 control stack。该命令同时启动单目录
 # 轨迹记录和在线任务，不要再单独运行 record_trajectory_tracking.sh。
 # 正式CMR实验只接受下面三个互斥变体，节点会锁定对应的配准与后续策略：
-# tools/start_contact_manifold_task.sh experiment_variant:=symmetric_cmr bias_set:=target_matrix bias_id:=B11
+# tools/start_contact_manifold_task.sh experiment_variant:=hard_nn_cmr bias_set:=target_matrix bias_id:=B11
 # tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr bias_set:=target_matrix bias_id:=B11
 # tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr_wgc bias_set:=camera_conjugated bias_id:=B11
 
@@ -23,11 +23,11 @@ bias_set_count=0
 bias_id_count=0
 for argument in "$@"; do
   case "${argument}" in
-    experiment_variant:=symmetric_cmr|experiment_variant:=nr_cmr|experiment_variant:=nr_cmr_wgc)
+    experiment_variant:=hard_nn_cmr|experiment_variant:=nr_cmr|experiment_variant:=nr_cmr_wgc)
       variant_count=$((variant_count + 1))
       ;;
     experiment_variant:=*)
-      echo "错误：experiment_variant只允许symmetric_cmr、nr_cmr或nr_cmr_wgc。" >&2
+      echo "错误：experiment_variant 只允许 hard_nn_cmr、nr_cmr 或 nr_cmr_wgc。" >&2
       exit 2
       ;;
     method:=*|registration_backend:=*)

@@ -4,12 +4,11 @@
 > 故事已废弃，因为当前仓库没有实现流形 sim-to-real 校准、置信度估计或门控决策。
 > 本文只围绕当前已经实现、且能够由仿真与后续真机实验共同验证的科学问题展开。
 >
-> **当前真机实现边界**：正式实验固定为Benchmark、single-start Symmetric CMR、
-> NR-CMR和NR-CMR+WGRA。三种CMR系统执行同一20 s probe，使用同一19,345点离线
-> 流形、$K=80$及去重后的全部有效观测。两个NR-CMR变体使用同一配准器。三个CMR
-> 系统配准后共享相同的
-> 有界轴向接触力保持，只有NR-CMR+WGRA额外叠加横向力与三轴力矩参考偏移。
-> 所有probe围绕当前有偏目标估计生成，并与离线采集统一使用2 s浅接触建立段、8+12 s
+> **2026-08-30 真机实现边界**：正式实验固定为Benchmark、Hard-NN CMR、NR-CMR和
+> NR-CMR+WGC。三种CMR系统执行同一20 s probe；Hard-NN固定覆盖选择60点，两个
+> NR-CMR变体使用相同的全部有效观测与同一配准器。三个CMR系统配准后共享相同的
+> 有界轴向接触力保持，只有NR-CMR+WGC额外叠加横向力与三轴力矩参考偏移。
+> 所有probe从首次接触位姿连续起步，并与离线采集统一使用2 s浅接触建立段、8+12 s
 > 两阶段探索和1--5 N有效力区间；在线断触暂停取样。当前真机对比不再验证探索时长
 > 缩短，短时预算结论必须由后续独立budget sweep支持。
 > 60+40点、8:2加权的锚定式二次配准
@@ -148,7 +147,7 @@ limited[2] = 0.0
 
 | 文献 | 可借鉴思想 | 不能声称的内容 | 本文区别 |
 |---|---|---|---|
-| Negi et al., *Accurate Pose Estimation Using Contact Manifold Sampling...* (2025) | 离线接触流形、部分插入状态下的 spiral/oscillatory 在线观测、6/8/10 s 预算、位姿估计与插入结果联动 | 真机`single-start Symmetric CMR`作为相同输入和初值下的算法基线；不把五自由度任务约束或20 s观察设定归因于原文 | Negi使用在线侧与参考侧局部法向的对称投影；本文NR-CMR仅使用稳定的参考侧法向，并在`nr_cmr_wgc`中由WGRA继续消除残差 |
+| Negi et al., *Accurate Pose Estimation Using Contact Manifold Sampling...* (2025) | 离线接触流形、部分插入状态下的 spiral/oscillatory 在线观测、6/8/10 s 预算、位姿估计与插入结果联动 | `hard_nn_cmr`仅作为本平台Hard-NN直接插入基线；不能称为算法级忠实复现，因为观察时长、配准器、z约束和阻抗切换均不同 | Negi 估计完整 SE(3) 后再执行后续对齐/插入；当前`nr_cmr_wgc`在相同20 s probe后把NR-CMR估计作为初始化，并在单调轴向对接中连续精修参考 |
 | Negi et al., *Learning the Contact Manifold...* (2025) | 学习投影加速配准，区分采集时间、计算时间和总任务时间 | 当前 KD-tree/单初值均值更新不是新的学习配准 | 本文研究观测预算与任务中精修的协同，不研究投影计算加速 |
 | Tracy et al., *Efficient Online Learning of Contact Force Models...* (2024；arXiv 初稿 2023) | 10 s calibration、由工程特征到六维传感 wrench 的准静态线性映射、优化目标中的 $S_w=\operatorname{diag}(1,1,0,1,1,1)$ | 不能声称首次使用横向力/三轴力矩或首次屏蔽 $F_z$；该选择矩阵属于学习模型后的优化目标，不是直接 wrench-to-reference admittance | Tracy 不依赖 plug 几何先验但在线拟合力模型并优化控制；本文依赖几何相关离线流形，不在线拟合力模型，而直接做局部 residual-wrench reference adaptation |
 | Shi et al., *空间机器人在轨组装多模块单元的对接力控制与地面实验* (2024) | 在轨组装全过程仿真、多类地面验证、按力误差调整顺应轨迹 | 柔顺对接实验为固定基座；气浮平台主要验证自由飞行动力学耦合，不能合并称为自由漂浮硬件对接 | 其目标是沿规定轨迹跟踪期望力/力矩；本文关注不确定目标坐标系与专门 probing 预算 |
@@ -434,8 +433,8 @@ $$
 - time-to-success；
 - 探索阶段与全任务阶段的 peak/P95/impulse wrist wrench。
 
-三个CMR变体已冻结相同的接触建立段、20 s两阶段轨迹、有效力区间和固定标准轨迹。
-`symmetric_cmr`与`nr_cmr`只比较配准后端；`nr_cmr`与`nr_cmr_wgc`
+三个CMR变体已冻结相同的接触建立段、20 s两阶段轨迹、有效力区间、固定seed随机相位
+和jitter。`hard_nn_cmr`与`nr_cmr`只比较完整配准后端；`nr_cmr`与`nr_cmr_wgc`
 使用同一NR-CMR输入和求解器，只比较后续任务内wrench引导。
 
 ### H5：粗初始化扩大局部修正捕获域
@@ -456,7 +455,7 @@ suspected local-equilibrium/contact-mode trap，并分析其接触模式与恢�
 真机至少包含：
 
 - Benchmark（无接触流形配准）；
-- single-start Symmetric CMR + 轴向力保持对接；
+- Hard-NN CMR + 轴向力保持对接；
 - NR-CMR + 轴向力保持对接；
 - NR-CMR + 轴向力保持 + WGC。
 

@@ -4,9 +4,8 @@
 > 本文档定义投稿版 Fig. 1–Fig. 6、补充图、视觉语义、统计口径和交付门槛。
 > 当前 `output/paper_figures` 中的文件仅是候选图或诊断图，不等于已经获得投稿证据。
 >
-> **当前真机边界**：正式实验固定为Benchmark、single-start Symmetric CMR、
-> NR-CMR和NR-CMR+WGRA。三种CMR系统共用19,345点离线流形、同一在线探索及
-> $K=80$；任何“缩短探索”结论仍需独立budget sweep，不能由当前真机结果推出。
+> **2026-08-30 真机边界**：正式实验固定为Benchmark、Hard-NN CMR、NR-CMR和
+> NR-CMR+WGC。任何“缩短探索”结论仍需独立budget sweep，不能由当前真机结果推出。
 >
 > **Archived pre-freeze design：** 下文凡将3 s、matched $2\times2$、60+40、8:2、
 > `basic`、`proposed`或wrench-only作为当前正式实验的要求，均为冻结前历史候选，
