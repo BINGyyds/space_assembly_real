@@ -122,33 +122,6 @@ conda activate sim_env
 python tools/analyze_trajectory_tracking.py --show
 ```
 
-## benchmark
-
-```bash
-# 终端 1：启动 franka_control、设置末端负载并发布硬件 ready
-tools/start_hardware.sh
-
-# 终端 2：发布标定补偿后的 attachment wrench
-tools/start_ft_contact_publisher.sh
-
-# 终端 3：启动导纳控制器和 Cartesian planner
-tools/start_control_stack.sh admittance_algorithm:=se3
-
-# 终端 4：记录器与轨迹命令必须使用同一个bias_set/Bxx
-tools/record_trajectory_tracking.sh run_id:=benchmark_target_matrix_B11 \
-  experiment_variant:=benchmark bias_set:=target_matrix bias_id:=B11
-
-# 终端 5：发布基本轨迹
-tools/send_trajectory_command.sh trajectory:=benchmark \
-  bias_set:=target_matrix bias_id:=B11
-```
-
-实验结果绘图分析 宿主机执行：
-```bash
-conda activate sim_env
-python tools/plot_benchmark_results.py --show
-```
-
 ## Offline Contact Manifold Collection
 
 ```bash
@@ -171,24 +144,41 @@ tools/start_ft_contact_publisher.sh
 # 终端 3：启动导纳控制器和 Cartesian planner
 tools/start_control_stack.sh admittance_algorithm:=se3
 
-# 终端4：论文主矩阵；每轮只执行下面一个正式变体
+# 终端4：单次实验；每轮只执行下面一个正式变体
+
+# benchmark （传统柔顺）
+tools/start_benchmark.sh bias_set:=camera_conjugated bias_id:=B11
 # 单初值Symmetric CMR（论文对比方法）
-tools/start_contact_manifold_task.sh experiment_variant:=symmetric_cmr \
-  bias_set:=target_matrix bias_id:=B11
+tools/start_contact_manifold_task.sh experiment_variant:=symmetric_cmr bias_set:=target_matrix bias_id:=B11
 # RN-CMR（本文配准方法）
-tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr \
-  bias_set:=target_matrix bias_id:=B11
-# RN-CMR + WGC（本文完整方法）
-tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr_wgc \
-  bias_set:=target_matrix bias_id:=B11
+tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr bias_set:=target_matrix bias_id:=B11
+# WGRA-only：执行相同探测，但只记录RN-CMR候选，不把修正应用到目标
+tools/start_contact_manifold_task.sh experiment_variant:=wgra_only bias_set:=target_matrix bias_id:=B11
+# RN-CMR + WGRA（本文完整方法；运行时变体名沿用nr_cmr_wgc）
+tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr_wgc bias_set:=target_matrix bias_id:=B11
 
 # 真实相机误差验证：算法与控制参数不变，只切换误差生成模型
-tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr_wgc \
-  bias_set:=camera_conjugated bias_id:=B11
+tools/start_contact_manifold_task.sh experiment_variant:=symmetric_cmr bias_set:=camera_conjugated bias_id:=B11
+tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr bias_set:=camera_conjugated bias_id:=B11
+tools/start_contact_manifold_task.sh experiment_variant:=wgra_only bias_set:=camera_conjugated bias_id:=B11
+tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr_wgc bias_set:=camera_conjugated bias_id:=B11
+
+# 矩阵实验：每条命令对应一个完整 B00--B12 批次
+tools/run_target_matrix.sh experiment_variant:=benchmark
+tools/run_target_matrix.sh experiment_variant:=nr_cmr
+tools/run_target_matrix.sh experiment_variant:=wgra_only
+tools/run_target_matrix.sh experiment_variant:=nr_cmr_wgc
+# 中断或失败后，从指定工况开始建立一个新的续跑批次
+tools/run_target_matrix.sh experiment_variant:=nr_cmr_wgc start_bias:=B07
+# 上真机前只检查参数与工况顺序，不启动任何节点
+tools/run_target_matrix.sh experiment_variant:=nr_cmr_wgc dry_run:=true
 ```
 
-`target_matrix`直接在female目标系定义解耦偏差，用于B00--B12主定量比较；
-`camera_conjugated`在固定相机系中注入观测偏差，再经相机外参换算到female，允许平移与旋转耦合。
+实验结果绘图分析 宿主机执行：
+```bash
+conda activate sim_env
+python tools/plot_benchmark_results.py --show
+```
 
 ## Reset Home
 
@@ -199,9 +189,6 @@ tools/reset_home.sh
 
 ## Documentation
 
-- [论文总计划](docs/paper_plan.md)
-- [Residual-wrench SE(3) 参考修正方法](docs/transverse_wrench_guided_se3_reference_method.md)
-- [论文图表计划](docs/figure_plan.md)
 - [架构总览](docs/architecture.md)
 - [调试与排障](docs/debugging.md)
 - [末端六维力传感器标定](docs/ft_sensor_calibration.md)

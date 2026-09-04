@@ -5,6 +5,9 @@
   <arg name="bias_set" default="" />
   <arg name="bias_id" default="" />
   <arg name="group_trajectories" default="false" />
+  <arg name="recording_output_root" default="" />
+  <arg name="shutdown_on_completion" default="false" />
+  <arg name="trajectory_recorder_required" default="false" />
   <arg name="contact_manifold_collection" default="false" />
   <arg name="franka_state_topic"
        default="/franka_state_controller/franka_states" />
@@ -57,12 +60,18 @@
         type="trajectory_tracking_recorder"
         name="trajectory_tracking_recorder"
         clear_params="true"
-        output="screen">
+        output="screen"
+        required="$(arg trajectory_recorder_required)">
     <param name="run_id" value="$(arg run_id)" />
     <param name="experiment_variant" value="$(arg experiment_variant)" />
     <param name="bias_set" value="$(arg bias_set)" />
     <param name="bias_id" value="$(arg bias_id)" />
     <param name="group_trajectories" value="$(arg group_trajectories)" />
+    <param if="$(eval arg('recording_output_root') != '')"
+           name="output_root"
+           value="$(arg recording_output_root)" />
+    <param name="shutdown_on_completion"
+           value="$(arg shutdown_on_completion)" />
     <param name="interface_namespace" value="/space_assembly" />
     <param name="robot_config_root"
            value="/space_assembly/recording_config/robot" />

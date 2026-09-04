@@ -47,7 +47,12 @@ constexpr double kDegreesToRadians = kPi / 180.0;
 constexpr double kMaxWrenchUpdateInterval = 0.1;
 constexpr double kMaxFreshStateAge = 0.1;
 
-enum class ExperimentVariant { kSymmetricCmr, kNrCmr, kNrCmrWgc };
+enum class ExperimentVariant {
+  kSymmetricCmr,
+  kNrCmr,
+  kWgraOnly,
+  kNrCmrWgc
+};
 enum class PostRegistrationPolicy { kDirectInsert, kWrenchGuided };
 enum class RegistrationBackend { kSymmetricCmr, kLocalNormal };
 
@@ -58,11 +63,15 @@ ExperimentVariant parseExperimentVariant(const std::string &name) {
   if (name == "nr_cmr") {
     return ExperimentVariant::kNrCmr;
   }
+  if (name == "wgra_only") {
+    return ExperimentVariant::kWgraOnly;
+  }
   if (name == "nr_cmr_wgc") {
     return ExperimentVariant::kNrCmrWgc;
   }
   throw std::runtime_error(
-      "experiment_variant must be symmetric_cmr, nr_cmr, or nr_cmr_wgc");
+      "experiment_variant must be symmetric_cmr, nr_cmr, wgra_only, or "
+      "nr_cmr_wgc");
 }
 
 std::string experimentVariantName(ExperimentVariant variant) {
@@ -71,6 +80,8 @@ std::string experimentVariantName(ExperimentVariant variant) {
     return "symmetric_cmr";
   case ExperimentVariant::kNrCmr:
     return "nr_cmr";
+  case ExperimentVariant::kWgraOnly:
+    return "wgra_only";
   case ExperimentVariant::kNrCmrWgc:
     return "nr_cmr_wgc";
   }
@@ -84,11 +95,29 @@ RegistrationBackend registrationBackendFor(ExperimentVariant variant) {
   return RegistrationBackend::kLocalNormal;
 }
 
-PostRegistrationPolicy postRegistrationPolicyFor(ExperimentVariant variant) {
-  return variant == ExperimentVariant::kNrCmrWgc
+constexpr PostRegistrationPolicy
+postRegistrationPolicyFor(ExperimentVariant variant) {
+  return (variant == ExperimentVariant::kWgraOnly ||
+          variant == ExperimentVariant::kNrCmrWgc)
              ? PostRegistrationPolicy::kWrenchGuided
              : PostRegistrationPolicy::kDirectInsert;
 }
+
+constexpr bool appliesRegistrationCorrection(ExperimentVariant variant) {
+  return variant != ExperimentVariant::kWgraOnly;
+}
+
+static_assert(
+    appliesRegistrationCorrection(ExperimentVariant::kNrCmrWgc),
+    "the complete method must apply the RN-CMR correction before WGRA");
+static_assert(!appliesRegistrationCorrection(ExperimentVariant::kWgraOnly),
+              "the WGRA-only ablation must not apply pose registration");
+static_assert(postRegistrationPolicyFor(ExperimentVariant::kNrCmrWgc) ==
+                  PostRegistrationPolicy::kWrenchGuided,
+              "the complete method must retain wrench guidance");
+static_assert(postRegistrationPolicyFor(ExperimentVariant::kWgraOnly) ==
+                  PostRegistrationPolicy::kWrenchGuided,
+              "the WGRA-only ablation must retain wrench guidance");
 
 std::string postRegistrationPolicyName(PostRegistrationPolicy policy) {
   return policy == PostRegistrationPolicy::kWrenchGuided ? "wrench_guided"
@@ -1063,6 +1092,8 @@ private:
     registration_started_ = false;
     registration_result_ready_ = false;
     registration_completed_ = false;
+    registration_correction_applied_ = false;
+    executed_registration_delta_.setZero();
 
     space_assembly_msgs::TrajectoryCommand command;
     command.header.stamp = ros::Time::now();
@@ -1232,16 +1263,21 @@ private:
       }
 
       if (!registration_result_.registration.sufficient_quality) {
-        ROS_ERROR_STREAM(
-            "contact_manifold_task: local-normal registration rejected "
-            "because only "
-            << registration_result_.registration.inlier_observation_count << "/"
-            << selected_observations_.size()
-            << " observations passed quality and robust gates; no correction "
-               "was applied");
-        setPhase(Phase::kFailed);
-        publishInactiveReference(true);
-        return;
+        if (appliesRegistrationCorrection(config_.experiment_variant)) {
+          ROS_ERROR_STREAM(
+              "contact_manifold_task: normal-residual registration rejected "
+              "because only "
+              << registration_result_.registration.inlier_observation_count
+              << "/" << selected_observations_.size()
+              << " observations passed quality and robust gates; no "
+                 "correction was applied");
+          setPhase(Phase::kFailed);
+          publishInactiveReference(true);
+          return;
+        }
+        ROS_WARN_STREAM(
+            "contact_manifold_task: diagnostic RN-CMR result has insufficient "
+            "quality; WGRA-only continues without applying the estimate");
       }
     }
 
@@ -1258,7 +1294,13 @@ private:
     }
 
     const estimation::CorrectionResult &result = registration_result_;
-    transform_base_female_ = result.corrected_transform_base_female;
+    registration_correction_applied_ =
+        appliesRegistrationCorrection(config_.experiment_variant);
+    executed_registration_delta_.setZero();
+    if (registration_correction_applied_) {
+      transform_base_female_ = result.corrected_transform_base_female;
+      executed_registration_delta_ = result.applied_delta;
+    }
     registration_completed_ = true;
 
     ROS_INFO_STREAM(
@@ -1280,7 +1322,10 @@ private:
         << "/" << result.registration.scaled_jacobian_condition
         << ", compute_time=" << registration_compute_time_ << " s"
         << ", raw_delta=" << result.raw_delta.transpose()
-        << ", applied_delta=" << result.applied_delta.transpose());
+        << ", candidate_delta=" << result.applied_delta.transpose()
+        << ", correction_applied="
+        << (registration_correction_applied_ ? "true" : "false")
+        << ", executed_delta=" << executed_registration_delta_.transpose());
 
     startFinalContactReference(
         usesWrenchGuidance(config_.post_registration_policy)
@@ -1628,6 +1673,36 @@ private:
            << '\n';
     stream << "registration_backend: "
            << registrationBackendName(config_.registration_backend) << '\n';
+    stream << "registration_correction_policy: "
+           << (appliesRegistrationCorrection(config_.experiment_variant)
+                   ? "apply_estimate"
+                   : "diagnostic_only")
+           << '\n';
+    stream << "registration_correction_applied: "
+           << (registration_correction_applied_ ? "true" : "false") << '\n';
+    stream << "registration_quality_sufficient: "
+           << (registration_result_ready_ &&
+                       registration_result_.registration.sufficient_quality
+                   ? "true"
+                   : "false")
+           << '\n';
+    stream << "registration_candidate_applied_delta: [";
+    for (std::size_t axis = 0U; axis < lie::kTaskDof; ++axis) {
+      if (axis > 0) {
+        stream << ", ";
+      }
+      stream << registration_result_.applied_delta[
+          static_cast<Eigen::Index>(axis)];
+    }
+    stream << "]\n";
+    stream << "registration_executed_delta: [";
+    for (std::size_t axis = 0U; axis < lie::kTaskDof; ++axis) {
+      if (axis > 0) {
+        stream << ", ";
+      }
+      stream << executed_registration_delta_[static_cast<Eigen::Index>(axis)];
+    }
+    stream << "]\n";
     stream << "bias_set: " << bias_set_ << '\n';
     stream << "bias_id: " << bias_id_ << '\n';
     stream << "bias_translation_target_m: ["
@@ -1764,7 +1839,10 @@ private:
       message->raw_delta[axis] =
           registration_result_.raw_delta[static_cast<Eigen::Index>(axis)];
       message->applied_delta[axis] =
-          registration_result_.applied_delta[static_cast<Eigen::Index>(axis)];
+          registration_completed_
+              ? executed_registration_delta_[static_cast<Eigen::Index>(axis)]
+              : registration_result_.applied_delta[static_cast<Eigen::Index>(
+                    axis)];
     }
   }
 
@@ -1885,6 +1963,8 @@ private:
   bool registration_started_ = false;
   bool registration_result_ready_ = false;
   bool registration_completed_ = false;
+  bool registration_correction_applied_ = false;
+  lie::Vector6d executed_registration_delta_ = lie::Vector6d::Zero();
   bool has_state_ = false;
   Phase phase_ = Phase::kWaiting;
   ros::WallTime exploration_start_time_;

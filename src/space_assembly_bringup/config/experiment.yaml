@@ -230,7 +230,7 @@ trajectory:
     # 在线单次配准探测：以当前有偏female位姿估计为probe原点，
     # 使在线探索与离线流形共享同一female坐标系定义。为避免接触状态下参考跳变，
     # 轨迹会先从当前位姿平滑转移到估计female上方，再下降建立浅接触。
-    # 三个CMR变体共用同一条20 s两阶段轨迹，断触期间暂停取样，
+    # 四个实验变体共用同一条20 s两阶段轨迹，断触期间暂停取样，
     # 恢复接触后继续累计有效观测。
     online_contact_probe:
       mode: spiral_exploration
@@ -296,10 +296,10 @@ offline_contact_manifold:
 
 # 3.2 在线配准任务
 # 初始female位姿直接复用benchmark所选bias_set/Bxx的等价目标偏差。正式入口将实验变体唯一映射为：
-# Symmetric CMR、RN-CMR或RN-CMR+WGC，禁止自由拼接算法和后续策略。
+# Symmetric CMR、RN-CMR、WGRA-only或RN-CMR+WGRA，禁止自由拼接算法和后续策略。
 online_contact_manifold:
   common:
-    # 三种CMR系统严格共用离线流形、探索、观测窗和修正约束。
+    # 四种实验系统严格共用离线流形、探索、观测窗和修正约束。
     manifold_path: /home/developer/catkin_ws/src/space_assembly_estimation/lib/offline_data.csv
     approach_profile: contact_manifold_preapproach
     exploration_profile: online_contact_probe
@@ -321,7 +321,7 @@ online_contact_manifold:
     max_rotation_correction_deg: 2.0
     insertion_z: 0.0
 
-  # 三种CMR共享的最终轴向接触控制。目标力表达在attachment坐标系中，
+  # 四种系统共享的最终轴向接触控制。目标力表达在attachment坐标系中，
   # 最终阶段先按位置缓慢捕获接触；轴向压缩力连续达到阈值后冻结名义z，
   # 再从捕获瞬间的实测力平滑升到目标力。不影响approach、探索或离线流形。
   final_contact:
@@ -335,7 +335,7 @@ online_contact_manifold:
     force_error_limit: 5.0
     max_axial_speed: 0.0005
     max_axial_offset: 0.002
-    abort_force_norm: 5.0
+    abort_force_norm: 10.0
 
   # Symmetric CMR与RN-CMR共享在线数据和局部邻域尺度，只改变配准目标。
   registration_backends:
@@ -373,8 +373,8 @@ online_contact_manifold:
       rotation_tolerance_deg: 0.01
 
   wrench_guided:
-    # 仅nr_cmr_wgc使用；nr_cmr与它的采样/配准配置和代码路径相同。
-    # 三种CMR均使用final_contact保持轴向接触；本段只增加XY与姿态wrench偏移。
+    # wgra_only与nr_cmr_wgc使用完全相同的参数；前者只是不应用RN-CMR修正。
+    # 四种系统均使用final_contact保持轴向接触；本段只增加XY与姿态wrench偏移。
     force_velocity_gain: [0.04, 0.04]
     moment_velocity_gain: [5.0, 5.0, 5.0]
     # contact_wrench 是环境作用在机器人上的外部wrench；同向更新参考以释放接触载荷。

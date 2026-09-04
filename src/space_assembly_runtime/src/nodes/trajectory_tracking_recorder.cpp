@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdint>
 #include <fstream>
 #include <iomanip>
@@ -129,6 +130,13 @@ private:
     private_node_handle_.param<std::string>("bias_id", bias_id_, bias_id_);
     private_node_handle_.param("group_trajectories", group_trajectories_,
                                group_trajectories_);
+    // 批量实验可把本轮数据写入指定批次目录；未传参时保持配置文件原行为。
+    private_node_handle_.param<std::string>("output_root", output_root_,
+                                            output_root_);
+    // Benchmark 仅含一条轨迹，可在记录完成后主动退出；Experiment 默认不退出。
+    private_node_handle_.param("shutdown_on_completion",
+                               shutdown_on_completion_,
+                               shutdown_on_completion_);
     record_interval_ = std::max(0.001, record_interval_);
     post_record_duration_ = std::max(0.0, post_record_duration_);
 
@@ -285,9 +293,20 @@ private:
       writeSample(sample_time, stop_time, event.current_real);
       ++sample_index_;
       closeFiles();
+      const bool completion_written =
+          writeCompletionMarker(stop_time, event.current_real);
       active_trajectory_ = ActiveTrajectory{};
       ROS_INFO_STREAM("trajectory_tracking_recorder: finished "
                       << active_output_dir_);
+      if (!completion_written) {
+        ROS_ERROR("trajectory_tracking_recorder: failed to write completion "
+                  "marker");
+      }
+      if (shutdown_on_completion_) {
+        ROS_INFO("trajectory_tracking_recorder: recording complete; "
+                 "shutting down by request");
+        ros::shutdown();
+      }
       return;
     }
     writeSample(sample_time, elapsed, event.current_real);
@@ -383,6 +402,8 @@ private:
     metadata_stream << "time_axis: uniform_sample_index\n";
     metadata_stream << "group_trajectories: "
                     << (group_trajectories_ ? "true" : "false") << '\n';
+    metadata_stream << "shutdown_on_completion: "
+                    << (shutdown_on_completion_ ? "true" : "false") << '\n';
     metadata_stream << "recorded_files: [desired_trajectory.csv, "
                        "actual_trajectory.csv, contact_wrench.csv, "
                        "task_events.csv]\n";
@@ -393,6 +414,36 @@ private:
     output_directory_message.data = active_output_dir_;
     output_directory_publisher_.publish(output_directory_message);
     ROS_INFO_STREAM("trajectory_tracking_recorder: writing " << directory);
+    return true;
+  }
+
+  bool writeCompletionMarker(double planned_stop_time,
+                             const ros::Time &completed_at) const {
+    if (active_output_dir_.empty()) {
+      return false;
+    }
+    const std::string path =
+        active_output_dir_ + "/recording_complete.yaml";
+    const std::string temporary_path = path + ".tmp";
+    std::ofstream stream(temporary_path, std::ios::out | std::ios::trunc);
+    if (!stream) {
+      return false;
+    }
+    stream << "schema_version: 1\n";
+    stream << "status: complete\n";
+    stream << "trajectory_id: "
+           << recording::sanitizePathToken(
+                  active_trajectory_.message.trajectory_id)
+           << '\n';
+    stream << "sample_count: " << sample_index_ << '\n';
+    stream << std::fixed << std::setprecision(9)
+           << "planned_stop_time: " << planned_stop_time << '\n'
+           << "completed_at_ros_time: " << completed_at.toSec() << '\n';
+    stream.close();
+    if (!stream || std::rename(temporary_path.c_str(), path.c_str()) != 0) {
+      std::remove(temporary_path.c_str());
+      return false;
+    }
     return true;
   }
 
@@ -563,6 +614,7 @@ private:
   double post_record_duration_{0.0};
   bool write_header_{true};
   bool group_trajectories_{false};
+  bool shutdown_on_completion_{false};
   std::string aligned_pose_frame_id_;
   Eigen::Matrix4d transform_base_aligned_attachment_ =
       Eigen::Matrix4d::Identity();
