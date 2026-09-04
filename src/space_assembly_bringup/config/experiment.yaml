@@ -98,7 +98,10 @@ trajectory:
       trajectory_dt: 0.01
       command_offset_base: [0.0, 0.0, 0.0]
       preapproach_distance: 0.10
-      approach_duration: 30.0
+      approach_min_duration: 5.0
+      approach_max_duration: 35.0
+      approach_max_translation_speed: 0.03
+      approach_max_rotation_speed: 0.30
       insertion_duration: 10.0
 
     # 在线接触流形任务的第一段只到有偏female目标的局部+z预接近点。
@@ -110,7 +113,10 @@ trajectory:
       preapproach_frame: female_z
       trajectory_dt: 0.01
       preapproach_distance: 0.10
-      approach_duration: 30.0
+      approach_min_duration: 5.0
+      approach_max_duration: 35.0
+      approach_max_translation_speed: 0.03
+      approach_max_rotation_speed: 0.30
 
     # 基础笛卡尔轨迹跟踪测试
     circle_test:

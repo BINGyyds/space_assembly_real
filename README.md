@@ -196,6 +196,19 @@ tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr_wgc \
   bias_set:=camera_conjugated bias_id:=B11
 ```
 
+# 终端 4：记录器与轨迹命令必须使用同一个bias_set/Bxx
+tools/record_trajectory_tracking.sh run_id:=benchmark_target_matrix_B11 \
+  experiment_variant:=benchmark bias_set:=target_matrix bias_id:=B11
+
+# 终端 5：发布基本轨迹
+tools/send_trajectory_command.sh trajectory:=benchmark \
+  bias_set:=target_matrix bias_id:=B11
+```
+
+
+tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr \
+  bias_set:=camera_conjugated bias_id:=B11
+
 `target_matrix`直接在female目标系定义解耦偏差，用于B00--B12主定量比较；
 `camera_conjugated`在固定相机系中注入观测偏差，再经相机外参换算到female，允许
 平移与旋转耦合。两套结果必须分别统计。输出目录自动包含

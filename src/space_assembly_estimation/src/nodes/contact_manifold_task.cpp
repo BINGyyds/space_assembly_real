@@ -125,7 +125,12 @@ struct TaskConfig {
   double observation_duration = 20.0;
   double post_observation_wait_duration = 7.0;
   double trajectory_start_delay = 0.1;
+  bool initial_approach_adaptive = false;
   double initial_approach_duration = 30.0;
+  double initial_approach_min_duration = 5.0;
+  double initial_approach_max_duration = 35.0;
+  double initial_approach_max_translation_speed = 0.03;
+  double initial_approach_max_rotation_speed = 0.30;
   double approach_position_tolerance = 0.002;
   double approach_rotation_tolerance = 0.5 * kDegreesToRadians;
   double approach_settle_duration = 0.25;
@@ -248,21 +253,42 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   std::string preapproach_frame;
   bool preapproach_only = false;
   double initial_preapproach_distance = 0.0;
+  const bool has_fixed_approach_duration = approach_profile_node.getParam(
+      "approach_duration", config.initial_approach_duration);
+  const bool has_approach_min_duration = approach_profile_node.getParam(
+      "approach_min_duration", config.initial_approach_min_duration);
+  const bool has_approach_max_duration = approach_profile_node.getParam(
+      "approach_max_duration", config.initial_approach_max_duration);
+  const bool has_approach_max_translation_speed =
+      approach_profile_node.getParam(
+          "approach_max_translation_speed",
+          config.initial_approach_max_translation_speed);
+  const bool has_approach_max_rotation_speed = approach_profile_node.getParam(
+      "approach_max_rotation_speed",
+      config.initial_approach_max_rotation_speed);
+  const bool has_any_adaptive_approach_parameter =
+      has_approach_min_duration || has_approach_max_duration ||
+      has_approach_max_translation_speed || has_approach_max_rotation_speed;
+  const bool has_adaptive_approach_timing =
+      has_approach_min_duration && has_approach_max_duration &&
+      has_approach_max_translation_speed && has_approach_max_rotation_speed;
   if (!approach_profile_node.getParam("mode", approach_mode) ||
       !approach_profile_node.getParam("preapproach_only", preapproach_only) ||
       !approach_profile_node.getParam("preapproach_frame",
                                      preapproach_frame) ||
       !approach_profile_node.getParam("preapproach_distance",
                                      initial_preapproach_distance) ||
-      !approach_profile_node.getParam("approach_duration",
-                                     config.initial_approach_duration) ||
+      (has_any_adaptive_approach_parameter && !has_adaptive_approach_timing) ||
+      (has_fixed_approach_duration == has_adaptive_approach_timing) ||
       approach_mode != "benchmark" || !preapproach_only ||
       preapproach_frame != "female_z" ||
       std::abs(initial_preapproach_distance - config.preapproach_z) > 1.0e-9) {
     throw std::runtime_error(
         "online approach profile must be a female_z benchmark "
-        "preapproach_only profile matching online_contact_probe.preapproach_z");
+        "preapproach_only profile matching online_contact_probe.preapproach_z "
+        "and containing exactly one complete approach timing mode");
   }
+  config.initial_approach_adaptive = has_adaptive_approach_timing;
   const ros::NodeHandle offline_node(experiment_root,
                                      "offline_contact_manifold");
   offline_node.param("min_sample_force_norm", config.min_observation_force_norm,
@@ -539,8 +565,19 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   if (config.manifold_path.empty() || config.approach_profile.empty() ||
       config.exploration_profile.empty() ||
       config.trajectory_start_delay < 0.0 || config.preapproach_z <= 0.0 ||
-      !std::isfinite(config.initial_approach_duration) ||
-      config.initial_approach_duration <= 0.0 ||
+      (!config.initial_approach_adaptive &&
+       (!std::isfinite(config.initial_approach_duration) ||
+        config.initial_approach_duration <= 0.0)) ||
+      (config.initial_approach_adaptive &&
+       (!std::isfinite(config.initial_approach_min_duration) ||
+        config.initial_approach_min_duration <= 0.0 ||
+        !std::isfinite(config.initial_approach_max_duration) ||
+        config.initial_approach_max_duration <
+            config.initial_approach_min_duration ||
+        !std::isfinite(config.initial_approach_max_translation_speed) ||
+        config.initial_approach_max_translation_speed <= 0.0 ||
+        !std::isfinite(config.initial_approach_max_rotation_speed) ||
+        config.initial_approach_max_rotation_speed <= 0.0)) ||
       !std::isfinite(config.approach_position_tolerance) ||
       config.approach_position_tolerance <= 0.0 ||
       !std::isfinite(config.approach_rotation_tolerance) ||
@@ -866,10 +903,20 @@ private:
   void startApproach() {
     expected_preapproach_transform_ = attachmentTarget(
         transform_base_female_, malePose(0.0, 0.0, config_.preapproach_z));
+    active_initial_approach_duration_ =
+        config_.initial_approach_adaptive
+            ? space_assembly_runtime::adaptiveQuinticDuration(
+                  latest_transform_base_attachment_,
+                  expected_preapproach_transform_,
+                  config_.initial_approach_min_duration,
+                  config_.initial_approach_max_duration,
+                  config_.initial_approach_max_translation_speed,
+                  config_.initial_approach_max_rotation_speed)
+            : config_.initial_approach_duration;
     const ros::WallTime now = ros::WallTime::now();
     approach_transition_earliest_time_ =
         now + ros::WallDuration(config_.trajectory_start_delay +
-                                config_.initial_approach_duration);
+                                active_initial_approach_duration_);
     approach_deadline_ = approach_transition_earliest_time_ +
                          ros::WallDuration(config_.approach_timeout_margin);
     approach_pose_reached_since_ = ros::WallTime();
@@ -889,8 +936,9 @@ private:
         "contact_manifold_task: moving only to estimated-female "
         "preapproach with `"
         << config_.approach_profile << "` for "
-        << config_.initial_approach_duration
-        << " s; online probe will own the single descent and contact");
+        << active_initial_approach_duration_ << " s ("
+        << (config_.initial_approach_adaptive ? "adaptive" : "fixed")
+        << "); online probe will own the single descent and contact");
   }
 
   void updateApproach() {
@@ -1888,6 +1936,7 @@ private:
   ros::WallTime final_axial_contact_candidate_start_;
   ros::WallTime final_axial_contact_established_time_;
   ros::WallTime latest_state_wall_time_;
+  double active_initial_approach_duration_{0.0};
   ros::Subscriber state_subscriber_;
   ros::Subscriber contact_subscriber_;
   ros::Subscriber wrench_subscriber_;

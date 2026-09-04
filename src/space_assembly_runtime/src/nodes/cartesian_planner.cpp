@@ -38,6 +38,8 @@ struct BenchmarkTrajectoryPlan {
   std::string bias_set;
   std::string bias_id;
   Eigen::Vector3d command_offset_base = Eigen::Vector3d::Zero();
+  double approach_duration = 0.0;
+  bool adaptive_approach_duration = false;
 };
 } // namespace
 
@@ -159,13 +161,13 @@ private:
   BenchmarkTrajectoryPlan
   benchmarkTrajectoryPlan(const YAML::Node &profile,
                           const std::string &requested_bias_set,
-                          const std::string &requested_bias_id) const {
+                          const std::string &requested_bias_id,
+                          const Eigen::Matrix4d &start_transform) const {
     if (!profile || !profile.IsMap() || !profile["mode"] ||
         profile["mode"].as<std::string>() != "benchmark" ||
-        !profile["preapproach_distance"] || !profile["approach_duration"]) {
+        !profile["preapproach_distance"]) {
       throw std::runtime_error(
-          "benchmark profile requires preapproach_distance and "
-          "approach_duration");
+          "benchmark profile requires preapproach_distance");
     }
     const bool preapproach_only =
         profile["preapproach_only"]
@@ -177,7 +179,32 @@ private:
             : "base_z";
     const double preapproach_distance =
         profile["preapproach_distance"].as<double>();
-    const double approach_duration = profile["approach_duration"].as<double>();
+    const bool has_fixed_approach_duration =
+        static_cast<bool>(profile["approach_duration"]);
+    const bool has_approach_min_duration =
+        static_cast<bool>(profile["approach_min_duration"]);
+    const bool has_approach_max_duration =
+        static_cast<bool>(profile["approach_max_duration"]);
+    const bool has_approach_max_translation_speed =
+        static_cast<bool>(profile["approach_max_translation_speed"]);
+    const bool has_approach_max_rotation_speed =
+        static_cast<bool>(profile["approach_max_rotation_speed"]);
+    const bool has_any_adaptive_approach_parameter =
+        has_approach_min_duration || has_approach_max_duration ||
+        has_approach_max_translation_speed || has_approach_max_rotation_speed;
+    const bool has_adaptive_approach_timing =
+        has_approach_min_duration && has_approach_max_duration &&
+        has_approach_max_translation_speed && has_approach_max_rotation_speed;
+    if ((has_any_adaptive_approach_parameter &&
+         !has_adaptive_approach_timing) ||
+        (has_fixed_approach_duration == has_adaptive_approach_timing)) {
+      throw std::runtime_error(
+          "benchmark profile requires exactly one complete approach timing "
+          "mode: approach_duration or the four adaptive approach parameters");
+    }
+    double approach_duration = has_fixed_approach_duration
+                                   ? profile["approach_duration"].as<double>()
+                                   : 0.0;
     const double insertion_duration = profile["insertion_duration"]
                                           ? profile["insertion_duration"]
                                                 .as<double>()
@@ -191,7 +218,8 @@ private:
     if ((preapproach_frame != "base_z" &&
          preapproach_frame != "female_z") ||
         !std::isfinite(preapproach_distance) || preapproach_distance <= 0.0 ||
-        !std::isfinite(approach_duration) || approach_duration <= 0.0 ||
+        (has_fixed_approach_duration &&
+         (!std::isfinite(approach_duration) || approach_duration <= 0.0)) ||
         !std::isfinite(insertion_duration) ||
         (!preapproach_only && insertion_duration <= 0.0) ||
         !command_offset_base.allFinite()) {
@@ -249,6 +277,15 @@ private:
       transform_base_preapproach(2, 3) += preapproach_distance;
     }
 
+    if (has_adaptive_approach_timing) {
+      approach_duration = space_assembly_runtime::adaptiveQuinticDuration(
+          start_transform, transform_base_preapproach,
+          profile["approach_min_duration"].as<double>(),
+          profile["approach_max_duration"].as<double>(),
+          profile["approach_max_translation_speed"].as<double>(),
+          profile["approach_max_rotation_speed"].as<double>());
+    }
+
     YAML::Node cartesian_profile(YAML::NodeType::Map);
     cartesian_profile["mode"] = "multi_cartesian";
     cartesian_profile["frame_id"] = robot_profile_.base_frame_id;
@@ -285,6 +322,8 @@ private:
     plan.bias_set = bias_set;
     plan.bias_id = bias_id;
     plan.command_offset_base = command_offset_base;
+    plan.approach_duration = approach_duration;
+    plan.adaptive_approach_duration = has_adaptive_approach_timing;
     return plan;
   }
 
@@ -360,13 +399,19 @@ private:
         if (benchmark_profile) {
           const BenchmarkTrajectoryPlan benchmark_plan =
               benchmarkTrajectoryPlan(request.profile, message->bias_set,
-                                      message->bias_id);
+                                      message->bias_id,
+                                      request.start_transform);
           request.profile = benchmark_plan.cartesian_profile;
           ROS_INFO_STREAM("cartesian_planner: applied benchmark "
                           "bias=" << benchmark_plan.bias_set << "/"
                           << benchmark_plan.bias_id << ", command_offset_base=["
                           << benchmark_plan.command_offset_base.transpose()
-                          << "] m");
+                          << "] m, approach_duration="
+                          << benchmark_plan.approach_duration << " s ("
+                          << (benchmark_plan.adaptive_approach_duration
+                                  ? "adaptive"
+                                  : "fixed")
+                          << ")");
         } else if ((!message->bias_set.empty() || !message->bias_id.empty()) &&
                    !spiral_collection_profile) {
           throw std::runtime_error(
