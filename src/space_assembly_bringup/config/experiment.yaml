@@ -296,7 +296,7 @@ offline_contact_manifold:
 
 # 3.2 在线配准任务
 # 初始female位姿直接复用benchmark所选bias_set/Bxx的等价目标偏差。正式入口将实验变体唯一映射为：
-# Hard-NN CMR、NR-CMR或NR-CMR+WGC，禁止自由拼接算法和后续策略。
+# Symmetric CMR、RN-CMR或RN-CMR+WGC，禁止自由拼接算法和后续策略。
 online_contact_manifold:
   common:
     # 三种CMR系统严格共用离线流形、探索、观测窗和修正约束。
@@ -337,14 +337,11 @@ online_contact_manifold:
     max_axial_offset: 0.002
     abort_force_norm: 5.0
 
-  # Hard-NN固定采用覆盖采样60点；NR-CMR使用去重后的全部有效点。
+  # Symmetric CMR与RN-CMR共享在线数据和局部邻域尺度，只改变配准目标。
   registration_backends:
-    legacy_hard_1nn:
-      # Hard-NN CMR：覆盖采样60点和单最近邻均值更新。
-      registration_observations: 60
-      iterations: 50
-      coverage_translation_scale: 0.005
-      coverage_rotation_scale_deg: 2.0
+    symmetric_cmr:
+      # 论文对比方法采用单初值；最多100次，达到共同阈值后提前停止。
+      iterations: 100
 
     local_normal:
       # 力门控后的原始点按相邻已接收样本的位姿变化去重，随后全部参与配准。

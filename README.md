@@ -55,7 +55,14 @@ catkin build
 
 ## FT Sensor Calibration
 
-先检查补偿后的读数：
+* 每次实验前进行一次标定：打开串口并执行标定脚本：
+
+```bash
+sudo chmod 666 /dev/ttyUSB0
+tools/calibrate_ft_joint_poses.sh
+```
+
+* 检查补偿后的读数：
 
 ```bash
 # 终端 1：启动foxglove
@@ -64,15 +71,8 @@ tools/start_foxglove.sh
 # 终端 2：启动 franka_control、设置末端负载并发布硬件 ready
 tools/start_hardware.sh
 
-# 终端 3：打开串口并发布标定补偿后的 attachment wrench
-sudo chmod 666 /dev/ttyUSB0
+# 终端 3：发布标定补偿后的 attachment wrench
 tools/start_ft_contact_publisher.sh
-```
-
-偏差较大时，停止其他进程并执行一次性标定：
-
-```bash
-tools/calibrate_ft_joint_poses.sh
 ```
 
 ## Startup
@@ -89,14 +89,6 @@ tools/start_ft_contact_publisher.sh
 # 终端 3：启动导纳控制器和 Cartesian planner
 tools/start_control_stack.sh admittance_algorithm:=se3
 ```
-
-阻抗 A/B 测试时只替换终端 3 的启动命令，其余采集和 Experiment 流程不变：
-
-```bash
-tools/start_control_stack.sh control_mode:=impedance
-```
-
-不传 `control_mode` 时仍默认使用导纳；停止控制栈后按原命令重启即可回退。
 
 * 轨迹跟踪测试
 
@@ -160,10 +152,6 @@ python tools/plot_benchmark_results.py --show
 ## Offline Contact Manifold Collection
 
 ```bash
-tools/send_trajectory_command.sh trajectory:=spiral_collection_debug
-```
-
-```bash
 # 终端 4：记录有效接触样本
 tools/record_experiment.sh contact_manifold_collection:=true run_id:=offline_collection_001
 
@@ -184,10 +172,13 @@ tools/start_ft_contact_publisher.sh
 tools/start_control_stack.sh admittance_algorithm:=se3
 
 # 终端4：论文主矩阵；每轮只执行下面一个正式变体
-tools/start_contact_manifold_task.sh experiment_variant:=hard_nn_cmr \
+# 单初值Symmetric CMR（论文对比方法）
+tools/start_contact_manifold_task.sh experiment_variant:=symmetric_cmr \
   bias_set:=target_matrix bias_id:=B11
+# RN-CMR（本文配准方法）
 tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr \
   bias_set:=target_matrix bias_id:=B11
+# RN-CMR + WGC（本文完整方法）
 tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr_wgc \
   bias_set:=target_matrix bias_id:=B11
 
@@ -196,37 +187,8 @@ tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr_wgc \
   bias_set:=camera_conjugated bias_id:=B11
 ```
 
-# 终端 4：记录器与轨迹命令必须使用同一个bias_set/Bxx
-tools/record_trajectory_tracking.sh run_id:=benchmark_target_matrix_B11 \
-  experiment_variant:=benchmark bias_set:=target_matrix bias_id:=B11
-
-# 终端 5：发布基本轨迹
-tools/send_trajectory_command.sh trajectory:=benchmark \
-  bias_set:=target_matrix bias_id:=B11
-```
-
-
-tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr \
-  bias_set:=camera_conjugated bias_id:=B11
-
 `target_matrix`直接在female目标系定义解耦偏差，用于B00--B12主定量比较；
-`camera_conjugated`在固定相机系中注入观测偏差，再经相机外参换算到female，允许
-平移与旋转耦合。两套结果必须分别统计。输出目录自动包含
-`<experiment_variant>_<bias_set>_<Bxx>`，metadata同时保存`bias_set`与`bias_id`。
-
-当前调试阶段每轮只保留可直接用于配准回放、WGC与最终误差分析的数据：
-
-- `actual_trajectory.csv` / `desired_trajectory.csv`：实际与期望位姿，跟踪误差由二者重算；
-- `contact_wrench.csv`：接触wrench与捕获时序；
-- `task_events.csv`：任务阶段和配准结果的变化事件；
-- `online_spiral_contact_data.csv`：在线探索原始有效点；
-- `online_spiral_plus_followup_contact_data.csv`：探索与后续捕获的全部有效点；
-- `registration_used_observations.csv`：优化器实际使用的点；
-- `metadata.yaml`、`online_contact_points_metadata.yaml`、`aligned_attachment_pose.csv`
-  和 `trajectory_segments.csv`：实验设置、点数、真值与阶段索引。
-
-不再重复写入可推导的 `tracking_error.csv`、当前问题无关的
-`joint_state_torque.csv`，也不再生成重复的raw/processed/selected三份配准点集。
+`camera_conjugated`在固定相机系中注入观测偏差，再经相机外参换算到female，允许平移与旋转耦合。
 
 ## Reset Home
 

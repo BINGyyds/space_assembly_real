@@ -5,7 +5,6 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
-#include <numeric>
 #include <stdexcept>
 #include <unordered_set>
 
@@ -58,20 +57,6 @@ CoordinateKey coordinateKey(const Eigen::Matrix4d &transform) {
         std::llround(coordinates[axis] / kCoordinateResolution));
   }
   return key;
-}
-
-Eigen::Matrix4d meanTransform(const TransformVector &transforms) {
-  Eigen::Vector3d mean_translation = Eigen::Vector3d::Zero();
-  Eigen::Vector3d mean_rotation = Eigen::Vector3d::Zero();
-  for (const Eigen::Matrix4d &transform : transforms) {
-    mean_translation += transform.block<3, 1>(0, 3);
-    mean_rotation += lie::logRotation(transform.block<3, 3>(0, 0));
-  }
-  const double inverse_count = 1.0 / static_cast<double>(transforms.size());
-  Eigen::Matrix4d mean = Eigen::Matrix4d::Identity();
-  mean.block<3, 1>(0, 3) = inverse_count * mean_translation;
-  mean.block<3, 3>(0, 0) = lie::expRotation(inverse_count * mean_rotation);
-  return mean;
 }
 
 void limitNorm(Eigen::VectorBlock<lie::Vector6d, 3> vector, double limit) {
@@ -157,6 +142,23 @@ void validateLocalNormalOptions(const LocalNormalRegistrationOptions &options,
       options.svd_relative_cutoff <= 0.0 ||
       options.svd_relative_cutoff >= 1.0) {
     throw std::runtime_error("local-normal registration options are invalid");
+  }
+}
+
+void validateSymmetricCmrOptions(const LocalNormalRegistrationOptions &options,
+                                 std::size_t manifold_size) {
+  const bool invalid_positive = options.iterations == 0U ||
+                                !std::isfinite(options.max_translation_step) ||
+                                options.max_translation_step <= 0.0 ||
+                                !std::isfinite(options.max_rotation_step) ||
+                                options.max_rotation_step <= 0.0 ||
+                                !std::isfinite(options.translation_tolerance) ||
+                                options.translation_tolerance <= 0.0 ||
+                                !std::isfinite(options.rotation_tolerance) ||
+                                options.rotation_tolerance <= 0.0;
+  if (invalid_positive || options.knn_neighbors < 3U ||
+      options.knn_neighbors > manifold_size) {
+    throw std::runtime_error("symmetric CMR options are invalid");
   }
 }
 
@@ -299,6 +301,56 @@ void limitUpdate(Vector5d *update, double max_translation,
   }
 }
 
+std::vector<std::size_t> nearestFeatureIndices(const FeatureVector &features,
+                                               const lie::Vector6d &query,
+                                               std::size_t requested_count) {
+  if (requested_count == 0U || requested_count > features.size()) {
+    throw std::runtime_error("online KNN count is invalid");
+  }
+  std::vector<std::pair<double, std::size_t>> distances;
+  distances.reserve(features.size());
+  for (std::size_t index = 0U; index < features.size(); ++index) {
+    distances.emplace_back((query - features[index]).squaredNorm(), index);
+  }
+  if (requested_count < distances.size()) {
+    std::nth_element(distances.begin(),
+                     distances.begin() +
+                         static_cast<std::ptrdiff_t>(requested_count),
+                     distances.end());
+    distances.resize(requested_count);
+  }
+  std::sort(distances.begin(), distances.end());
+  std::vector<std::size_t> indices;
+  indices.reserve(requested_count);
+  for (const auto &distance : distances) {
+    indices.push_back(distance.second);
+  }
+  return indices;
+}
+
+template <typename FeatureAccessor>
+lie::Vector6d principalNormal(std::size_t count, const FeatureAccessor &feature,
+                              lie::Vector6d *center) {
+  *center = lie::Vector6d::Zero();
+  for (std::size_t index = 0U; index < count; ++index) {
+    *center += feature(index);
+  }
+  *center /= static_cast<double>(count);
+
+  Eigen::Matrix<double, lie::kTaskDof, lie::kTaskDof> covariance =
+      Eigen::Matrix<double, lie::kTaskDof, lie::kTaskDof>::Zero();
+  for (std::size_t index = 0U; index < count; ++index) {
+    const lie::Vector6d centered = feature(index) - *center;
+    covariance.noalias() += centered * centered.transpose();
+  }
+  covariance /= static_cast<double>(count - 1U);
+  const Eigen::SelfAdjointEigenSolver<decltype(covariance)> solver(covariance);
+  if (solver.info() != Eigen::Success) {
+    throw std::runtime_error("symmetric CMR local PCA failed");
+  }
+  return solver.eigenvectors().col(0);
+}
+
 Vector5d solveScaledDampedLeastSquares(const Eigen::MatrixXd &jacobian,
                                        const Eigen::VectorXd &residuals,
                                        const Eigen::VectorXd &weights,
@@ -415,150 +467,89 @@ filterObservationsByPoseChange(const TransformVector &observations,
   return filtered;
 }
 
-TransformVector selectTemporalObservations(const TransformVector &observations,
-                                           std::size_t requested_count) {
-  if (requested_count == 0U) {
-    throw std::runtime_error("temporal selection count must be positive");
-  }
-  const TransformVector unique = deduplicateObservations(observations);
-  if (unique.size() <= requested_count) {
-    return unique;
-  }
-
-  TransformVector result;
-  result.reserve(requested_count);
-  if (requested_count == 1U) {
-    result.push_back(unique[unique.size() / 2U]);
-    return result;
-  }
-  const double last_index = static_cast<double>(unique.size() - 1U);
-  const double last_output = static_cast<double>(requested_count - 1U);
-  for (std::size_t index = 0U; index < requested_count; ++index) {
-    const std::size_t source_index = static_cast<std::size_t>(
-        std::llround(static_cast<double>(index) * last_index / last_output));
-    result.push_back(unique[source_index]);
-  }
-  return result;
-}
-
-TransformVector selectCoverageObservations(const TransformVector &observations,
-                                           std::size_t requested_count,
-                                           double translation_scale,
-                                           double rotation_scale) {
-  if (requested_count == 0U || !std::isfinite(translation_scale) ||
-      translation_scale <= 0.0 || !std::isfinite(rotation_scale) ||
-      rotation_scale <= 0.0) {
-    throw std::runtime_error("coverage selection options are invalid");
-  }
-  const TransformVector unique = deduplicateObservations(observations);
-  if (unique.size() <= requested_count) {
-    return unique;
-  }
-
-  using FeatureVector =
-      std::vector<lie::Vector6d, Eigen::aligned_allocator<lie::Vector6d>>;
-  FeatureVector features;
-  features.reserve(unique.size());
-  const Eigen::Matrix4d transform_first_base = unique.front().inverse();
-  const lie::Vector6d scale =
-      (lie::Vector6d() << translation_scale, translation_scale,
-       translation_scale, rotation_scale, rotation_scale, rotation_scale)
-          .finished();
-  lie::Vector6d mean = lie::Vector6d::Zero();
-  for (const Eigen::Matrix4d &observation : unique) {
-    const lie::Vector6d feature =
-        lie::logTransform(transform_first_base * observation)
-            .cwiseQuotient(scale);
-    features.push_back(feature);
-    mean += feature;
-  }
-  mean /= static_cast<double>(features.size());
-
-  std::vector<std::size_t> selected;
-  selected.reserve(requested_count);
-  std::size_t first_index = 0U;
-  double first_distance = -1.0;
-  for (std::size_t index = 0U; index < features.size(); ++index) {
-    const double distance = (features[index] - mean).squaredNorm();
-    if (distance > first_distance) {
-      first_distance = distance;
-      first_index = index;
-    }
-  }
-  selected.push_back(first_index);
-
-  std::vector<double> minimum_distance(features.size(), 0.0);
-  for (std::size_t index = 0U; index < features.size(); ++index) {
-    minimum_distance[index] =
-        (features[index] - features[first_index]).squaredNorm();
-  }
-  while (selected.size() < requested_count) {
-    const auto next =
-        std::max_element(minimum_distance.begin(), minimum_distance.end());
-    const std::size_t next_index =
-        static_cast<std::size_t>(std::distance(minimum_distance.begin(), next));
-    selected.push_back(next_index);
-    *next = -1.0;
-    for (std::size_t index = 0U; index < features.size(); ++index) {
-      if (minimum_distance[index] < 0.0) {
-        continue;
-      }
-      minimum_distance[index] =
-          std::min(minimum_distance[index],
-                   (features[index] - features[next_index]).squaredNorm());
-    }
-  }
-
-  std::sort(selected.begin(), selected.end());
-  TransformVector result;
-  result.reserve(selected.size());
-  for (const std::size_t index : selected) {
-    result.push_back(unique[index]);
-  }
-  return result;
-}
-
-RegistrationResult
-estimateFemalePose(const TransformVector &observations_base_male,
-                   const Eigen::Matrix4d &initial_transform_base_female,
-                   const ContactManifold &manifold,
-                   const RegistrationOptions &options) {
+RegistrationResult estimateFemalePoseSymmetricCmr(
+    const TransformVector &observations_base_male,
+    const Eigen::Matrix4d &initial_transform_base_female,
+    const ContactManifold &manifold,
+    const LocalNormalRegistrationOptions &options) {
   if (observations_base_male.empty()) {
     throw std::runtime_error("registration requires at least one observation");
   }
-  if (manifold.size() == 0U || options.iterations == 0U) {
+  validateSymmetricCmrOptions(options, manifold.size());
+  const std::size_t neighbors =
+      std::min(options.knn_neighbors, observations_base_male.size());
+  if (neighbors < 3U) {
     throw std::runtime_error(
-        "registration manifold and iteration count must be non-zero");
+        "symmetric CMR requires at least three observations");
   }
 
   RegistrationResult result;
+  result.backend = "symmetric_cmr_single_start";
   result.transform_base_female = initial_transform_base_female;
+  result.quality_observation_count = observations_base_male.size();
+  result.inlier_observation_count = observations_base_male.size();
+
   for (std::size_t iteration = 0U; iteration < options.iterations;
        ++iteration) {
-    const Eigen::Matrix4d transform_female_base =
-        result.transform_base_female.inverse();
-    TransformVector update_candidates;
-    update_candidates.reserve(observations_base_male.size());
-    double distance_sum = 0.0;
-    for (const Eigen::Matrix4d &observation : observations_base_male) {
-      const Eigen::Matrix4d observed_female_male =
-          transform_female_base * observation;
-      const ContactManifold::Projection projection =
-          manifold.project(observed_female_male);
-      update_candidates.push_back(observed_female_male *
-                                  projection.transform.inverse());
-      distance_sum += projection.distance;
+    const FeatureVector features = normalizedObservationFeatures(
+        result.transform_base_female, observations_base_male, manifold);
+    lie::Vector6d mean_symmetric_projection = lie::Vector6d::Zero();
+    double squared_projection_sum = 0.0;
+
+    for (std::size_t observation_index = 0U;
+         observation_index < features.size(); ++observation_index) {
+      const auto reference_neighbors =
+          manifold.nearestNeighbors(features[observation_index], neighbors);
+      lie::Vector6d reference_center;
+      const lie::Vector6d reference_normal = principalNormal(
+          reference_neighbors.size(),
+          [&manifold, &reference_neighbors](std::size_t index) {
+            return manifold.normalizedFeature(reference_neighbors[index].index);
+          },
+          &reference_center);
+
+      // 对称CMR还要由当前在线子流形估计一条法向；这正是它与RN-CMR
+      // 仅使用参考流形法向之间的核心算法差异。
+      const std::vector<std::size_t> online_neighbors = nearestFeatureIndices(
+          features, features[observation_index], neighbors);
+      lie::Vector6d online_center;
+      const lie::Vector6d online_normal = principalNormal(
+          online_neighbors.size(),
+          [&features, &online_neighbors](std::size_t index) {
+            return features[online_neighbors[index]];
+          },
+          &online_center);
+      (void)online_center;
+
+      const lie::Vector6d displacement =
+          features[observation_index] - reference_center;
+      const lie::Vector6d reference_projection =
+          displacement.dot(reference_normal) * reference_normal;
+      const lie::Vector6d online_projection =
+          displacement.dot(online_normal) * online_normal;
+      const lie::Vector6d symmetric_projection =
+          0.5 * (reference_projection + online_projection);
+      mean_symmetric_projection += symmetric_projection;
+      squared_projection_sum += symmetric_projection.squaredNorm();
     }
 
-    const Eigen::Matrix4d update = meanTransform(update_candidates);
-    result.transform_base_female *= update;
-    result.iterations = iteration + 1U;
+    mean_symmetric_projection /= static_cast<double>(features.size());
     result.mean_projection_distance =
-        distance_sum / static_cast<double>(observations_base_male.size());
-    const double translation = update.block<3, 1>(0, 3).norm();
-    const double rotation = lie::logRotation(update.block<3, 3>(0, 0)).norm();
-    if (translation < options.translation_tolerance &&
-        rotation < options.rotation_tolerance) {
+        0.5 * squared_projection_sum / static_cast<double>(features.size());
+
+    // 标准化特征恢复为物理量后，只更新任务允许的x、y和三轴姿态。
+    const lie::Vector6d update_six =
+        mean_symmetric_projection.cwiseProduct(manifold.featureScale());
+    Vector5d update;
+    update << update_six[0], update_six[1], update_six[3], update_six[4],
+        update_six[5];
+    limitUpdate(&update, options.max_translation_step,
+                options.max_rotation_step);
+    result.transform_base_female =
+        rightUpdateFiveDof(result.transform_base_female, update);
+    result.iterations = iteration + 1U;
+    if (update.head<2>().norm() <= options.translation_tolerance &&
+        update.tail<3>().norm() <= options.rotation_tolerance) {
       break;
     }
   }
@@ -689,17 +680,18 @@ RegistrationResult estimateFemalePoseLocalNormal(
   return result;
 }
 
-CorrectionResult
-correctFemalePose(const TransformVector &observations_base_male,
-                  const Eigen::Matrix4d &current_transform_base_female,
-                  const ContactManifold &manifold,
-                  const RegistrationOptions &registration_options,
-                  const CorrectionOptions &correction_options) {
+CorrectionResult correctFemalePoseSymmetricCmr(
+    const TransformVector &observations_base_male,
+    const Eigen::Matrix4d &current_transform_base_female,
+    const ContactManifold &manifold,
+    const LocalNormalRegistrationOptions &registration_options,
+    const CorrectionOptions &correction_options) {
   validateCorrectionOptions(correction_options);
   return correctionFromRegistration(
       current_transform_base_female,
-      estimateFemalePose(observations_base_male, current_transform_base_female,
-                         manifold, registration_options),
+      estimateFemalePoseSymmetricCmr(observations_base_male,
+                                     current_transform_base_female, manifold,
+                                     registration_options),
       correction_options);
 }
 

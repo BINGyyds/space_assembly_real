@@ -47,13 +47,13 @@ constexpr double kDegreesToRadians = kPi / 180.0;
 constexpr double kMaxWrenchUpdateInterval = 0.1;
 constexpr double kMaxFreshStateAge = 0.1;
 
-enum class ExperimentVariant { kHardNnCmr, kNrCmr, kNrCmrWgc };
+enum class ExperimentVariant { kSymmetricCmr, kNrCmr, kNrCmrWgc };
 enum class PostRegistrationPolicy { kDirectInsert, kWrenchGuided };
-enum class RegistrationBackend { kLegacyHard1nn, kLocalNormal };
+enum class RegistrationBackend { kSymmetricCmr, kLocalNormal };
 
 ExperimentVariant parseExperimentVariant(const std::string &name) {
-  if (name == "hard_nn_cmr") {
-    return ExperimentVariant::kHardNnCmr;
+  if (name == "symmetric_cmr") {
+    return ExperimentVariant::kSymmetricCmr;
   }
   if (name == "nr_cmr") {
     return ExperimentVariant::kNrCmr;
@@ -62,13 +62,13 @@ ExperimentVariant parseExperimentVariant(const std::string &name) {
     return ExperimentVariant::kNrCmrWgc;
   }
   throw std::runtime_error(
-      "experiment_variant must be hard_nn_cmr, nr_cmr, or nr_cmr_wgc");
+      "experiment_variant must be symmetric_cmr, nr_cmr, or nr_cmr_wgc");
 }
 
 std::string experimentVariantName(ExperimentVariant variant) {
   switch (variant) {
-  case ExperimentVariant::kHardNnCmr:
-    return "hard_nn_cmr";
+  case ExperimentVariant::kSymmetricCmr:
+    return "symmetric_cmr";
   case ExperimentVariant::kNrCmr:
     return "nr_cmr";
   case ExperimentVariant::kNrCmrWgc:
@@ -78,8 +78,8 @@ std::string experimentVariantName(ExperimentVariant variant) {
 }
 
 RegistrationBackend registrationBackendFor(ExperimentVariant variant) {
-  if (variant == ExperimentVariant::kHardNnCmr) {
-    return RegistrationBackend::kLegacyHard1nn;
+  if (variant == ExperimentVariant::kSymmetricCmr) {
+    return RegistrationBackend::kSymmetricCmr;
   }
   return RegistrationBackend::kLocalNormal;
 }
@@ -101,8 +101,8 @@ bool usesWrenchGuidance(PostRegistrationPolicy policy) {
 
 std::string registrationBackendName(RegistrationBackend backend) {
   switch (backend) {
-  case RegistrationBackend::kLegacyHard1nn:
-    return "legacy_hard_1nn";
+  case RegistrationBackend::kSymmetricCmr:
+    return "symmetric_cmr_single_start";
   case RegistrationBackend::kLocalNormal:
     return "local_normal";
   }
@@ -146,14 +146,11 @@ struct TaskConfig {
   double min_observation_force_norm = 1.0;
   double max_observation_force_norm = 3.0;
   std::size_t minimum_registration_observations = 100U;
-  std::size_t registration_observations = 60U;
   double dedup_translation = 0.0001;
   double dedup_rotation = 0.02 * kDegreesToRadians;
-  double coverage_translation_scale = 0.005;
-  double coverage_rotation_scale = 2.0 * kDegreesToRadians;
   double minimum_translation_coverage = 0.005;
   double minimum_rotation_coverage = 2.0 * kDegreesToRadians;
-  estimation::RegistrationOptions registration;
+  std::size_t symmetric_registration_iterations = 100U;
   estimation::LocalNormalRegistrationOptions local_normal_registration;
   estimation::CorrectionOptions correction;
   double insertion_z = -0.03;
@@ -173,8 +170,8 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   const ros::NodeHandle wrench_guided_node(node, "wrench_guided");
   const ros::NodeHandle registration_backends_node(node,
                                                    "registration_backends");
-  const ros::NodeHandle legacy_registration_node(registration_backends_node,
-                                                 "legacy_hard_1nn");
+  const ros::NodeHandle symmetric_registration_node(registration_backends_node,
+                                                    "symmetric_cmr");
   const ros::NodeHandle local_normal_node(registration_backends_node,
                                           "local_normal");
   TaskConfig config;
@@ -295,11 +292,6 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
                      config.min_observation_force_norm);
   offline_node.param("max_sample_force_norm", config.max_observation_force_norm,
                      config.max_observation_force_norm);
-  int registration_observations =
-      static_cast<int>(config.registration_observations);
-  legacy_registration_node.param("registration_observations",
-                                 registration_observations,
-                                 registration_observations);
   int minimum_registration_observations =
       static_cast<int>(config.minimum_registration_observations);
   local_normal_node.param("minimum_registration_observations",
@@ -310,18 +302,11 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   double dedup_rotation_degrees = config.dedup_rotation / kDegreesToRadians;
   local_normal_node.param("dedup_rotation_deg", dedup_rotation_degrees,
                           dedup_rotation_degrees);
-  int registration_iterations =
-      static_cast<int>(config.registration.iterations);
-  legacy_registration_node.param("iterations", registration_iterations,
-                                 registration_iterations);
-  legacy_registration_node.param("coverage_translation_scale",
-                                 config.coverage_translation_scale,
-                                 config.coverage_translation_scale);
-  double coverage_rotation_scale_degrees =
-      config.coverage_rotation_scale / kDegreesToRadians;
-  legacy_registration_node.param("coverage_rotation_scale_deg",
-                                 coverage_rotation_scale_degrees,
-                                 coverage_rotation_scale_degrees);
+  int symmetric_registration_iterations =
+      static_cast<int>(config.symmetric_registration_iterations);
+  symmetric_registration_node.param("iterations",
+                                    symmetric_registration_iterations,
+                                    symmetric_registration_iterations);
   int knn_neighbors =
       static_cast<int>(config.local_normal_registration.knn_neighbors);
   int local_normal_iterations =
@@ -527,18 +512,16 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
                              config.wrench_reference.moment_sign);
   }
 
-  if (registration_observations <= 0 || registration_iterations <= 0 ||
+  if (symmetric_registration_iterations <= 0 ||
       minimum_registration_observations <= 0 || knn_neighbors <= 0 ||
       local_normal_iterations <= 0 || min_quality_observations <= 0 ||
       max_lm_trials <= 0) {
     throw std::runtime_error("online contact manifold counts must be positive");
   }
-  config.registration_observations =
-      static_cast<std::size_t>(registration_observations);
+  config.symmetric_registration_iterations =
+      static_cast<std::size_t>(symmetric_registration_iterations);
   config.minimum_registration_observations =
       static_cast<std::size_t>(minimum_registration_observations);
-  config.registration.iterations =
-      static_cast<std::size_t>(registration_iterations);
   config.local_normal_registration.knn_neighbors =
       static_cast<std::size_t>(knn_neighbors);
   config.local_normal_registration.iterations =
@@ -554,8 +537,6 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
       rotation_parameter_scale_degrees * kDegreesToRadians;
   config.local_normal_registration.rotation_tolerance =
       rotation_tolerance_degrees * kDegreesToRadians;
-  config.coverage_rotation_scale =
-      coverage_rotation_scale_degrees * kDegreesToRadians;
   config.minimum_rotation_coverage =
       minimum_rotation_coverage_degrees * kDegreesToRadians;
   config.correction.max_rotation = max_rotation_degrees * kDegreesToRadians;
@@ -599,8 +580,6 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
       config.min_observation_force_norm <= 0.0 ||
       config.max_observation_force_norm < config.min_observation_force_norm ||
       config.dedup_translation <= 0.0 || config.dedup_rotation <= 0.0 ||
-      config.coverage_translation_scale <= 0.0 ||
-      config.coverage_rotation_scale <= 0.0 ||
       config.minimum_translation_coverage <= 0.0 ||
       config.minimum_rotation_coverage <= 0.0 ||
       !std::isfinite(config.target_force_z_attachment) ||
@@ -1128,11 +1107,7 @@ private:
   }
 
   bool observationSetReady(const ObservationSetMetrics &metrics) const {
-    const std::size_t required_count =
-        isLocalNormalBackend(config_.registration_backend)
-            ? config_.minimum_registration_observations
-            : config_.registration_observations;
-    return metrics.unique_count >= required_count &&
+    return metrics.unique_count >= config_.minimum_registration_observations &&
            metrics.translation_coverage >=
                config_.minimum_translation_coverage &&
            metrics.rotation_coverage >= config_.minimum_rotation_coverage;
@@ -1144,31 +1119,17 @@ private:
         exploration_start_time_ +
         ros::WallDuration(config_.observation_duration +
                           config_.post_observation_wait_duration);
-    processed_observations_ =
-        isLocalNormalBackend(config_.registration_backend)
-            ? estimation::filterObservationsByPoseChange(
-                  observations_, config_.dedup_translation,
-                  config_.dedup_rotation)
-            : observations_;
+    // 两种配准方法使用完全相同的力门控、位姿变化去重和全部有效点；
+    // 对比只改变配准目标，不再保留旧基线的60点覆盖采样差异。
+    processed_observations_ = estimation::filterObservationsByPoseChange(
+        observations_, config_.dedup_translation, config_.dedup_rotation);
     registration_metrics_ = observationSetMetrics(processed_observations_);
     unique_observation_count_ = registration_metrics_.unique_count;
-    if (isLocalNormalBackend(config_.registration_backend)) {
-      // 新后端使用位姿阈值去重后的全部有效观测，不再人为限制固定点数。
-      selected_observations_ = processed_observations_;
-    } else {
-      // Hard-NN后端固定使用覆盖采样60点，不再由后续是否启用WGC隐式改变。
-      selected_observations_ = estimation::selectCoverageObservations(
-          processed_observations_, config_.registration_observations,
-          config_.coverage_translation_scale, config_.coverage_rotation_scale);
-    }
+    selected_observations_ = processed_observations_;
     const std::size_t required_count =
-        isLocalNormalBackend(config_.registration_backend)
-            ? config_.minimum_registration_observations
-            : config_.registration_observations;
+        config_.minimum_registration_observations;
     const bool selection_count_ready =
-        isLocalNormalBackend(config_.registration_backend)
-            ? selected_observations_.size() >= required_count
-            : selected_observations_.size() == required_count;
+        selected_observations_.size() >= required_count;
     if (!selection_count_ready || !observationSetReady(registration_metrics_)) {
       ROS_ERROR_STREAM(
           "contact_manifold_task: "
@@ -1196,16 +1157,17 @@ private:
         transform_base_female_;
     const estimation::ContactManifold *const manifold = manifold_.get();
     const RegistrationBackend backend = config_.registration_backend;
-    const estimation::RegistrationOptions registration_options =
-        config_.registration;
     const estimation::LocalNormalRegistrationOptions local_normal_options =
         config_.local_normal_registration;
+    estimation::LocalNormalRegistrationOptions symmetric_options =
+        local_normal_options;
+    symmetric_options.iterations = config_.symmetric_registration_iterations;
     const estimation::CorrectionOptions correction_options = config_.correction;
     try {
       registration_future_ = std::async(
           std::launch::async,
           [selected_observations, initial_transform_base_female, manifold,
-           backend, registration_options, local_normal_options,
+           backend, symmetric_options, local_normal_options,
            correction_options]() -> TimedCorrectionResult {
             const auto start = std::chrono::steady_clock::now();
             TimedCorrectionResult timed_result;
@@ -1214,9 +1176,9 @@ private:
                     ? estimation::correctFemalePoseLocalNormal(
                           selected_observations, initial_transform_base_female,
                           *manifold, local_normal_options, correction_options)
-                    : estimation::correctFemalePose(
+                    : estimation::correctFemalePoseSymmetricCmr(
                           selected_observations, initial_transform_base_female,
-                          *manifold, registration_options, correction_options);
+                          *manifold, symmetric_options, correction_options);
             timed_result.compute_time =
                 std::chrono::duration<double>(std::chrono::steady_clock::now() -
                                               start)
