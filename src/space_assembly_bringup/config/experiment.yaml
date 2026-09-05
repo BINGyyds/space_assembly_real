@@ -57,7 +57,16 @@ benchmark:
         B08: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, -1.0, 0.0]}
         B09: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 1.0]}
         B10: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, -1.0]}
+        # B11 原始值
         B11: {translation_camera: [0.002, -0.002, 0.0], rpy_camera_deg: [0.5, -0.5, 1.0]}
+        # 1.25 倍
+        # B11: {translation_camera: [0.0025, -0.0025, 0.0], rpy_camera_deg: [0.625, -0.625, 1.25]}
+        # # 1.5 倍
+        # B11: {translation_camera: [0.003, -0.003, 0.0], rpy_camera_deg: [0.75, -0.75, 1.5]}
+        # # 1.75 倍
+        # B11: {translation_camera: [0.0035, -0.0035, 0.0], rpy_camera_deg: [0.875, -0.875, 1.75]}
+        # # 2 倍
+        # B11: {translation_camera: [0.004, -0.004, 0.0], rpy_camera_deg: [1.0, -1.0, 2.0]}
         B12: {translation_camera: [-0.002, 0.002, 0.0], rpy_camera_deg: [-0.5, 0.5, -1.0]}
 
 # =============================================================================
@@ -227,11 +236,51 @@ trajectory:
         amplitude_jitter_ratio: 0.0
         center_jitter_ratio: 0.0
 
+    # WGRA-only只沿female轴向下降建立接触。任务节点收到去抖后的接触状态后
+    # 立即切换到WGRA；这里的0.1 s零幅值段只满足统一轨迹格式，不执行探索。
+    # 若未建立接触，轨迹会自行退出并回中，任务随后按timeout安全失败。
+    online_contact_capture:
+      mode: spiral_exploration
+      spiral:
+        axial_contact_support: true
+        trajectory_dt: 0.02
+        start_from_current_pose: false
+        preapproach_z: 0.10
+        sample_start_z: 0.0
+        transfer_min_duration: 2.0
+        transfer_max_duration: 20.0
+        transfer_max_translation_speed: 0.03
+        transfer_max_rotation_speed: 0.30
+        approach_duration: 5.0
+        episodes: 1
+        episode_seed: 0
+        episode_phase_step: 0.0
+        contact_establish_duration: 2.0
+        exploration_duration: 0.1
+        stage1:
+          duration: 0.1
+          z: -0.003
+          radius: 0.0
+          rotation_amplitude: [0.0, 0.0, 0.0]
+        stage2:
+          duration: 0.0
+          z: -0.003
+          radius: 0.0
+          rotation_amplitude: [0.0, 0.0, 0.0]
+        spiral_frequency: 0.0
+        rotation_frequency: [0.0, 0.0, 0.0]
+        retract_duration: 3.0
+        recenter_duration: 3.0
+        settle_duration: 1.0
+        random_phase: false
+        amplitude_jitter_ratio: 0.0
+        center_jitter_ratio: 0.0
+
     # 在线单次配准探测：以当前有偏female位姿估计为probe原点，
     # 使在线探索与离线流形共享同一female坐标系定义。为避免接触状态下参考跳变，
     # 轨迹会先从当前位姿平滑转移到估计female上方，再下降建立浅接触。
-    # 四个实验变体共用同一条20 s两阶段轨迹，断触期间暂停取样，
-    # 恢复接触后继续累计有效观测。
+    # 三个CMR实验变体共用同一条20 s两阶段轨迹，断触期间暂停取样，
+    # 恢复接触后继续累计有效观测；WGRA-only不使用该profile。
     online_contact_probe:
       mode: spiral_exploration
       spiral:
@@ -299,10 +348,13 @@ offline_contact_manifold:
 # Symmetric CMR、RN-CMR、WGRA-only或RN-CMR+WGRA，禁止自由拼接算法和后续策略。
 online_contact_manifold:
   common:
-    # 四种实验系统严格共用离线流形、探索、观测窗和修正约束。
+    # 三种CMR系统共用离线流形、探索、观测窗和修正约束；WGRA-only
+    # 使用contact_probe_profile建立接触后直接进入WGRA。
     manifold_path: /home/developer/catkin_ws/src/space_assembly_estimation/lib/offline_data.csv
     approach_profile: contact_manifold_preapproach
     exploration_profile: online_contact_probe
+    contact_probe_profile: online_contact_capture
+    contact_probe_timeout: 20.0
     # 初始轨迹完成后还必须满足实际attachment位姿容差并连续稳定，才允许下降。
     approach_position_tolerance: 0.002
     approach_rotation_tolerance_deg: 0.5

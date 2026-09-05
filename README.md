@@ -152,7 +152,7 @@ tools/start_benchmark.sh bias_set:=camera_conjugated bias_id:=B11
 tools/start_contact_manifold_task.sh experiment_variant:=symmetric_cmr bias_set:=target_matrix bias_id:=B11
 # RN-CMR（本文配准方法）
 tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr bias_set:=target_matrix bias_id:=B11
-# WGRA-only：执行相同探测，但只记录RN-CMR候选，不把修正应用到目标
+# WGRA-only：只做轴向接触探测，建立接触后直接WGRA，不探索、不配准
 tools/start_contact_manifold_task.sh experiment_variant:=wgra_only bias_set:=target_matrix bias_id:=B11
 # RN-CMR + WGRA（本文完整方法；运行时变体名沿用nr_cmr_wgc）
 tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr_wgc bias_set:=target_matrix bias_id:=B11
@@ -169,7 +169,7 @@ tools/run_target_matrix.sh experiment_variant:=nr_cmr
 tools/run_target_matrix.sh experiment_variant:=wgra_only
 tools/run_target_matrix.sh experiment_variant:=nr_cmr_wgc
 # 中断或失败后，从指定工况开始建立一个新的续跑批次
-tools/run_target_matrix.sh experiment_variant:=nr_cmr_wgc start_bias:=B07
+tools/run_target_matrix.sh experiment_variant:=nr_cmr start_bias:=B07
 # 上真机前只检查参数与工况顺序，不启动任何节点
 tools/run_target_matrix.sh experiment_variant:=nr_cmr_wgc dry_run:=true
 ```

@@ -29,6 +29,7 @@ BIAS_IDS = [f"B{index:02d}" for index in range(13)]
 NONTERMINAL_PHASES = {
     "waiting",
     "approach",
+    "contact_probe",
     "explore",
     "register",
     "direct_insert",
@@ -408,7 +409,23 @@ def validate_run_files(run_directory, variant):
         with path.open(encoding="utf-8", errors="replace") as stream:
             return bool(stream.readline()) and bool(stream.readline())
 
-    problems = sorted(name for name in common if not has_payload(run_directory / name))
+    def exists_nonempty(path):
+        return path.is_file() and path.stat().st_size > 0
+
+    header_only_allowed = (
+        {"online_spiral_contact_data.csv", "registration_used_observations.csv"}
+        if variant == "wgra_only"
+        else set()
+    )
+    problems = sorted(
+        name
+        for name in common
+        if not (
+            exists_nonempty(run_directory / name)
+            if name in header_only_allowed
+            else has_payload(run_directory / name)
+        )
+    )
     if variant == "benchmark" or problems:
         return problems
 
@@ -420,7 +437,10 @@ def validate_run_files(run_directory, variant):
         hold_events = [
             row for row in events
             if row.get("task_phase") == "hold"
-            and row.get("registration_completed") == "1"
+            and (
+                variant == "wgra_only"
+                or row.get("registration_completed") == "1"
+            )
         ]
         if not hold_events:
             problems.append("task_events.csv(no_completed_hold_event)")

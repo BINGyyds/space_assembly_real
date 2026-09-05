@@ -107,6 +107,10 @@ constexpr bool appliesRegistrationCorrection(ExperimentVariant variant) {
   return variant != ExperimentVariant::kWgraOnly;
 }
 
+constexpr bool bypassesExplorationAndRegistration(ExperimentVariant variant) {
+  return variant == ExperimentVariant::kWgraOnly;
+}
+
 static_assert(
     appliesRegistrationCorrection(ExperimentVariant::kNrCmrWgc),
     "the complete method must apply the RN-CMR correction before WGRA");
@@ -138,6 +142,13 @@ std::string registrationBackendName(RegistrationBackend backend) {
   throw std::runtime_error("unknown registration backend");
 }
 
+std::string registrationBackendLabel(ExperimentVariant variant,
+                                     RegistrationBackend backend) {
+  return bypassesExplorationAndRegistration(variant)
+             ? "none"
+             : registrationBackendName(backend);
+}
+
 bool isLocalNormalBackend(RegistrationBackend backend) {
   return backend == RegistrationBackend::kLocalNormal;
 }
@@ -150,6 +161,8 @@ struct TaskConfig {
   std::string manifold_path;
   std::string approach_profile = "contact_manifold_preapproach";
   std::string exploration_profile = "online_contact_probe";
+  std::string contact_probe_profile = "online_contact_capture";
+  double contact_probe_timeout = 20.0;
   bool exploration_starts_from_current_pose = false;
   double observation_duration = 20.0;
   double post_observation_wait_duration = 7.0;
@@ -224,6 +237,11 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   common_node.param<std::string>("exploration_profile",
                                  config.exploration_profile,
                                  config.exploration_profile);
+  common_node.param<std::string>("contact_probe_profile",
+                                 config.contact_probe_profile,
+                                 config.contact_probe_profile);
+  common_node.param("contact_probe_timeout", config.contact_probe_timeout,
+                    config.contact_probe_timeout);
   common_node.param("approach_position_tolerance",
                     config.approach_position_tolerance,
                     config.approach_position_tolerance);
@@ -574,6 +592,9 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
 
   if (config.manifold_path.empty() || config.approach_profile.empty() ||
       config.exploration_profile.empty() ||
+      config.contact_probe_profile.empty() ||
+      !std::isfinite(config.contact_probe_timeout) ||
+      config.contact_probe_timeout <= 0.0 ||
       config.trajectory_start_delay < 0.0 || config.preapproach_z <= 0.0 ||
       (!config.initial_approach_adaptive &&
        (!std::isfinite(config.initial_approach_duration) ||
@@ -709,8 +730,10 @@ public:
       : node_handle_(std::move(node_handle)),
         private_node_handle_(std::move(private_node_handle)) {
     loadParameters();
-    manifold_ = std::make_unique<estimation::ContactManifold>(
-        estimation::ContactManifold::loadCsv(config_.manifold_path));
+    if (!bypassesExplorationAndRegistration(config_.experiment_variant)) {
+      manifold_ = std::make_unique<estimation::ContactManifold>(
+          estimation::ContactManifold::loadCsv(config_.manifold_path));
+    }
     wrench_reference_generator_ =
         std::make_unique<estimation::WrenchReferenceGenerator>(
             config_.wrench_reference);
@@ -742,10 +765,16 @@ public:
 
     setPhase(Phase::kWaiting);
     publishInactiveReference();
-    ROS_INFO_STREAM("contact_manifold_task: loaded "
-                    << manifold_->size() << " unique poses from "
-                    << manifold_->sourceSampleCount() << " samples in "
-                    << config_.manifold_path);
+    if (manifold_) {
+      ROS_INFO_STREAM("contact_manifold_task: loaded "
+                      << manifold_->size() << " unique poses from "
+                      << manifold_->sourceSampleCount() << " samples in "
+                      << config_.manifold_path);
+    } else {
+      ROS_INFO_STREAM(
+          "contact_manifold_task: WGRA-only bypasses manifold loading, "
+          "exploration, and registration");
+    }
   }
 
   ~ContactManifoldTaskNode() {
@@ -759,6 +788,7 @@ private:
   enum class Phase {
     kWaiting,
     kApproach,
+    kContactProbe,
     kExplore,
     kRegister,
     kDirectInsert,
@@ -841,7 +871,8 @@ private:
         << ", post_registration_policy="
         << postRegistrationPolicyName(config_.post_registration_policy)
         << ", registration_backend="
-        << registrationBackendName(config_.registration_backend)
+        << registrationBackendLabel(config_.experiment_variant,
+                                    config_.registration_backend)
         << ", benchmark bias=" << bias_set_ << "/" << bias_id_
         << ", initial_female_error=" << initial_female_error.transpose()
         << ", final_contact_fz_attachment=" << config_.target_force_z_attachment
@@ -883,6 +914,17 @@ private:
     }
     if (phase_ == Phase::kApproach) {
       updateApproach();
+      return;
+    }
+    if (phase_ == Phase::kContactProbe) {
+      if (ros::WallTime::now() >= contact_probe_deadline_) {
+        ROS_ERROR_STREAM(
+            "contact_manifold_task: WGRA-only contact probe timed out after "
+            << config_.contact_probe_timeout
+            << " s without a valid contact; refusing to start WGRA");
+        setPhase(Phase::kFailed);
+        publishInactiveReference();
+      }
       return;
     }
     if (phase_ == Phase::kRegister) {
@@ -1011,13 +1053,23 @@ private:
         config_.approach_settle_duration) {
       return;
     }
-    ROS_INFO_STREAM(
-        "contact_manifold_task: preapproach pose settled, "
-        "translation_error="
-        << 1000.0 * translation_error << " mm, rotation_error="
-        << rotation_error / kDegreesToRadians
-        << " deg; starting the single descent and exploration");
-    startExploration();
+    if (bypassesExplorationAndRegistration(config_.experiment_variant)) {
+      ROS_INFO_STREAM(
+          "contact_manifold_task: preapproach pose settled, "
+          "translation_error="
+          << 1000.0 * translation_error << " mm, rotation_error="
+          << rotation_error / kDegreesToRadians
+          << " deg; starting contact-only descent before WGRA");
+      startContactProbe();
+    } else {
+      ROS_INFO_STREAM(
+          "contact_manifold_task: preapproach pose settled, "
+          "translation_error="
+          << 1000.0 * translation_error << " mm, rotation_error="
+          << rotation_error / kDegreesToRadians
+          << " deg; starting the single descent and exploration");
+      startExploration();
+    }
   }
 
   void
@@ -1044,6 +1096,14 @@ private:
       return;
     }
     if (!message->in_contact) {
+      return;
+    }
+    if (phase_ == Phase::kContactProbe) {
+      appendOnlineContactPoint(*message, false);
+      ROS_INFO_STREAM(
+          "contact_manifold_task: WGRA-only established contact; starting "
+          "WGRA directly without exploration or registration");
+      startFinalContactReference(Phase::kGuide);
       return;
     }
     if (phase_ == Phase::kRegister || phase_ == Phase::kDirectInsert ||
@@ -1077,7 +1137,7 @@ private:
                  << registrationBackendName(config_.registration_backend));
   }
 
-  void startExploration() {
+  void resetRunData() {
     observations_.clear();
     processed_observations_.clear();
     selected_observations_.clear();
@@ -1094,6 +1154,36 @@ private:
     registration_completed_ = false;
     registration_correction_applied_ = false;
     executed_registration_delta_.setZero();
+  }
+
+  void startContactProbe() {
+    resetRunData();
+
+    space_assembly_msgs::TrajectoryCommand command;
+    command.header.stamp = ros::Time::now();
+    command.header.frame_id = robot_profile_.base_frame_id;
+    command.command_id = "contact_manifold_contact_probe";
+    command.mode = space_assembly_msgs::TrajectoryCommand::MODE_PROFILE;
+    command.profile_name = config_.contact_probe_profile;
+    command.bias_set = bias_set_;
+    command.bias_id = bias_id_;
+    command.spiral_episode_count = 1U;
+    command.hold_last_point = true;
+    command_publisher_.publish(command);
+
+    contact_probe_deadline_ =
+        ros::WallTime::now() + ros::WallDuration(config_.contact_probe_timeout);
+    setPhase(Phase::kContactProbe);
+    publishInactiveReference();
+    ROS_INFO_STREAM(
+        "contact_manifold_task: WGRA-only uses `"
+        << config_.contact_probe_profile
+        << "` to establish contact, then starts WGRA immediately; timeout="
+        << config_.contact_probe_timeout << " s");
+  }
+
+  void startExploration() {
+    resetRunData();
 
     space_assembly_msgs::TrajectoryCommand command;
     command.header.stamp = ros::Time::now();
@@ -1610,6 +1700,8 @@ private:
       return "waiting";
     case Phase::kApproach:
       return "approach";
+    case Phase::kContactProbe:
+      return "contact_probe";
     case Phase::kExplore:
       return "explore";
     case Phase::kRegister:
@@ -1643,10 +1735,14 @@ private:
     stream << "coordinate_convention: taught_alignment_is_identity\n";
     stream << "sample_rule: valid_frame_matched_in_contact_force_gated_"
               "unique_source_and_robot_pose\n";
-    stream << "followup_phases: "
-           << (usesWrenchGuidance(config_.post_registration_policy)
-                   ? "[register, wrench_guide, hold]\n"
-                   : "[register, direct_insert, hold]\n");
+    stream << "followup_phases: ";
+    if (bypassesExplorationAndRegistration(config_.experiment_variant)) {
+      stream << "[contact_probe, wrench_guide, hold]\n";
+    } else if (usesWrenchGuidance(config_.post_registration_policy)) {
+      stream << "[register, wrench_guide, hold]\n";
+    } else {
+      stream << "[register, direct_insert, hold]\n";
+    }
     stream << "spiral_data: online_spiral_contact_data.csv\n";
     stream << "spiral_plus_followup_data: "
               "online_spiral_plus_followup_contact_data.csv\n";
@@ -1672,11 +1768,23 @@ private:
            << postRegistrationPolicyName(config_.post_registration_policy)
            << '\n';
     stream << "registration_backend: "
-           << registrationBackendName(config_.registration_backend) << '\n';
+           << registrationBackendLabel(config_.experiment_variant,
+                                       config_.registration_backend)
+           << '\n';
     stream << "registration_correction_policy: "
-           << (appliesRegistrationCorrection(config_.experiment_variant)
-                   ? "apply_estimate"
-                   : "diagnostic_only")
+           << (bypassesExplorationAndRegistration(config_.experiment_variant)
+                   ? "not_run"
+                   : "apply_estimate")
+           << '\n';
+    stream << "exploration_performed: "
+           << (bypassesExplorationAndRegistration(config_.experiment_variant)
+                   ? "false"
+                   : "true")
+           << '\n';
+    stream << "registration_performed: "
+           << (bypassesExplorationAndRegistration(config_.experiment_variant)
+                   ? "false"
+                   : "true")
            << '\n';
     stream << "registration_correction_applied: "
            << (registration_correction_applied_ ? "true" : "false") << '\n';
@@ -1714,10 +1822,13 @@ private:
            << initial_bias_rotation_vector_target_.y() << ", "
            << initial_bias_rotation_vector_target_.z() << "]\n";
     stream << "manifold_path: " << config_.manifold_path << '\n';
-    stream << "manifold_source_samples: " << manifold_->sourceSampleCount()
+    stream << "manifold_source_samples: "
+           << (manifold_ ? manifold_->sourceSampleCount() : 0U) << '\n';
+    stream << "manifold_unique_poses: " << (manifold_ ? manifold_->size() : 0U)
            << '\n';
-    stream << "manifold_unique_poses: " << manifold_->size() << '\n';
     stream << "exploration_profile: " << config_.exploration_profile << '\n';
+    stream << "contact_probe_profile: " << config_.contact_probe_profile
+           << '\n';
     stream << "exploration_start_from_current_pose: "
            << (config_.exploration_starts_from_current_pose ? "true" : "false")
            << '\n';
@@ -1726,9 +1837,16 @@ private:
                    ? "first_contact_pose"
                    : "estimated_female")
            << '\n';
-    stream << "observation_duration: " << config_.observation_duration << '\n';
+    stream << "observation_duration: "
+           << (bypassesExplorationAndRegistration(config_.experiment_variant)
+                   ? 0.0
+                   : config_.observation_duration)
+           << '\n';
     stream << "post_observation_wait_duration: "
-           << config_.post_observation_wait_duration << '\n';
+           << (bypassesExplorationAndRegistration(config_.experiment_variant)
+                   ? 0.0
+                   : config_.post_observation_wait_duration)
+           << '\n';
     stream << "followup_motion_duration: " << config_.direct_insertion_duration
            << '\n';
     stream << "final_contact_target_force_z_attachment: "
@@ -1809,7 +1927,8 @@ private:
     message->registration_backend =
         registration_result_ready_
             ? registration_result_.registration.backend
-            : registrationBackendName(config_.registration_backend);
+            : registrationBackendLabel(config_.experiment_variant,
+                                       config_.registration_backend);
     message->raw_observation_count =
         static_cast<std::uint32_t>(observations_.size());
     message->unique_observation_count =
@@ -1854,8 +1973,8 @@ private:
     message.experiment_variant = message.method;
     message.registration_completed = registration_completed_;
     message.task_phase = phaseName(phase_);
-    message.registration_backend =
-        registrationBackendName(config_.registration_backend);
+    message.registration_backend = registrationBackendLabel(
+        config_.experiment_variant, config_.registration_backend);
     message.generation = reference_generation_;
     message.active = false;
     if (include_registration) {
@@ -1879,8 +1998,8 @@ private:
     message.experiment_variant = message.method;
     message.registration_completed = registration_completed_;
     message.task_phase = phaseName(phase_);
-    message.registration_backend =
-        registrationBackendName(config_.registration_backend);
+    message.registration_backend = registrationBackendLabel(
+        config_.experiment_variant, config_.registration_backend);
     message.generation = reference_generation_;
     message.active = true;
     message.reference_pose =
@@ -1968,6 +2087,7 @@ private:
   bool has_state_ = false;
   Phase phase_ = Phase::kWaiting;
   ros::WallTime exploration_start_time_;
+  ros::WallTime contact_probe_deadline_;
   ros::WallTime approach_transition_earliest_time_;
   ros::WallTime approach_deadline_;
   ros::WallTime approach_pose_reached_since_;
