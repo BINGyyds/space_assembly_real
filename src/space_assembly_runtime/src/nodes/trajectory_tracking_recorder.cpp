@@ -1,3 +1,4 @@
+#include <space_assembly_common/config_snapshot.h>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -255,6 +256,13 @@ private:
     snapshot.wrench = recording::wrenchRowFromWrench(message->wrench);
     snapshot.receipt_steady_seconds = steadyNowSeconds();
     contact_wrench_history_.add(snapshot);
+    if (source_wrench_stream_) {
+      source_wrench_stream_ << message->header.stamp.sec << ',' << message->header.stamp.nsec
+          << ',' << message->source_frame_number << ',' << message->paired_tcp_pose.header.stamp.sec
+          << ',' << message->paired_tcp_pose.header.stamp.nsec;
+      recording::writeWrenchColumns(source_wrench_stream_, snapshot.wrench);
+      source_wrench_stream_ << '\n';
+    }
   }
 
   void contactManifoldReferenceCallback(
@@ -325,6 +333,10 @@ private:
                        << directory);
       return false;
     }
+    space_assembly_common::saveLoadedConfig(directory);
+    source_wrench_stream_.open(directory + "/contact_wrench_sources.csv");
+    if (!source_wrench_stream_) return false;
+    source_wrench_stream_ << "source_sec,source_nsec,source_frame_number,pose_sec,pose_nsec,fx,fy,fz,nx,ny,nz\n" << std::setprecision(17);
     desired_stream_.open(directory + "/desired_trajectory.csv",
                          std::ios::out | std::ios::trunc);
     actual_stream_.open(directory + "/actual_trajectory.csv",
@@ -451,6 +463,7 @@ private:
     desired_stream_.close();
     actual_stream_.close();
     contact_wrench_stream_.close();
+    source_wrench_stream_.close();
     task_event_stream_.close();
     segment_stream_.close();
     files_open_ = false;
@@ -633,6 +646,7 @@ private:
   std::ofstream desired_stream_;
   std::ofstream actual_stream_;
   std::ofstream contact_wrench_stream_;
+  std::ofstream source_wrench_stream_;
   std::ofstream task_event_stream_;
   std::ofstream segment_stream_;
   bool has_written_task_event_{false};

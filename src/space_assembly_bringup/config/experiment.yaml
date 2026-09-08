@@ -364,6 +364,8 @@ online_contact_manifold:
     # 观测结束后统一等待现有3+3+1 s恢复段，同时在后台完成配准。
     post_observation_wait_duration: 7.0
     insertion_duration: 10.0
+    # Common capture clock: 10 s execution, then 2 s frozen-reference hold.
+    capture_execution_duration: 10.0
     correction_alpha: 1.0
     # 窗口结束时所有方法都必须同时满足唯一点数和SE(3)覆盖范围。
     minimum_translation_coverage: 0.005

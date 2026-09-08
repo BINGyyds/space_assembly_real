@@ -15,7 +15,7 @@
   <arg name="validated_bias_set"
        value="$(eval arg('bias_set') if arg('bias_set') in ['target_matrix', 'camera_conjugated'] else 1 / 0)" />
   <arg name="validated_experiment_variant"
-       value="$(eval arg('experiment_variant') if arg('experiment_variant') in ['symmetric_cmr', 'nr_cmr', 'wgra_only', 'nr_cmr_wgc'] else 1 / 0)" />
+       value="$(eval arg('experiment_variant') if arg('experiment_variant') in ['benchmark', 'nr_cmr', 'wgra_only', 'nr_cmr_wgc'] else 1 / 0)" />
   <arg name="recording_run_id"
        default="$(eval arg('validated_experiment_variant') + '_' + arg('validated_bias_set') + '_' + arg('resolved_bias_id'))" />
 

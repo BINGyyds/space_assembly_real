@@ -125,11 +125,17 @@ python tools/analyze_trajectory_tracking.py --show
 ## Offline Contact Manifold Collection
 
 ```bash
-# 终端 4：记录有效接触样本
-tools/record_experiment.sh contact_manifold_collection:=true run_id:=offline_collection_001
+# 终端 1：启动 franka_control、设置末端负载并发布硬件 ready
+tools/start_hardware.sh
 
-# 终端 5：执行确定性分层覆盖的正式采集；发送器按 episode 自动分段
-tools/send_trajectory_command.sh trajectory:=spiral_collection_experiment
+# 终端 2：发布标定补偿后的 attachment wrench
+tools/start_ft_contact_publisher.sh
+
+# 终端 3：启动导纳控制器和 Cartesian planner
+tools/start_control_stack.sh admittance_algorithm:=se3
+
+# 终端 4：一条命令完成记录器就绪、分轮采集轨迹和结束收尾
+tools/run_offline_collection.sh --run-id offline_collection_001
 ```
 
 ## Experiment
@@ -145,34 +151,27 @@ tools/start_ft_contact_publisher.sh
 tools/start_control_stack.sh admittance_algorithm:=se3
 
 # 终端4：单次实验；每轮只执行下面一个正式变体
-
-# benchmark （传统柔顺）
-tools/start_benchmark.sh bias_set:=camera_conjugated bias_id:=B11
-# 单初值Symmetric CMR（论文对比方法）
-tools/start_contact_manifold_task.sh experiment_variant:=symmetric_cmr bias_set:=target_matrix bias_id:=B11
-# RN-CMR（本文配准方法）
-tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr bias_set:=target_matrix bias_id:=B11
-# WGRA-only：只做轴向接触探测，建立接触后直接WGRA，不探索、不配准
-tools/start_contact_manifold_task.sh experiment_variant:=wgra_only bias_set:=target_matrix bias_id:=B11
-# RN-CMR + WGRA（本文完整方法；运行时变体名沿用nr_cmr_wgc）
-tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr_wgc bias_set:=target_matrix bias_id:=B11
-
 # 真实相机误差验证：算法与控制参数不变，只切换误差生成模型
-tools/start_contact_manifold_task.sh experiment_variant:=symmetric_cmr bias_set:=camera_conjugated bias_id:=B11
-tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr bias_set:=camera_conjugated bias_id:=B11
-tools/start_contact_manifold_task.sh experiment_variant:=wgra_only bias_set:=camera_conjugated bias_id:=B11
-tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr_wgc bias_set:=camera_conjugated bias_id:=B11
+tools/run_experiment.sh experiment_variant:=benchmark bias_set:=camera_conjugated bias_id:=B11
+tools/run_experiment.sh experiment_variant:=nr_cmr bias_set:=camera_conjugated bias_id:=B11
+tools/run_experiment.sh experiment_variant:=wgra_only bias_set:=camera_conjugated bias_id:=B11
+tools/run_experiment.sh experiment_variant:=nr_cmr_wgc bias_set:=camera_conjugated bias_id:=B11
 
-# 矩阵实验：每条命令对应一个完整 B00--B12 批次
+# 终端4：矩阵实验：每条命令对应一个完整 B00--B12 批次
 tools/run_target_matrix.sh experiment_variant:=benchmark
 tools/run_target_matrix.sh experiment_variant:=nr_cmr
 tools/run_target_matrix.sh experiment_variant:=wgra_only
 tools/run_target_matrix.sh experiment_variant:=nr_cmr_wgc
 # 中断或失败后，从指定工况开始建立一个新的续跑批次
-tools/run_target_matrix.sh experiment_variant:=nr_cmr start_bias:=B07
+tools/run_target_matrix.sh experiment_variant:=nr_cmr_wgc start_bias:=B07
 # 上真机前只检查参数与工况顺序，不启动任何节点
 tools/run_target_matrix.sh experiment_variant:=nr_cmr_wgc dry_run:=true
 ```
+
+* Compliance：接触后直接公共捕获，不探索、不配准
+* RN-CMR（本文配准方法）
+* WGRA-only：只做轴向接触探测，建立接触后直接WGRA，不探索、不配准
+* RN-CMR + WGRA（本文完整方法；运行时变体名沿用nr_cmr_wgc）
 
 实验结果绘图分析 宿主机执行：
 ```bash
@@ -194,3 +193,5 @@ tools/reset_home.sh
 - [末端六维力传感器标定](docs/ft_sensor_calibration.md)
 - [Remote SSH 与 Dev Container](docs/remote_ssh_devcontainer.md)
 - [坐标系与符号约定](docs/notation.md)
+
+误差评价保留attachment示教/控制TCP，通过本轮保存的attachment-to-male外参转换到与仿真father_dock31_frame对应的接口原点。旧记录若没有明确保存该评价约定和外参，不自动按当前标定重算。

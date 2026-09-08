@@ -16,11 +16,12 @@ import subprocess
 import sys
 import threading
 import time
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import interface_metrics
 
 
 VALID_VARIANTS = {
     "benchmark",
-    "symmetric_cmr",
     "nr_cmr",
     "wgra_only",
     "nr_cmr_wgc",
@@ -56,7 +57,7 @@ def parse_arguments(arguments):
         "start_bias": "B00",
         "end_bias": "B12",
         "trial_timeout": "150",
-        "post_terminal_duration": "2.0",
+        "post_terminal_duration": "2.2",
         "inter_trial_delay": "2.0",
         "batch_output_root": str(DEFAULT_OUTPUT_ROOT),
         "confirm": "true",
@@ -78,7 +79,7 @@ def parse_arguments(arguments):
     variant = values["experiment_variant"]
     if variant not in VALID_VARIANTS:
         raise ValueError(
-            "experiment_variant 必须是 benchmark、symmetric_cmr、"
+            "experiment_variant 必须是 benchmark、"
             "nr_cmr、wgra_only 或 nr_cmr_wgc"
         )
     if values["start_bias"] not in BIAS_IDS or values["end_bias"] not in BIAS_IDS:
@@ -93,8 +94,8 @@ def parse_arguments(arguments):
     inter_trial_delay = float(values["inter_trial_delay"])
     if not 30.0 <= trial_timeout <= 600.0:
         raise ValueError("trial_timeout 必须在 30--600 s")
-    if not 0.5 <= post_terminal_duration <= 10.0:
-        raise ValueError("post_terminal_duration 必须在 0.5--10 s")
+    if not 2.2 <= post_terminal_duration <= 10.0:
+        raise ValueError("post_terminal_duration 必须在 2.2--10 s（覆盖固定 10--12 s 评价窗）")
     if not 1.0 <= inter_trial_delay <= 30.0:
         raise ValueError("inter_trial_delay 必须在 1--30 s")
     output_root = Path(values["batch_output_root"])
@@ -390,7 +391,7 @@ def validate_run_files(run_directory, variant):
         "desired_trajectory.csv",
         "metadata.yaml",
     }
-    if variant != "benchmark":
+    if variant in VALID_VARIANTS:
         common.update(
             {
                 "online_contact_points_metadata.yaml",
@@ -414,7 +415,7 @@ def validate_run_files(run_directory, variant):
 
     header_only_allowed = (
         {"online_spiral_contact_data.csv", "registration_used_observations.csv"}
-        if variant == "wgra_only"
+        if variant in {"benchmark", "wgra_only"}
         else set()
     )
     problems = sorted(
@@ -426,7 +427,7 @@ def validate_run_files(run_directory, variant):
             else has_payload(run_directory / name)
         )
     )
-    if variant == "benchmark" or problems:
+    if problems:
         return problems
 
     try:
@@ -434,11 +435,19 @@ def validate_run_files(run_directory, variant):
             newline="", encoding="utf-8"
         ) as stream:
             events = list(csv.DictReader(stream))
+        if variant in {"benchmark", "wgra_only"} and any(
+            r.get("task_phase") in {"explore", "register"}
+            or r.get("registration_backend") != "none"
+            or int(r.get("raw_observations", "0")) != 0
+            or r.get("registration_completed") == "1"
+            for r in events
+        ):
+            problems.append("task_events.csv(direct_capture_used_registration)")
         hold_events = [
             row for row in events
             if row.get("task_phase") == "hold"
             and (
-                variant == "wgra_only"
+                variant in {"benchmark", "wgra_only"}
                 or row.get("registration_completed") == "1"
             )
         ]
@@ -452,6 +461,15 @@ def validate_run_files(run_directory, variant):
             actual_rows = list(csv.DictReader(stream))
         if not actual_rows or float(actual_rows[-1]["t"]) + 1e-6 < hold_time:
             problems.append("actual_trajectory.csv(does_not_reach_hold)")
+        capture_events = [r for r in events if r.get("task_phase") in {"direct_insert", "wrench_guide"}]
+        if not capture_events or not actual_rows:
+            problems.append("task_events.csv(missing_capture_start)")
+        else:
+            capture_start = float(capture_events[0]["t"])
+            if abs(float(hold_events[0]["t"]) - capture_start - 10.0) > 0.15:
+                problems.append("task_events.csv(capture_deadline_mismatch)")
+            if float(actual_rows[-1]["t"]) < capture_start + 12.0 - 1e-6:
+                problems.append("actual_trajectory.csv(incomplete_fixed_evaluation_window)")
     except (KeyError, OSError, TypeError, ValueError):
         problems.append("run_data(invalid_completion_evidence)")
     return problems
@@ -509,7 +527,10 @@ def rotation_error(first, second):
     return math.acos(cosine)
 
 
-def final_pose_rms(run_directory, duration=1.0):
+def final_pose_rms(run_directory):
+    metadata = read_flat_yaml(run_directory / "online_contact_points_metadata.yaml")
+    if metadata.get("capture_protocol") != "fixed_10s_execute_2s_hold_v1":
+        return None, None
     aligned_path = run_directory / "aligned_attachment_pose.csv"
     actual_path = run_directory / "actual_trajectory.csv"
     if not aligned_path.is_file() or not actual_path.is_file():
@@ -520,26 +541,47 @@ def final_pose_rms(run_directory, duration=1.0):
         actual_rows = list(csv.DictReader(stream))
     if not aligned_rows or not actual_rows:
         return None, None
+    try:
+        offset, interface_rotation = interface_metrics.load_interface(run_directory)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None, None
     target = aligned_rows[-1]
     target_position = tuple(float(target[axis]) for axis in ("x", "y", "z"))
     target_rotation = rotation_from_quaternion(
         float(target["qx"]), float(target["qy"]),
         float(target["qz"]), float(target["qw"]),
     )
-    final_time = float(actual_rows[-1]["t"])
-    window = [row for row in actual_rows if float(row["t"]) >= final_time - duration]
-    if not window:
+    target_position = interface_metrics.point(target_position, target_rotation, offset)
+    # Score the fixed capture-relative window, never an arbitrary recording tail.
+    event_path = run_directory / "task_events.csv"
+    if not event_path.is_file():
+        return None, None
+    with event_path.open(newline="", encoding="utf-8") as stream:
+        events = list(csv.DictReader(stream))
+    capture = [float(r["t"]) for r in events
+               if r.get("task_phase") in {"direct_insert", "wrench_guide"}]
+    if not capture:
+        return None, None
+    start_time = capture[0] + 10.0
+    end_time = capture[0] + 12.0
+    if float(actual_rows[-1]["t"]) < end_time - 1e-6:
+        return None, None
+    window = [r for r in actual_rows if start_time - 1e-6 <= float(r["t"]) <= end_time + 1e-6]
+    if (len(window) < 2 or float(window[0]["t"]) > start_time + 0.025
+            or float(window[-1]["t"]) < end_time - 0.025
+            or any(not 0.0 < float(b["t"]) - float(a["t"]) <= 0.025
+                   for a, b in zip(window, window[1:]))):
         return None, None
     squared_position = []
     squared_rotation = []
     for row in window:
         position = tuple(float(row[axis]) for axis in ("x", "y", "z"))
-        squared_position.append(
-            sum((value - reference) ** 2 for value, reference in zip(position, target_position))
-        )
         actual_rotation = rotation_from_rpy(
             float(row["roll"]), float(row["pitch"]), float(row["yaw"])
         )
+        position = interface_metrics.point(position, actual_rotation, offset)
+        squared_position.append(sum((v-t)**2 for v,t in zip(position,target_position)))
+        # Same fixed right rotation leaves the geodesic angle unchanged.
         angle = rotation_error(target_rotation, actual_rotation)
         squared_rotation.append(angle * angle)
     position_rms_mm = 1000.0 * math.sqrt(sum(squared_position) / len(window))
@@ -605,8 +647,8 @@ def write_summary(batch, manifest_rows):
         "registration_compute_time_s",
         "registration_quality_sufficient",
         "registration_correction_applied",
-        "final_position_rms_last_1s_mm",
-        "final_rotation_rms_last_1s_deg",
+        "final_male_position_rms_capture_10_12s_mm",
+        "final_rotation_rms_capture_10_12s_deg",
         "maximum_force_norm_N",
         "run_directory",
     ]
@@ -628,7 +670,9 @@ def write_summary(batch, manifest_rows):
             and metadata.get("final_contact_established") is True
         )
         accuracy = (
-            position_rms is not None
+            manifest.get("status") == "completed"
+            and mechanical_completion
+            and position_rms is not None
             and rotation_rms is not None
             and position_rms <= 0.5
             and rotation_rms <= 0.5
@@ -675,8 +719,8 @@ def write_summary(batch, manifest_rows):
                     else "0" if "registration_correction_applied" in metadata
                     else ""
                 ),
-                "final_position_rms_last_1s_mm": format_number(position_rms),
-                "final_rotation_rms_last_1s_deg": format_number(rotation_rms),
+                "final_male_position_rms_capture_10_12s_mm": format_number(position_rms),
+                "final_rotation_rms_capture_10_12s_deg": format_number(rotation_rms),
                 "maximum_force_norm_N": format_number(max_force),
                 "run_directory": run_directory_text,
             }
@@ -703,21 +747,13 @@ def write_batch_status(batch, state, manifest_rows, detail=""):
 
 
 def run_command(variant, bias_id, runs_root, log_stream):
-    if variant == "benchmark":
-        command = [
-            str(SCRIPT_DIRECTORY / "start_benchmark.sh"),
-            "bias_set:=target_matrix",
-            f"bias_id:={bias_id}",
-            f"recording_output_root:={runs_root}",
-        ]
-    else:
-        command = [
-            str(SCRIPT_DIRECTORY / "start_contact_manifold_task.sh"),
-            f"experiment_variant:={variant}",
-            "bias_set:=target_matrix",
-            f"bias_id:={bias_id}",
-            f"recording_output_root:={runs_root}",
-        ]
+    command = [
+        str(SCRIPT_DIRECTORY / "run_experiment.sh"),
+        f"experiment_variant:={variant}",
+        "bias_set:=target_matrix",
+        f"bias_id:={bias_id}",
+        f"recording_output_root:={runs_root}",
+    ]
     return subprocess.Popen(
         command,
         cwd=str(WORKSPACE),
@@ -838,7 +874,7 @@ def main():
                         detail = "用户中断"
                         exit_code, forced_shutdown = stop_process(process, cancel=True)
                         break
-                    if options["variant"] != "benchmark" and snapshot["terminal_phase"]:
+                    if snapshot["terminal_phase"]:
                         terminal_phase = snapshot["terminal_phase"]
                         status = "completed" if terminal_phase == "hold" else "failed"
                         if terminal_phase == "failed":
@@ -851,13 +887,9 @@ def main():
                     process_status = process.poll()
                     if process_status is not None:
                         exit_code = process_status
-                        if options["variant"] == "benchmark" and process_status == 0:
-                            status = "completed"
-                            terminal_phase = "recorded"
-                        else:
-                            status = "process_error"
-                            detail = f"实验进程在终态前退出（{process_status}）"
-                            publish_cancel()
+                        status = "process_error"
+                        detail = f"实验进程在终态前退出（{process_status}）"
+                        publish_cancel()
                         break
                     if time.monotonic() - started_monotonic >= options["trial_timeout"]:
                         status = "timeout"

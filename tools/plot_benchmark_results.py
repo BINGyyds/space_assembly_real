@@ -274,7 +274,22 @@ def transpose_matrix_vector(matrix, vector):
     )
 
 
-def target_deviations(actual_rows, target):
+def target_deviations(actual_rows, target, interface=None):
+    if interface is not None:
+        import interface_metrics
+        offset, fixed_rotation = interface
+        target = dict(target)
+        rotation = quaternion_matrix(target['quaternion'])
+        target['position'] = interface_metrics.point(target['position'], rotation, offset)
+        target['quaternion'] = interface_metrics.quaternion(interface_metrics.multiply(rotation, fixed_rotation))
+        converted=[]
+        for source in actual_rows:
+            row=dict(source)
+            rotation=quaternion_matrix(rpy_quaternion(row['roll'],row['pitch'],row['yaw']))
+            p=interface_metrics.point(tuple(row[k] for k in ('x','y','z')),rotation,offset)
+            angles=quaternion_rpy(interface_metrics.quaternion(interface_metrics.multiply(rotation,fixed_rotation)))
+            row.update(zip(('x','y','z'),p));row.update(zip(('roll','pitch','yaw'),angles));converted.append(row)
+        actual_rows=converted
     target_rotation = quaternion_matrix(target["quaternion"])
     target_inverse_quaternion = quaternion_conjugate(target["quaternion"])
     deviations = []
@@ -356,6 +371,7 @@ def write_summary(summary, run_dir, analysis_dir, target):
     lines = [
         f"run_dir: {run_dir}",
         f"aligned_attachment_frame: {target['frame_id']}",
+        f"evaluation_origin: {target.get('evaluation_origin', 'attachment')}",
         f"samples: {summary['samples']}",
         f"duration: {summary['duration_s']:.3f} s",
         f"translation deviation RMS: {summary['translation_deviation_rms_mm']:.3f} mm",
@@ -507,7 +523,10 @@ def main(argv):
         aligned_pose_path = run_dir / "ground_truth_target.csv"
     target = read_target(aligned_pose_path)
     wrench_rows = read_wrench(run_dir / "contact_wrench.csv")
-    deviations = target_deviations(actual_rows, target)
+    import interface_metrics
+    interface = interface_metrics.load_interface(run_dir)
+    deviations = target_deviations(actual_rows, target, interface)
+    target['evaluation_origin'] = 'male_interface'
     summary = summarize(deviations, wrench_rows)
     text_path, csv_path = write_summary(summary, run_dir, analysis_dir, target)
 

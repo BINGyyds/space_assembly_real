@@ -53,7 +53,9 @@ WrenchReferenceGenerator::WrenchReferenceGenerator(WrenchReferenceConfig config)
       !std::isfinite(config_.max_axial_offset) ||
       config_.max_axial_offset <= 0.0 ||
       !std::isfinite(config_.motion_duration) ||
-      config_.motion_duration <= 0.0) {
+      config_.motion_duration <= 0.0 ||
+      !std::isfinite(config_.capture_duration) ||
+      config_.capture_duration < config_.motion_duration) {
     throw std::runtime_error("wrench reference config is invalid");
   }
 }
@@ -78,6 +80,7 @@ void WrenchReferenceGenerator::reset(
   axial_force_at_contact_ = 0.0;
   wrench_rotation_offset_.setIdentity();
   motion_elapsed_ = 0.0;
+  capture_elapsed_ = 0.0;
   axial_contact_established_ = false;
   initialized_ = true;
 }
@@ -95,6 +98,16 @@ WrenchReferenceSample WrenchReferenceGenerator::update(
       !std::isfinite(axial_contact_elapsed) || axial_contact_elapsed < 0.0) {
     throw std::runtime_error("wrench reference update input is invalid");
   }
+
+  if (capture_elapsed_ >= config_.capture_duration) {
+    WrenchReferenceSample held;
+    held.transform_base_reference_male = transform_base_female_ * transform_female_reference_male_;
+    held.motion_finished = true;
+    return held;
+  }
+  wrench_integration_dt = std::min(wrench_integration_dt,
+      std::max(0.0, config_.capture_duration - capture_elapsed_));
+  capture_elapsed_ = std::clamp(motion_elapsed, 0.0, config_.capture_duration);
 
   if (axial_contact_established && !axial_contact_established_) {
     if (!wrench_valid) {
@@ -192,11 +205,7 @@ WrenchReferenceSample WrenchReferenceGenerator::update(
         reference_dt;
   }
   sample.residual_wrench_reference_male = residual;
-  sample.motion_finished =
-      motion_elapsed_ >= config_.motion_duration &&
-      (!axial_contact_established_ ||
-       axial_contact_elapsed >= config_.axial_force_activation_duration +
-                                    config_.axial_force_hold_duration);
+  sample.motion_finished = capture_elapsed_ >= config_.capture_duration;
   return sample;
 }
 

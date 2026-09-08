@@ -34,6 +34,8 @@ struct WrenchReferenceConfig {
   double max_axial_speed = 0.0005;
   double max_axial_offset = 0.002;
   double motion_duration = 5.0;
+  // Fixed execution deadline; nominal motion and axial readiness cannot extend it.
+  double capture_duration = 10.0;
 };
 
 struct WrenchReferenceSample {
@@ -81,6 +83,7 @@ private:
   double axial_force_at_contact_ = 0.0;
   Eigen::Matrix3d wrench_rotation_offset_ = Eigen::Matrix3d::Identity();
   double motion_elapsed_ = 0.0;
+  double capture_elapsed_ = 0.0;
   bool axial_contact_established_ = false;
   bool initialized_ = false;
 };

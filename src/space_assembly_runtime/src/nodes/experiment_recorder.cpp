@@ -1,3 +1,4 @@
+#include <space_assembly_common/config_snapshot.h>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -101,6 +102,7 @@ public:
         robot_profile_(loadRobotProfile(private_node_handle_)) {
     loadParameters();
     openRunDirectory();
+    space_assembly_common::saveLoadedConfig(output_directory_);
     writeHeaders();
 
     ros::NodeHandle public_node_handle(interface_namespace_);
@@ -438,6 +440,12 @@ private:
     if (collect_contact_manifold_) {
       offline_stream_.open(output_directory_ + "/offline_data.csv",
                            std::ios::out | std::ios::trunc);
+    }
+    if (collect_contact_manifold_) {
+      contact_detail_stream_.open(output_directory_ + "/offline_contact_samples.csv");
+      if (!contact_detail_stream_) throw std::runtime_error("Cannot open contact detail record");
+      contact_detail_stream_ << "index,episode,source_sec,source_nsec,source_frame_number,pose_sec,pose_nsec,force_norm,fx,fy,fz,nx,ny,nz,xi_x,xi_y,xi_z,xi_rx,xi_ry,xi_rz\n";
+      contact_detail_stream_ << std::setprecision(17);
     }
     metadata_stream_.open(output_directory_ + "/metadata.yaml",
                           std::ios::out | std::ios::trunc);
@@ -976,6 +984,7 @@ private:
       return;
     }
     offline_stream_.flush();
+    contact_detail_stream_.flush();
     offline_stream_dirty_ = false;
     offline_rows_since_flush_ = 0U;
     last_offline_flush_steady_seconds_ = steady_now_seconds;
@@ -1134,6 +1143,18 @@ private:
       offline_stream_ << ',' << coordinates[index];
     }
     offline_stream_ << '\n';
+    const auto &timing = collection_profile_timings_.at(active_trajectory_.trajectory_id);
+    const double elapsed = (sample.contact_source_stamp - active_trajectory_.header.stamp).toSec();
+    const std::size_t episode = static_cast<std::size_t>(std::floor(
+        std::max(0.0, elapsed - timing.entry_duration) / timing.episodeDuration())) +
+        (active_trajectory_.sequence_size > 0U ? active_trajectory_.sequence_index : 0U);
+    contact_detail_stream_ << contact_sample_counter_.acceptedCount() - 1U << ',' << episode
+        << ',' << sample.contact_source_stamp.sec << ',' << sample.contact_source_stamp.nsec
+        << ',' << sample.contact_source_frame_number << ',' << sample.robot_pose_source_stamp.sec
+        << ',' << sample.robot_pose_source_stamp.nsec << ',' << sample.detection_force_norm;
+    recording::writeWrenchColumns(contact_detail_stream_, sample.wrench);
+    for (Eigen::Index axis = 0; axis < coordinates.size(); ++axis) contact_detail_stream_ << ',' << coordinates[axis];
+    contact_detail_stream_ << '\n';
     offline_stream_dirty_ = true;
     ++offline_rows_since_flush_;
     if (contact_sample_counter_.targetReached()) {
@@ -1256,6 +1277,7 @@ private:
 
   std::ofstream robot_stream_;
   std::ofstream offline_stream_;
+  std::ofstream contact_detail_stream_;
   std::ofstream metadata_stream_;
   bool offline_stream_dirty_{false};
   std::size_t offline_rows_since_flush_{0U};

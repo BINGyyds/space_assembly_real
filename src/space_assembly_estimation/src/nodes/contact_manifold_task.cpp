@@ -48,6 +48,7 @@ constexpr double kMaxWrenchUpdateInterval = 0.1;
 constexpr double kMaxFreshStateAge = 0.1;
 
 enum class ExperimentVariant {
+  kCompliance,
   kSymmetricCmr,
   kNrCmr,
   kWgraOnly,
@@ -57,8 +58,11 @@ enum class PostRegistrationPolicy { kDirectInsert, kWrenchGuided };
 enum class RegistrationBackend { kSymmetricCmr, kLocalNormal };
 
 ExperimentVariant parseExperimentVariant(const std::string &name) {
+  if (name == "benchmark") {
+    return ExperimentVariant::kCompliance;
+  }
   if (name == "symmetric_cmr") {
-    return ExperimentVariant::kSymmetricCmr;
+    throw std::runtime_error("Symmetric CMR is an offline replay baseline; use nr_cmr observations");
   }
   if (name == "nr_cmr") {
     return ExperimentVariant::kNrCmr;
@@ -70,12 +74,14 @@ ExperimentVariant parseExperimentVariant(const std::string &name) {
     return ExperimentVariant::kNrCmrWgc;
   }
   throw std::runtime_error(
-      "experiment_variant must be symmetric_cmr, nr_cmr, wgra_only, or "
+      "experiment_variant must be benchmark, nr_cmr, wgra_only, or "
       "nr_cmr_wgc");
 }
 
 std::string experimentVariantName(ExperimentVariant variant) {
   switch (variant) {
+  case ExperimentVariant::kCompliance:
+    return "benchmark";
   case ExperimentVariant::kSymmetricCmr:
     return "symmetric_cmr";
   case ExperimentVariant::kNrCmr:
@@ -104,11 +110,13 @@ postRegistrationPolicyFor(ExperimentVariant variant) {
 }
 
 constexpr bool appliesRegistrationCorrection(ExperimentVariant variant) {
-  return variant != ExperimentVariant::kWgraOnly;
+  return variant != ExperimentVariant::kWgraOnly &&
+         variant != ExperimentVariant::kCompliance;
 }
 
 constexpr bool bypassesExplorationAndRegistration(ExperimentVariant variant) {
-  return variant == ExperimentVariant::kWgraOnly;
+  return variant == ExperimentVariant::kWgraOnly ||
+         variant == ExperimentVariant::kCompliance;
 }
 
 static_assert(
@@ -122,6 +130,10 @@ static_assert(postRegistrationPolicyFor(ExperimentVariant::kNrCmrWgc) ==
 static_assert(postRegistrationPolicyFor(ExperimentVariant::kWgraOnly) ==
                   PostRegistrationPolicy::kWrenchGuided,
               "the WGRA-only ablation must retain wrench guidance");
+static_assert(bypassesExplorationAndRegistration(ExperimentVariant::kCompliance) &&
+                  !appliesRegistrationCorrection(ExperimentVariant::kCompliance) &&
+                  postRegistrationPolicyFor(ExperimentVariant::kCompliance) == PostRegistrationPolicy::kDirectInsert,
+              "Compliance must directly capture with only the shared axial policy");
 
 std::string postRegistrationPolicyName(PostRegistrationPolicy policy) {
   return policy == PostRegistrationPolicy::kWrenchGuided ? "wrench_guided"
@@ -263,6 +275,9 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   common_node.param("insertion_duration", config.direct_insertion_duration,
                     config.direct_insertion_duration);
   config.wrench_reference.motion_duration = config.direct_insertion_duration;
+  common_node.param("capture_execution_duration",
+                    config.wrench_reference.capture_duration,
+                    config.wrench_reference.capture_duration);
   const ros::NodeHandle planner_node(experiment_root, "trajectory/planner");
   planner_node.param("trajectory_start_delay", config.trajectory_start_delay,
                      config.trajectory_start_delay);
@@ -659,6 +674,8 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
       !std::isfinite(config.wrench_reference.max_axial_offset) ||
       config.wrench_reference.max_axial_offset <= 0.0 ||
       config.wrench_reference.motion_duration <= 0.0 ||
+      !std::isfinite(config.wrench_reference.capture_duration) ||
+      std::abs(config.wrench_reference.capture_duration - 10.0) > 1e-9 ||
       config.direct_insertion_duration <= 0.0 ||
       config.correction.alpha <= 0.0 || config.correction.alpha > 1.0 ||
       config.correction.max_translation < 0.0 ||
@@ -1101,9 +1118,10 @@ private:
     if (phase_ == Phase::kContactProbe) {
       appendOnlineContactPoint(*message, false);
       ROS_INFO_STREAM(
-          "contact_manifold_task: WGRA-only established contact; starting "
-          "WGRA directly without exploration or registration");
-      startFinalContactReference(Phase::kGuide);
+          "contact_manifold_task: Direct-capture system established contact; starting "
+          "capture directly without exploration or registration");
+      startFinalContactReference(usesWrenchGuidance(config_.post_registration_policy)
+                                     ? Phase::kGuide : Phase::kDirectInsert);
       return;
     }
     if (phase_ == Phase::kRegister || phase_ == Phase::kDirectInsert ||
@@ -1567,10 +1585,12 @@ private:
         wrench_integration_dt, motion_elapsed, wrench_reference_male,
         wrench_fresh, final_axial_contact_established_, axial_contact_elapsed);
     if (last_reference_sample_.motion_finished) {
-      if (!final_axial_contact_established_) {
+      if (!final_axial_contact_established_ ||
+          axial_contact_elapsed < config_.wrench_reference.axial_force_activation_duration +
+                                      config_.wrench_reference.axial_force_hold_duration) {
         ROS_ERROR_STREAM(
-            "contact_manifold_task: no axial contact captured within "
-            << config_.direct_insertion_duration
+            "contact_manifold_task: axial capture/ramp/hold incomplete at fixed deadline "
+            << config_.wrench_reference.capture_duration
             << " s; stopping final contact action");
         setPhase(Phase::kFailed);
         publishInactiveReference(true);
@@ -1659,7 +1679,16 @@ private:
       std::remove(temporary_path.c_str());
       return false;
     }
-    return true;
+    std::ofstream sources(path + ".sources.csv");
+    sources << "index,source_sec,source_nsec,source_frame_number,pose_sec,pose_nsec\n";
+    for (std::size_t i = 0; i < points.size(); ++i) {
+      const auto &p = points[i];
+      sources << i << ',' << p.source_stamp.sec << ',' << p.source_stamp.nsec << ','
+              << p.source_frame_number << ',' << p.robot_pose_source_stamp.sec << ','
+              << p.robot_pose_source_stamp.nsec << '\n';
+    }
+    sources.close();
+    return static_cast<bool>(sources);
   }
 
   bool writeRegistrationObservationCsv(
@@ -1737,7 +1766,9 @@ private:
               "unique_source_and_robot_pose\n";
     stream << "followup_phases: ";
     if (bypassesExplorationAndRegistration(config_.experiment_variant)) {
-      stream << "[contact_probe, wrench_guide, hold]\n";
+      stream << (usesWrenchGuidance(config_.post_registration_policy)
+                     ? "[contact_probe, wrench_guide, hold]\n"
+                     : "[contact_probe, direct_insert, hold]\n");
     } else if (usesWrenchGuidance(config_.post_registration_policy)) {
       stream << "[register, wrench_guide, hold]\n";
     } else {
@@ -1847,6 +1878,10 @@ private:
                    ? 0.0
                    : config_.post_observation_wait_duration)
            << '\n';
+    stream << "capture_protocol: fixed_10s_execute_2s_hold_v1\n";
+    stream << "capture_execution_duration: " << config_.wrench_reference.capture_duration << '\n';
+    stream << "capture_hold_duration: 2\n";
+    stream << "capture_evaluation_window: [10, 12]\n";
     stream << "followup_motion_duration: " << config_.direct_insertion_duration
            << '\n';
     stream << "final_contact_target_force_z_attachment: "
