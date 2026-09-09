@@ -193,5 +193,3 @@ tools/reset_home.sh
 - [末端六维力传感器标定](docs/ft_sensor_calibration.md)
 - [Remote SSH 与 Dev Container](docs/remote_ssh_devcontainer.md)
 - [坐标系与符号约定](docs/notation.md)
-
-误差评价保留attachment示教/控制TCP，通过本轮保存的attachment-to-male外参转换到与仿真father_dock31_frame对应的接口原点。旧记录若没有明确保存该评价约定和外参，不自动按当前标定重算。

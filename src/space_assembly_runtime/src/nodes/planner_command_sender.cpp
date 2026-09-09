@@ -286,18 +286,28 @@ private:
   }
 
   bool waitForPlanner() {
+    const bool needs_trajectory =
+        spiral_episode_total_ > 0U && spiral_episodes_per_trajectory_ > 0U;
     const ros::Time deadline =
         ros::Time::now() + ros::Duration(planner_wait_timeout_);
     ros::Rate rate(10.0);
     while (ros::ok() && ros::Time::now() < deadline) {
       ros::spinOnce();
-      if (command_publisher_.getNumSubscribers() > 0) {
+      // Command and feedback connections complete independently in ROS.
+      // Establish feedback before publishing the first non-latched trajectory.
+      if (command_publisher_.getNumSubscribers() > 0 &&
+          status_subscriber_.getNumPublishers() > 0 &&
+          (!needs_trajectory || trajectory_subscriber_.getNumPublishers() > 0)) {
         return true;
       }
       rate.sleep();
     }
     ROS_ERROR_STREAM(
-        "planner_command_sender: planner command subscriber unavailable");
+        "planner_command_sender: timeout waiting for planner connections; "
+        "command subscribers=" << command_publisher_.getNumSubscribers()
+        << ", status publishers=" << status_subscriber_.getNumPublishers()
+        << ", trajectory publishers=" << trajectory_subscriber_.getNumPublishers()
+        << ", trajectory connection required=" << needs_trajectory);
     return false;
   }
 
