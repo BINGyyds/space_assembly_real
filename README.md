@@ -35,23 +35,21 @@ Franka Panda 真机实验仓库，基于 ROS1 Noetic，包含关节位置导纳�
 
 ## Build
 
-构建docker容器
+首次创建 `.env` 并确认机器人地址、安装编号；已有文件保持原配置。然后构建镜像、创建容器：
 
 ```bash
-cp .env.example .env
+cp -n .env.example .env
 docker compose build
-docker compose up -d
+docker compose up -d --force-recreate
 ```
-
-进入容器编译
 
 ```bash
 docker exec -it space_assembly_real_dev bash
 catkin config --cmake-args -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 catkin build
+source devel/setup.bash
+"$CONTACT_FIELD_PYTHON" tools/check_contact_field_runtime.py
 ```
-
-修改 `.msg` 或 `.srv` 后需要执行一次 `catkin clean -y`，避免旧消息 MD5 残留。
 
 ## FT Sensor Calibration
 
@@ -140,6 +138,13 @@ tools/run_offline_collection.sh --run-id offline_collection_001
 
 ## Experiment
 
+| 变体 | 接触后的探索 | 位姿配准 | 捕获方法与锚点 |
+| --- | --- | --- | --- |
+| `compliance` | 无 | 无 | 公共轴向柔顺捕获，保持视觉先验 |
+| `pcf_compliance` | 有 | PCF，K60 | 公共轴向柔顺捕获，采用 PCF 修正目标 |
+| `rac_only` | 有，与完整方法同轨迹 | **不调用配准求解器** | RAC，锚定原始视觉先验 |
+| `pcf_rac` | 有 | PCF，K60 | RAC，锚定 PCF 修正目标 |
+
 ```bash
 # 终端 1：启动 franka_control、设置末端负载并发布硬件 ready
 tools/start_hardware.sh
@@ -150,30 +155,29 @@ tools/start_ft_contact_publisher.sh
 # 终端 3：启动导纳控制器和 Cartesian planner
 tools/start_control_stack.sh admittance_algorithm:=se3
 
-# 终端4：单次实验；每轮只执行下面一个正式变体
-# 真实相机误差验证：算法与控制参数不变，只切换误差生成模型
-tools/run_experiment.sh experiment_variant:=benchmark bias_set:=camera_conjugated bias_id:=B11
-tools/run_experiment.sh experiment_variant:=nr_cmr bias_set:=camera_conjugated bias_id:=B11
-tools/run_experiment.sh experiment_variant:=wgra_only bias_set:=camera_conjugated bias_id:=B11
-tools/run_experiment.sh experiment_variant:=nr_cmr_wgc bias_set:=camera_conjugated bias_id:=B11
+# 终端 4：先完成上面的运行环境检查；下面每轮只执行一个变体。
 
-# 终端4：矩阵实验：每条命令对应一个完整 B00--B12 批次
-tools/run_target_matrix.sh experiment_variant:=benchmark
-tools/run_target_matrix.sh experiment_variant:=nr_cmr
-tools/run_target_matrix.sh experiment_variant:=wgra_only
-tools/run_target_matrix.sh experiment_variant:=nr_cmr_wgc
-# 中断或失败后，从指定工况开始建立一个新的续跑批次
-tools/run_target_matrix.sh experiment_variant:=nr_cmr_wgc start_bias:=B07
-# 上真机前只检查参数与工况顺序，不启动任何节点
-tools/run_target_matrix.sh experiment_variant:=nr_cmr_wgc dry_run:=true
+# 单次相机误差验证
+tools/run_experiment.sh experiment_variant:=compliance bias_set:=camera_conjugated bias_id:=B11
+tools/run_experiment.sh experiment_variant:=pcf_compliance bias_set:=camera_conjugated bias_id:=B11
+tools/run_experiment.sh experiment_variant:=rac_only bias_set:=camera_conjugated bias_id:=B11
+tools/run_experiment.sh experiment_variant:=pcf_rac bias_set:=camera_conjugated bias_id:=B11
+
+# 矩阵实验：每条命令对应一个完整 B00--B12 批次。(续跑时在对应矩阵命令后加 start_bias:=B07，会建立新的续跑批次。)
+tools/run_target_matrix.sh experiment_variant:=compliance
+tools/run_target_matrix.sh experiment_variant:=pcf_compliance
+tools/run_target_matrix.sh experiment_variant:=rac_only
+tools/run_target_matrix.sh experiment_variant:=pcf_rac
+
+# 只检查参数和工况顺序，不启动节点。
+tools/run_target_matrix.sh experiment_variant:=pcf_rac dry_run:=true
+
 ```
 
-* Compliance：接触后直接公共捕获，不探索、不配准
-* RN-CMR（本文配准方法）
-* WGRA-only：只做轴向接触探测，建立接触后直接WGRA，不探索、不配准
-* RN-CMR + WGRA（本文完整方法；运行时变体名沿用nr_cmr_wgc）
+真机 bias 表本轮保持原值。特别是相机 B11 仍为平移 `[2,-2,0] mm`、RPY `[0.5,-0.5,1]°`；论文仿真 Fig. 6 使用 yaw 2°，两者不能标成同一工况。离线采集入口及现有标定流程不变。
 
-实验结果绘图分析 宿主机执行：
+实验结果绘图分析，宿主机执行：
+
 ```bash
 conda activate sim_env
 python tools/plot_benchmark_results.py --show

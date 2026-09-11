@@ -11,7 +11,8 @@ bool active
 geometry_msgs/Pose reference_pose
 # reference_body_twist 表达在参考 attachment frame。
 geometry_msgs/Twist reference_body_twist
-# 仅用于记录：表达在参考 male frame 的限幅、死区后残余 wrench。
+# 仅用于记录，表达在参考 male frame。WGRA 为限幅、死区后的残余力；
+# registration_anchor 为该算法使用的完整带符号滤波力（旧死区/限幅之前）。
 geometry_msgs/Wrench residual_wrench_reference_male
 uint64 source_frame_number
 

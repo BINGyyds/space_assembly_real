@@ -1,0 +1,31 @@
+# Evaluate frozen single60 information AFTER the common C++ pose limiter.
+# This request supplies no observations; the token selects the exact Register
+# observation set. All matrices are explicit row-major. No covariance claim.
+string request_id
+string registration_request_id
+string observation_token
+string run_id
+string model_id
+string installation_id
+string coordinate_convention
+string target_definition
+string units
+string base_frame_id
+float64[16] applied_target_row_major
+---
+string request_id
+string registration_request_id
+string observation_token
+string run_id
+string model_id
+string installation_id
+string base_frame_id
+bool success
+string error
+float64[16] applied_target_row_major
+float64[36] information_target6_row_major
+string information_coordinates
+string information_units
+uint32 observations
+float64 processing_seconds
+string diagnostics_json

@@ -21,10 +21,10 @@ import interface_metrics
 
 
 VALID_VARIANTS = {
-    "benchmark",
-    "nr_cmr",
-    "wgra_only",
-    "nr_cmr_wgc",
+    "compliance",
+    "pcf_compliance",
+    "rac_only",
+    "pcf_rac",
 }
 BIAS_IDS = [f"B{index:02d}" for index in range(13)]
 NONTERMINAL_PHASES = {
@@ -62,6 +62,10 @@ def parse_arguments(arguments):
         "batch_output_root": str(DEFAULT_OUTPUT_ROOT),
         "confirm": "true",
         "dry_run": "false",
+        "contact_field_installation_id": os.environ.get("CONTACT_FIELD_INSTALLATION_ID", ""),
+        "contact_field_python": os.environ.get("CONTACT_FIELD_PYTHON", "/opt/contact_field_env/bin/python"),
+        "contact_field_backend_root": "",
+
     }
     allowed = set(values)
     seen = set()
@@ -79,8 +83,8 @@ def parse_arguments(arguments):
     variant = values["experiment_variant"]
     if variant not in VALID_VARIANTS:
         raise ValueError(
-            "experiment_variant 必须是 benchmark、"
-            "nr_cmr、wgra_only 或 nr_cmr_wgc"
+            "experiment_variant 必须是 compliance、"
+            "pcf_compliance、rac_only 或 pcf_rac"
         )
     if values["start_bias"] not in BIAS_IDS or values["end_bias"] not in BIAS_IDS:
         raise ValueError("start_bias/end_bias 只允许 B00--B12")
@@ -89,6 +93,17 @@ def parse_arguments(arguments):
     if start_index > end_index:
         raise ValueError("start_bias 不能晚于 end_bias")
 
+    field = variant != "compliance"
+    controller = "registration_anchor" if variant in {"rac_only","pcf_rac"} else "none"
+    if field and values["contact_field_installation_id"] != "hardware_20260909":
+        raise ValueError("当前冻结模型需明确contact_field_installation_id:=hardware_20260909")
+    research_arguments = []
+    if field:
+        research_arguments += ["contact_field_installation_id:=" + values["contact_field_installation_id"],
+            "contact_field_python:=" + values["contact_field_python"]]
+        if values["contact_field_backend_root"]:
+            research_arguments.append("contact_field_backend_root:=" + values["contact_field_backend_root"])
+    run_suffix = ""
     trial_timeout = float(values["trial_timeout"])
     post_terminal_duration = float(values["post_terminal_duration"])
     inter_trial_delay = float(values["inter_trial_delay"])
@@ -103,6 +118,11 @@ def parse_arguments(arguments):
         raise ValueError("batch_output_root 必须是绝对路径")
     return {
         "variant": variant,
+        "research_arguments": research_arguments,
+        "run_suffix": run_suffix,
+        "contact_field_k60": field,
+        "capture_controller": controller,
+
         "bias_ids": BIAS_IDS[start_index : end_index + 1],
         "trial_timeout": trial_timeout,
         "post_terminal_duration": post_terminal_duration,
@@ -138,7 +158,7 @@ def atomic_write_text(path, content):
 def create_batch_directory(options):
     root = options["output_root"]
     root.mkdir(parents=True, exist_ok=True)
-    base_name = f"{timestamp()}_{options['variant']}_target_matrix_batch"
+    base_name = f"{timestamp()}_{options['variant']}{options['run_suffix']}_target_matrix_batch"
     batch = root / base_name
     suffix = 1
     while batch.exists():
@@ -167,6 +187,8 @@ def create_batch_directory(options):
         "schema_version: 1",
         f"created_at: {json.dumps(iso_now())}",
         f"experiment_variant: {options['variant']}",
+        "research_arguments: " + json.dumps(options["research_arguments"]),
+        "capture_controller: " + options["capture_controller"],
         "bias_set: target_matrix",
         "bias_ids: [" + ", ".join(options["bias_ids"]) + "]",
         f"trial_timeout_s: {options['trial_timeout']}",
@@ -350,9 +372,9 @@ def stop_process(process, cancel):
             return process.wait(timeout=5.0), True
 
 
-def find_run_directory(runs_root, variant, bias_id, observed, earliest_mtime):
+def find_run_directory(runs_root, variant, bias_id, observed, earliest_mtime, run_suffix=""):
     run_id = f"{variant}_target_matrix_{bias_id}"
-    expected_suffix = "_" + run_id
+    expected_suffix = "_" + run_id + run_suffix
 
     def matches(path):
         try:
@@ -383,7 +405,7 @@ def find_run_directory(runs_root, variant, bias_id, observed, earliest_mtime):
     return max(candidates, key=lambda path: path.stat().st_mtime) if candidates else None
 
 
-def validate_run_files(run_directory, variant):
+def validate_run_files(run_directory, variant, options=None):
     common = {
         "actual_trajectory.csv",
         "aligned_attachment_pose.csv",
@@ -415,7 +437,7 @@ def validate_run_files(run_directory, variant):
 
     header_only_allowed = (
         {"online_spiral_contact_data.csv", "registration_used_observations.csv"}
-        if variant in {"benchmark", "wgra_only"}
+        if variant == "compliance"
         else set()
     )
     problems = sorted(
@@ -427,6 +449,17 @@ def validate_run_files(run_directory, variant):
             else has_payload(run_directory / name)
         )
     )
+    if options and options.get("contact_field_k60"):
+        md = read_flat_yaml(run_directory / "online_contact_points_metadata.yaml")
+        if md.get("registration_backend") != ("none_prior_information_k60" if variant == "rac_only" else "contact_field_k60"):
+            problems.append("online_contact_points_metadata.yaml(wrong_registration_backend)")
+        if md.get("capture_controller") != options["capture_controller"] and variant in {"rac_only", "pcf_rac"}:
+            problems.append("online_contact_points_metadata.yaml(wrong_capture_controller)")
+        if options["capture_controller"] == "registration_anchor":
+            if not has_payload(run_directory / "capture_anchor_steps.csv"):
+                problems.append("capture_anchor_steps.csv")
+            if str(md.get("capture_anchor_bound")).lower() != "true":
+                problems.append("online_contact_points_metadata.yaml(anchor_not_bound)")
     if problems:
         return problems
 
@@ -435,7 +468,7 @@ def validate_run_files(run_directory, variant):
             newline="", encoding="utf-8"
         ) as stream:
             events = list(csv.DictReader(stream))
-        if variant in {"benchmark", "wgra_only"} and any(
+        if variant == "compliance" and any(
             r.get("task_phase") in {"explore", "register"}
             or r.get("registration_backend") != "none"
             or int(r.get("raw_observations", "0")) != 0
@@ -443,18 +476,24 @@ def validate_run_files(run_directory, variant):
             for r in events
         ):
             problems.append("task_events.csv(direct_capture_used_registration)")
+        if variant == "rac_only" and any(
+            r.get("registration_completed") == "1" or r.get("registration_correction_applied") == "1"
+            or r.get("registration_backend") != "none_prior_information_k60" for r in events):
+            problems.append("task_events.csv(rac_only_performed_registration)")
+        if any(row.get("task_phase") == "failed" for row in events):
+            problems.append("task_events.csv(task_entered_failed)")
         hold_events = [
             row for row in events
             if row.get("task_phase") == "hold"
             and (
-                variant in {"benchmark", "wgra_only"}
+                variant in {"compliance", "rac_only"}
                 or row.get("registration_completed") == "1"
             )
         ]
         if not hold_events:
             problems.append("task_events.csv(no_completed_hold_event)")
             return problems
-        hold_time = float(hold_events[-1]["t"])
+        hold_time = float(hold_events[0]["t"])
         with (run_directory / "actual_trajectory.csv").open(
             newline="", encoding="utf-8"
         ) as stream:
@@ -566,26 +605,36 @@ def final_pose_rms(run_directory):
     end_time = capture[0] + 12.0
     if float(actual_rows[-1]["t"]) < end_time - 1e-6:
         return None, None
-    window = [r for r in actual_rows if start_time - 1e-6 <= float(r["t"]) <= end_time + 1e-6]
-    if (len(window) < 2 or float(window[0]["t"]) > start_time + 0.025
-            or float(window[-1]["t"]) < end_time - 0.025
-            or any(not 0.0 < float(b["t"]) - float(a["t"]) <= 0.025
-                   for a, b in zip(window, window[1:]))):
+    # Require samples bracketing both endpoints, with no duplicates or long gaps.
+    times = [float(r["t"]) for r in actual_rows]
+    if not all(math.isfinite(t) for t in times) or any(b <= a for a,b in zip(times,times[1:])):
         return None, None
-    squared_position = []
-    squared_rotation = []
+    import bisect
+    left = bisect.bisect_right(times,start_time)-1
+    right = bisect.bisect_left(times,end_time)
+    if left < 0 or right >= len(times):return None,None
+    window = actual_rows[left:right+1];ts=times[left:right+1]
+    if len(ts)<2 or any(b-a>0.025+1e-9 for a,b in zip(ts,ts[1:])):return None,None
+    position_errors=[];rotation_errors=[]
     for row in window:
         position = tuple(float(row[axis]) for axis in ("x", "y", "z"))
-        actual_rotation = rotation_from_rpy(
-            float(row["roll"]), float(row["pitch"]), float(row["yaw"])
-        )
-        position = interface_metrics.point(position, actual_rotation, offset)
-        squared_position.append(sum((v-t)**2 for v,t in zip(position,target_position)))
-        # Same fixed right rotation leaves the geodesic angle unchanged.
-        angle = rotation_error(target_rotation, actual_rotation)
-        squared_rotation.append(angle * angle)
-    position_rms_mm = 1000.0 * math.sqrt(sum(squared_position) / len(window))
-    rotation_rms_deg = math.degrees(math.sqrt(sum(squared_rotation) / len(window)))
+        actual_rotation = rotation_from_rpy(float(row["roll"]),float(row["pitch"]),float(row["yaw"]))
+        position = interface_metrics.point(position,actual_rotation,offset)
+        position_errors.append(math.sqrt(sum((v-t)**2 for v,t in zip(position,target_position))))
+        rotation_errors.append(rotation_error(target_rotation,actual_rotation))
+    def integral_rms(values):
+        if not all(math.isfinite(v) for v in values):return None
+        def at(t):
+            i=bisect.bisect_right(ts,t)-1
+            if i==len(ts)-1:return values[i]
+            f=(t-ts[i])/(ts[i+1]-ts[i]);return values[i]*(1-f)+values[i+1]*f
+        tt=[start_time]+[t for t in ts if start_time<t<end_time]+[end_time]
+        vv=[at(t) for t in tt]
+        integral=sum((b-a)*(x*x+y*y)/2. for a,b,x,y in zip(tt,tt[1:],vv,vv[1:]))
+        return math.sqrt(integral/2.)
+    p=integral_rms(position_errors);r=integral_rms(rotation_errors)
+    if p is None or r is None:return None,None
+    position_rms_mm=1000.*p;rotation_rms_deg=math.degrees(r)
     return position_rms_mm, rotation_rms_deg
 
 
@@ -633,6 +682,10 @@ def format_number(value, digits=6):
 def write_summary(batch, manifest_rows):
     fields = [
         "bias_id",
+        "experiment_variant",
+        "registration_backend",
+        "capture_controller",
+        "registration_executed",
         "process_status",
         "terminal_phase",
         "mechanical_completion",
@@ -645,6 +698,8 @@ def write_summary(batch, manifest_rows):
         "quality_observations",
         "inlier_observations",
         "registration_compute_time_s",
+        "capture_information_time_s",
+        "field_preparation_total_time_s",
         "registration_quality_sufficient",
         "registration_correction_applied",
         "final_male_position_rms_capture_10_12s_mm",
@@ -680,6 +735,10 @@ def write_summary(batch, manifest_rows):
         rows.append(
             {
                 "bias_id": manifest.get("bias_id", ""),
+                "experiment_variant": metadata.get("experiment_variant", ""),
+                "registration_backend": metadata.get("registration_backend", ""),
+                "capture_controller": metadata.get("capture_controller", ""),
+                "registration_executed": metadata.get("registration_executed", ""),
                 "process_status": manifest.get("status", ""),
                 "terminal_phase": manifest.get("terminal_phase", ""),
                 "mechanical_completion": (
@@ -706,9 +765,10 @@ def write_summary(batch, manifest_rows):
                 ),
                 "quality_observations": registration.get("quality_observations", ""),
                 "inlier_observations": registration.get("inlier_observations", ""),
-                "registration_compute_time_s": registration.get(
-                    "registration_compute_time", ""
-                ),
+                "registration_compute_time_s": metadata.get("registration_solver_seconds",
+                    registration.get("registration_compute_time", "")),
+                "capture_information_time_s": metadata.get("capture_anchor_information_seconds", ""),
+                "field_preparation_total_time_s": metadata.get("registration_request_round_trip_seconds", ""),
                 "registration_quality_sufficient": (
                     "1" if metadata.get("registration_quality_sufficient") is True
                     else "0" if "registration_quality_sufficient" in metadata
@@ -746,7 +806,7 @@ def write_batch_status(batch, state, manifest_rows, detail=""):
     atomic_write_text(batch / "batch_status.yaml", content)
 
 
-def run_command(variant, bias_id, runs_root, log_stream):
+def run_command(variant, bias_id, runs_root, log_stream, research_arguments=()):
     command = [
         str(SCRIPT_DIRECTORY / "run_experiment.sh"),
         f"experiment_variant:={variant}",
@@ -754,6 +814,7 @@ def run_command(variant, bias_id, runs_root, log_stream):
         f"bias_id:={bias_id}",
         f"recording_output_root:={runs_root}",
     ]
+    command.extend(research_arguments)
     return subprocess.Popen(
         command,
         cwd=str(WORKSPACE),
@@ -775,6 +836,8 @@ def main():
     print(f"  工况：{', '.join(options['bias_ids'])}")
     print(f"  每轮超时：{options['trial_timeout']:.0f} s")
     print("  安全策略：任务 failed、超时或进程异常时立即停止整个批次")
+    if options["research_arguments"]:
+        print("  模型环境参数：" + " ".join(options["research_arguments"]))
     if options["dry_run"]:
         return 0
 
@@ -866,7 +929,7 @@ def main():
         monitor.begin()
         try:
             with log_path.open("w", encoding="utf-8") as log_stream:
-                process = run_command(options["variant"], bias_id, runs_root, log_stream)
+                process = run_command(options["variant"], bias_id, runs_root, log_stream, options["research_arguments"])
                 while True:
                     snapshot = monitor.snapshot()
                     if interrupted.is_set():
@@ -879,9 +942,20 @@ def main():
                         status = "completed" if terminal_phase == "hold" else "failed"
                         if terminal_phase == "failed":
                             publish_cancel()
-                        time.sleep(options["post_terminal_duration"])
+                        hold_deadline = time.monotonic() + options["post_terminal_duration"]
+                        while status == "completed" and time.monotonic() < hold_deadline:
+                            if monitor.snapshot()["terminal_phase"] == "failed":
+                                status, detail = "failed", "保持阶段进入failed"
+                                break
+                            if interrupted.is_set():
+                                status, detail = "interrupted", "保持阶段用户中断"
+                                break
+                            if process.poll() is not None:
+                                status, detail = "process_error", "保持记录完成前实验进程退出"
+                                break
+                            time.sleep(0.05)
                         exit_code, forced_shutdown = stop_process(
-                            process, cancel=False
+                            process, cancel=status != "completed"
                         )
                         break
                     process_status = process.poll()
@@ -911,10 +985,10 @@ def main():
             monitor.end()
         run_directory = find_run_directory(
             runs_root, options["variant"], bias_id,
-            final_snapshot["output_directory"], started_epoch,
+            final_snapshot["output_directory"], started_epoch, options["run_suffix"]
         )
         if run_directory is not None:
-            missing = validate_run_files(run_directory, options["variant"])
+            missing = validate_run_files(run_directory, options["variant"], options)
             if missing and status == "completed":
                 status = "incomplete"
                 detail = "缺少文件：" + ", ".join(missing)

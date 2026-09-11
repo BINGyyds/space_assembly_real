@@ -12,6 +12,7 @@
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -32,6 +33,10 @@
 
 #include "space_assembly_estimation/contact_manifold.h"
 #include "space_assembly_estimation/registration.h"
+#include <space_assembly_estimation/RegisterContactField.h>
+#include <space_assembly_estimation/EvaluateCaptureAnchor.h>
+#include <space_assembly_estimation/capture_anchor_binding.h>
+#include <space_assembly_estimation/capture_anchor_transport.h>
 #include "space_assembly_estimation/wrench_reference.h"
 
 namespace {
@@ -50,46 +55,46 @@ constexpr double kMaxFreshStateAge = 0.1;
 enum class ExperimentVariant {
   kCompliance,
   kSymmetricCmr,
-  kNrCmr,
-  kWgraOnly,
-  kNrCmrWgc
+  kPcfCompliance,
+  kRacOnly,
+  kPcfRac
 };
 enum class PostRegistrationPolicy { kDirectInsert, kWrenchGuided };
-enum class RegistrationBackend { kSymmetricCmr, kLocalNormal };
+enum class RegistrationBackend { kSymmetricCmr, kLocalNormal, kContactFieldK60 };
 
 ExperimentVariant parseExperimentVariant(const std::string &name) {
-  if (name == "benchmark") {
+  if (name == "compliance") {
     return ExperimentVariant::kCompliance;
   }
   if (name == "symmetric_cmr") {
-    throw std::runtime_error("Symmetric CMR is an offline replay baseline; use nr_cmr observations");
+    throw std::runtime_error("Symmetric CMR is an offline replay baseline; use pcf_compliance observations");
   }
-  if (name == "nr_cmr") {
-    return ExperimentVariant::kNrCmr;
+  if (name == "pcf_compliance") {
+    return ExperimentVariant::kPcfCompliance;
   }
-  if (name == "wgra_only") {
-    return ExperimentVariant::kWgraOnly;
+  if (name == "rac_only") {
+    return ExperimentVariant::kRacOnly;
   }
-  if (name == "nr_cmr_wgc") {
-    return ExperimentVariant::kNrCmrWgc;
+  if (name == "pcf_rac") {
+    return ExperimentVariant::kPcfRac;
   }
   throw std::runtime_error(
-      "experiment_variant must be benchmark, nr_cmr, wgra_only, or "
-      "nr_cmr_wgc");
+      "experiment_variant must be compliance, pcf_compliance, rac_only, or "
+      "pcf_rac");
 }
 
 std::string experimentVariantName(ExperimentVariant variant) {
   switch (variant) {
   case ExperimentVariant::kCompliance:
-    return "benchmark";
+    return "compliance";
   case ExperimentVariant::kSymmetricCmr:
     return "symmetric_cmr";
-  case ExperimentVariant::kNrCmr:
-    return "nr_cmr";
-  case ExperimentVariant::kWgraOnly:
-    return "wgra_only";
-  case ExperimentVariant::kNrCmrWgc:
-    return "nr_cmr_wgc";
+  case ExperimentVariant::kPcfCompliance:
+    return "pcf_compliance";
+  case ExperimentVariant::kRacOnly:
+    return "rac_only";
+  case ExperimentVariant::kPcfRac:
+    return "pcf_rac";
   }
   throw std::runtime_error("unknown contact manifold experiment variant");
 }
@@ -103,33 +108,32 @@ RegistrationBackend registrationBackendFor(ExperimentVariant variant) {
 
 constexpr PostRegistrationPolicy
 postRegistrationPolicyFor(ExperimentVariant variant) {
-  return (variant == ExperimentVariant::kWgraOnly ||
-          variant == ExperimentVariant::kNrCmrWgc)
+  return (variant == ExperimentVariant::kRacOnly ||
+          variant == ExperimentVariant::kPcfRac)
              ? PostRegistrationPolicy::kWrenchGuided
              : PostRegistrationPolicy::kDirectInsert;
 }
 
 constexpr bool appliesRegistrationCorrection(ExperimentVariant variant) {
-  return variant != ExperimentVariant::kWgraOnly &&
+  return variant != ExperimentVariant::kRacOnly &&
          variant != ExperimentVariant::kCompliance;
 }
 
 constexpr bool bypassesExplorationAndRegistration(ExperimentVariant variant) {
-  return variant == ExperimentVariant::kWgraOnly ||
-         variant == ExperimentVariant::kCompliance;
+  return variant == ExperimentVariant::kCompliance;
 }
 
 static_assert(
-    appliesRegistrationCorrection(ExperimentVariant::kNrCmrWgc),
-    "the complete method must apply the RN-CMR correction before WGRA");
-static_assert(!appliesRegistrationCorrection(ExperimentVariant::kWgraOnly),
-              "the WGRA-only ablation must not apply pose registration");
-static_assert(postRegistrationPolicyFor(ExperimentVariant::kNrCmrWgc) ==
+    appliesRegistrationCorrection(ExperimentVariant::kPcfRac),
+    "the complete method must apply PCF correction before RAC");
+static_assert(!appliesRegistrationCorrection(ExperimentVariant::kRacOnly),
+              "the RAC-only ablation must not apply pose registration");
+static_assert(postRegistrationPolicyFor(ExperimentVariant::kPcfRac) ==
                   PostRegistrationPolicy::kWrenchGuided,
               "the complete method must retain wrench guidance");
-static_assert(postRegistrationPolicyFor(ExperimentVariant::kWgraOnly) ==
+static_assert(postRegistrationPolicyFor(ExperimentVariant::kRacOnly) ==
                   PostRegistrationPolicy::kWrenchGuided,
-              "the WGRA-only ablation must retain wrench guidance");
+              "the RAC-only ablation must retain wrench guidance");
 static_assert(bypassesExplorationAndRegistration(ExperimentVariant::kCompliance) &&
                   !appliesRegistrationCorrection(ExperimentVariant::kCompliance) &&
                   postRegistrationPolicyFor(ExperimentVariant::kCompliance) == PostRegistrationPolicy::kDirectInsert,
@@ -150,15 +154,16 @@ std::string registrationBackendName(RegistrationBackend backend) {
     return "symmetric_cmr_single_start";
   case RegistrationBackend::kLocalNormal:
     return "local_normal";
+  case RegistrationBackend::kContactFieldK60:
+    return "contact_field_k60";
   }
   throw std::runtime_error("unknown registration backend");
 }
 
 std::string registrationBackendLabel(ExperimentVariant variant,
                                      RegistrationBackend backend) {
-  return bypassesExplorationAndRegistration(variant)
-             ? "none"
-             : registrationBackendName(backend);
+  return variant == ExperimentVariant::kRacOnly ? "none_prior_information_k60" :
+      (bypassesExplorationAndRegistration(variant) ? "none" : registrationBackendName(backend));
 }
 
 bool isLocalNormalBackend(RegistrationBackend backend) {
@@ -166,10 +171,17 @@ bool isLocalNormalBackend(RegistrationBackend backend) {
 }
 
 struct TaskConfig {
-  ExperimentVariant experiment_variant = ExperimentVariant::kNrCmrWgc;
+  ExperimentVariant experiment_variant = ExperimentVariant::kPcfRac;
   PostRegistrationPolicy post_registration_policy =
       PostRegistrationPolicy::kWrenchGuided;
-  RegistrationBackend registration_backend = RegistrationBackend::kLocalNormal;
+  RegistrationBackend registration_backend = RegistrationBackend::kContactFieldK60;
+  bool contact_field_k60 = true;
+  std::string capture_controller = "registration_anchor";
+  std::string contact_field_model_id;
+  std::string contact_field_installation_id;
+  std::string contact_field_run_id;
+  std::string contact_field_service = "/space_assembly/registration/contact_field_k60";
+  double contact_field_timeout_s = 30.0;
   std::string manifold_path;
   std::string approach_profile = "contact_manifold_preapproach";
   std::string exploration_profile = "online_contact_probe";
@@ -238,6 +250,34 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
       registrationBackendFor(config.experiment_variant);
   config.post_registration_policy =
       postRegistrationPolicyFor(config.experiment_variant);
+  // Algorithm identity is determined by the four-system role, never independent switches.
+  const bool expected_field = config.experiment_variant != ExperimentVariant::kCompliance;
+  const std::string expected_controller = usesWrenchGuidance(config.post_registration_policy)
+      ? "registration_anchor" : "none";
+  private_node.param("contact_field_k60", config.contact_field_k60, expected_field);
+  private_node.param<std::string>("capture_controller", config.capture_controller, expected_controller);
+  if (config.contact_field_k60 != expected_field || config.capture_controller != expected_controller) {
+    throw std::runtime_error("algorithm switches do not match the declared four-system role");
+  }
+  if (config.contact_field_k60) {
+    if (bypassesExplorationAndRegistration(config.experiment_variant)) {
+      throw std::runtime_error("contact_field_k60 is not used by Compliance");
+    }
+    private_node.param<std::string>("contact_field_model_id", config.contact_field_model_id, "");
+    private_node.param<std::string>("contact_field_installation_id", config.contact_field_installation_id, "");
+    private_node.param<std::string>("contact_field_run_id", config.contact_field_run_id, "");
+    private_node.param<std::string>("contact_field_service", config.contact_field_service, config.contact_field_service);
+    private_node.param("contact_field_timeout_s", config.contact_field_timeout_s, config.contact_field_timeout_s);
+    if (config.contact_field_model_id != "hardware_20260909_wrench_single60_frozen" ||
+        config.contact_field_installation_id != "hardware_20260909" ||
+        config.contact_field_run_id.empty() || config.contact_field_run_id.size() > 80U ||
+        config.contact_field_service.empty() || config.contact_field_service.front() != '/' ||
+        !std::isfinite(config.contact_field_timeout_s) || config.contact_field_timeout_s <= 0.0 ||
+        config.contact_field_timeout_s > 60.0) {
+      throw std::runtime_error("explicit frozen contact field model/installation/run and bounded timeout required");
+    }
+    config.registration_backend = RegistrationBackend::kContactFieldK60;
+  }
   if (!private_node.getParam("manifold_path", config.manifold_path) &&
       !common_node.getParam("manifold_path", config.manifold_path)) {
     throw std::runtime_error(
@@ -378,6 +418,17 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   int max_lm_trials =
       static_cast<int>(config.local_normal_registration.max_lm_trials);
   local_normal_node.param("knn_neighbors", knn_neighbors, knn_neighbors);
+  int registration_knn_override = 0;
+  private_node.param("registration_knn_neighbors", registration_knn_override, 0);
+  if (registration_knn_override != 0 && registration_knn_override != 60) {
+    throw std::runtime_error("registration_knn_neighbors must be 0 (configured default) or 60 (matched research comparison)");
+  }
+  if (registration_knn_override != 0) {
+    if (bypassesExplorationAndRegistration(config.experiment_variant)) {
+      throw std::runtime_error("registration K override does not apply to direct capture roles");
+    }
+    knn_neighbors = registration_knn_override;
+  }
   local_normal_node.param("trim_fraction",
                           config.local_normal_registration.trim_fraction,
                           config.local_normal_registration.trim_fraction);
@@ -704,7 +755,104 @@ struct TimedCorrectionResult {
 
   estimation::CorrectionResult correction;
   double compute_time = 0.0;
+  double request_round_trip_seconds = 0.0;
+  double worker_processing_seconds = 0.0;
+  std::string diagnostics_json;
+  bool has_capture_anchor = false;
+  capture_research::AnchorPayload capture_anchor;
+  capture_research::AnchorBinding anchor_binding;
 };
+
+// The service transport is row-major and never carries a taught target or wrench.
+constexpr const char *kContactFieldModelId = "hardware_20260909_wrench_single60_frozen";
+constexpr const char *kContactFieldInstallationId = "hardware_20260909";
+
+template <typename Values>
+Eigen::Matrix4d fieldMatrixFromRowMajor(const Values &values) {
+  if (values.size() != 16U) {
+    throw std::runtime_error("contact field transform requires 16 row-major values");
+  }
+  Eigen::Matrix4d transform;
+  for (std::size_t row = 0U; row < 4U; ++row) {
+    for (std::size_t column = 0U; column < 4U; ++column) {
+      transform(row, column) = values[4U * row + column];
+    }
+  }
+  const Eigen::Matrix3d rotation = transform.block<3, 3>(0, 0);
+  if (!transform.allFinite() ||
+      (transform.row(3) - Eigen::RowVector4d(0, 0, 0, 1)).cwiseAbs().maxCoeff() > 1e-8 ||
+      (rotation.transpose() * rotation - Eigen::Matrix3d::Identity()).cwiseAbs().maxCoeff() > 1e-8 ||
+      std::abs(rotation.determinant() - 1.0) > 1e-8) {
+    throw std::runtime_error("contact field result is not finite SE(3)");
+  }
+  return transform;
+}
+
+void fieldSetPoseArrays(const estimation::TransformVector &observations,
+                       const Eigen::Matrix4d &prior,
+                       estimation::RegisterContactField::Request *request) {
+  if (observations.size() < 100U || observations.size() > 10000U) {
+    throw std::runtime_error("contact field requires 100--10000 selected observations");
+  }
+  request->observation_count = static_cast<std::uint32_t>(observations.size());
+  request->observations_row_major.clear();
+  request->observations_row_major.reserve(16U * observations.size());
+  for (const auto &observation : observations) {
+    for (std::size_t row = 0U; row < 4U; ++row) {
+      for (std::size_t column = 0U; column < 4U; ++column) {
+        request->observations_row_major.push_back(observation(row, column));
+      }
+    }
+  }
+  for (std::size_t row = 0U; row < 4U; ++row) {
+    for (std::size_t column = 0U; column < 4U; ++column) {
+      request->prior_row_major[4U * row + column] = prior(row, column);
+    }
+  }
+}
+
+estimation::RegistrationResult fieldValidateResponse(
+    const estimation::RegisterContactField::Request &request,
+    const estimation::RegisterContactField::Response &response) {
+  if ((request.operation != "register_pose" && request.operation != "cache_prior") ||
+      response.request_id != request.request_id || response.run_id != request.run_id ||
+      response.model_id != request.model_id || response.operation != request.operation || response.installation_id != request.installation_id ||
+      response.base_frame_id != request.base_frame_id) {
+    throw std::runtime_error("contact field response identity/frame mismatch");
+  }
+  if (!response.success) {
+    throw std::runtime_error("contact field rejected request: " + response.error);
+  }
+  if (response.observations != request.observation_count ||
+      (request.operation == "register_pose" && (response.iterations == 0U || response.iterations > 20U)) ||
+      (request.operation == "cache_prior" && (response.iterations != 0U || response.solver_seconds != 0.0 || response.final_rank != 0U)) ||
+      response.final_rank > 5U ||
+      !std::isfinite(response.solver_seconds) || response.solver_seconds < 0.0 ||
+      !std::isfinite(response.processing_seconds) || response.processing_seconds < 0.0 ||
+      !std::isfinite(response.final_loss) || response.final_loss < 0.0 ||
+      (response.condition_is_finite &&
+       (!std::isfinite(response.final_condition) || response.final_condition < 0.0))) {
+    throw std::runtime_error("contact field response has invalid diagnostics");
+  }
+  estimation::RegistrationResult result;
+  result.transform_base_female = fieldMatrixFromRowMajor(response.estimate_row_major);
+  if (request.operation == "cache_prior" &&
+      (result.transform_base_female - fieldMatrixFromRowMajor(request.prior_row_major)).cwiseAbs().maxCoeff() > 1e-12) {
+    throw std::runtime_error("RAC-only worker must return the unchanged visual prior");
+  }
+  result.backend = request.operation == "cache_prior" ? "none_prior_information_k60" : "contact_field_k60";
+  result.iterations = response.iterations;
+  result.robust_loss_final = response.final_loss;
+  result.scaled_jacobian_rank = response.final_rank;
+  result.scaled_jacobian_condition = response.condition_is_finite
+      ? response.final_condition : std::numeric_limits<double>::infinity();
+  result.mean_projection_distance = std::numeric_limits<double>::quiet_NaN();
+  // This backend has no PCA gate/inlier count. Keep those diagnostics unset;
+  // sufficient_quality means input gate + finite solver output, not pose accuracy.
+  result.sufficient_quality = true;
+  return result;
+}
+
 
 ObservationSetMetrics
 observationSetMetrics(const estimation::TransformVector &observations) {
@@ -751,6 +899,27 @@ public:
       manifold_ = std::make_unique<estimation::ContactManifold>(
           estimation::ContactManifold::loadCsv(config_.manifold_path));
     }
+    if (config_.contact_field_k60) {
+      if (!manifold_ || manifold_->sourceSampleCount() != 19843U || manifold_->size() != 19843U) {
+        throw std::runtime_error("contact field backend requires the frozen 0909 offline manifold");
+      }
+      contact_field_client_ = node_handle_.serviceClient<estimation::RegisterContactField>(
+          config_.contact_field_service, true);
+      // Worker advertises only after frozen-model validation/preload. No trajectory
+      // publishers/timer exist yet, so unavailable service fails before approach.
+      if (!contact_field_client_.waitForExistence(ros::Duration(config_.contact_field_timeout_s))) {
+        throw std::runtime_error("contact_field_k60 service not ready before experiment start");
+      }
+      if (config_.capture_controller == "registration_anchor") {
+        capture_anchor_client_ = node_handle_.serviceClient<estimation::EvaluateCaptureAnchor>(
+            config_.contact_field_service + "/anchor", true);
+        if (!capture_anchor_client_.waitForExistence(ros::Duration(config_.contact_field_timeout_s))) {
+          throw std::runtime_error("capture anchor service not ready before experiment start");
+        }
+      }
+      ROS_INFO_STREAM("contact_manifold_task: field=contact_field_k60; system="
+                      << experimentVariantName(config_.experiment_variant));
+    }
     wrench_reference_generator_ =
         std::make_unique<estimation::WrenchReferenceGenerator>(
             config_.wrench_reference);
@@ -789,7 +958,7 @@ public:
                       << config_.manifold_path);
     } else {
       ROS_INFO_STREAM(
-          "contact_manifold_task: WGRA-only bypasses manifold loading, "
+          "contact_manifold_task: Compliance bypasses manifold loading, "
           "exploration, and registration");
     }
   }
@@ -922,6 +1091,14 @@ private:
   }
 
   void taskTimerCallback(const ros::WallTimerEvent &) {
+    if (phase_ == Phase::kHold) {
+      // Preserve the same reference through the evaluation window. The inner
+      // position controller otherwise expires the last message after 0.5 s.
+      // No generator update, force integration, or new target is permitted here.
+      last_reference_sample_.reference_male_body_twist.setZero();
+      publishReference(last_guidance_source_frame_);
+      return;
+    }
     if (phase_ == Phase::kWaiting) {
       if (!has_state_ || command_publisher_.getNumSubscribers() == 0U) {
         return;
@@ -936,9 +1113,9 @@ private:
     if (phase_ == Phase::kContactProbe) {
       if (ros::WallTime::now() >= contact_probe_deadline_) {
         ROS_ERROR_STREAM(
-            "contact_manifold_task: WGRA-only contact probe timed out after "
+            "contact_manifold_task: Compliance contact probe timed out after "
             << config_.contact_probe_timeout
-            << " s without a valid contact; refusing to start WGRA");
+            << " s without a valid contact; refusing to start capture");
         setPhase(Phase::kFailed);
         publishInactiveReference();
       }
@@ -1076,7 +1253,7 @@ private:
           "translation_error="
           << 1000.0 * translation_error << " mm, rotation_error="
           << rotation_error / kDegreesToRadians
-          << " deg; starting contact-only descent before WGRA");
+          << " deg; starting contact-only descent before Compliance capture");
       startContactProbe();
     } else {
       ROS_INFO_STREAM(
@@ -1087,6 +1264,18 @@ private:
           << " deg; starting the single descent and exploration");
       startExploration();
     }
+  }
+
+  bool validPairedContactPose(const space_assembly_msgs::ContactState &message) const {
+    const auto &pose = message.paired_tcp_pose.pose;
+    const Eigen::Vector3d position(pose.position.x, pose.position.y, pose.position.z);
+    const Eigen::Vector4d quaternion(pose.orientation.w, pose.orientation.x,
+                                      pose.orientation.y, pose.orientation.z);
+    return message.valid && !message.header.stamp.isZero() &&
+        !message.paired_tcp_pose.header.stamp.isZero() &&
+        message.paired_tcp_pose.header.frame_id == robot_profile_.base_frame_id &&
+        std::isfinite(message.force_norm) && position.allFinite() && quaternion.allFinite() &&
+        std::abs(quaternion.norm() - 1.0) <= 1e-8;
   }
 
   void
@@ -1139,6 +1328,12 @@ private:
             config_.observation_duration ||
         message->force_norm < config_.min_observation_force_norm ||
         message->force_norm > config_.max_observation_force_norm) {
+      return;
+    }
+    // Shared input boundary for both RN and contact_field_k60. Previously the
+    // archive rejected bad frames only after observations_ had accepted them.
+    if (!validPairedContactPose(*message)) {
+      ROS_WARN_STREAM_THROTTLE(1.0, "contact_manifold_task: reject invalid paired pose/frame before solver input");
       return;
     }
     last_contact_source_frame_ = message->source_frame_number;
@@ -1194,9 +1389,9 @@ private:
     setPhase(Phase::kContactProbe);
     publishInactiveReference();
     ROS_INFO_STREAM(
-        "contact_manifold_task: WGRA-only uses `"
+        "contact_manifold_task: Compliance uses `"
         << config_.contact_probe_profile
-        << "` to establish contact, then starts WGRA immediately; timeout="
+        << "` to establish contact, then starts shared capture immediately; timeout="
         << config_.contact_probe_timeout << " s");
   }
 
@@ -1302,7 +1497,92 @@ private:
         local_normal_options;
     symmetric_options.iterations = config_.symmetric_registration_iterations;
     const estimation::CorrectionOptions correction_options = config_.correction;
+    registration_prior_base_target_ = initial_transform_base_female;
     try {
+      if (config_.contact_field_k60) {
+        estimation::RegisterContactField service;
+        auto &request = service.request;
+        request.run_id = config_.contact_field_run_id;
+        request.request_id = request.run_id + "/" + std::to_string(ros::WallTime::now().toNSec());
+        contact_field_request_id_ = request.request_id;
+        contact_field_status_ = "pending";
+        contact_field_error_.clear();
+        request.model_id = kContactFieldModelId;
+        request.installation_id = kContactFieldInstallationId;
+        request.operation = appliesRegistrationCorrection(config_.experiment_variant)
+            ? "register_pose" : "cache_prior";
+        request.coordinate_convention = "base_T_male__base_T_target";
+        request.target_definition = "taught_female_with_aligned_male_identity";
+        request.units = "m_rad";
+        request.base_frame_id = robot_profile_.base_frame_id;
+        fieldSetPoseArrays(selected_observations, initial_transform_base_female, &request);
+        contact_field_deadline_ = ros::WallTime::now() + ros::WallDuration(config_.contact_field_timeout_s);
+        ros::ServiceClient client = contact_field_client_;
+        ros::ServiceClient anchor_client = capture_anchor_client_;
+        const bool request_anchor = config_.capture_controller == "registration_anchor";
+        const Eigen::Matrix4d anchor_goal = malePose(0.0, 0.0, config_.insertion_z);
+        capture_research::V5 anchor_mobility;
+        anchor_mobility << config_.wrench_reference.force_velocity_gain,
+            config_.wrench_reference.moment_velocity_gain;
+        // A packaged_task future does not block its destructor after timeout.
+        // The detached transport owns only copies, never `this` or robot state.
+        // A late reply cannot publish or apply a target; the main state machine
+        // has already discarded this future and entered Failed.
+        std::packaged_task<TimedCorrectionResult()> task(
+            [client, service, initial_transform_base_female, correction_options, anchor_client,
+             request_anchor, anchor_goal, anchor_mobility]() mutable {
+              const auto start = std::chrono::steady_clock::now();
+              if (!client.call(service)) {
+                throw std::runtime_error("contact field ROS service transport failed");
+              }
+              const auto registration = fieldValidateResponse(service.request, service.response);
+              TimedCorrectionResult timed;
+              if (service.request.operation == "cache_prior") {
+                timed.correction.registration = registration;
+                timed.correction.estimated_transform_base_female = initial_transform_base_female;
+                timed.correction.corrected_transform_base_female = initial_transform_base_female;
+                timed.correction.raw_delta.setZero();
+                timed.correction.applied_delta.setZero();
+              } else {
+                timed.correction = estimation::applyRegistrationCorrection(
+                    initial_transform_base_female, registration, correction_options);
+              }
+              if (request_anchor) {
+                estimation::EvaluateCaptureAnchor anchor_service;
+                auto &ar = anchor_service.request;
+                ar.request_id = service.request.request_id + "/anchor";
+                ar.registration_request_id = service.request.request_id;
+                ar.observation_token = service.response.observation_token;
+                ar.run_id = service.request.run_id;
+                ar.model_id = service.request.model_id;
+                ar.installation_id = service.request.installation_id;
+                ar.coordinate_convention = service.request.coordinate_convention;
+                ar.target_definition = service.request.target_definition;
+                ar.units = service.request.units;
+                ar.base_frame_id = service.request.base_frame_id;
+                for (std::size_t i = 0; i < 16U; ++i) {
+                  ar.applied_target_row_major[i] =
+                      timed.correction.corrected_transform_base_female(i / 4U, i % 4U);
+                }
+                if (!anchor_client.call(anchor_service)) {
+                  throw std::runtime_error("capture anchor ROS service transport failed");
+                }
+                timed.capture_anchor = capture_research::validateAnchorResponse(
+                    ar, anchor_service.response, service.request.observation_count);
+                timed.anchor_binding = capture_research::bindCaptureAnchor(
+                    timed.capture_anchor.information_target6, anchor_goal, anchor_mobility);
+                timed.has_capture_anchor = true;
+              }
+              timed.compute_time = service.response.solver_seconds;
+              timed.worker_processing_seconds = service.response.processing_seconds;
+              timed.request_round_trip_seconds = std::chrono::duration<double>(
+                  std::chrono::steady_clock::now() - start).count();
+              timed.diagnostics_json = service.response.diagnostics_json;
+              return timed;
+            });
+        registration_future_ = task.get_future();
+        std::thread(std::move(task)).detach();
+      } else {
       registration_future_ = std::async(
           std::launch::async,
           [selected_observations, initial_transform_base_female, manifold,
@@ -1324,6 +1604,7 @@ private:
                     .count();
             return timed_result;
           });
+      }
     } catch (const std::exception &error) {
       ROS_ERROR_STREAM(
           "contact_manifold_task: failed to start registration worker: "
@@ -1341,6 +1622,17 @@ private:
   }
 
   void finishRegistration() {
+    if (config_.contact_field_k60 && !registration_result_ready_ &&
+        ros::WallTime::now() >= contact_field_deadline_) {
+      ROS_ERROR_STREAM("contact_field_k60 request timed out: " << contact_field_request_id_
+                       << "; no correction/capture and no fallback");
+      contact_field_status_ = "timeout";
+      contact_field_error_ = "request deadline reached before result consumption";
+      registration_future_ = std::future<TimedCorrectionResult>();
+      setPhase(Phase::kFailed);
+      publishInactiveReference(true);
+      return;
+    }
     if (!registration_result_ready_) {
       if (!registration_future_.valid()) {
         ROS_ERROR("contact_manifold_task: registration future is invalid");
@@ -1361,8 +1653,24 @@ private:
         TimedCorrectionResult timed_result = registration_future_.get();
         registration_result_ = std::move(timed_result.correction);
         registration_compute_time_ = timed_result.compute_time;
+        contact_field_round_trip_seconds_ = timed_result.request_round_trip_seconds;
+        contact_field_worker_processing_seconds_ = timed_result.worker_processing_seconds;
+        contact_field_diagnostics_json_ = std::move(timed_result.diagnostics_json);
+        if (config_.capture_controller == "registration_anchor") {
+          if (!timed_result.has_capture_anchor) {
+            throw std::runtime_error("registration completed without required capture anchor");
+          }
+          capture_anchor_payload_ = std::move(timed_result.capture_anchor);
+          capture_anchor_binding_ = std::move(timed_result.anchor_binding);
+          has_capture_anchor_ = true;
+        }
+        if (config_.contact_field_k60) contact_field_status_ = "ok";
         registration_result_ready_ = true;
       } catch (const std::exception &error) {
+        if (config_.contact_field_k60) {
+          contact_field_status_ = "service_error";
+          contact_field_error_ = error.what();
+        }
         ROS_ERROR_STREAM("contact_manifold_task: registration failed safely: "
                          << error.what());
         setPhase(Phase::kFailed);
@@ -1371,21 +1679,10 @@ private:
       }
 
       if (!registration_result_.registration.sufficient_quality) {
-        if (appliesRegistrationCorrection(config_.experiment_variant)) {
-          ROS_ERROR_STREAM(
-              "contact_manifold_task: normal-residual registration rejected "
-              "because only "
-              << registration_result_.registration.inlier_observation_count
-              << "/" << selected_observations_.size()
-              << " observations passed quality and robust gates; no "
-                 "correction was applied");
-          setPhase(Phase::kFailed);
-          publishInactiveReference(true);
-          return;
-        }
-        ROS_WARN_STREAM(
-            "contact_manifold_task: diagnostic RN-CMR result has insufficient "
-            "quality; WGRA-only continues without applying the estimate");
+        ROS_ERROR_STREAM("contact_manifold_task: contact field result failed quality checks; capture cancelled");
+        setPhase(Phase::kFailed);
+        publishInactiveReference(true);
+        return;
       }
     }
 
@@ -1409,7 +1706,7 @@ private:
       transform_base_female_ = result.corrected_transform_base_female;
       executed_registration_delta_ = result.applied_delta;
     }
-    registration_completed_ = true;
+    registration_completed_ = appliesRegistrationCorrection(config_.experiment_variant);
 
     ROS_INFO_STREAM(
         "contact_manifold_task: registration experiment_variant="
@@ -1448,6 +1745,25 @@ private:
     const Eigen::Matrix4d transform_base_reference_male =
         latest_transform_base_attachment_ *
         docking_interface_.transform_attachment_male;
+    if (config_.capture_controller == "registration_anchor") {
+      try {
+        if (!has_capture_anchor_ ||
+            (capture_anchor_payload_.applied_target - transform_base_female_).cwiseAbs().maxCoeff() > 1e-12) {
+          throw std::runtime_error("capture anchor does not match the actual applied target");
+        }
+        if (recording_output_directory_.empty()) {
+          throw std::runtime_error("capture anchor requires the recorder directory before capture");
+        }
+        wrench_reference_generator_->enableResearchRegistrationAnchor(
+            capture_anchor_binding_.stiffness, capture_anchor_payload_.anchor_id);
+        openCaptureAnchorLog();
+      } catch (const std::exception &error) {
+        ROS_ERROR_STREAM("contact_manifold_task: capture anchor binding rejected: " << error.what());
+        setPhase(Phase::kFailed);
+        publishInactiveReference(true);
+        return;
+      }
+    }
     wrench_reference_generator_->reset(transform_base_female_,
                                        transform_base_reference_male,
                                        malePose(0.0, 0.0, config_.insertion_z));
@@ -1478,6 +1794,16 @@ private:
 
   void
   wrenchCallback(const space_assembly_msgs::FtWrenchStampedConstPtr &message) {
+    if (phase_ == Phase::kHold && message != nullptr &&
+        message->header.frame_id == robot_profile_.tcp.frame_id) {
+      const lie::Vector6d wrench = transformations::vectorFromWrench(message->wrench);
+      if (!wrench.allFinite() || wrench.head<3>().norm() >= config_.final_contact_abort_force_norm) {
+        ROS_ERROR("contact_manifold_task: hold force exceeded the shared abort condition");
+        setPhase(Phase::kFailed);
+        publishInactiveReference(true);
+      }
+      return;
+    }
     if ((phase_ != Phase::kDirectInsert && phase_ != Phase::kGuide) ||
         message == nullptr ||
         message->header.frame_id != robot_profile_.tcp.frame_id ||
@@ -1486,6 +1812,28 @@ private:
         (has_last_guidance_source_frame_ &&
          message->source_frame_number == last_guidance_source_frame_)) {
       return;
+    }
+    if (config_.capture_controller == "registration_anchor") {
+      const auto &pose = message->paired_tcp_pose.pose;
+      const Eigen::Vector3d position(pose.position.x, pose.position.y, pose.position.z);
+      const Eigen::Vector4d quaternion(pose.orientation.w, pose.orientation.x,
+                                       pose.orientation.y, pose.orientation.z);
+      const ros::Time received = ros::Time::now();
+      const auto &force_stamp = message->header.stamp;
+      const auto &pose_stamp = message->paired_tcp_pose.header.stamp;
+      if (received.isZero() || force_stamp.isZero() || pose_stamp.isZero() ||
+          !position.allFinite() || !quaternion.allFinite() ||
+          std::abs(quaternion.norm() - 1.0) > 1e-8 ||
+          !transformations::vectorFromWrench(message->wrench).allFinite() ||
+          (received - force_stamp).toSec() > kMaxFreshStateAge ||
+          (received - pose_stamp).toSec() > kMaxFreshStateAge ||
+          (force_stamp - received).toSec() > 0.001 ||
+          (pose_stamp - received).toSec() > 0.001 ||
+          (has_last_guidance_source_frame_ &&
+           message->source_frame_number <= last_guidance_source_frame_)) {
+        ROS_WARN_STREAM_THROTTLE(1.0, "contact_manifold_task: ignoring invalid/stale paired capture wrench");
+        return;
+      }
     }
     last_guidance_source_frame_ = message->source_frame_number;
     has_last_guidance_source_frame_ = true;
@@ -1547,6 +1895,12 @@ private:
     }
 
     latest_guidance_wrench_reference_male_ = wrench_reference_male;
+    if (config_.capture_controller == "registration_anchor") {
+      latest_guidance_wrench_attachment_ = wrench_attachment;
+      latest_guidance_transform_base_attachment_ = transform_base_actual_attachment;
+      latest_guidance_source_stamp_ = message->header.stamp;
+      latest_guidance_pose_stamp_ = message->paired_tcp_pose.header.stamp;
+    }
     latest_guidance_wrench_time_ = now;
     has_latest_guidance_wrench_ = true;
     updateWrenchGuidance(now, message->source_frame_number);
@@ -1564,13 +1918,23 @@ private:
             : 0.0;
     const double wrench_integration_dt =
         std::min(raw_dt, kMaxWrenchUpdateInterval);
-    const bool wrench_fresh = has_latest_guidance_wrench_ &&
-                              !latest_guidance_wrench_time_.isZero() &&
-                              (now - latest_guidance_wrench_time_).toSec() <=
-                                  kMaxWrenchUpdateInterval;
-    const lie::Vector6d wrench_reference_male =
-        wrench_fresh ? latest_guidance_wrench_reference_male_
-                     : lie::Vector6d::Zero();
+    bool wrench_fresh = has_latest_guidance_wrench_ &&
+                        !latest_guidance_wrench_time_.isZero() &&
+                        (now - latest_guidance_wrench_time_).toSec() <= kMaxWrenchUpdateInterval;
+    lie::Vector6d wrench_reference_male =
+        wrench_fresh ? latest_guidance_wrench_reference_male_ : lie::Vector6d::Zero();
+    if (config_.capture_controller == "registration_anchor" && wrench_fresh) {
+      const ros::Time source_now = ros::Time::now();
+      wrench_fresh = (source_now - latest_guidance_source_stamp_).toSec() <= kMaxFreshStateAge &&
+                     (source_now - latest_guidance_pose_stamp_).toSec() <= kMaxFreshStateAge;
+      // Re-express the paired measured wrench at this update's reference.
+      // A timer update must not reuse components at the previous reference origin.
+      const Eigen::Matrix4d transform_reference_male_attachment =
+          last_reference_sample_.transform_base_reference_male.inverse() *
+          latest_guidance_transform_base_attachment_;
+      wrench_reference_male = transformations::wrenchInTargetFrame(
+          transform_reference_male_attachment, latest_guidance_wrench_attachment_);
+    }
     const double motion_elapsed =
         std::max(0.0, (now - guidance_start_time_).toSec());
     const double axial_contact_elapsed =
@@ -1581,9 +1945,25 @@ private:
             : 0.0;
     last_guidance_time_ = now;
     has_last_guidance_time_ = true;
-    last_reference_sample_ = wrench_reference_generator_->update(
-        wrench_integration_dt, motion_elapsed, wrench_reference_male,
-        wrench_fresh, final_axial_contact_established_, axial_contact_elapsed);
+    const capture_research::V5 previous_anchor_q =
+        last_reference_sample_.has_anchor_diagnostics
+            ? last_reference_sample_.anchor_diagnostics.q_new : capture_research::V5::Zero();
+    const Eigen::Matrix4d previous_anchor_reference = last_reference_sample_.transform_base_reference_male;
+    try {
+      last_reference_sample_ = wrench_reference_generator_->update(
+          wrench_integration_dt, motion_elapsed, wrench_reference_male,
+          wrench_fresh, final_axial_contact_established_, axial_contact_elapsed);
+      if (config_.capture_controller == "registration_anchor" &&
+          last_reference_sample_.has_anchor_diagnostics) {
+        appendCaptureAnchorLog(motion_elapsed, last_reference_sample_.anchor_step_dt, previous_anchor_q,
+                               previous_anchor_reference, wrench_reference_male);
+      }
+    } catch (const std::exception &error) {
+      ROS_ERROR_STREAM("contact_manifold_task: reference update rejected: " << error.what());
+      setPhase(Phase::kFailed);
+      publishInactiveReference(true);
+      return;
+    }
     if (last_reference_sample_.motion_finished) {
       if (!final_axial_contact_established_ ||
           axial_contact_elapsed < config_.wrench_reference.axial_force_activation_duration +
@@ -1607,10 +1987,45 @@ private:
     publishReference(source_frame_number);
   }
 
+  void openCaptureAnchorLog() {
+    capture_anchor_log_.open(recording_output_directory_ + "/capture_anchor_steps.csv",
+                             std::ios::out | std::ios::trunc);
+    if (!capture_anchor_log_) throw std::runtime_error("cannot open capture anchor diagnostics");
+    capture_anchor_log_ << "capture_time,dt";
+    for (const auto &group : {"q_before", "q_after", "generalized_effort"})
+      for (int j = 0; j < 5; ++j) capture_anchor_log_ << ',' << group << '_' << j;
+    for (int j = 0; j < 6; ++j) capture_anchor_log_ << ",signed_wrench_" << j;
+    for (int j = 0; j < 9; ++j) capture_anchor_log_ << ",target_R_reference_" << j;
+    capture_anchor_log_ << ",storage_before_j,storage_after_j,work_j,dissipation_j,certificate_margin_j,kkt,iterations,finite_step_fraction\n";
+    capture_anchor_log_ << std::setprecision(17);
+  }
+
+  void appendCaptureAnchorLog(double elapsed, double dt, const capture_research::V5 &previous_q,
+                              const Eigen::Matrix4d &previous_reference,
+                              const lie::Vector6d &wrench) {
+    const auto &d = last_reference_sample_.anchor_diagnostics;
+    lie::Vector6d signed_wrench = wrench;
+    signed_wrench.head<3>() *= config_.wrench_reference.force_sign;
+    signed_wrench.tail<3>() *= config_.wrench_reference.moment_sign;
+    const Eigen::Matrix3d R = transform_base_female_.block<3,3>(0,0).transpose() *
+                              previous_reference.block<3,3>(0,0);
+    capture_anchor_log_ << elapsed << ',' << dt;
+    for (int j = 0; j < 5; ++j) capture_anchor_log_ << ',' << previous_q[j];
+    for (int j = 0; j < 5; ++j) capture_anchor_log_ << ',' << d.q_new[j];
+    for (int j = 0; j < 5; ++j) capture_anchor_log_ << ',' << d.generalized_effort[j];
+    for (int j = 0; j < 6; ++j) capture_anchor_log_ << ',' << signed_wrench[j];
+    for (int j = 0; j < 9; ++j) capture_anchor_log_ << ',' << R(j/3,j%3);
+    capture_anchor_log_ << ',' << d.storage_before_j << ',' << d.storage_after_j
+      << ',' << d.sampled_generalized_work_j << ',' << d.dissipation_j
+      << ',' << d.certificate_margin_j << ',' << d.kkt << ',' << d.iterations
+      << ',' << d.finite_step_fraction << '\n';
+    if (!capture_anchor_log_) throw std::runtime_error("capture anchor diagnostics write failed");
+  }
+
   void
   appendOnlineContactPoint(const space_assembly_msgs::ContactState &message,
                            bool spiral_observation) {
-    if (!message.valid || !message.in_contact ||
+    if (!validPairedContactPose(message) || !message.in_contact ||
         message.header.stamp.isZero() ||
         message.paired_tcp_pose.header.stamp.isZero() ||
         message.paired_tcp_pose.header.frame_id !=
@@ -1802,10 +2217,74 @@ private:
            << registrationBackendLabel(config_.experiment_variant,
                                        config_.registration_backend)
            << '\n';
+    stream << "registration_effective_knn_neighbors: "
+           << (bypassesExplorationAndRegistration(config_.experiment_variant) ? 0U :
+               config_.contact_field_k60 ? 60U : config_.local_normal_registration.knn_neighbors)
+           << '\n';
+    if (config_.contact_field_k60) {
+      stream << "registration_method: contact_field_k60\n";
+      stream << "experiment_variant_is_legacy_flow_role: true\n";
+      stream << "registration_model_id: " << config_.contact_field_model_id << '\n';
+      stream << "registration_installation_id: " << config_.contact_field_installation_id << '\n';
+      stream << "registration_run_id: " << config_.contact_field_run_id << '\n';
+      stream << "registration_request_id: " << contact_field_request_id_ << '\n';
+      stream << "registration_service_status: " << contact_field_status_ << '\n';
+      stream << "registration_service_error: " << std::quoted(contact_field_error_) << '\n';
+      stream << "registration_input_base_frame: " << robot_profile_.base_frame_id << '\n';
+      stream << "registration_solver_seconds: " << registration_compute_time_ << '\n';
+      stream << "registration_request_round_trip_seconds: " << contact_field_round_trip_seconds_ << '\n';
+      stream << "registration_worker_processing_seconds: " << contact_field_worker_processing_seconds_ << '\n';
+      stream << "registration_timeout_seconds: " << config_.contact_field_timeout_s << '\n';
+      stream << "registration_quality_semantics: input_gate_and_finite_solver_not_pose_accuracy\n";
+      stream << "registration_diagnostics_json: " << std::quoted(contact_field_diagnostics_json_) << '\n';
+      const auto write_matrix = [&stream](const std::string &name, const Eigen::Matrix4d &matrix) {
+        stream << name << ": [";
+        for (std::size_t i = 0U; i < 16U; ++i) {
+          if (i > 0U) stream << ", ";
+          stream << matrix(i / 4U, i % 4U);
+        }
+        stream << "]\n";
+      };
+      write_matrix("registration_prior_base_target_row_major", registration_prior_base_target_);
+      if (registration_result_ready_) {
+        write_matrix("registration_raw_estimate_base_target_row_major", registration_result_.estimated_transform_base_female);
+        write_matrix("registration_limited_target_row_major", registration_result_.corrected_transform_base_female);
+      }
+    }
+    stream << "capture_controller: " << config_.capture_controller << '\n';
+    if (config_.capture_controller == "registration_anchor") {
+      stream << "capture_anchor_bound: " << (has_capture_anchor_ ? "true" : "false") << '\n';
+      stream << "capture_anchor_input: full_signed_filtered_wrench_at_reference_male_before_legacy_deadzone_and_clamp\n";
+      stream << "capture_anchor_drift_scope: calibrated_short_duration_no_drift_claim\n";
+      if (has_capture_anchor_) {
+        stream << "capture_anchor_id: " << std::quoted(capture_anchor_payload_.anchor_id) << '\n';
+        stream << "capture_anchor_information_seconds: " << capture_anchor_payload_.processing_seconds << '\n';
+        stream << "capture_anchor_information_coordinates: target_local_right_x_y_z_rx_ry_rz\n";
+        stream << "capture_anchor_time_constant_s: 5\n";
+        stream << "capture_anchor_covariance_interpretation: false\n";
+        stream << "capture_anchor_diagnostics_json: " << std::quoted(capture_anchor_payload_.diagnostics_json) << '\n';
+        const auto write_dense = [&stream](const std::string &name, const auto &matrix) {
+          stream << name << ": [" << std::setprecision(17);
+          for (Eigen::Index r = 0; r < matrix.rows(); ++r)
+            for (Eigen::Index c = 0; c < matrix.cols(); ++c) {
+              if (r || c) stream << ", ";
+              stream << matrix(r,c);
+            }
+          stream << "]\n";
+        };
+        write_dense("capture_anchor_applied_target_row_major", capture_anchor_payload_.applied_target);
+        write_dense("capture_anchor_nominal_goal_row_major", malePose(0.0, 0.0, config_.insertion_z));
+        write_dense("capture_anchor_information_target6_row_major", capture_anchor_payload_.information_target6);
+        write_dense("capture_anchor_information_q5_row_major", capture_anchor_binding_.information_q5);
+        write_dense("capture_anchor_stiffness_row_major", capture_anchor_binding_.stiffness);
+        capture_research::V5 D;
+        D << config_.wrench_reference.force_velocity_gain, config_.wrench_reference.moment_velocity_gain;
+        write_dense("capture_anchor_mobility", D);
+      }
+    }
     stream << "registration_correction_policy: "
-           << (bypassesExplorationAndRegistration(config_.experiment_variant)
-                   ? "not_run"
-                   : "apply_estimate")
+           << (appliesRegistrationCorrection(config_.experiment_variant) ? "apply_estimate" :
+               (config_.experiment_variant == ExperimentVariant::kRacOnly ? "prior_information_only" : "not_run"))
            << '\n';
     stream << "exploration_performed: "
            << (bypassesExplorationAndRegistration(config_.experiment_variant)
@@ -1813,9 +2292,7 @@ private:
                    : "true")
            << '\n';
     stream << "registration_performed: "
-           << (bypassesExplorationAndRegistration(config_.experiment_variant)
-                   ? "false"
-                   : "true")
+           << (appliesRegistrationCorrection(config_.experiment_variant) && registration_result_ready_ ? "true" : "false")
            << '\n';
     stream << "registration_correction_applied: "
            << (registration_correction_applied_ ? "true" : "false") << '\n';
@@ -1879,8 +2356,13 @@ private:
                    : config_.post_observation_wait_duration)
            << '\n';
     stream << "capture_protocol: fixed_10s_execute_2s_hold_v1\n";
+    stream << "capture_hold_reference_refresh_hz: 20\n";
+    stream << "capture_hold_reference_policy: frozen_pose_zero_twist_no_integration\n";
     stream << "capture_execution_duration: " << config_.wrench_reference.capture_duration << '\n';
     stream << "capture_hold_duration: 2\n";
+    stream << "capture_evaluation: time_integral_rms_10_12s\n";
+    stream << "registration_rotation_limit: right_rotvec_componentwise\n";
+    stream << "registration_executed: " << (appliesRegistrationCorrection(config_.experiment_variant) && registration_result_ready_ ? "true" : "false") << '\n';
     stream << "capture_evaluation_window: [10, 12]\n";
     stream << "followup_motion_duration: " << config_.direct_insertion_duration
            << '\n';
@@ -2065,6 +2547,7 @@ private:
     phase_publisher_.publish(message);
     ROS_INFO_STREAM("contact_manifold_task: phase=" << message.data);
     if (phase_ == Phase::kHold || phase_ == Phase::kFailed) {
+      if (capture_anchor_log_.is_open()) capture_anchor_log_.flush();
       writeOnlineContactDatasets(message.data);
     }
   }
@@ -2102,8 +2585,26 @@ private:
   estimation::CorrectionResult registration_result_;
   ObservationSetMetrics registration_metrics_;
   std::future<TimedCorrectionResult> registration_future_;
+  ros::ServiceClient contact_field_client_;
+  ros::ServiceClient capture_anchor_client_;
+  bool has_capture_anchor_ = false;
+  capture_research::AnchorPayload capture_anchor_payload_;
+  capture_research::AnchorBinding capture_anchor_binding_;
+  std::ofstream capture_anchor_log_;
+  ros::WallTime contact_field_deadline_;
+  std::string contact_field_request_id_;
+  std::string contact_field_diagnostics_json_;
+  std::string contact_field_status_ = "not_requested";
+  std::string contact_field_error_;
+  double contact_field_round_trip_seconds_ = 0.0;
+  double contact_field_worker_processing_seconds_ = 0.0;
+  Eigen::Matrix4d registration_prior_base_target_ = Eigen::Matrix4d::Identity();
   estimation::WrenchReferenceSample last_reference_sample_;
   lie::Vector6d latest_guidance_wrench_reference_male_ = lie::Vector6d::Zero();
+  lie::Vector6d latest_guidance_wrench_attachment_ = lie::Vector6d::Zero();
+  Eigen::Matrix4d latest_guidance_transform_base_attachment_ = Eigen::Matrix4d::Identity();
+  ros::Time latest_guidance_source_stamp_;
+  ros::Time latest_guidance_pose_stamp_;
   std::size_t unique_observation_count_ = 0U;
   double registration_compute_time_ = 0.0;
   std::uint64_t last_contact_source_frame_ = 0U;

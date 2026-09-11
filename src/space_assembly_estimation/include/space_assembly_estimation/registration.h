@@ -88,6 +88,7 @@ struct CorrectionOptions {
   // 平移限幅作用于 xy；z 方向估计只保留在 raw_delta 中，不下发修正。
   double alpha = 1.0;
   double max_translation = 0.012;
+  // Per-component bound on the right-error rotation vector, in radians.
   double max_rotation = 0.03490658503988659;
 };
 
@@ -102,6 +103,12 @@ struct CorrectionResult {
       space_assembly_common::lie_group::Vector6d::Zero();
   RegistrationResult registration;
 };
+
+// Shared existing right-error/z-mask/norm-limit rule for an external raw estimate.
+CorrectionResult applyRegistrationCorrection(
+    const Eigen::Matrix4d &current_transform_base_female,
+    const RegistrationResult &registration,
+    const CorrectionOptions &correction_options);
 
 CorrectionResult correctFemalePoseSymmetricCmr(
     const TransformVector &observations_base_male,

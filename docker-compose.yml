@@ -45,6 +45,9 @@ services:
       ROS_LOG_DIR: ${ROS_LOG_DIR:-/home/developer/catkin_ws/log/ros}
       FOXGLOVE_ADDRESS: ${FOXGLOVE_ADDRESS:-0.0.0.0}
       FOXGLOVE_PORT: ${FOXGLOVE_PORT:-8765}
+      # Python 由镜像内置；.env 只需确认当前安装编号。
+      CONTACT_FIELD_PYTHON: /opt/contact_field_env/bin/python
+      CONTACT_FIELD_INSTALLATION_ID: ${CONTACT_FIELD_INSTALLATION_ID:-}
       TERM: ${TERM:-xterm-256color}
       LANG: C.UTF-8
       LC_ALL: C.UTF-8

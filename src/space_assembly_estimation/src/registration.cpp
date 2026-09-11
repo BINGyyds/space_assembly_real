@@ -420,7 +420,9 @@ correctionFromRegistration(const Eigen::Matrix4d &current_transform_base_female,
   // 接触流形只修正横向位置和姿态；插入轴 z 不参与目标位置修正。
   limited_delta.z() = 0.0;
   limitNorm(limited_delta.head<3>(), correction_options.max_translation);
-  limitNorm(limited_delta.tail<3>(), correction_options.max_rotation);
+  // Execution bound on each component of Log(prior^-1 estimate), matching simulation.
+  limited_delta.tail<3>() = limited_delta.tail<3>().cwiseMax(-correction_options.max_rotation)
+      .cwiseMin(correction_options.max_rotation);
   result.applied_delta = correction_options.alpha * limited_delta;
   result.corrected_transform_base_female =
       current_transform_base_female * lie::expTransform(result.applied_delta);
@@ -677,6 +679,32 @@ RegistrationResult estimateFemalePoseLocalNormal(
   result.sufficient_quality =
       result.inlier_observation_count >= options.min_quality_observations &&
       std::isfinite(result.robust_loss_final);
+  return result;
+}
+
+CorrectionResult applyRegistrationCorrection(
+    const Eigen::Matrix4d &current_transform_base_female,
+    const RegistrationResult &registration,
+    const CorrectionOptions &correction_options) {
+  validateCorrectionOptions(correction_options);
+  const auto require_se3 = [](const Eigen::Matrix4d &pose) {
+    const Eigen::Matrix3d rotation = pose.block<3, 3>(0, 0);
+    if (!pose.allFinite() ||
+        (pose.row(3) - Eigen::RowVector4d(0, 0, 0, 1)).cwiseAbs().maxCoeff() > 1e-8 ||
+        (rotation.transpose()*rotation - Eigen::Matrix3d::Identity()).cwiseAbs().maxCoeff() > 1e-8 ||
+        std::abs(rotation.determinant() - 1.0) > 1e-8) {
+      throw std::runtime_error("external correction pose is not finite SE(3)");
+    }
+  };
+  require_se3(current_transform_base_female);
+  require_se3(registration.transform_base_female);
+  const CorrectionResult result = correctionFromRegistration(
+      current_transform_base_female, registration, correction_options);
+  if (!result.raw_delta.allFinite() || !result.applied_delta.allFinite() ||
+      !std::isfinite(result.raw_delta.norm()) || !std::isfinite(result.applied_delta.norm())) {
+    throw std::runtime_error("external correction overflowed its SE3 log or norm limits");
+  }
+  require_se3(result.corrected_transform_base_female);
   return result;
 }
 

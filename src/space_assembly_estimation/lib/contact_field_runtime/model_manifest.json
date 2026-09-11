@@ -1,0 +1,15 @@
+{
+  "model_id": "hardware_20260909_wrench_single60_frozen",
+  "installation_id": "hardware_20260909",
+  "runtime_k": 60,
+  "offline_positions": 19843,
+  "valid_derivatives": 10577,
+  "numerical_parameters_changed": false,
+  "artifact_digests": {
+    "models/calibration.json": "4ffd1e385e1ec346564395c41c29dcd916bae309ef9c47d42dca723e27cd9e3e",
+    "models/local_field.npz": "a7cb7a89d01c12648928f3fda051be8116f3795cb7338e3ae47e8b897aeb927d",
+    "models/manifold.npz": "81d8ac5cbc779e7f330dc46b1a6ed3298e91fe359b1ab40a4c493ea6af752dcb",
+    "models/smooth_field.npz": "13cb4197915dbfc72ddd37688954e4421054dae74e6b82b9e2c4225b7866771b"
+  },
+  "purpose": "Verify frozen physical model content before advertising services; no observations or evaluation files bundled"
+}

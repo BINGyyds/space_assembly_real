@@ -1,0 +1,36 @@
+# Frozen pose-only K60 research backend. All matrices row-major, SI units.
+string request_id
+# register_pose or cache_prior (RAC-only; no pose solver)
+string operation
+string run_id
+string model_id
+string installation_id
+string coordinate_convention
+string target_definition
+string units
+string base_frame_id
+uint32 observation_count
+float64[] observations_row_major
+float64[16] prior_row_major
+---
+string request_id
+# register_pose or cache_prior (RAC-only; no pose solver)
+string operation
+string run_id
+string model_id
+string installation_id
+string base_frame_id
+bool success
+string error
+# Binds this successful registration to the cached, immutable observation set.
+string observation_token
+float64[16] estimate_row_major
+float64 solver_seconds
+float64 processing_seconds
+uint32 observations
+uint32 iterations
+uint32 final_rank
+bool condition_is_finite
+float64 final_condition
+float64 final_loss
+string diagnostics_json

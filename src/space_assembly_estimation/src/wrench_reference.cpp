@@ -60,6 +60,21 @@ WrenchReferenceGenerator::WrenchReferenceGenerator(WrenchReferenceConfig config)
   }
 }
 
+void WrenchReferenceGenerator::enableResearchRegistrationAnchor(
+    const capture_research::M5 &stiffness, const std::string &anchor_id) {
+  if (initialized_ || research_anchor_ || anchor_id.empty()) {
+    throw std::runtime_error("registration anchor must be bound once before capture reset");
+  }
+  capture_research::Config candidate;
+  candidate.mobility << config_.force_velocity_gain, config_.moment_velocity_gain;
+  candidate.max_body_speed << config_.max_lateral_speed, config_.max_angular_speed;
+  candidate.correction_box << config_.max_lateral_offset, config_.max_angular_offset;
+  candidate.stiffness = stiffness;
+  auto validated = std::make_unique<capture_research::AnchoredStep>(candidate);
+  research_anchor_ = std::move(validated);
+  research_anchor_id_ = anchor_id;
+}
+
 void WrenchReferenceGenerator::reset(
     const Eigen::Matrix4d &transform_base_female,
     const Eigen::Matrix4d &transform_base_reference_male,
@@ -103,6 +118,8 @@ WrenchReferenceSample WrenchReferenceGenerator::update(
     WrenchReferenceSample held;
     held.transform_base_reference_male = transform_base_female_ * transform_female_reference_male_;
     held.motion_finished = true;
+    held.correction_backend = research_anchor_ ? "registration_anchored_proximal" : "wgra";
+    held.registration_anchor_id = research_anchor_id_;
     return held;
   }
   wrench_integration_dt = std::min(wrench_integration_dt,
@@ -160,22 +177,41 @@ WrenchReferenceSample WrenchReferenceGenerator::update(
   const Eigen::Vector3d lateral_velocity_female =
       previous_rotation * Eigen::Vector3d(lateral_velocity_body.x(),
                                           lateral_velocity_body.y(), 0.0);
+  capture_research::Result anchor_result;
+  if (research_anchor_) {
+    if (!wrench_valid && wrench_integration_dt > 0.0)
+      throw std::runtime_error("registration-anchored update requires a fresh full wrench");
+    capture_research::V5 q;
+    q << wrench_lateral_offset_female_, capture_research::log_so3(wrench_rotation_offset_);
+    lie::Vector6d signed_wrench = wrench_reference_male;
+    signed_wrench.head<3>() *= config_.force_sign;
+    signed_wrench.tail<3>() *= config_.moment_sign;
+    anchor_result = research_anchor_->step(previous_rotation, q, signed_wrench, wrench_integration_dt);
+    if (!anchor_result.solver_success)
+      throw std::runtime_error("registration-anchored numerical update failed: " + anchor_result.status);
+    wrench_lateral_offset_female_ = anchor_result.q_new.head<2>();
+  } else {
   wrench_lateral_offset_female_ +=
       wrench_integration_dt * lateral_velocity_female.head<2>();
   wrench_lateral_offset_female_ =
       wrench_lateral_offset_female_.cwiseMax(-config_.max_lateral_offset)
           .cwiseMin(config_.max_lateral_offset);
+  }
   wrench_axial_offset_female_ =
       std::clamp(wrench_axial_offset_female_ +
                      wrench_integration_dt * axial_velocity_female,
                  -config_.max_axial_offset, config_.max_axial_offset);
 
+  if (research_anchor_) {
+    wrench_rotation_offset_ = capture_research::exp_so3(anchor_result.q_new.tail<3>());
+  } else {
   wrench_rotation_offset_ *=
       lie::expRotation(wrench_integration_dt * angular_velocity_body);
   Eigen::Vector3d angular_offset = lie::logRotation(wrench_rotation_offset_);
   angular_offset = angular_offset.cwiseMax(-config_.max_angular_offset)
                        .cwiseMin(config_.max_angular_offset);
   wrench_rotation_offset_ = lie::expRotation(angular_offset);
+  }
 
   const double previous_motion_elapsed = motion_elapsed_;
   motion_elapsed_ = std::clamp(motion_elapsed, 0.0, config_.motion_duration);
@@ -204,7 +240,19 @@ WrenchReferenceSample WrenchReferenceGenerator::update(
                           transform_female_reference_male_) /
         reference_dt;
   }
+  sample.correction_backend = research_anchor_ ? "registration_anchored_proximal" : "wgra";
+  sample.registration_anchor_id = research_anchor_id_;
+  sample.has_anchor_diagnostics = static_cast<bool>(research_anchor_);
+  if (research_anchor_) {
+    sample.anchor_diagnostics = anchor_result;
+    sample.anchor_step_dt = wrench_integration_dt;
+  }
   sample.residual_wrench_reference_male = residual;
+  if (research_anchor_) {
+    sample.residual_wrench_reference_male = wrench_reference_male;
+    sample.residual_wrench_reference_male.head<3>() *= config_.force_sign;
+    sample.residual_wrench_reference_male.tail<3>() *= config_.moment_sign;
+  }
   sample.motion_finished = capture_elapsed_ >= config_.capture_duration;
   return sample;
 }

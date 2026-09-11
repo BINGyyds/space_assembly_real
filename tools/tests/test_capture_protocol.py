@@ -50,12 +50,37 @@ class CaptureMetric(unittest.TestCase):
             with p.open('w',newline='') as f:
                 w=csv.DictWriter(f,fieldnames=list(rows[0]));w.writeheader();w.writerows(rows)
             ep,_=matrix.final_pose_rms(root)
-            self.assertAlmostEqual(ep,math.sqrt((100*.4**2+101*.2**2)/201))
+            self.assertAlmostEqual(ep,math.sqrt((.99*.4**2+.01*(.4**2+.2**2)/2+1.*.2**2)/2))
 
     def test_four_variants_only(self):
-        self.assertEqual(matrix.VALID_VARIANTS, {'benchmark','nr_cmr','wgra_only','nr_cmr_wgc'})
+        self.assertEqual(matrix.VALID_VARIANTS, {'compliance','pcf_compliance','rac_only','pcf_rac'})
         with self.assertRaises(ValueError):
             matrix.parse_arguments(['experiment_variant:=symmetric_cmr'])
+
+    def test_irregular_sampling_is_time_weighted(self):
+        import math
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder); self.fixture(root)
+            # Tenfold sample density in the second second must not give it
+            # tenfold influence. Linear error: analytic RMS is sqrt(13/3) mm.
+            times=[10.99]+[11+i*.02 for i in range(51)]+[12+i*.002 for i in range(1,501)]+[13.01]
+            with (root/'actual_trajectory.csv').open('w',newline='') as f:
+                w=csv.writer(f);w.writerow(['t','x','y','z','roll','pitch','yaw'])
+                w.writerows([[t,(t-10)*.001,0,0,0,0,0] for t in times])
+            ep,er=matrix.final_pose_rms(root)
+            self.assertAlmostEqual(ep,math.sqrt(13/3),delta=2e-5)
+            self.assertEqual(er,0.)
+
+    def test_missing_start_or_large_gap_is_not_scored(self):
+        for mode in ('missing_start','gap'):
+            with self.subTest(mode=mode),tempfile.TemporaryDirectory() as folder:
+                root=Path(folder);self.fixture(root)
+                p=root/'actual_trajectory.csv'
+                with p.open() as f:rows=list(csv.DictReader(f))
+                rows=[r for r in rows if (float(r['t'])>11.01 if mode=='missing_start' else not 11.4<float(r['t'])<11.6)]
+                with p.open('w',newline='') as f:
+                    w=csv.DictWriter(f,fieldnames=list(rows[0]));w.writeheader();w.writerows(rows)
+                self.assertEqual(matrix.final_pose_rms(root),(None,None))
 
 if __name__ == '__main__':
     unittest.main()

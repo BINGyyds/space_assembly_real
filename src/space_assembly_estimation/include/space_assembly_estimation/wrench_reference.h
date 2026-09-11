@@ -1,6 +1,9 @@
 #pragma once
 
 #include <Eigen/Core>
+#include <memory>
+#include <string>
+#include <space_assembly_estimation/research_anchored_step.h>
 
 #include <space_assembly_common/geometry.h>
 
@@ -47,6 +50,12 @@ struct WrenchReferenceSample {
   space_assembly_common::lie_group::Vector6d residual_wrench_reference_male =
       space_assembly_common::lie_group::Vector6d::Zero();
   bool motion_finished = false;
+  // Research diagnostics are explicit; legacy WGRA remains the default.
+  std::string correction_backend = "wgra";
+  std::string registration_anchor_id;
+  bool has_anchor_diagnostics = false;
+  double anchor_step_dt = 0.0;
+  capture_research::Result anchor_diagnostics;
 };
 
 class WrenchReferenceGenerator {
@@ -54,6 +63,11 @@ public:
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
   explicit WrenchReferenceGenerator(WrenchReferenceConfig config);
+
+  // Call once before reset, after a validated live registration response.
+  // This seam does NOT compute, load, or fabricate registration information.
+  void enableResearchRegistrationAnchor(
+      const capture_research::M5 &stiffness, const std::string &anchor_id);
 
   void reset(const Eigen::Matrix4d &transform_base_female,
              const Eigen::Matrix4d &transform_base_reference_male,
@@ -72,6 +86,8 @@ private:
   processWrench(const space_assembly_common::lie_group::Vector6d &wrench) const;
 
   WrenchReferenceConfig config_;
+  std::unique_ptr<capture_research::AnchoredStep> research_anchor_;
+  std::string research_anchor_id_;
   Eigen::Matrix4d transform_base_female_ = Eigen::Matrix4d::Identity();
   Eigen::Matrix4d transform_female_start_male_ = Eigen::Matrix4d::Identity();
   Eigen::Matrix4d transform_female_reference_male_ =
