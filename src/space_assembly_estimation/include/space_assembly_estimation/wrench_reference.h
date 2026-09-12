@@ -37,7 +37,8 @@ struct WrenchReferenceConfig {
   double max_axial_speed = 0.0005;
   double max_axial_offset = 0.002;
   double motion_duration = 5.0;
-  // Fixed execution deadline; nominal motion and axial readiness cannot extend it.
+  double approach_timeout = 10.0;
+  // Starts at confirmed contact; nominal interpolation keeps its original clock.
   double capture_duration = 10.0;
   double anchor_relaxation_time_s = 1.0;
 };

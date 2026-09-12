@@ -356,8 +356,9 @@ online_contact_manifold:
     # 观测结束后统一等待现有3+3+1 s恢复段，同时在后台完成配准。
     post_observation_wait_duration: 7.0
     insertion_duration: 10.0
-    # Common capture clock: 10 s execution, then 2 s frozen-reference hold.
+    # Approach <=10 s; confirmed contact starts 10 s control, then 2 s frozen hold.
     capture_execution_duration: 10.0
+    capture_approach_timeout: 10.0
     correction_alpha: 1.0
     # 窗口结束时所有方法都必须同时满足唯一点数和SE(3)覆盖范围。
     minimum_translation_coverage: 0.005
@@ -381,7 +382,7 @@ online_contact_manifold:
     force_deadzone: 0.15
     force_error_limit: 5.0
     max_axial_speed: 0.0005
-    max_axial_offset: 0.002
+    max_axial_offset: 0.005
     abort_force_norm: 10.0
 
   # 保留Symmetric CMR离线回放配置和公共观测门控；正式PCF数值配置由运行包固定。

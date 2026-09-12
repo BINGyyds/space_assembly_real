@@ -509,9 +509,9 @@ def validate_run_files(run_directory, variant, options=None):
             problems.append("task_events.csv(missing_capture_start)")
         else:
             capture_start = float(capture_events[0]["t"])
-            if abs(float(hold_events[0]["t"]) - capture_start - 10.0) > 0.15:
+            if not 9.85 <= hold_time - capture_start <= 20.15:
                 problems.append("task_events.csv(capture_deadline_mismatch)")
-            if float(actual_rows[-1]["t"]) < capture_start + 12.0 - 1e-6:
+            if float(actual_rows[-1]["t"]) < hold_time + 2.0 - 1e-6:
                 problems.append("actual_trajectory.csv(incomplete_fixed_evaluation_window)")
     except (KeyError, OSError, TypeError, ValueError):
         problems.append("run_data(invalid_completion_evidence)")
@@ -572,7 +572,9 @@ def rotation_error(first, second):
 
 def final_pose_rms(run_directory):
     metadata = read_flat_yaml(run_directory / "online_contact_points_metadata.yaml")
-    if metadata.get("capture_protocol") != "fixed_10s_execute_2s_hold_v1":
+    if metadata.get("capture_protocol") not in {
+        "fixed_10s_execute_2s_hold_v1", "contact_relative_10s_execute_2s_hold_v2"
+    }:
         return None, None
     aligned_path = run_directory / "aligned_attachment_pose.csv"
     actual_path = run_directory / "actual_trajectory.csv"
@@ -595,7 +597,7 @@ def final_pose_rms(run_directory):
         float(target["qz"]), float(target["qw"]),
     )
     target_position = interface_metrics.point(target_position, target_rotation, offset)
-    # Score the fixed capture-relative window, never an arbitrary recording tail.
+    # Score the frozen hold, never an arbitrary recording tail.
     event_path = run_directory / "task_events.csv"
     if not event_path.is_file():
         return None, None
@@ -605,8 +607,12 @@ def final_pose_rms(run_directory):
                if r.get("task_phase") in {"direct_insert", "wrench_guide"}]
     if not capture:
         return None, None
-    start_time = capture[0] + 10.0
-    end_time = capture[0] + 12.0
+    holds = [float(r["t"]) for r in events if r.get("task_phase") == "hold"]
+    if not holds:
+        return None, None
+    start_time = (capture[0] + 10.0 if metadata.get("capture_protocol") ==
+                  "fixed_10s_execute_2s_hold_v1" else holds[0])
+    end_time = start_time + 2.0
     if float(actual_rows[-1]["t"]) < end_time - 1e-6:
         return None, None
     # Require samples bracketing both endpoints, with no duplicates or long gaps.
@@ -708,8 +714,8 @@ def write_summary(batch, manifest_rows):
         "field_preparation_total_time_s",
         "registration_quality_sufficient",
         "registration_correction_applied",
-        "final_male_position_rms_capture_10_12s_mm",
-        "final_rotation_rms_capture_10_12s_deg",
+        "final_male_position_rms_hold_0_2s_mm",
+        "final_rotation_rms_hold_0_2s_deg",
         "maximum_force_norm_N",
         "run_directory",
     ]
@@ -787,8 +793,8 @@ def write_summary(batch, manifest_rows):
                     else "0" if "registration_correction_applied" in metadata
                     else ""
                 ),
-                "final_male_position_rms_capture_10_12s_mm": format_number(position_rms),
-                "final_rotation_rms_capture_10_12s_deg": format_number(rotation_rms),
+                "final_male_position_rms_hold_0_2s_mm": format_number(position_rms),
+                "final_rotation_rms_hold_0_2s_deg": format_number(rotation_rms),
                 "maximum_force_norm_N": format_number(max_force),
                 "run_directory": run_directory_text,
             }
@@ -951,7 +957,8 @@ def main():
                         if terminal_phase == "failed":
                             publish_cancel()
                         hold_deadline = time.monotonic() + options["post_terminal_duration"]
-                        while status == "completed" and time.monotonic() < hold_deadline:
+                        recording_deadline = hold_deadline + 10.0
+                        while status == "completed":
                             if monitor.snapshot()["terminal_phase"] == "failed":
                                 status, detail = "failed", "保持阶段进入failed"
                                 break
@@ -960,6 +967,18 @@ def main():
                                 break
                             if process.poll() is not None:
                                 status, detail = "process_error", "保持记录完成前实验进程退出"
+                                break
+                            directory = monitor.snapshot()["output_directory"]
+                            marker = Path(directory) / "recording_complete.yaml" if directory else None
+                            if marker is not None and marker.is_file():
+                                completion = read_flat_yaml(marker)
+                                if completion.get("status") != "complete":
+                                    status, detail = "incomplete", "记录器未正常完成"
+                                    break
+                                if time.monotonic() >= hold_deadline:
+                                    break
+                            if time.monotonic() >= recording_deadline:
+                                status, detail = "incomplete", "等待记录完成标记超时"
                                 break
                             time.sleep(0.05)
                         exit_code, forced_shutdown = stop_process(

@@ -38,6 +38,7 @@
     <arg name="bias_set" value="$(arg validated_bias_set)" />
     <arg name="bias_id" value="$(arg resolved_bias_id)" />
     <arg name="group_trajectories" value="true" />
+    <arg name="follow_task_completion" value="true" />
     <arg name="recording_output_root"
          value="$(arg recording_output_root)" />
     <arg name="trajectory_recorder_required" value="true" />

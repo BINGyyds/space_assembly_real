@@ -312,6 +312,8 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   common_node.param("insertion_duration", config.direct_insertion_duration,
                     config.direct_insertion_duration);
   config.wrench_reference.motion_duration = config.direct_insertion_duration;
+  common_node.param("capture_approach_timeout", config.wrench_reference.approach_timeout,
+                    config.wrench_reference.approach_timeout);
   common_node.param("capture_execution_duration",
                     config.wrench_reference.capture_duration,
                     config.wrench_reference.capture_duration);
@@ -1778,6 +1780,9 @@ private:
     final_axial_contact_established_ = false;
     final_axial_contact_candidate_start_ = ros::WallTime{};
     final_axial_contact_established_time_ = ros::WallTime{};
+    force_quality_since_ = ros::WallTime{};
+    force_quality_last_ = ros::WallTime{};
+    force_quality_max_duration_ = 0.0;
     guidance_start_time_ = ros::WallTime::now();
     setPhase(phase);
     publishReference(0U);
@@ -1851,6 +1856,21 @@ private:
     const lie::Vector6d wrench_attachment =
         transformations::vectorFromWrench(message->wrench);
     const double force_norm = wrench_attachment.head<3>().norm();
+    // Quality is measured from fresh, unique samples, not inferred from elapsed time.
+    if (final_axial_contact_established_ &&
+        (now - final_axial_contact_established_time_).toSec() >=
+            config_.wrench_reference.axial_force_activation_duration &&
+        std::abs(wrench_attachment.z() - config_.target_force_z_attachment) <= 0.3) {
+      if (force_quality_since_.isZero() || force_quality_last_.isZero() ||
+          (now - force_quality_last_).toSec() > kMaxWrenchUpdateInterval) {
+        force_quality_since_ = now;
+      }
+      force_quality_max_duration_ = std::max(force_quality_max_duration_,
+          (now - force_quality_since_).toSec());
+    } else {
+      force_quality_since_ = ros::WallTime{};
+    }
+    force_quality_last_ = now;
     if (!std::isfinite(force_norm) ||
         force_norm >= config_.final_contact_abort_force_norm) {
       ROS_ERROR_STREAM("contact_manifold_task: final contact force norm "
@@ -1968,7 +1988,7 @@ private:
           axial_contact_elapsed < config_.wrench_reference.axial_force_activation_duration +
                                       config_.wrench_reference.axial_force_hold_duration) {
         ROS_ERROR_STREAM(
-            "contact_manifold_task: axial capture/ramp/hold incomplete at fixed deadline "
+            "contact_manifold_task: axial capture/ramp/hold incomplete at contact-relative deadline "
             << config_.wrench_reference.capture_duration
             << " s; stopping final contact action");
         setPhase(Phase::kFailed);
@@ -1976,6 +1996,9 @@ private:
         return;
       }
       const Phase finished_phase = phase_;
+      ROS_INFO_STREAM("contact_manifold_task: target force quality: longest continuous interval="
+                      << force_quality_max_duration_ << " s within 0.3 N; required="
+                      << config_.wrench_reference.axial_force_hold_duration << " s");
       last_reference_sample_.reference_male_body_twist.setZero();
       setPhase(Phase::kHold);
       ROS_INFO_STREAM(
@@ -2364,15 +2387,20 @@ private:
                    ? 0.0
                    : config_.post_observation_wait_duration)
            << '\n';
-    stream << "capture_protocol: fixed_10s_execute_2s_hold_v1\n";
+    stream << "capture_protocol: contact_relative_10s_execute_2s_hold_v2\n";
+    stream << "capture_approach_timeout: " << config_.wrench_reference.approach_timeout << '\n';
+    stream << "final_contact_force_quality_tolerance_n: 0.3\n";
+    stream << "final_contact_force_quality_max_continuous_s: " << force_quality_max_duration_ << '\n';
+    stream << "final_contact_force_quality_passed: "
+           << (force_quality_max_duration_ >= config_.wrench_reference.axial_force_hold_duration ? "true" : "false") << '\n';
     stream << "capture_hold_reference_refresh_hz: 20\n";
     stream << "capture_hold_reference_policy: frozen_pose_zero_twist_no_integration\n";
     stream << "capture_execution_duration: " << config_.wrench_reference.capture_duration << '\n';
     stream << "capture_hold_duration: 2\n";
-    stream << "capture_evaluation: time_integral_rms_10_12s\n";
+    stream << "capture_evaluation: time_integral_rms_hold_first_2s\n";
     stream << "registration_rotation_limit: right_rotvec_componentwise\n";
     stream << "registration_executed: " << (appliesRegistrationCorrection(config_.experiment_variant) && registration_result_ready_ ? "true" : "false") << '\n';
-    stream << "capture_evaluation_window: [10, 12]\n";
+    stream << "capture_evaluation_window_relative_to_hold: [0, 2]\n";
     stream << "followup_motion_duration: " << config_.direct_insertion_duration
            << '\n';
     stream << "final_contact_target_force_z_attachment: "
@@ -2642,6 +2670,9 @@ private:
   ros::WallTime guidance_start_time_;
   ros::WallTime final_axial_contact_candidate_start_;
   ros::WallTime final_axial_contact_established_time_;
+  ros::WallTime force_quality_since_;
+  ros::WallTime force_quality_last_;
+  double force_quality_max_duration_{0.0};
   ros::WallTime latest_state_wall_time_;
   double active_initial_approach_duration_{0.0};
   ros::Subscriber state_subscriber_;

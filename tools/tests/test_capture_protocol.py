@@ -33,6 +33,21 @@ class CaptureMetric(unittest.TestCase):
             root=Path(folder); self.fixture(root,12.5)
             self.assertEqual(matrix.final_pose_rms(root),(None,None))
 
+    def test_contact_relative_protocol_uses_delayed_hold(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder); self.fixture(root,25)
+            (root/'online_contact_points_metadata.yaml').write_text(
+                'capture_protocol: contact_relative_10s_execute_2s_hold_v2\n')
+            (root/'task_events.csv').write_text('t,task_phase\n1,direct_insert\n18.63,hold\n')
+            p=root/'actual_trajectory.csv'
+            with p.open() as f: rows=list(csv.DictReader(f))
+            for row in rows:
+                row['x']='0.0003' if 18.63<=float(row['t'])<=20.64 else '0.1'
+            with p.open('w',newline='') as f:
+                w=csv.DictWriter(f,fieldnames=list(rows[0]));w.writeheader();w.writerows(rows)
+            ep,er=matrix.final_pose_rms(root)
+            self.assertAlmostEqual(ep,.3); self.assertAlmostEqual(er,0.)
+
     def test_old_protocol_is_not_silently_reinterpreted(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder); self.fixture(root)

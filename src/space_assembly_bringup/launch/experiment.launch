@@ -5,6 +5,7 @@
   <arg name="bias_set" default="" />
   <arg name="bias_id" default="" />
   <arg name="group_trajectories" default="false" />
+  <arg name="follow_task_completion" default="false" />
   <arg name="recording_output_root" default="" />
   <arg name="shutdown_on_completion" default="false" />
   <arg name="trajectory_recorder_required" default="false" />
@@ -67,6 +68,7 @@
     <param name="bias_set" value="$(arg bias_set)" />
     <param name="bias_id" value="$(arg bias_id)" />
     <param name="group_trajectories" value="$(arg group_trajectories)" />
+    <param name="follow_task_completion" value="$(arg follow_task_completion)" />
     <param if="$(eval arg('recording_output_root') != '')"
            name="output_root"
            value="$(arg recording_output_root)" />

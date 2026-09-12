@@ -54,6 +54,7 @@ WrenchReferenceGenerator::WrenchReferenceGenerator(WrenchReferenceConfig config)
       config_.max_axial_offset <= 0.0 ||
       !std::isfinite(config_.motion_duration) ||
       config_.motion_duration <= 0.0 ||
+      !std::isfinite(config_.approach_timeout) || config_.approach_timeout <= 0.0 ||
       !std::isfinite(config_.capture_duration) ||
       config_.capture_duration < config_.motion_duration ||
       !std::isfinite(config_.anchor_relaxation_time_s) ||
@@ -126,9 +127,13 @@ WrenchReferenceSample WrenchReferenceGenerator::update(
     held.registration_anchor_id = research_anchor_id_;
     return held;
   }
+  if (!axial_contact_established && motion_elapsed >= config_.approach_timeout) {
+    throw std::runtime_error("final approach timed out before confirmed contact");
+  }
   wrench_integration_dt = std::min(wrench_integration_dt,
       std::max(0.0, config_.capture_duration - capture_elapsed_));
-  capture_elapsed_ = std::clamp(motion_elapsed, 0.0, config_.capture_duration);
+  capture_elapsed_ = axial_contact_established
+      ? std::clamp(axial_contact_elapsed, 0.0, config_.capture_duration) : 0.0;
 
   if (axial_contact_established && !axial_contact_established_) {
     if (!wrench_valid) {

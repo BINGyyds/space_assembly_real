@@ -100,14 +100,14 @@ void generator_reset_and_deadline() {
       const double t=i*.005;V6 w;w<<.1*std::sin(t),-.07*std::cos(t),2.,.02*std::sin(2*t),.015,-.01;
       const auto r=generator.update(i?.005:0.,t,w,true,t>=.4,std::max(0.,t-.4));
       require(r.correction_backend=="registration_moving_anchor_proximal","moving backend mislabeled");
-      if(i<=2000) {
+      if(i<=2080) {
         const auto d=direct.step(previous.topLeftCorner<3,3>(),q,-w,i?.005:0.);
         require(r.has_anchor_diagnostics,"missing active step diagnostics");
         require((d.q_new-r.anchor_diagnostics.q_new).norm()<1e-10,"generator/numerical kernel mismatch");
         require((d.anchor_after-r.anchor_diagnostics.anchor_after).norm()<1e-10,"generator center/reset mismatch");
         if(i==0)require(r.anchor_diagnostics.anchor_before.norm()==0.,"new capture retained old anchor");
         q=d.q_new;previous=r.transform_base_reference_male;
-        if(i==2000){held=previous;}
+        if(i==2080){held=previous;}
       } else {
         require(!r.has_anchor_diagnostics && r.motion_finished,"hold continued internal updates");
         require((r.transform_base_reference_male-held).norm()==0. && r.reference_male_body_twist.norm()==0.,"hold reference moved");
@@ -115,8 +115,26 @@ void generator_reset_and_deadline() {
     }
   }
 }
+void late_contact_and_timeout() {
+  est::WrenchReferenceConfig cfg;
+  est::WrenchReferenceGenerator g(cfg);
+  const Eigen::Matrix4d I=Eigen::Matrix4d::Identity();
+  g.reset(I,I,I);
+  const V6 w=V6::Zero();
+  g.update(.005,7.625,w,true,false,0.);
+  const auto before=g.update(.005,7.63,w,true,true,0.);
+  require(before.transform_base_reference_male.allFinite(),"contact transition invalid");
+  require(!g.update(.005,10.,w,true,true,2.37).motion_finished,"late contact cut short");
+  require(!g.update(.005,17.62,w,true,true,9.99).motion_finished,"capture ended early");
+  require(g.update(.005,17.63,w,true,true,10.).motion_finished,"capture did not finish");
+  g.reset(I,I,I);
+  bool rejected=false;
+  try { g.update(.005,10.,w,true,false,0.); }
+  catch(const std::runtime_error&) { rejected=true; }
+  require(rejected,"no-contact approach did not time out");
+}
 int main() {
-  try { invalid_and_hold();full_joint_equivalence();constrained_storage();generator_reset_and_deadline();
+  try { invalid_and_hold();full_joint_equivalence();constrained_storage();generator_reset_and_deadline();late_contact_and_timeout();
     std::cout<<"Moving anchor: configuration, rollback, joint QP, 500 constrained steps, reset and 10+2 hold passed\n";
   } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

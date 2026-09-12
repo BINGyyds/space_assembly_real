@@ -123,6 +123,7 @@ private:
     recorder_nh.param("post_record_duration", post_record_duration_,
                       post_record_duration_);
     recorder_nh.param("write_header", write_header_, write_header_);
+    private_node_handle_.param("follow_task_completion", follow_task_completion_, false);
     // run_id 是单次记录标识，只允许由 launch 在启动时覆盖。
     private_node_handle_.param<std::string>("run_id", run_id_, run_id_);
     private_node_handle_.param<std::string>(
@@ -214,6 +215,10 @@ private:
     if (!group_trajectories_ || !files_open_) {
       closeFiles();
       sample_index_ = 0U;
+      session_started_ = ros::WallTime::now();
+      hold_started_ = ros::WallTime{};
+      hold_sample_time_ = -1.0;
+      has_contact_manifold_reference_ = false;
       if (!openFiles(next_trajectory.message.trajectory_id)) {
         active_trajectory_ = ActiveTrajectory{};
         return;
@@ -297,12 +302,32 @@ private:
     // 离线分析时间按已写行数严格对齐；真实调度时间只用于轨迹采样。
     const double sample_time =
         static_cast<double>(sample_index_) * record_interval_;
-    if (elapsed >= stop_time) {
-      writeSample(sample_time, stop_time, event.current_real);
+    bool finished = elapsed >= stop_time;
+    bool successful = true;
+    if (follow_task_completion_) {
+      const auto now = ros::WallTime::now();
+      const std::string phase = has_contact_manifold_reference_
+          ? latest_contact_manifold_reference_.task_phase : "";
+      if (phase == "hold" && hold_sample_time_ < 0.0) {
+        hold_sample_time_ = sample_time;
+        hold_started_ = now;
+      }
+      finished = phase == "hold" && hold_sample_time_ >= 0.0 &&
+          sample_time >= hold_sample_time_ + 2.0 - 1e-9 &&
+          (now - hold_started_).toSec() >= 2.0;
+      if (phase == "failed" || (now - session_started_).toSec() >= 600.0) {
+        finished = true;
+        successful = false;
+        ROS_ERROR("trajectory_tracking_recorder: task failed or 600 s recording timeout");
+      }
+    }
+    if (finished) {
+      writeSample(sample_time, follow_task_completion_ ? elapsed : stop_time, event.current_real);
       ++sample_index_;
       closeFiles();
       const bool completion_written =
-          writeCompletionMarker(stop_time, event.current_real);
+          writeCompletionMarker(follow_task_completion_ ? elapsed : stop_time,
+                                event.current_real, successful);
       active_trajectory_ = ActiveTrajectory{};
       ROS_INFO_STREAM("trajectory_tracking_recorder: finished "
                       << active_output_dir_);
@@ -430,7 +455,7 @@ private:
   }
 
   bool writeCompletionMarker(double planned_stop_time,
-                             const ros::Time &completed_at) const {
+                             const ros::Time &completed_at, bool successful = true) const {
     if (active_output_dir_.empty()) {
       return false;
     }
@@ -442,7 +467,7 @@ private:
       return false;
     }
     stream << "schema_version: 1\n";
-    stream << "status: complete\n";
+    stream << "status: " << (successful ? "complete" : "incomplete") << '\n';
     stream << "trajectory_id: "
            << recording::sanitizePathToken(
                   active_trajectory_.message.trajectory_id)
@@ -627,6 +652,10 @@ private:
   double post_record_duration_{0.0};
   bool write_header_{true};
   bool group_trajectories_{false};
+  bool follow_task_completion_{false};
+  ros::WallTime session_started_;
+  ros::WallTime hold_started_;
+  double hold_sample_time_{-1.0};
   bool shutdown_on_completion_{false};
   std::string aligned_pose_frame_id_;
   Eigen::Matrix4d transform_base_aligned_attachment_ =
