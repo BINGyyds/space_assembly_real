@@ -35,7 +35,7 @@ Franka Panda 真机实验仓库，基于 ROS1 Noetic，包含关节位置导纳�
 
 ## Build
 
-首次创建 `.env` 并确认机器人地址、安装编号；已有文件保持原配置。然后构建镜像、创建容器：
+首次创建 `.env` 并确认机器人地址；已有文件保持原配置。然后构建镜像、创建容器：
 
 ```bash
 cp -n .env.example .env
@@ -173,8 +173,6 @@ tools/run_target_matrix.sh experiment_variant:=pcf_rac
 tools/run_target_matrix.sh experiment_variant:=pcf_rac dry_run:=true
 
 ```
-
-真机 bias 表本轮保持原值。特别是相机 B11 仍为平移 `[2,-2,0] mm`、RPY `[0.5,-0.5,1]°`；论文仿真 Fig. 6 使用 yaw 2°，两者不能标成同一工况。离线采集入口及现有标定流程不变。
 
 实验结果绘图分析，宿主机执行：
 

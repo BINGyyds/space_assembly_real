@@ -83,7 +83,7 @@ def response_values(request, result, bridge):
         raise ValueError('invalid finite condition diagnostic')
     return dict(
         request_id=request.request_id, operation=request.operation, run_id=request.run_id, model_id=request.model_id,
-        installation_id=request.installation_id, base_frame_id=request.base_frame_id,
+        base_frame_id=request.base_frame_id,
         success=True, error='', estimate_row_major=estimate.reshape(16, order='C').tolist(),
         solver_seconds=float(result['solver_seconds']),
         processing_seconds=float(result['request_processing_seconds']),
@@ -122,7 +122,6 @@ class Worker:
     def failure(self, request, exc, anchor=False):
         values = dict(request_id=getattr(request, 'request_id', ''),
             run_id=getattr(request, 'run_id', ''), model_id=getattr(request, 'model_id', ''),
-            installation_id=getattr(request, 'installation_id', ''),
             base_frame_id=getattr(request, 'base_frame_id', ''), success=False,
             error=type(exc).__name__ + ': ' + str(exc))
         if anchor:
@@ -156,7 +155,7 @@ class Worker:
                 _, checked_obs, prior, distinct, tcover, rcover = self.solver.validate_observations(pose_request)
                 # No call to process/solve; cache the shared observations for information at the visual prior.
                 values = dict(request_id=request.request_id,operation=request.operation,
-                    run_id=request.run_id,model_id=request.model_id,installation_id=request.installation_id,
+                    run_id=request.run_id,model_id=request.model_id,
                     base_frame_id=request.base_frame_id,success=True,error='',
                     estimate_row_major=prior.reshape(16,order='C').tolist(),solver_seconds=0.,
                     processing_seconds=self.clock()-started,observations=len(checked_obs),iterations=0,
@@ -170,7 +169,7 @@ class Worker:
             observations.flags.writeable = False
             token = uuid.uuid4().hex
             self.cache = dict(registration_request_id=request.request_id, token=token,
-                run_id=request.run_id, model_id=request.model_id, installation_id=request.installation_id,
+                run_id=request.run_id, model_id=request.model_id,
                 base_frame_id=request.base_frame_id, observations=observations,
                 operation=request.operation,prior=pose_request['prior_base_target'].copy(),
                 chain_started=started, created=self.clock())
@@ -194,7 +193,7 @@ class Worker:
             cache = self.cache
             if cache is None:
                 raise ValueError('no live registration observation cache')
-            for name in ['run_id', 'model_id', 'installation_id', 'base_frame_id', 'registration_request_id']:
+            for name in ['run_id', 'model_id', 'base_frame_id', 'registration_request_id']:
                 if getattr(request, name) != cache[name]:
                     raise ValueError('cached registration identity mismatch: ' + name)
             if request.observation_token != cache['token']:
@@ -246,7 +245,7 @@ class Worker:
                 target_truth_used=False)
             response = self.anchor_response_type(request_id=request.request_id,
                 registration_request_id=request.registration_request_id, observation_token=request.observation_token,
-                run_id=request.run_id, model_id=request.model_id, installation_id=request.installation_id,
+                run_id=request.run_id, model_id=request.model_id,
                 base_frame_id=request.base_frame_id, success=True, error='',
                 applied_target_row_major=target.reshape(16,order='C').tolist(),
                 information_target6_row_major=I.reshape(36,order='C').tolist(),
@@ -280,9 +279,8 @@ def main():
     sys.path.insert(0, str(backend_root))
     bridge = load_module('frozen_contact_field_bridge',path)
     information = load_module('frozen_capture_information',backend_root/'information.py')
-    if (rospy.get_param('~model_id','') != bridge.MODEL_ID
-            or rospy.get_param('~installation_id','') != bridge.INSTALLATION_ID):
-        raise RuntimeError('explicit frozen model/installation acknowledgement required')
+    if rospy.get_param('~model_id','') != bridge.MODEL_ID:
+        raise RuntimeError('explicit frozen model acknowledgement required')
     base_frame = rospy.get_param('~base_frame_id','')
     if not base_frame or base_frame.startswith('/'):
         raise RuntimeError('~base_frame_id must be the configured robot base without a leading slash')
@@ -303,8 +301,8 @@ def main():
         match['points'],match['maximum_matrix_difference'])
     service = rospy.Service(service_name,RegisterContactField,worker.handle)
     anchor = rospy.Service(anchor_name,EvaluateCaptureAnchor,worker.handle_anchor)
-    rospy.loginfo('contact_field_k60 ready: model=%s installation=%s; registration and applied-target information only',
-        bridge.MODEL_ID,bridge.INSTALLATION_ID)
+    rospy.loginfo('contact_field_k60 ready: model=%s; registration and applied-target information only',
+        bridge.MODEL_ID)
     rospy.spin()
     anchor.shutdown('worker stopped');service.shutdown('worker stopped')
 

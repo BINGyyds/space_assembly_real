@@ -104,7 +104,7 @@ def main():
                 solver = bridge.FrozenHardwareRegistration()
                 match = bridge.verify_runtime_manifold_csv(manifold, solver.manifold)
             record('frozen_model_and_manifold', True, runtime=str(runtime), manifold=str(manifold),
-                   model_id=bridge.MODEL_ID, installation_id=bridge.INSTALLATION_ID,
+                   model_id=bridge.MODEL_ID,
                    runtime_k=60, points=match['points'],
                    maximum_matrix_difference=match['maximum_matrix_difference'])
         except Exception as exc:
@@ -118,7 +118,7 @@ def main():
     output = dict(passed=passed, mode='numerical_only' if args.without_ros else 'numerical_and_ros_imports',
         contact_field_python=sys.executable, checks=checks,
         robot_connected=False, ros_master_contacted=False, files_written=False,
-        meaning='Environment and frozen-reference preflight only; installation acknowledgement is still explicit at worker launch.')
+        meaning='Environment, generated services and frozen-reference preflight only; no robot connection.')
     print(json.dumps(output, indent=2, allow_nan=False))
     return 0 if passed else 1
 

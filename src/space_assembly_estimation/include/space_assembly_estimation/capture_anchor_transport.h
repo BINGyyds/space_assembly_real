@@ -26,7 +26,7 @@ AnchorPayload validateAnchorResponse(const Request &request, const Response &res
       response.registration_request_id != request.registration_request_id ||
       response.observation_token != request.observation_token ||
       response.run_id != request.run_id || response.model_id != request.model_id ||
-      response.installation_id != request.installation_id || response.base_frame_id != request.base_frame_id) {
+      response.base_frame_id != request.base_frame_id) {
     throw std::runtime_error("capture anchor identity/frame/token mismatch");
   }
   if (response.information_coordinates != "target_local_right_x_y_z_rx_ry_rz" ||

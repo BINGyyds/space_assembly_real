@@ -6,7 +6,6 @@ string registration_request_id
 string observation_token
 string run_id
 string model_id
-string installation_id
 string coordinate_convention
 string target_definition
 string units
@@ -18,7 +17,6 @@ string registration_request_id
 string observation_token
 string run_id
 string model_id
-string installation_id
 string base_frame_id
 bool success
 string error

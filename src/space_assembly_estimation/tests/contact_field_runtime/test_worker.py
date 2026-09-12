@@ -108,7 +108,7 @@ def main():
         a=anchor(r,s,applied);mutator(a);out=w.handle_anchor(a)
         assert not out.success and term in out.error,out
     for key,value,term in [('registration_request_id','r/old','identity'),('observation_token','oldtoken','token'),
-        ('run_id','wrong','run_id'),('model_id','wrong','model_id'),('installation_id','wrong','installation_id'),
+        ('run_id','wrong','run_id'),('model_id','wrong','model_id'),
         ('base_frame_id','wrong','base_frame_id'),('coordinate_convention','wrong','coordinate_convention'),
         ('target_definition','wrong','target_definition'),('units','mm_deg','units')]:
         reject(lambda a,k=key,v=value:setattr(a,k,v),term);checks.append('reject_'+key)

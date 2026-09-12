@@ -8,7 +8,6 @@
   <arg name="contact_field_backend_root" default="$(find space_assembly_estimation)/lib/contact_field_runtime" />
   <arg name="contact_field_python" default="$(optenv CONTACT_FIELD_PYTHON /opt/contact_field_env/bin/python)" />
   <arg name="contact_field_model_id" value="hardware_20260909_wrench_single60_frozen" />
-  <arg name="contact_field_installation_id" default="" />
   <arg name="contact_field_base_frame" default="panda_link0" />
   <arg name="contact_field_service" default="/space_assembly/registration/contact_field_k60" />
   <arg name="contact_field_timeout_s" default="30.0" />
@@ -63,7 +62,6 @@
         launch-prefix="$(arg contact_field_python)">
     <param name="backend_root" value="$(arg contact_field_backend_root)" />
     <param name="model_id" value="$(arg contact_field_model_id)" />
-    <param name="installation_id" value="$(arg contact_field_installation_id)" />
     <param name="base_frame_id" value="$(arg contact_field_base_frame)" />
     <param name="service_name" value="$(arg contact_field_service)" />
     <param name="request_timeout_s" type="double" value="$(arg contact_field_timeout_s)" />
@@ -91,7 +89,6 @@
     <param name="contact_field_k60" type="bool" value="$(arg contact_field_k60)" />
     <param name="registration_knn_neighbors" type="int" value="$(arg registration_knn_neighbors)" />
     <param name="contact_field_model_id" value="$(arg contact_field_model_id)" />
-    <param name="contact_field_installation_id" value="$(arg contact_field_installation_id)" />
     <param name="contact_field_run_id" value="$(arg recording_run_id)" />
     <param name="contact_field_service" value="$(arg contact_field_service)" />
     <param name="contact_field_timeout_s" type="double" value="$(arg contact_field_timeout_s)" />

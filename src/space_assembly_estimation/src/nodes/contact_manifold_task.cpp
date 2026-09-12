@@ -178,7 +178,6 @@ struct TaskConfig {
   bool contact_field_k60 = true;
   std::string capture_controller = "registration_anchor";
   std::string contact_field_model_id;
-  std::string contact_field_installation_id;
   std::string contact_field_run_id;
   std::string contact_field_service = "/space_assembly/registration/contact_field_k60";
   double contact_field_timeout_s = 30.0;
@@ -264,17 +263,15 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
       throw std::runtime_error("contact_field_k60 is not used by Compliance");
     }
     private_node.param<std::string>("contact_field_model_id", config.contact_field_model_id, "");
-    private_node.param<std::string>("contact_field_installation_id", config.contact_field_installation_id, "");
     private_node.param<std::string>("contact_field_run_id", config.contact_field_run_id, "");
     private_node.param<std::string>("contact_field_service", config.contact_field_service, config.contact_field_service);
     private_node.param("contact_field_timeout_s", config.contact_field_timeout_s, config.contact_field_timeout_s);
     if (config.contact_field_model_id != "hardware_20260909_wrench_single60_frozen" ||
-        config.contact_field_installation_id != "hardware_20260909" ||
         config.contact_field_run_id.empty() || config.contact_field_run_id.size() > 80U ||
         config.contact_field_service.empty() || config.contact_field_service.front() != '/' ||
         !std::isfinite(config.contact_field_timeout_s) || config.contact_field_timeout_s <= 0.0 ||
         config.contact_field_timeout_s > 60.0) {
-      throw std::runtime_error("explicit frozen contact field model/installation/run and bounded timeout required");
+      throw std::runtime_error("explicit frozen contact field model/run and bounded timeout required");
     }
     config.registration_backend = RegistrationBackend::kContactFieldK60;
   }
@@ -765,7 +762,6 @@ struct TimedCorrectionResult {
 
 // The service transport is row-major and never carries a taught target or wrench.
 constexpr const char *kContactFieldModelId = "hardware_20260909_wrench_single60_frozen";
-constexpr const char *kContactFieldInstallationId = "hardware_20260909";
 
 template <typename Values>
 Eigen::Matrix4d fieldMatrixFromRowMajor(const Values &values) {
@@ -816,7 +812,7 @@ estimation::RegistrationResult fieldValidateResponse(
     const estimation::RegisterContactField::Response &response) {
   if ((request.operation != "register_pose" && request.operation != "cache_prior") ||
       response.request_id != request.request_id || response.run_id != request.run_id ||
-      response.model_id != request.model_id || response.operation != request.operation || response.installation_id != request.installation_id ||
+      response.model_id != request.model_id || response.operation != request.operation ||
       response.base_frame_id != request.base_frame_id) {
     throw std::runtime_error("contact field response identity/frame mismatch");
   }
@@ -903,8 +899,10 @@ public:
       if (!manifold_ || manifold_->sourceSampleCount() != 19843U || manifold_->size() != 19843U) {
         throw std::runtime_error("contact field backend requires the frozen 0909 offline manifold");
       }
+      // Connect at call time: a persistent client created before worker startup
+      // remains invalid even after waitForExistence succeeds.
       contact_field_client_ = node_handle_.serviceClient<estimation::RegisterContactField>(
-          config_.contact_field_service, true);
+          config_.contact_field_service, false);
       // Worker advertises only after frozen-model validation/preload. No trajectory
       // publishers/timer exist yet, so unavailable service fails before approach.
       if (!contact_field_client_.waitForExistence(ros::Duration(config_.contact_field_timeout_s))) {
@@ -912,7 +910,7 @@ public:
       }
       if (config_.capture_controller == "registration_anchor") {
         capture_anchor_client_ = node_handle_.serviceClient<estimation::EvaluateCaptureAnchor>(
-            config_.contact_field_service + "/anchor", true);
+            config_.contact_field_service + "/anchor", false);
         if (!capture_anchor_client_.waitForExistence(ros::Duration(config_.contact_field_timeout_s))) {
           throw std::runtime_error("capture anchor service not ready before experiment start");
         }
@@ -1508,7 +1506,6 @@ private:
         contact_field_status_ = "pending";
         contact_field_error_.clear();
         request.model_id = kContactFieldModelId;
-        request.installation_id = kContactFieldInstallationId;
         request.operation = appliesRegistrationCorrection(config_.experiment_variant)
             ? "register_pose" : "cache_prior";
         request.coordinate_convention = "base_T_male__base_T_target";
@@ -1555,7 +1552,6 @@ private:
                 ar.observation_token = service.response.observation_token;
                 ar.run_id = service.request.run_id;
                 ar.model_id = service.request.model_id;
-                ar.installation_id = service.request.installation_id;
                 ar.coordinate_convention = service.request.coordinate_convention;
                 ar.target_definition = service.request.target_definition;
                 ar.units = service.request.units;
@@ -2225,7 +2221,6 @@ private:
       stream << "registration_method: contact_field_k60\n";
       stream << "experiment_variant_is_legacy_flow_role: true\n";
       stream << "registration_model_id: " << config_.contact_field_model_id << '\n';
-      stream << "registration_installation_id: " << config_.contact_field_installation_id << '\n';
       stream << "registration_run_id: " << config_.contact_field_run_id << '\n';
       stream << "registration_request_id: " << contact_field_request_id_ << '\n';
       stream << "registration_service_status: " << contact_field_status_ << '\n';

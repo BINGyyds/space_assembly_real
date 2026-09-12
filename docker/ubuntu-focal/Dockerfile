@@ -14,7 +14,6 @@ RUN set -eux; \
       libbz2-dev libffi-dev libgdbm-dev liblzma-dev libncursesw5-dev \
       libreadline-dev libsqlite3-dev libssl-dev uuid-dev zlib1g-dev; \
     rm -rf /var/lib/apt/lists/*
-COPY docker/ubuntu-focal/contact-field-requirements.txt /tmp/contact-field-requirements.txt
 # Source and checksum: https://www.python.org/downloads/release/python-31020/
 RUN set -eux; \
     curl --fail --location --retry 5 --connect-timeout 30 \
@@ -27,9 +26,15 @@ RUN set -eux; \
     make -j4; \
     make install; \
     ln -s python3 /opt/contact_field_env/bin/python; \
-    /opt/contact_field_env/bin/python -m pip install --no-cache-dir --only-binary=:all: \
-      --retries 5 --timeout 60 -r /tmp/contact-field-requirements.txt; \
     rm -rf /tmp/python-src /tmp/python.tar.xz
+
+# Keep Python cached when dependency downloads need to be retried.
+COPY docker/ubuntu-focal/contact-field-requirements.txt /tmp/contact-field-requirements.txt
+ARG CONTACT_FIELD_PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+RUN /opt/contact_field_env/bin/python -m pip --disable-pip-version-check install \
+      --no-cache-dir --only-binary=:all: \
+      --index-url "${CONTACT_FIELD_PIP_INDEX_URL}" \
+      --retries 5 --timeout 60 -r /tmp/contact-field-requirements.txt
 
 # 这里固定使用 Ubuntu 20.04 / ROS Noetic 环境。
 # 使用 ROS apt 版 libfranka/franka_ros，和旧真机仓库验证过的版本组合保持一致。

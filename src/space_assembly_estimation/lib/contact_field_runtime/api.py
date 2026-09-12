@@ -34,7 +34,7 @@ class SingleField(ContactField):
 
 def verify_model_files():
     manifest=json.loads((HERE/'model_manifest.json').read_text())
-    if manifest['model_id']!='hardware_20260909_wrench_single60_frozen' or manifest['installation_id']!='hardware_20260909':
+    if manifest['model_id']!='hardware_20260909_wrench_single60_frozen':
         raise RuntimeError('Frozen model manifest identity mismatch')
     for rel,expected in manifest['artifact_digests'].items():
         path=HERE/rel

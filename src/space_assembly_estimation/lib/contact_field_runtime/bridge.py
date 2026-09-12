@@ -28,10 +28,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 API_PATH = HERE / "api.py"
 MODEL_ID = "hardware_20260909_wrench_single60_frozen"
-INSTALLATION_ID = "hardware_20260909"
 CONTRACT = {
     "model_id": MODEL_ID,
-    "installation_id": INSTALLATION_ID,
     "coordinate_convention": "base_T_male__base_T_target",
     "target_definition": "taught_female_with_aligned_male_identity",
     "units": "m_rad",

@@ -1,6 +1,5 @@
 {
   "model_id": "hardware_20260909_wrench_single60_frozen",
-  "installation_id": "hardware_20260909",
   "runtime_k": 60,
   "offline_positions": 19843,
   "valid_derivatives": 10577,
