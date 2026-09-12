@@ -15,25 +15,25 @@ benchmark:
   # bias_set与bias_id共同定义一次实验。默认使用论文主矩阵。
   default_bias_set: target_matrix
   bias_sets:
-    # 主定量矩阵：偏差直接定义在示教female目标坐标系中，隔离各误差分量。
+    # 主定量矩阵：偏差直接定义在示教female目标坐标系中，包含单轴平移与多轴耦合旋转。
     # ^B T_Fhat = ^B T_F ^F T_delta。平移单位m；旋转为旋转向量、单位deg。
     target_matrix:
       representation: target_rotation_vector
       default_bias_id: B00
       bias_profiles:
         B00: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
-        B01: {translation_target: [0.006, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
-        B02: {translation_target: [-0.006, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
-        B03: {translation_target: [0.0, 0.006, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
-        B04: {translation_target: [0.0, -0.006, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
-        B05: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [1.5, 0.0, 0.0]}
-        B06: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [-1.5, 0.0, 0.0]}
-        B07: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, 1.5, 0.0]}
-        B08: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, -1.5, 0.0]}
-        B09: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, 1.5]}
-        B10: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, -1.5]}
-        B11: {translation_target: [0.003, -0.003, 0.0], rotation_vector_target_deg: [0.5, -0.5, 1.0]}
-        B12: {translation_target: [-0.003, 0.003, 0.0], rotation_vector_target_deg: [-0.5, 0.5, -1.0]}
+        B01: {translation_target: [0.01, 0, 0], rotation_vector_target_deg: [0, 0, 0]}
+        B02: {translation_target: [-0.01, 0, 0], rotation_vector_target_deg: [0, 0, 0]}
+        B03: {translation_target: [0, 0.01, 0], rotation_vector_target_deg: [0, 0, 0]}
+        B04: {translation_target: [0, -0.01, 0], rotation_vector_target_deg: [0, 0, 0]}
+        B05: {translation_target: [0, 0, 0], rotation_vector_target_deg: [2, 2, 0]}
+        B06: {translation_target: [0, 0, 0], rotation_vector_target_deg: [-2, -2, 0]}
+        B07: {translation_target: [0, 0, 0], rotation_vector_target_deg: [2, 0, 2]}
+        B08: {translation_target: [0, 0, 0], rotation_vector_target_deg: [-2, 0, -2]}
+        B09: {translation_target: [0, 0, 0], rotation_vector_target_deg: [0, 2, 2]}
+        B10: {translation_target: [0, 0, 0], rotation_vector_target_deg: [0, -2, -2]}
+        B11: {translation_target: [0.006, -0.006, 0], rotation_vector_target_deg: [2, -2, 2]}
+        B12: {translation_target: [-0.006, 0.006, 0], rotation_vector_target_deg: [-2, 2, -2]}
 
     # 真实感知验证：在固定观测相机系中左乘误差，随后换算为female目标偏差。
     # 该集合允许因相机视距产生平移--旋转耦合，不与主矩阵合并统计。
@@ -57,17 +57,9 @@ benchmark:
         B08: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, -1.0, 0.0]}
         B09: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 1.0]}
         B10: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, -1.0]}
-        # B11 原始值
-        B11: {translation_camera: [0.002, -0.002, 0.0], rpy_camera_deg: [0.5, -0.5, 1.0]}
-        # 1.25 倍
-        # B11: {translation_camera: [0.0025, -0.0025, 0.0], rpy_camera_deg: [0.625, -0.625, 1.25]}
-        # # 1.5 倍
-        # B11: {translation_camera: [0.003, -0.003, 0.0], rpy_camera_deg: [0.75, -0.75, 1.5]}
-        # # 1.75 倍
-        # B11: {translation_camera: [0.0035, -0.0035, 0.0], rpy_camera_deg: [0.875, -0.875, 1.75]}
-        # # 2 倍
-        # B11: {translation_camera: [0.004, -0.004, 0.0], rpy_camera_deg: [1.0, -1.0, 2.0]}
-        B12: {translation_camera: [-0.002, 0.002, 0.0], rpy_camera_deg: [-0.5, 0.5, -1.0]}
+        # 与仿真 Fig. 6 的 C11 使用相同相机输入；目标系等效偏差由各自几何换算。
+        B11: {translation_camera: [0.002, -0.002, 0.0], rpy_camera_deg: [0.5, -0.5, 2.0]}
+        B12: {translation_camera: [-0.002, 0.002, -0.0], rpy_camera_deg: [-0.5, 0.5, -2.0]}
 
 # =============================================================================
 # 2. 轨迹规划、命令与运动profile
