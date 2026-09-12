@@ -90,3 +90,10 @@ install(DIRECTORY lib/contact_field_runtime/
   DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/lib/contact_field_runtime
   PATTERN "__pycache__" EXCLUDE
 )
+
+if(CATKIN_ENABLE_TESTING)
+  add_executable(test_moving_anchor tests/test_moving_anchor.cpp)
+  target_compile_features(test_moving_anchor PRIVATE cxx_std_17)
+  target_link_libraries(test_moving_anchor ${PROJECT_NAME} ${catkin_LIBRARIES})
+  add_test(NAME moving_anchor COMMAND $<TARGET_FILE:test_moving_anchor>)
+endif()

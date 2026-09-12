@@ -429,8 +429,10 @@ online_contact_manifold:
       rotation_tolerance_deg: 0.01
 
   wrench_guided:
-    # RAC-only与PCF+RAC共用控制参数，分别锚定视觉先验和PCF修正后的目标。
+    # 两个RAC分支共用耗散移动锚，分别从视觉先验/PCF目标开始接受接触修正。
     # 四种系统均使用final_contact保持轴向接触；本段只增加XY与姿态wrench偏移。
+    # 内部锚点松弛时间；不改变原5秒刚度尺度或10+2秒捕获时序。
+    anchor_relaxation_time_s: 1.0
     force_velocity_gain: [0.04, 0.04]
     moment_velocity_gain: [5.0, 5.0, 5.0]
     # contact_wrench 是环境作用在机器人上的外部wrench；同向更新参考以释放接触载荷。

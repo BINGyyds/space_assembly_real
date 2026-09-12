@@ -452,6 +452,14 @@ def validate_run_files(run_directory, variant, options=None):
         if md.get("capture_controller") != options["capture_controller"] and variant in {"rac_only", "pcf_rac"}:
             problems.append("online_contact_points_metadata.yaml(wrong_capture_controller)")
         if options["capture_controller"] == "registration_anchor":
+            if md.get("capture_anchor_model") != "dissipative_moving_anchor_v1":
+                problems.append("online_contact_points_metadata.yaml(expected_moving_anchor_rebuild_estimation)")
+            try:
+                relaxation = float(md.get("capture_anchor_relaxation_time_s", "nan"))
+            except (TypeError, ValueError):
+                relaxation = math.nan
+            if not math.isfinite(relaxation) or relaxation <= 0.:
+                problems.append("online_contact_points_metadata.yaml(invalid_anchor_relaxation_time)")
             if not has_payload(run_directory / "capture_anchor_steps.csv"):
                 problems.append("capture_anchor_steps.csv")
             if str(md.get("capture_anchor_bound")).lower() != "true":
@@ -681,6 +689,8 @@ def write_summary(batch, manifest_rows):
         "experiment_variant",
         "registration_backend",
         "capture_controller",
+        "capture_anchor_model",
+        "capture_anchor_relaxation_time_s",
         "registration_executed",
         "process_status",
         "terminal_phase",
@@ -734,6 +744,8 @@ def write_summary(batch, manifest_rows):
                 "experiment_variant": metadata.get("experiment_variant", ""),
                 "registration_backend": metadata.get("registration_backend", ""),
                 "capture_controller": metadata.get("capture_controller", ""),
+                "capture_anchor_model": metadata.get("capture_anchor_model", ""),
+                "capture_anchor_relaxation_time_s": metadata.get("capture_anchor_relaxation_time_s", ""),
                 "registration_executed": metadata.get("registration_executed", ""),
                 "process_status": manifest.get("status", ""),
                 "terminal_phase": manifest.get("terminal_phase", ""),

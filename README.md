@@ -142,8 +142,17 @@ tools/run_offline_collection.sh --run-id offline_collection_001
 | --- | --- | --- | --- |
 | `compliance` | 无 | 无 | 公共轴向柔顺捕获，保持视觉先验 |
 | `pcf_compliance` | 有 | PCF，K60 | 公共轴向柔顺捕获，采用 PCF 修正目标 |
-| `rac_only` | 有，与完整方法同轨迹 | **不调用配准求解器** | RAC，锚定原始视觉先验 |
-| `pcf_rac` | 有 | PCF，K60 | RAC，锚定 PCF 修正目标 |
+| `rac_only` | 有，与完整方法同轨迹 | **不调用配准求解器** | 移动锚 RAC，从原始视觉先验开始 |
+| `pcf_rac` | 有 | PCF，K60 | 移动锚 RAC，从 PCF 修正目标开始 |
+
+两个 RAC 分支使用耗散移动锚：锚点随接触修正逐渐移动，松弛时间由
+`online_contact_manifold/wrench_guided/anchor_relaxation_time_s` 设置，默认 **1 s**。
+原来的刚度构造尺度仍为 5 s；增益、修正上限及 **10 s 执行＋2 s 保持**不变。
+每次捕获将修正量和锚点清零，执行结束后两者一起冻结；保持阶段仍取 10–12 s RMS。
+新记录标记 `capture_anchor_model: dissipative_moving_anchor_v1`，并在
+`capture_anchor_steps.csv` 中保存锚点前后状态、内部耗散和完整储能余量。
+本次更换后需要在现有容器中运行 `catkin build space_assembly_estimation`，
+再重新启动实验任务；不需要重建 Docker 镜像。
 
 ```bash
 # 终端 1：启动 franka_control、设置末端负载并发布硬件 ready

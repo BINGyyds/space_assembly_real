@@ -620,6 +620,9 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
                              config.wrench_reference.force_sign);
     wrench_guided_node.param("moment_sign", config.wrench_reference.moment_sign,
                              config.wrench_reference.moment_sign);
+    wrench_guided_node.param("anchor_relaxation_time_s",
+                             config.wrench_reference.anchor_relaxation_time_s,
+                             config.wrench_reference.anchor_relaxation_time_s);
   }
 
   if (symmetric_registration_iterations <= 0 ||
@@ -1988,11 +1991,11 @@ private:
                              std::ios::out | std::ios::trunc);
     if (!capture_anchor_log_) throw std::runtime_error("cannot open capture anchor diagnostics");
     capture_anchor_log_ << "capture_time,dt";
-    for (const auto &group : {"q_before", "q_after", "generalized_effort"})
+    for (const auto &group : {"q_before", "q_after", "generalized_effort", "anchor_before", "anchor_after"})
       for (int j = 0; j < 5; ++j) capture_anchor_log_ << ',' << group << '_' << j;
     for (int j = 0; j < 6; ++j) capture_anchor_log_ << ",signed_wrench_" << j;
     for (int j = 0; j < 9; ++j) capture_anchor_log_ << ",target_R_reference_" << j;
-    capture_anchor_log_ << ",storage_before_j,storage_after_j,work_j,dissipation_j,certificate_margin_j,kkt,iterations,finite_step_fraction\n";
+    capture_anchor_log_ << ",storage_before_j,storage_after_j,work_j,dissipation_j,certificate_margin_j,kkt,iterations,finite_step_fraction,reference_dissipation_j,anchor_dissipation_j,quadratic_remainder_j\n";
     capture_anchor_log_ << std::setprecision(17);
   }
 
@@ -2009,12 +2012,15 @@ private:
     for (int j = 0; j < 5; ++j) capture_anchor_log_ << ',' << previous_q[j];
     for (int j = 0; j < 5; ++j) capture_anchor_log_ << ',' << d.q_new[j];
     for (int j = 0; j < 5; ++j) capture_anchor_log_ << ',' << d.generalized_effort[j];
+    for (int j = 0; j < 5; ++j) capture_anchor_log_ << ',' << d.anchor_before[j];
+    for (int j = 0; j < 5; ++j) capture_anchor_log_ << ',' << d.anchor_after[j];
     for (int j = 0; j < 6; ++j) capture_anchor_log_ << ',' << signed_wrench[j];
     for (int j = 0; j < 9; ++j) capture_anchor_log_ << ',' << R(j/3,j%3);
     capture_anchor_log_ << ',' << d.storage_before_j << ',' << d.storage_after_j
       << ',' << d.sampled_generalized_work_j << ',' << d.dissipation_j
       << ',' << d.certificate_margin_j << ',' << d.kkt << ',' << d.iterations
-      << ',' << d.finite_step_fraction << '\n';
+      << ',' << d.finite_step_fraction << ',' << d.reference_dissipation_j
+      << ',' << d.anchor_dissipation_j << ',' << d.quadratic_remainder_j << '\n';
     if (!capture_anchor_log_) throw std::runtime_error("capture anchor diagnostics write failed");
   }
 
@@ -2250,6 +2256,14 @@ private:
     if (config_.capture_controller == "registration_anchor") {
       stream << "capture_anchor_bound: " << (has_capture_anchor_ ? "true" : "false") << '\n';
       stream << "capture_anchor_input: full_signed_filtered_wrench_at_reference_male_before_legacy_deadzone_and_clamp\n";
+      stream << "capture_anchor_model: dissipative_moving_anchor_v1\n";
+      stream << "capture_anchor_steps_schema_version: 2\n";
+      stream << "capture_anchor_relaxation_time_s: "
+             << config_.wrench_reference.anchor_relaxation_time_s << '\n';
+      stream << "capture_anchor_center_coordinates: same_as_q_target_xy_nominal_body_right_rotvec\n";
+      stream << "capture_anchor_storage: half_q_minus_a_transpose_K_q_minus_a\n";
+      stream << "capture_anchor_dissipation: reference_plus_internal_center\n";
+      stream << "capture_anchor_hold_policy: freeze_reference_and_internal_center\n";
       stream << "capture_anchor_drift_scope: calibrated_short_duration_no_drift_claim\n";
       if (has_capture_anchor_) {
         stream << "capture_anchor_id: " << std::quoted(capture_anchor_payload_.anchor_id) << '\n';

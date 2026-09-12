@@ -55,7 +55,9 @@ WrenchReferenceGenerator::WrenchReferenceGenerator(WrenchReferenceConfig config)
       !std::isfinite(config_.motion_duration) ||
       config_.motion_duration <= 0.0 ||
       !std::isfinite(config_.capture_duration) ||
-      config_.capture_duration < config_.motion_duration) {
+      config_.capture_duration < config_.motion_duration ||
+      !std::isfinite(config_.anchor_relaxation_time_s) ||
+      config_.anchor_relaxation_time_s <= 0.0) {
     throw std::runtime_error("wrench reference config is invalid");
   }
 }
@@ -70,6 +72,7 @@ void WrenchReferenceGenerator::enableResearchRegistrationAnchor(
   candidate.max_body_speed << config_.max_lateral_speed, config_.max_angular_speed;
   candidate.correction_box << config_.max_lateral_offset, config_.max_angular_offset;
   candidate.stiffness = stiffness;
+  candidate.relaxation_time_s = config_.anchor_relaxation_time_s;
   auto validated = std::make_unique<capture_research::AnchoredStep>(candidate);
   research_anchor_ = std::move(validated);
   research_anchor_id_ = anchor_id;
@@ -94,6 +97,7 @@ void WrenchReferenceGenerator::reset(
   frozen_nominal_axial_female_ = 0.0;
   axial_force_at_contact_ = 0.0;
   wrench_rotation_offset_.setIdentity();
+  if (research_anchor_) research_anchor_->reset();
   motion_elapsed_ = 0.0;
   capture_elapsed_ = 0.0;
   axial_contact_established_ = false;
@@ -118,7 +122,7 @@ WrenchReferenceSample WrenchReferenceGenerator::update(
     WrenchReferenceSample held;
     held.transform_base_reference_male = transform_base_female_ * transform_female_reference_male_;
     held.motion_finished = true;
-    held.correction_backend = research_anchor_ ? "registration_anchored_proximal" : "wgra";
+    held.correction_backend = research_anchor_ ? "registration_moving_anchor_proximal" : "wgra";
     held.registration_anchor_id = research_anchor_id_;
     return held;
   }
@@ -240,7 +244,7 @@ WrenchReferenceSample WrenchReferenceGenerator::update(
                           transform_female_reference_male_) /
         reference_dt;
   }
-  sample.correction_backend = research_anchor_ ? "registration_anchored_proximal" : "wgra";
+  sample.correction_backend = research_anchor_ ? "registration_moving_anchor_proximal" : "wgra";
   sample.registration_anchor_id = research_anchor_id_;
   sample.has_anchor_diagnostics = static_cast<bool>(research_anchor_);
   if (research_anchor_) {

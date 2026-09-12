@@ -39,6 +39,7 @@ struct WrenchReferenceConfig {
   double motion_duration = 5.0;
   // Fixed execution deadline; nominal motion and axial readiness cannot extend it.
   double capture_duration = 10.0;
+  double anchor_relaxation_time_s = 1.0;
 };
 
 struct WrenchReferenceSample {

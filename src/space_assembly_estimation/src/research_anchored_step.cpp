@@ -136,7 +136,8 @@ AnchoredStep::AnchoredStep(Config config) : c_(std::move(config)) {
       !c_.max_body_speed.allFinite() || !c_.correction_box.allFinite())
     throw std::invalid_argument("finite configuration required");
   if (c_.mobility.minCoeff() <= 0. || c_.max_body_speed.minCoeff() <= 0. ||
-      c_.correction_box.minCoeff() <= 0.)
+      c_.correction_box.minCoeff() <= 0. ||
+      !std::isfinite(c_.relaxation_time_s) || c_.relaxation_time_s <= 0.)
     throw std::invalid_argument("positive configuration required");
   if ((c_.stiffness-c_.stiffness.transpose()).cwiseAbs().maxCoeff() > 1e-12)
     throw std::invalid_argument("symmetric stiffness required");
@@ -148,7 +149,7 @@ AnchoredStep::AnchoredStep(Config config) : c_(std::move(config)) {
 }
 
 Result AnchoredStep::step(const Eigen::Matrix3d& R, const V5& q,
-                          const V6& w, double dt) const {
+                          const V6& w, double dt) {
   if (!R.allFinite() || !q.allFinite() || !w.allFinite() || !std::isfinite(dt) || dt < 0.)
     throw std::invalid_argument("finite state/nonnegative step required");
   if ((q.cwiseAbs()-c_.correction_box).maxCoeff() > 1e-11)
@@ -171,31 +172,50 @@ Result AnchoredStep::step(const Eigen::Matrix3d& R, const V5& q,
   if (!Q.allFinite() || !M.allFinite()) throw std::runtime_error("nonfinite effort or coordinate map");
   Result result;
   result.generalized_effort = Q;
+  const V5 anchor_before = anchor_center_;
+  // Analytically eliminate the internal center from the joint convex update.
+  // 1/(1+T/dt) avoids overflow in T+dt for finite positive inputs.
+  const double relaxation_fraction = dt > 0. ? 1./(1.+c_.relaxation_time_s/dt) : 0.;
+  const M5 effective_stiffness = (1.-relaxation_fraction)*c_.stiffness;
   auto finish = [&](const V5& u, const V5& body, double fraction) {
     const V5 displacement = dt*u;
     result.q_new = q+displacement;
+    // If the finite SO(3) check scales the step, scale the CENTER step by the
+    // same fraction. Updating a from the already-scaled q alone is not this QP.
+    const V5 anchor_displacement = relaxation_fraction *
+        (fraction*(q-anchor_before)+displacement);
+    result.anchor_before = anchor_before;
+    result.anchor_after = anchor_before+anchor_displacement;
     result.body_override = body;
     result.coordinate_velocity = u;
-    result.storage_before_j = .5*q.dot(c_.stiffness*q);
-    result.storage_after_j = .5*result.q_new.dot(c_.stiffness*result.q_new);
-    result.dissipation_j = dt > 0. ? (displacement.array().square()/c_.mobility.array()).sum()/dt : 0.;
+    const V5 before_error = q-anchor_before;
+    const V5 after_error = result.q_new-result.anchor_after;
+    result.storage_before_j = .5*before_error.dot(c_.stiffness*before_error);
+    result.storage_after_j = .5*after_error.dot(c_.stiffness*after_error);
+    result.reference_dissipation_j = dt > 0. ? (displacement.array().square()/c_.mobility.array()).sum()/dt : 0.;
+    result.anchor_dissipation_j = dt > 0. ? c_.relaxation_time_s *
+        anchor_displacement.dot(c_.stiffness*anchor_displacement)/dt : 0.;
+    result.dissipation_j = result.reference_dissipation_j+result.anchor_dissipation_j;
+    const V5 error_displacement = displacement-anchor_displacement;
+    result.quadratic_remainder_j = .5*error_displacement.dot(c_.stiffness*error_displacement);
     result.sampled_generalized_work_j = Q.dot(displacement);
     result.certificate_margin_j = result.sampled_generalized_work_j -
         (result.storage_after_j-result.storage_before_j) - result.dissipation_j -
-        .5*displacement.dot(c_.stiffness*displacement);
+        result.quadratic_remainder_j;
     result.finite_step_fraction = fraction;
     result.box_violation = std::max(0., (result.q_new.cwiseAbs()-c_.correction_box).maxCoeff());
     result.body_speed_violation = std::max(0., (body.cwiseAbs()-c_.max_body_speed).maxCoeff());
-    if (!result.q_new.allFinite() || !body.allFinite() ||
+    if (!result.q_new.allFinite() || !result.anchor_after.allFinite() || !body.allFinite() ||
         !std::isfinite(result.storage_before_j) || !std::isfinite(result.storage_after_j) ||
-        !std::isfinite(result.certificate_margin_j) || !std::isfinite(result.dissipation_j))
+        !std::isfinite(result.certificate_margin_j) || !std::isfinite(result.dissipation_j) ||
+        !std::isfinite(result.anchor_dissipation_j) || !std::isfinite(result.quadratic_remainder_j))
       throw std::runtime_error("nonfinite result; refusing reference update");
     return result;
   };
   if (dt == 0.) return finish(V5::Zero(), V5::Zero(), 1.);
   M5 H = c_.mobility.cwiseInverse().asDiagonal();
-  H += dt*c_.stiffness;
-  const V5 c = Q-c_.stiffness*q;
+  H += dt*effective_stiffness;
+  const V5 c = Q-effective_stiffness*(q-anchor_before);
   if (!H.allFinite() || !c.allFinite()) throw std::runtime_error("nonfinite optimization system");
   V5 u = H.partialPivLu().solve(c);
   const V5 lo = (-c_.correction_box-q)/dt;
@@ -251,6 +271,7 @@ Result AnchoredStep::step(const Eigen::Matrix3d& R, const V5& q,
         result.solver_success = false;
         return finish(V5::Zero(), V5::Zero(), 0.);
       }
+      anchor_center_ = candidate.anchor_after;
       return candidate;
     }
     alpha *= std::min(.999999999, (1.-1e-10)/ratio);
