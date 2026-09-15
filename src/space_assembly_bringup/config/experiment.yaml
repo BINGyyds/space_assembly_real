@@ -58,7 +58,18 @@ benchmark:
         B09: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 1.0]}
         B10: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, -1.0]}
         # 与仿真 Fig. 6 的 C11 使用相同相机输入；目标系等效偏差由各自几何换算。
+        # 0.5 倍
+        # B11: {translation_camera: [0.001, -0.001, 0.0], rpy_camera_deg: [0.25, -0.25, 1.0]}
+
+        # 1 倍：基准
         B11: {translation_camera: [0.002, -0.002, 0.0], rpy_camera_deg: [0.5, -0.5, 2.0]}
+
+        # 1.5 倍
+        # B11: {translation_camera: [0.003, -0.003, 0.0], rpy_camera_deg: [0.75, -0.75, 3.0]}
+
+        # 2 倍
+        # B11: {translation_camera: [0.004, -0.004, 0.0], rpy_camera_deg: [1.0, -1.0, 4.0]}
+
         B12: {translation_camera: [-0.002, 0.002, -0.0], rpy_camera_deg: [-0.5, 0.5, -2.0]}
 
 # =============================================================================
@@ -383,7 +394,7 @@ online_contact_manifold:
     force_error_limit: 5.0
     max_axial_speed: 0.0005
     max_axial_offset: 0.005
-    abort_force_norm: 10.0
+    abort_force_norm: 20.0
 
   # 保留Symmetric CMR离线回放配置和公共观测门控；正式PCF数值配置由运行包固定。
   # local_normal下其余旧求解器参数不控制PCF，不作为正式对比系统。
