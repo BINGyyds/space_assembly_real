@@ -370,7 +370,7 @@ online_contact_manifold:
     force_error_limit: 5.0
     max_axial_speed: 0.0005
     max_axial_offset: 0.005
-    abort_force_norm: 10.0
+    abort_force_norm: 20.0
 
   # 保留Symmetric CMR离线回放配置和公共观测门控；正式PCF数值配置由运行包固定。
   # local_normal下其余旧求解器参数不控制PCF，不作为正式对比系统。

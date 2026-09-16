@@ -1969,6 +1969,16 @@ private:
             : 0.0;
     last_guidance_time_ = now;
     has_last_guidance_time_ = true;
+    if (!final_axial_contact_established_ &&
+        motion_elapsed >= config_.wrench_reference.approach_timeout) {
+      ROS_WARN_STREAM("contact_manifold_task: no confirmed axial contact within "
+                      << config_.wrench_reference.approach_timeout
+                      << " s; freezing current reference for recording hold without force ramp");
+      last_reference_sample_.reference_male_body_twist.setZero();
+      setPhase(Phase::kHold);
+      publishReference(source_frame_number);
+      return;
+    }
     const capture_research::V5 previous_anchor_q =
         last_reference_sample_.has_anchor_diagnostics
             ? last_reference_sample_.anchor_diagnostics.q_new : capture_research::V5::Zero();
@@ -2400,6 +2410,7 @@ private:
                    : config_.post_observation_wait_duration)
            << '\n';
     stream << "capture_protocol: contact_relative_10s_execute_2s_hold_v2\n";
+    stream << "no_contact_timeout_policy: warn_and_freeze_for_hold\n";
     stream << "capture_approach_timeout: " << config_.wrench_reference.approach_timeout << '\n';
     stream << "final_contact_force_quality_tolerance_n: 0.3\n";
     stream << "final_contact_force_quality_max_continuous_s: " << force_quality_max_duration_ << '\n';
