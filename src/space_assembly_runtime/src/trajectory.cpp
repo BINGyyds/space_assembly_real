@@ -893,6 +893,7 @@ struct SpiralStageOptions {
 struct SpiralOptions {
   bool axial_contact_support = false;
   bool start_from_current_pose = false;
+  bool task_managed_recovery = false;
   double preapproach_z = 0.10;
   double sample_start_z = 0.01;
   double transfer_min_duration = 2.0;
@@ -941,6 +942,7 @@ SpiralOptions parseOptions(const CartesianTrajectoryBuilderConfig &config,
   SpiralOptions output;
   output.axial_contact_support = yamlBoolOrDefault(
       spiral, "axial_contact_support", output.axial_contact_support);
+  output.task_managed_recovery = yamlBoolOrDefault(spiral, "task_managed_recovery", false);
   output.start_from_current_pose = yamlBoolOrDefault(
       spiral, "start_from_current_pose", output.start_from_current_pose);
   output.preapproach_z =
@@ -1337,6 +1339,11 @@ void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
     }
     trajectory_time += exploration_duration;
 
+    // Online task supplies the recovery after measuring first contact.
+    if (options.task_managed_recovery) {
+      if (options.episodes != 1U) throw std::runtime_error("task-managed recovery requires one episode");
+      continue;
+    }
     const Eigen::Matrix4d terminal_male = sampleTransform(
         transform_base_probe, options, exploration_duration, episode_parameter);
     Eigen::Matrix4d retracted_relative =

@@ -266,6 +266,7 @@ trajectory:
         axial_contact_support: true
         trajectory_dt: 0.02
         start_from_current_pose: false
+        task_managed_recovery: true
         preapproach_z: 0.10
         sample_start_z: 0.0
         transfer_min_duration: 2.0

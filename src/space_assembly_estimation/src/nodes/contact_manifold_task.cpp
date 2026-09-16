@@ -189,6 +189,9 @@ struct TaskConfig {
   bool exploration_starts_from_current_pose = false;
   double observation_duration = 20.0;
   double post_observation_wait_duration = 7.0;
+  double recovery_retract_duration = 3.0;
+  double recovery_recenter_duration = 3.0;
+  double recovery_settle_duration = 1.0;
   double trajectory_start_delay = 0.1;
   bool initial_approach_adaptive = false;
   double initial_approach_duration = 30.0;
@@ -323,6 +326,12 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   const ros::NodeHandle spiral_node(experiment_root,
                                     "trajectory/profiles/" +
                                         config.exploration_profile + "/spiral");
+  spiral_node.param("retract_duration", config.recovery_retract_duration, 3.0);
+  spiral_node.param("recenter_duration", config.recovery_recenter_duration, 3.0);
+  spiral_node.param("settle_duration", config.recovery_settle_duration, 1.0);
+  bool task_managed_recovery = false;
+  spiral_node.param("task_managed_recovery", task_managed_recovery, false);
+  if (!task_managed_recovery) throw std::runtime_error("online probe requires task_managed_recovery");
   spiral_node.param("start_from_current_pose",
                     config.exploration_starts_from_current_pose,
                     config.exploration_starts_from_current_pose);
@@ -695,6 +704,12 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
       config.exploration_duration <= 0.0 ||
       config.observation_duration <= 0.0 ||
       config.observation_duration > config.exploration_duration ||
+      !std::isfinite(config.recovery_retract_duration) || config.recovery_retract_duration <= 0.0 ||
+      !std::isfinite(config.recovery_recenter_duration) || config.recovery_recenter_duration <= 0.0 ||
+      !std::isfinite(config.recovery_settle_duration) || config.recovery_settle_duration < 0.0 ||
+      std::abs(config.post_observation_wait_duration - config.recovery_retract_duration -
+               config.recovery_recenter_duration - config.recovery_settle_duration) > 1e-6 ||
+      std::abs(config.observation_duration - config.exploration_duration) > 1e-6 ||
       config.post_observation_wait_duration < 0.0 ||
       config.min_observation_force_norm <= 0.0 ||
       config.max_observation_force_norm < config.min_observation_force_norm ||
@@ -1310,6 +1325,14 @@ private:
     if (!message->in_contact) {
       return;
     }
+    if (phase_ == Phase::kExplore && !has_first_contact_pose_ &&
+        message->paired_tcp_pose.header.stamp >= exploration_command_stamp_ &&
+        validPairedContactPose(*message)) {
+      first_contact_base_male_ =
+          transformations::transformFromPose(message->paired_tcp_pose.pose) *
+          docking_interface_.transform_attachment_male;
+      has_first_contact_pose_ = true;
+    }
     if (phase_ == Phase::kContactProbe) {
       appendOnlineContactPoint(*message, false);
       ROS_INFO_STREAM(
@@ -1357,6 +1380,7 @@ private:
   }
 
   void resetRunData() {
+    has_first_contact_pose_ = false;
     observations_.clear();
     processed_observations_.clear();
     selected_observations_.clear();
@@ -1408,6 +1432,7 @@ private:
     space_assembly_msgs::TrajectoryCommand command;
     command.header.stamp = ros::Time::now();
     command.header.frame_id = robot_profile_.base_frame_id;
+    exploration_command_stamp_ = command.header.stamp;
     command.command_id = "contact_manifold_explore";
     command.mode = space_assembly_msgs::TrajectoryCommand::MODE_PROFILE;
     command.profile_name = config_.exploration_profile;
@@ -1456,11 +1481,38 @@ private:
   }
 
   void startRegistration() {
-    // 恢复窗口从冻结观测的绝对时刻开始，不能随后端预处理耗时漂移。
-    registration_action_earliest_time_ =
-        exploration_start_time_ +
-        ros::WallDuration(config_.observation_duration +
-                          config_.post_observation_wait_duration);
+    if (!has_first_contact_pose_ || !has_state_ ||
+        (ros::WallTime::now() - latest_state_wall_time_).toSec() > kMaxFreshStateAge) {
+      ROS_ERROR("contact_manifold_task: missing first-contact pose or fresh state; recovery/capture cancelled");
+      setPhase(Phase::kFailed);
+      publishInactiveReference(true);
+      return;
+    }
+    const Eigen::Matrix4d first_local = transform_base_female_.inverse() * first_contact_base_male_;
+    Eigen::Matrix4d lift_local = transform_base_female_.inverse() *
+        latest_transform_base_attachment_ * docking_interface_.transform_attachment_male;
+    lift_local(2, 3) = std::max(lift_local(2, 3), first_local(2, 3)) + 0.005;
+    recovery_base_male_ = transform_base_female_ * malePose(0.0, 0.0, first_local(2, 3) + 0.001);
+    const Eigen::Matrix4d male_attachment = docking_interface_.transform_attachment_male.inverse();
+    space_assembly_msgs::TrajectoryCommand recovery;
+    recovery.header.stamp = ros::Time::now();
+    recovery.header.frame_id = robot_profile_.base_frame_id;
+    recovery.command_id = "contact_manifold_first_contact_recovery";
+    recovery.mode = space_assembly_msgs::TrajectoryCommand::MODE_MULTI_CARTESIAN;
+    recovery.target_type = space_assembly_msgs::TrajectoryCommand::TARGET_TYPE_ABSOLUTE;
+    recovery.hold_last_point = true;
+    for (const auto &pose : {Eigen::Matrix4d(transform_base_female_ * lift_local * male_attachment),
+                            Eigen::Matrix4d(recovery_base_male_ * male_attachment)}) {
+      space_assembly_msgs::CartesianWaypoint waypoint;
+      waypoint.pose = transformations::poseFromTransform(pose);
+      waypoint.duration_from_previous = ros::Duration(recovery.waypoints.empty()
+          ? config_.recovery_retract_duration : config_.recovery_recenter_duration);
+      recovery.waypoints.push_back(waypoint);
+    }
+    command_publisher_.publish(recovery);
+    // Two 3-s segments, then 1-s settling; no descent/recontact stage.
+    registration_action_earliest_time_ = ros::WallTime::now() +
+        ros::WallDuration(config_.trajectory_start_delay + config_.post_observation_wait_duration);
     // 两种配准方法使用完全相同的力门控、位姿变化去重和全部有效点；
     // 对比只改变配准目标，不再保留旧基线的60点覆盖采样差异。
     processed_observations_ = estimation::filterObservationsByPoseChange(
@@ -1701,6 +1753,22 @@ private:
       ROS_WARN_STREAM_THROTTLE(
           1.0, "contact_manifold_task: registration is ready but the latest "
                "robot state is stale; holding before the follow-up action");
+      return;
+    }
+
+    const Eigen::Matrix4d actual_male = latest_transform_base_attachment_ *
+        docking_interface_.transform_attachment_male;
+    const double return_position_error = (actual_male.block<3, 1>(0, 3) -
+        recovery_base_male_.block<3, 1>(0, 3)).norm();
+    const double return_rotation_error = Eigen::AngleAxisd(
+        recovery_base_male_.block<3, 3>(0, 0).transpose() *
+        actual_male.block<3, 3>(0, 0)).angle();
+    if (!std::isfinite(return_position_error) || !std::isfinite(return_rotation_error) ||
+        return_position_error > 0.0005 || return_rotation_error > 0.5 * kDegreesToRadians) {
+      ROS_ERROR_STREAM("contact_manifold_task: recovery tolerance exceeded (m/rad): "
+                       << return_position_error << "/" << return_rotation_error);
+      setPhase(Phase::kFailed);
+      publishInactiveReference(true);
       return;
     }
 
@@ -2285,6 +2353,10 @@ private:
         }
         stream << "]\n";
       };
+      if (has_first_contact_pose_) {
+        write_matrix("first_contact_base_male_row_major", first_contact_base_male_);
+        write_matrix("capture_recovery_base_male_row_major", recovery_base_male_);
+      }
       write_matrix("registration_prior_base_target_row_major", registration_prior_base_target_);
       if (registration_result_ready_) {
         write_matrix("registration_raw_estimate_base_target_row_major", registration_result_.estimated_transform_base_female);
@@ -2681,6 +2753,10 @@ private:
   bool registration_completed_ = false;
   bool registration_correction_applied_ = false;
   lie::Vector6d executed_registration_delta_ = lie::Vector6d::Zero();
+  bool has_first_contact_pose_ = false;
+  ros::Time exploration_command_stamp_;
+  Eigen::Matrix4d first_contact_base_male_ = Eigen::Matrix4d::Identity();
+  Eigen::Matrix4d recovery_base_male_ = Eigen::Matrix4d::Identity();
   bool has_state_ = false;
   Phase phase_ = Phase::kWaiting;
   ros::WallTime exploration_start_time_;
