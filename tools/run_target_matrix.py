@@ -11,6 +11,7 @@ import math
 import os
 from pathlib import Path
 import shutil
+import shlex
 import signal
 import subprocess
 import sys
@@ -20,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import interface_metrics
 
 
+VARIANT_ORDER = ("compliance", "pcf_compliance", "rac_only", "pcf_rac")
 VALID_VARIANTS = {
     "compliance",
     "pcf_compliance",
@@ -54,6 +56,12 @@ def parse_bool(value):
 def parse_arguments(arguments):
     values = {
         "experiment_variant": "",
+        "test": "matrix",
+        "rounds": "1",
+        "resume_round": "1",
+        "resume_method": "",
+        "resume_bias": "",
+        "resume_scale": "",
         "start_bias": "B00",
         "end_bias": "B12",
         "trial_timeout": "150",
@@ -79,11 +87,32 @@ def parse_arguments(arguments):
         seen.add(key)
         values[key] = value
 
-    variant = values["experiment_variant"]
-    if variant not in VALID_VARIANTS:
+    scenario = values['test']
+    if scenario not in {'matrix','camera','camera_scale'}:
+        raise ValueError('test 必须是 matrix、camera 或 camera_scale')
+    rounds = int(values['rounds'])
+    if not 1 <= rounds <= 5:
+        raise ValueError('rounds 必须是 1--5 的整数')
+    if scenario != 'matrix' and ('start_bias' in seen or 'end_bias' in seen):
+        raise ValueError('camera 测试不使用 start_bias/end_bias')
+    resume_round = int(values['resume_round'])
+    if not 1 <= resume_round <= rounds:
+        raise ValueError('resume_round 必须在 1 到 rounds 之间；rounds 是原计划总轮数')
+    resume_method = values['resume_method']
+    if resume_method and resume_method not in VALID_VARIANTS:
+        raise ValueError('resume_method 必须是四种正式方法之一')
+    resume_bias = values['resume_bias']
+    if resume_bias and (scenario != 'matrix' or resume_bias not in BIAS_IDS):
+        raise ValueError('resume_bias 仅用于 matrix，取 B00--B12')
+    resume_scale = float(values['resume_scale']) if values['resume_scale'] else None
+    if resume_scale is not None and (scenario != 'camera_scale' or resume_scale not in [.5,1.5,2.]):
+        raise ValueError('resume_scale 仅用于 camera_scale，取 0.5、1.5 或 2')
+    variant = values["experiment_variant"] or 'all'
+
+    if variant not in VALID_VARIANTS and variant != "all":
         raise ValueError(
             "experiment_variant 必须是 compliance、"
-            "pcf_compliance、rac_only 或 pcf_rac"
+            "pcf_compliance、rac_only、pcf_rac 或 all"
         )
     if values["start_bias"] not in BIAS_IDS or values["end_bias"] not in BIAS_IDS:
         raise ValueError("start_bias/end_bias 只允许 B00--B12")
@@ -114,12 +143,20 @@ def parse_arguments(arguments):
         raise ValueError("batch_output_root 必须是绝对路径")
     return {
         "variant": variant,
+        "scenario": scenario,
+        "rounds": rounds,
+        "resume_round": resume_round,
+        "resume_method": resume_method,
+        "resume_bias": resume_bias,
+        "resume_scale": resume_scale,
+        "bias_set": "target_matrix" if scenario == "matrix" else "camera_conjugated",
+        "camera_scale": 1.0,
         "research_arguments": research_arguments,
         "run_suffix": run_suffix,
         "contact_field_k60": field,
         "capture_controller": controller,
 
-        "bias_ids": BIAS_IDS[start_index : end_index + 1],
+        "bias_ids": BIAS_IDS[start_index : end_index + 1] if scenario == "matrix" else [""],
         "trial_timeout": trial_timeout,
         "post_terminal_duration": post_terminal_duration,
         "inter_trial_delay": inter_trial_delay,
@@ -154,7 +191,7 @@ def atomic_write_text(path, content):
 def create_batch_directory(options):
     root = options["output_root"]
     root.mkdir(parents=True, exist_ok=True)
-    base_name = f"{timestamp()}_{options['variant']}{options['run_suffix']}_target_matrix_batch"
+    base_name = f"{timestamp()}_{options['variant']}{options['run_suffix']}_{options['scenario']}_round{options.get('round',1):02d}_scale{options['camera_scale']:g}_batch"
     batch = root / base_name
     suffix = 1
     while batch.exists():
@@ -185,8 +222,11 @@ def create_batch_directory(options):
         f"experiment_variant: {options['variant']}",
         "research_arguments: " + json.dumps(options["research_arguments"]),
         "capture_controller: " + options["capture_controller"],
-        "bias_set: target_matrix",
-        "bias_ids: [" + ", ".join(options["bias_ids"]) + "]",
+        f"bias_set: {options['bias_set']}",
+        f"test: {options['scenario']}",
+        f"round: {options.get('round',1)}",
+        f"camera_bias_scale: {options['camera_scale']}",
+        "bias_ids: " + json.dumps(options["bias_ids"]),
         f"trial_timeout_s: {options['trial_timeout']}",
         f"post_terminal_duration_s: {options['post_terminal_duration']}",
         f"inter_trial_delay_s: {options['inter_trial_delay']}",
@@ -368,8 +408,8 @@ def stop_process(process, cancel):
             return process.wait(timeout=5.0), True
 
 
-def find_run_directory(runs_root, variant, bias_id, observed, earliest_mtime, run_suffix=""):
-    run_id = f"{variant}_target_matrix_{bias_id}"
+def find_run_directory(runs_root, variant, bias_id, observed, earliest_mtime, run_suffix="", bias_set="target_matrix", camera_scale=1.0):
+    run_id = f"{variant}_{bias_set}" + (f"_{bias_id}" if bias_id else "")
     expected_suffix = "_" + run_id + run_suffix
 
     def matches(path):
@@ -385,8 +425,9 @@ def find_run_directory(runs_root, variant, bias_id, observed, earliest_mtime, ru
         metadata = read_flat_yaml(path / "metadata.yaml")
         return (
             metadata.get("experiment_variant") == variant
-            and metadata.get("bias_set") == "target_matrix"
+            and metadata.get("bias_set") == bias_set
             and metadata.get("bias_id") == bias_id
+            and (bias_set == "target_matrix" or metadata.get("camera_bias_scale") == camera_scale)
         )
 
     if observed:
@@ -452,16 +493,26 @@ def validate_run_files(run_directory, variant, options=None):
         if md.get("capture_controller") != options["capture_controller"] and variant in {"rac_only", "pcf_rac"}:
             problems.append("online_contact_points_metadata.yaml(wrong_capture_controller)")
         if options["capture_controller"] == "registration_anchor":
-            if md.get("capture_anchor_model") != "dissipative_moving_anchor_v1":
-                problems.append("online_contact_points_metadata.yaml(expected_moving_anchor_rebuild_estimation)")
+            if md.get("capture_anchor_model") != "registration_shaped_damping_v1":
+                problems.append("online_contact_points_metadata.yaml(expected_shaped_damping_rebuild_estimation)")
             try:
-                relaxation = float(md.get("capture_anchor_relaxation_time_s", "nan"))
+                relaxation = float(md.get("capture_shape_time_s", "nan"))
             except (TypeError, ValueError):
                 relaxation = math.nan
             if not math.isfinite(relaxation) or relaxation <= 0.:
-                problems.append("online_contact_points_metadata.yaml(invalid_anchor_relaxation_time)")
+                problems.append("online_contact_points_metadata.yaml(invalid_capture_shape_time)")
             if not has_payload(run_directory / "capture_anchor_steps.csv"):
                 problems.append("capture_anchor_steps.csv")
+            else:
+                with (run_directory / "capture_anchor_steps.csv").open(encoding="utf-8") as stream:
+                    header = next(csv.reader(stream), [])
+                if "reference_dissipation_j" not in header:
+                    problems.append("capture_anchor_steps.csv(missing_viscous_dissipation)")
+            if md.get("capture_anchor_steps_schema_version") != 5:
+                problems.append("online_contact_points_metadata.yaml(expected_damping_schema_5)")
+            damping = md.get("capture_damping_row_major", [])
+            if not isinstance(damping, list) or len(damping) != 25:
+                problems.append("online_contact_points_metadata.yaml(missing_damping_matrix)")
             if str(md.get("capture_anchor_bound")).lower() != "true":
                 problems.append("online_contact_points_metadata.yaml(anchor_not_bound)")
     if problems:
@@ -691,12 +742,13 @@ def format_number(value, digits=6):
 
 def write_summary(batch, manifest_rows):
     fields = [
+        "test", "round", "camera_bias_scale",
         "bias_id",
         "experiment_variant",
         "registration_backend",
         "capture_controller",
         "capture_anchor_model",
-        "capture_anchor_relaxation_time_s",
+        "capture_shape_time_s",
         "registration_executed",
         "process_status",
         "terminal_phase",
@@ -746,12 +798,15 @@ def write_summary(batch, manifest_rows):
         )
         rows.append(
             {
+                "test": read_flat_yaml(batch / "batch_metadata.yaml").get("test", "matrix"),
+                "round": read_flat_yaml(batch / "batch_metadata.yaml").get("round", 1),
+                "camera_bias_scale": read_flat_yaml(batch / "batch_metadata.yaml").get("camera_bias_scale", 1.0),
                 "bias_id": manifest.get("bias_id", ""),
                 "experiment_variant": metadata.get("experiment_variant", ""),
                 "registration_backend": metadata.get("registration_backend", ""),
                 "capture_controller": metadata.get("capture_controller", ""),
                 "capture_anchor_model": metadata.get("capture_anchor_model", ""),
-                "capture_anchor_relaxation_time_s": metadata.get("capture_anchor_relaxation_time_s", ""),
+                "capture_shape_time_s": metadata.get("capture_shape_time_s", ""),
                 "registration_executed": metadata.get("registration_executed", ""),
                 "process_status": manifest.get("status", ""),
                 "terminal_phase": manifest.get("terminal_phase", ""),
@@ -820,14 +875,17 @@ def write_batch_status(batch, state, manifest_rows, detail=""):
     atomic_write_text(batch / "batch_status.yaml", content)
 
 
-def run_command(variant, bias_id, runs_root, log_stream, research_arguments=()):
+def run_command(variant, bias_id, runs_root, log_stream, research_arguments=(), bias_set="target_matrix", camera_scale=1.0):
     command = [
         str(SCRIPT_DIRECTORY / "run_experiment.sh"),
         f"experiment_variant:={variant}",
-        "bias_set:=target_matrix",
-        f"bias_id:={bias_id}",
+        f"bias_set:={bias_set}",
         f"recording_output_root:={runs_root}",
     ]
+    if bias_set == "target_matrix":
+        command.append(f"bias_id:={bias_id}")
+    else:
+        command.append(f"camera_bias_scale:={camera_scale:g}")
     command.extend(research_arguments)
     return subprocess.Popen(
         command,
@@ -838,21 +896,130 @@ def run_command(variant, bias_id, runs_root, log_stream, research_arguments=()):
     )
 
 
+def expand_batches(arguments):
+    """Validate once and resolve every method through the single-method parser."""
+    options = parse_arguments(arguments)
+    defaults = ('rac_only','pcf_rac') if options['scenario'] == 'camera_scale' else VARIANT_ORDER
+    variants = defaults if options['variant'] == 'all' else [options['variant']]
+    if any(v not in defaults for v in variants):
+        raise ValueError('camera_scale 只比较 rac_only 和 pcf_rac')
+    shared = [a for a in arguments if not a.startswith('experiment_variant:=')]
+    batches=[]
+    for repeat in range(1,options['rounds']+1):
+        # Scale 1 is evaluated by the camera suite, never executed again here.
+        for scale in ([.5,1.5,2.] if options['scenario']=='camera_scale' else [1.]):
+            for variant in variants:
+                batch=parse_arguments(shared + ['experiment_variant:=' + variant])
+                batch.update(round=repeat,camera_scale=scale)
+                batches.append(batch)
+    # Slice the original ordered plan; only the first remaining batch loses biases.
+    method = options['resume_method'] or variants[0]
+    if method not in variants:
+        raise ValueError('resume_method 不在当前测试的方法列表中')
+    scale = options['resume_scale'] if options['resume_scale'] is not None else (.5 if options['scenario']=='camera_scale' else 1.)
+    first = next(i for i,o in enumerate(batches)
+                 if o['round']==options['resume_round'] and o['variant']==method and o['camera_scale']==scale)
+    batches = batches[first:]
+    if options['resume_bias']:
+        ids=batches[0]['bias_ids']
+        if options['resume_bias'] not in ids:
+            raise ValueError('resume_bias 不在 start_bias/end_bias 定义的原计划中')
+        batches[0]['bias_ids']=ids[ids.index(options['resume_bias']):]
+    for batch in batches:
+        batch["resume_arguments"] = [a for a in arguments if not a.startswith("resume_") and not a.startswith("dry_run:=")]
+    return batches
+
+
+def run_batches(batches, interrupted):
+    for index, options in enumerate(batches):
+        if interrupted.is_set():
+            return 130
+        print(f"批次 [{index + 1}/{len(batches)}] 轮 {options.get('round',1)}：{options['variant']}，相机倍率 {options['camera_scale']:g}", flush=True)
+        result = run_batch(options, interrupted)
+        if options.get('suite_root'):
+            progress = options['suite_root'] / 'progress.csv'
+            new = not progress.exists()
+            with progress.open('a', newline='', encoding='utf-8') as stream:
+                writer=csv.writer(stream)
+                if new: writer.writerow(['round','method','camera_scale','exit_code','batch_directory'])
+                writer.writerow([options['round'],options['variant'],options['camera_scale'],result,options.get('batch_directory','')])
+                stream.flush(); os.fsync(stream.fileno())
+        if result != 0:
+            print(f"已停止整个计划，后续方法不会运行。当前方法：{options['variant']}", file=sys.stderr)
+            return result
+        if index + 1 < len(batches) and interrupted.wait(options['inter_trial_delay']):
+            return 130
+    return 0
+
+
+def estimated_duration(batches, config):
+    """Nominal schedule using minimum adaptive approach times, not trial timeouts."""
+    common = config['online_contact_manifold']['common']
+    profiles = config['trajectory']['profiles']
+    approach = profiles[common['approach_profile']]
+    initial = approach.get('approach_min_duration', approach.get('approach_duration'))
+    start_delay = config['trajectory']['planner']['trajectory_start_delay']
+    by_method = {}
+    total = 0.0
+    for batch_index, options in enumerate(batches):
+        method = options['variant']
+        exploring = method != 'compliance'
+        profile = common['exploration_profile' if exploring else 'contact_probe_profile']
+        spiral = profiles[profile]['spiral']
+        seconds = float(initial) + common['approach_settle_duration'] + 2 * start_delay
+        if not spiral.get('start_from_current_pose', False):
+            seconds += spiral['transfer_min_duration'] + spiral['approach_duration']
+        if exploring:
+            seconds += spiral['contact_establish_duration']
+            seconds += common['observation_duration'] + common['post_observation_wait_duration']
+        # post_terminal_duration covers the 2s hold; do not count hold twice.
+        seconds += common['capture_execution_duration'] + options['post_terminal_duration']
+        count = len(options['bias_ids'])
+        total += seconds * count + options['inter_trial_delay'] * (count - 1)
+        if batch_index + 1 < len(batches):
+            total += options['inter_trial_delay']
+        by_method[method] = seconds
+    return total, by_method
+
+
+def print_estimated_duration(batches, config=None):
+    try:
+        if config is None:
+            import yaml
+            path = SCRIPT_DIRECTORY.parent / 'src/space_assembly_bringup/config/experiment.yaml'
+            config = yaml.safe_load(path.read_text(encoding='utf-8'))
+        seconds, per_method = estimated_duration(batches, config)
+        minutes = math.ceil(seconds / 60)
+        hours, minutes = divmod(minutes, 60)
+        print(f"  预计总时长：约 {hours} 小时 {minutes} 分钟")
+        print("  单次参考耗时：" + "；".join(f"{k} {v:.1f}s" for k,v in per_method.items()))
+        print("  已计探索、恢复等待、捕获、保持及实验间隔；不含启动/计算/写盘和额外接触等待，实际可能更长。")
+    except (ImportError, OSError, KeyError, TypeError, ValueError) as error:
+        print(f"  预计总时长：无法从配置计算（{error}）")
+
+
 def main():
     try:
-        options = parse_arguments(sys.argv[1:])
+        batches = expand_batches(sys.argv[1:])
+        options = batches[0]
     except ValueError as error:
         print(f"错误：{error}", file=sys.stderr)
         return 2
 
-    print("目标偏差矩阵计划：")
-    print(f"  方法：{options['variant']}")
-    print(f"  工况：{', '.join(options['bias_ids'])}")
+    print(f"测试计划：{options['scenario']}，共 {options['rounds']} 轮")
+    if options["scenario"] == "camera_scale":
+        print("  倍率：0.5、1.5、2；1倍复用 camera 测试，不重复运行")
+    print(f"  从第 {options['round']} 轮开始：{options['variant']}，工况 {options['bias_ids'][0] or 'camera'}，倍率 {options['camera_scale']:g}")
+    print("  方法顺序：" + " → ".join(dict.fromkeys(o["variant"] for o in batches)))
+    total = sum(len(o["bias_ids"]) for o in batches)
+    print(f"  共 {total} 次实验，每种方法独立归档")
+    print(f"  工况：{', '.join(options['bias_ids']) or '固定 camera bias'}")
     print(f"  每轮超时：{options['trial_timeout']:.0f} s")
     print("  安全策略：任务 failed、超时或进程异常时立即停止整个批次")
     if options["research_arguments"]:
         print("  模型环境参数：" + " ".join(options["research_arguments"]))
     if options["dry_run"]:
+        print_estimated_duration(batches)
         return 0
 
     lock_stream = Path("/tmp/space_assembly_target_matrix.lock").open("w")
@@ -872,17 +1039,53 @@ def main():
         print(f"预检失败：{error}", file=sys.stderr)
         return 4
 
+    # Use the active control-stack snapshot for actual runs, local YAML for previews.
+    print_estimated_duration(batches, rospy.get_param("/space_assembly/config/experiment", None))
     if options["confirm"]:
         print()
         answer = input(
-            f"机器人将自动连续执行 {len(options['bias_ids'])} 轮。"
+            f"机器人将自动连续执行 {total} 轮。"
             "请确认现场有人监护且急停可用，输入 RUN 开始："
         ).strip()
         if answer != "RUN":
             print("已取消，机器人未执行矩阵实验。")
             return 0
 
+    # One parent directory ties all repeats/methods to this invocation.
+    parent = options['output_root']
+    parent.mkdir(parents=True, exist_ok=True)
+    base = f"{timestamp()}_{options['scenario']}_{options['rounds']}rounds"
+    suite_root = parent / base
+    suffix=1
+    while True:
+        try:
+            suite_root.mkdir()
+            break
+        except FileExistsError:
+            suite_root=parent / f"{base}_{suffix:02d}";suffix+=1
+    plan=[dict(round=o['round'],method=o['variant'],bias_ids=o['bias_ids'],camera_scale=o['camera_scale']) for o in batches]
+    atomic_write_text(suite_root/'plan.json',json.dumps(dict(test=options['scenario'],runs=plan,nominal_scale_source='camera suite' if options['scenario']=='camera_scale' else None),indent=2)+'\n')
+    for batch_options in batches:
+        batch_options['output_root']=suite_root
+        batch_options['suite_root']=suite_root
+    print(f"本次测试总目录：{suite_root}",flush=True)
+    interrupted = threading.Event()
+    def handle_signal(_signum, _frame):
+        interrupted.set()
+    previous = {sig: signal.signal(sig, handle_signal) for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        result = run_batches(batches, interrupted)
+        atomic_write_text(suite_root / "status.json", json.dumps(dict(status="completed" if result == 0 else "stopped", exit_code=result))+"\n")
+        return result
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+        lock_stream.close()
+
+
+def run_batch(options, interrupted):
     batch = create_batch_directory(options)
+    options["batch_directory"] = str(batch)
     runs_root = batch / "runs"
     manifest_path = batch / "manifest.csv"
     manifest_fields = [
@@ -905,15 +1108,28 @@ def main():
     write_batch_status(batch, "running", manifest_rows)
     print(f"批次目录：{batch}", flush=True)
 
-    interrupted = threading.Event()
-
-    def handle_signal(_signum, _frame):
-        interrupted.set()
-
-    signal.signal(signal.SIGINT, handle_signal)
-    signal.signal(signal.SIGTERM, handle_signal)
     monitor = RunMonitor(runs_root)
+    try:
+        return run_trials(options, interrupted, batch, runs_root, manifest_path,
+                          manifest_fields, manifest_rows, monitor)
+    finally:
+        monitor.end()
+        monitor._phase_subscriber.unregister()
+        monitor._output_subscriber.unregister()
 
+
+def continuation_command(options, bias_id):
+    args = list(options.get('resume_arguments', [f"test:={options['scenario']}", f"rounds:={options['rounds']}"]))
+    args += [f"resume_round:={options['round']}", f"resume_method:={options['variant']}"]
+    if options['scenario']=='matrix':
+        args.append(f"resume_bias:={bias_id}")
+    elif options['scenario']=='camera_scale':
+        args.append(f"resume_scale:={options['camera_scale']:g}")
+    return shlex.join(['tools/run_test.sh'] + args)
+
+
+def run_trials(options, interrupted, batch, runs_root, manifest_path,
+               manifest_fields, manifest_rows, monitor):
     for index, bias_id in enumerate(options["bias_ids"]):
         if interrupted.is_set():
             write_batch_status(batch, "interrupted", manifest_rows, "用户中断")
@@ -930,7 +1146,7 @@ def main():
             return 130
 
         print(f"[{index + 1}/{len(options['bias_ids'])}] 开始 {bias_id}", flush=True)
-        log_path = batch / "logs" / f"{bias_id}.log"
+        log_path = batch / "logs" / f"{bias_id or 'camera'}.log"
         started_at = iso_now()
         started_epoch = time.time()
         started_monotonic = time.monotonic()
@@ -943,7 +1159,7 @@ def main():
         monitor.begin()
         try:
             with log_path.open("w", encoding="utf-8") as log_stream:
-                process = run_command(options["variant"], bias_id, runs_root, log_stream, options["research_arguments"])
+                process = run_command(options["variant"], bias_id, runs_root, log_stream, options["research_arguments"], options["bias_set"], options["camera_scale"])
                 while True:
                     snapshot = monitor.snapshot()
                     if interrupted.is_set():
@@ -1012,7 +1228,7 @@ def main():
             monitor.end()
         run_directory = find_run_directory(
             runs_root, options["variant"], bias_id,
-            final_snapshot["output_directory"], started_epoch, options["run_suffix"]
+            final_snapshot["output_directory"], started_epoch, options["run_suffix"], options["bias_set"], options["camera_scale"]
         )
         if run_directory is not None:
             missing = validate_run_files(run_directory, options["variant"], options)
@@ -1061,9 +1277,10 @@ def main():
         if status != "completed":
             write_batch_status(batch, "stopped", manifest_rows, detail or status)
             print(
-                f"批次已停止。排除问题后可用 start_bias:={bias_id} 从该工况重新开始。",
+                f"计划已停止：轮 {options.get('round',1)}，方法 {options['variant']}，工况 {bias_id or 'camera'}，倍率 {options['camera_scale']:g}。已完成数据保留，请勿盲目重跑整套。",
                 file=sys.stderr,
             )
+            print("重新开始该次实验并继续后续计划：\n" + continuation_command(options, bias_id), file=sys.stderr)
             return 6 if status != "interrupted" else 130
         write_batch_status(batch, "running", manifest_rows)
         if index + 1 < len(options["bias_ids"]):

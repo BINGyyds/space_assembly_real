@@ -12,6 +12,8 @@ string profile_name
 # benchmark/在线探索的偏差集合与集合内编号；空字符串使用配置默认值。
 string bias_set
 string bias_id
+# Camera translation and XYZ RPY multiplier; zero means nominal for default messages.
+float64 camera_bias_scale
 # spiral_exploration profile 的 episode 覆盖值；0 表示使用 profile 配置。
 uint32 spiral_episode_count
 # 分段发送时的全局 episode 起始索引；仅在 spiral_episode_count > 0 时使用。

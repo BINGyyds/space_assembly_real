@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # Four formal systems own algorithm selection. This command starts the experiment.
-variant="";nv=0;ns=0;ni=0;declare -A seen=()
+variant="";bias_set="";nv=0;ns=0;ni=0;declare -A seen=()
 for arg in "$@"; do
   [[ "$arg" == *:=* ]] || { echo "参数必须为 key:=value" >&2; exit 2; }
   key="${arg%%:=*}";value="${arg#*:=}"
@@ -10,13 +10,19 @@ for arg in "$@"; do
     experiment_variant)
       case "$value" in compliance|pcf_compliance|rac_only|pcf_rac) variant="$value";nv=1;;
       *) echo "仅支持 compliance / pcf_compliance / rac_only / pcf_rac" >&2;exit 2;;esac;;
-    bias_set) case "$value" in target_matrix|camera_conjugated) ns=1;;*) exit 2;;esac;;
+    bias_set) case "$value" in target_matrix|camera_conjugated) bias_set="$value";ns=1;;*) exit 2;;esac;;
     bias_id) case "$value" in B0[0-9]|B1[0-2]) ni=1;;*) exit 2;;esac;;
+    camera_bias_scale) ;;
     contact_field_python|contact_field_backend_root|contact_field_timeout_s|manifold_path|recording_output_root|franka_state_topic|start_contact_detector) ;;
     *) echo "不支持或由正式变体自动确定的参数：$key" >&2;exit 2;;
   esac
 done
-[[ $nv == 1 && $ns == 1 && $ni == 1 ]] || { echo "必须指定 experiment_variant、bias_set、bias_id" >&2;exit 2; }
+[[ $nv == 1 && $ns == 1 ]] || { echo "必须指定 experiment_variant、bias_set" >&2;exit 2; }
+if [[ "$bias_set" == target_matrix ]]; then
+  [[ $ni == 1 ]] || { echo "target_matrix 必须指定 bias_id (B00--B12)" >&2;exit 2; }
+else
+  [[ $ni == 0 ]] || { echo "camera_conjugated 只有一个固定 bias，请删除 bias_id" >&2;exit 2; }
+fi
 # Explicit command arguments override the one-time container configuration.
 if [[ "$variant" != compliance ]]; then
   if [[ -z "${seen[contact_field_python]:-}" ]]; then

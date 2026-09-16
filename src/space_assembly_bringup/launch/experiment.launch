@@ -4,6 +4,7 @@
   <arg name="experiment_variant" default="unknown" />
   <arg name="bias_set" default="" />
   <arg name="bias_id" default="" />
+  <arg name="camera_bias_scale" default="1.0" />
   <arg name="group_trajectories" default="false" />
   <arg name="follow_task_completion" default="false" />
   <arg name="recording_output_root" default="" />
@@ -67,6 +68,7 @@
     <param name="experiment_variant" value="$(arg experiment_variant)" />
     <param name="bias_set" value="$(arg bias_set)" />
     <param name="bias_id" value="$(arg bias_id)" />
+    <param name="camera_bias_scale" type="double" value="$(arg camera_bias_scale)" />
     <param name="group_trajectories" value="$(arg group_trajectories)" />
     <param name="follow_task_completion" value="$(arg follow_task_completion)" />
     <param if="$(eval arg('recording_output_root') != '')"

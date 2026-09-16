@@ -130,6 +130,7 @@ private:
         "experiment_variant", experiment_variant_, experiment_variant_);
     private_node_handle_.param<std::string>("bias_set", bias_set_, bias_set_);
     private_node_handle_.param<std::string>("bias_id", bias_id_, bias_id_);
+    private_node_handle_.param("camera_bias_scale", camera_bias_scale_, 1.0);
     private_node_handle_.param("group_trajectories", group_trajectories_,
                                group_trajectories_);
     // 批量实验可把本轮数据写入指定批次目录；未传参时保持配置文件原行为。
@@ -424,7 +425,8 @@ private:
     metadata_stream << "run_id: " << run_id_ << '\n';
     metadata_stream << "experiment_variant: " << experiment_variant_ << '\n';
     metadata_stream << "bias_set: " << bias_set_ << '\n';
-    metadata_stream << "bias_id: " << bias_id_ << '\n';
+    metadata_stream << "camera_bias_scale: " << camera_bias_scale_ << '\n';
+    metadata_stream << "bias_id: " << std::quoted(bias_id_) << '\n';
     metadata_stream << "tcp_frame_id: " << robot_profile_.tcp.frame_id << '\n';
     metadata_stream << "aligned_attachment_pose_frame_id: "
                     << aligned_pose_frame_id_ << '\n';
@@ -648,6 +650,7 @@ private:
   std::string experiment_variant_{"unknown"};
   std::string bias_set_;
   std::string bias_id_;
+  double camera_bias_scale_{1.0};
   double record_interval_{0.01};
   double post_record_duration_{0.0};
   bool write_header_{true};

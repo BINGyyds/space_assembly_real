@@ -622,9 +622,10 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
                              config.wrench_reference.force_sign);
     wrench_guided_node.param("moment_sign", config.wrench_reference.moment_sign,
                              config.wrench_reference.moment_sign);
-    wrench_guided_node.param("anchor_relaxation_time_s",
-                             config.wrench_reference.anchor_relaxation_time_s,
-                             config.wrench_reference.anchor_relaxation_time_s);
+    wrench_guided_node.param("capture_shape_time_s",
+                             config.wrench_reference.capture_shape_time_s,
+                             config.wrench_reference.capture_shape_time_s);
+
   }
 
   if (symmetric_registration_iterations <= 0 ||
@@ -1038,12 +1039,13 @@ private:
     private_node_handle_.param<std::string>("bias_set", requested_bias_set,
                                             "");
     private_node_handle_.param<std::string>("bias_id", requested_bias_id, "");
+    private_node_handle_.param("camera_bias_scale", camera_bias_scale_, 1.0);
     Eigen::Matrix4d transform_target_bias = Eigen::Matrix4d::Identity();
     if (!runtime_manifold::loadBenchmarkTargetBiasTransform(
             experiment_node, robot_profile_.base_frame_id,
             transform_base_aligned_attachment, transform_base_taught_female_,
             requested_bias_set, requested_bias_id, &bias_set_, &bias_id_,
-            &transform_target_bias, &detail)) {
+            &transform_target_bias, &detail, camera_bias_scale_)) {
       throw std::runtime_error("contact_manifold_task: " + detail);
     }
     transform_base_female_ =
@@ -1175,6 +1177,7 @@ private:
     command.profile_name = config_.approach_profile;
     command.bias_set = bias_set_;
     command.bias_id = bias_id_;
+    command.camera_bias_scale = camera_bias_scale_;
     command.hold_last_point = true;
     command_publisher_.publish(command);
     setPhase(Phase::kApproach);
@@ -1383,6 +1386,7 @@ private:
     command.profile_name = config_.contact_probe_profile;
     command.bias_set = bias_set_;
     command.bias_id = bias_id_;
+    command.camera_bias_scale = camera_bias_scale_;
     command.spiral_episode_count = 1U;
     command.hold_last_point = true;
     command_publisher_.publish(command);
@@ -1409,6 +1413,7 @@ private:
     command.profile_name = config_.exploration_profile;
     command.bias_set = bias_set_;
     command.bias_id = bias_id_;
+    command.camera_bias_scale = camera_bias_scale_;
     command.spiral_episode_count = 1U;
     command.hold_last_point = true;
     command_publisher_.publish(command);
@@ -2018,7 +2023,7 @@ private:
       for (int j = 0; j < 5; ++j) capture_anchor_log_ << ',' << group << '_' << j;
     for (int j = 0; j < 6; ++j) capture_anchor_log_ << ",signed_wrench_" << j;
     for (int j = 0; j < 9; ++j) capture_anchor_log_ << ",target_R_reference_" << j;
-    capture_anchor_log_ << ",storage_before_j,storage_after_j,work_j,dissipation_j,certificate_margin_j,kkt,iterations,finite_step_fraction,reference_dissipation_j,anchor_dissipation_j,quadratic_remainder_j\n";
+    capture_anchor_log_ << ",storage_before_j,storage_after_j,work_j,dissipation_j,certificate_margin_j,kkt,iterations,finite_step_fraction,reference_dissipation_j,anchor_dissipation_j,quadratic_remainder_j,relative_dissipation_j\n";
     capture_anchor_log_ << std::setprecision(17);
   }
 
@@ -2043,7 +2048,8 @@ private:
       << ',' << d.sampled_generalized_work_j << ',' << d.dissipation_j
       << ',' << d.certificate_margin_j << ',' << d.kkt << ',' << d.iterations
       << ',' << d.finite_step_fraction << ',' << d.reference_dissipation_j
-      << ',' << d.anchor_dissipation_j << ',' << d.quadratic_remainder_j << '\n';
+      << ',' << d.anchor_dissipation_j << ',' << d.quadratic_remainder_j
+      << ',' << d.relative_dissipation_j << '\n';
     if (!capture_anchor_log_) throw std::runtime_error("capture anchor diagnostics write failed");
   }
 
@@ -2279,14 +2285,16 @@ private:
     if (config_.capture_controller == "registration_anchor") {
       stream << "capture_anchor_bound: " << (has_capture_anchor_ ? "true" : "false") << '\n';
       stream << "capture_anchor_input: full_signed_filtered_wrench_at_reference_male_before_legacy_deadzone_and_clamp\n";
-      stream << "capture_anchor_model: dissipative_moving_anchor_v1\n";
-      stream << "capture_anchor_steps_schema_version: 2\n";
-      stream << "capture_anchor_relaxation_time_s: "
-             << config_.wrench_reference.anchor_relaxation_time_s << '\n';
-      stream << "capture_anchor_center_coordinates: same_as_q_target_xy_nominal_body_right_rotvec\n";
-      stream << "capture_anchor_storage: half_q_minus_a_transpose_K_q_minus_a\n";
-      stream << "capture_anchor_dissipation: reference_plus_internal_center\n";
-      stream << "capture_anchor_hold_policy: freeze_reference_and_internal_center\n";
+      stream << "capture_anchor_model: registration_shaped_damping_v1\n";
+      stream << "capture_anchor_steps_schema_version: 5\n";
+      stream << "capture_shape_time_s: "
+             << config_.wrench_reference.capture_shape_time_s << '\n';
+      stream << "capture_anchor_state_present: false\n";
+      stream << "capture_anchor_storage: zero_no_elastic_storage\n";
+      stream << "capture_damping_metric: inverse_G_plus_shape_time_K\n";
+      stream << "capture_anchor_mobility_schedule: constant\n";
+      stream << "capture_anchor_dissipation: delta_q_transpose_D_delta_q_over_dt\n";
+      stream << "capture_anchor_hold_policy: freeze_reference\n";
       stream << "capture_anchor_drift_scope: calibrated_short_duration_no_drift_claim\n";
       if (has_capture_anchor_) {
         stream << "capture_anchor_id: " << std::quoted(capture_anchor_payload_.anchor_id) << '\n';
@@ -2308,10 +2316,13 @@ private:
         write_dense("capture_anchor_nominal_goal_row_major", malePose(0.0, 0.0, config_.insertion_z));
         write_dense("capture_anchor_information_target6_row_major", capture_anchor_payload_.information_target6);
         write_dense("capture_anchor_information_q5_row_major", capture_anchor_binding_.information_q5);
-        write_dense("capture_anchor_stiffness_row_major", capture_anchor_binding_.stiffness);
+        write_dense("capture_registration_shape_metric_row_major", capture_anchor_binding_.stiffness);
         capture_research::V5 D;
         D << config_.wrench_reference.force_velocity_gain, config_.wrench_reference.moment_velocity_gain;
         write_dense("capture_anchor_mobility", D);
+        capture_research::M5 damping = D.cwiseInverse().asDiagonal();
+        damping += config_.wrench_reference.capture_shape_time_s * capture_anchor_binding_.stiffness;
+        write_dense("capture_damping_row_major", damping);
       }
     }
     stream << "registration_correction_policy: "
@@ -2352,7 +2363,8 @@ private:
     }
     stream << "]\n";
     stream << "bias_set: " << bias_set_ << '\n';
-    stream << "bias_id: " << bias_id_ << '\n';
+    stream << "camera_bias_scale: " << camera_bias_scale_ << '\n';
+    stream << "bias_id: " << std::quoted(bias_id_) << '\n';
     stream << "bias_translation_target_m: ["
            << initial_bias_translation_target_.x() << ", "
            << initial_bias_translation_target_.y() << ", "
@@ -2594,6 +2606,7 @@ private:
   std::string interface_namespace_;
   std::string bias_set_;
   std::string bias_id_;
+  double camera_bias_scale_{1.0};
   Eigen::Vector3d initial_bias_translation_target_ = Eigen::Vector3d::Zero();
   Eigen::Vector3d initial_bias_rotation_vector_target_ =
       Eigen::Vector3d::Zero();

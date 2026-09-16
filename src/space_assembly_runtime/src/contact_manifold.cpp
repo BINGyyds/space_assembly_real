@@ -390,7 +390,11 @@ bool loadBenchmarkTargetBiasTransform(
     const std::string &requested_bias_set,
     const std::string &requested_bias_id, std::string *resolved_bias_set,
     std::string *resolved_bias_id,
-    Eigen::Matrix4d *transform_target_bias, std::string *detail) {
+    Eigen::Matrix4d *transform_target_bias, std::string *detail,
+    double camera_bias_scale) {
+  if (!std::isfinite(camera_bias_scale) || camera_bias_scale <= 0.0 || camera_bias_scale > 2.0) {
+    return fail(detail, "camera_bias_scale must be in (0, 2]");
+  }
   if (resolved_bias_set == nullptr || resolved_bias_id == nullptr ||
       transform_target_bias == nullptr) {
     return fail(detail, "benchmark bias output pointer is null");
@@ -410,13 +414,19 @@ bool loadBenchmarkTargetBiasTransform(
   }
 
   std::string bias_id = requested_bias_id;
-  if (bias_id.empty() &&
+  if (representation == "camera_left_rpy" && !bias_id.empty()) {
+    return fail(detail, "camera bias has no profile ID; remove bias_id");
+  }
+  if (representation != "camera_left_rpy" && bias_id.empty() &&
       !bias_set_node.getParam("default_bias_id", bias_id)) {
     bias_id = "B00";
   }
   Eigen::Matrix4d candidate = Eigen::Matrix4d::Identity();
   const ros::NodeHandle bias_node(bias_set_node,
-                                  "bias_profiles/" + bias_id);
+      representation == "camera_left_rpy" ? "bias" : "bias_profiles/" + bias_id);
+  if (representation == "target_rotation_vector" && camera_bias_scale != 1.0) {
+    return fail(detail, "camera scaling cannot be applied to target matrix");
+  }
   if (representation == "target_rotation_vector") {
     std::vector<double> translation_values;
     std::vector<double> rotation_vector_values;
@@ -484,7 +494,8 @@ bool loadBenchmarkTargetBiasTransform(
         transformFromPositionRpyDegrees(camera_position,
                                         camera_orientation_degrees);
     const Eigen::Matrix4d transform_camera_bias =
-        transformFromPositionRpyDegrees(bias_translation, bias_rpy_degrees);
+        transformFromPositionRpyDegrees(camera_bias_scale * bias_translation,
+                                       camera_bias_scale * bias_rpy_degrees);
     const Eigen::Matrix4d transform_base_biased_female =
         transform_base_camera * transform_camera_bias *
         transform_base_camera.inverse() * transform_base_taught_female;

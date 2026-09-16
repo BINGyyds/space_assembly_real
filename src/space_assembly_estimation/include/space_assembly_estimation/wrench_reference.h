@@ -40,7 +40,7 @@ struct WrenchReferenceConfig {
   double approach_timeout = 10.0;
   // Starts at confirmed contact; nominal interpolation keeps its original clock.
   double capture_duration = 10.0;
-  double anchor_relaxation_time_s = 1.0;
+  double capture_shape_time_s = 1.0;
 };
 
 struct WrenchReferenceSample {

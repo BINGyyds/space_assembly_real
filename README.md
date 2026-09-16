@@ -138,21 +138,12 @@ tools/run_offline_collection.sh --run-id offline_collection_001
 
 ## Experiment
 
-| 变体 | 接触后的探索 | 位姿配准 | 捕获方法与锚点 |
+| 变体 | 接触后的探索 | 位姿配准 | 捕获方法与目标 |
 | --- | --- | --- | --- |
 | `compliance` | 无 | 无 | 公共轴向柔顺捕获，保持视觉先验 |
 | `pcf_compliance` | 有 | PCF，K60 | 公共轴向柔顺捕获，采用 PCF 修正目标 |
-| `rac_only` | 有，与完整方法同轨迹 | **不调用配准求解器** | 移动锚 RAC，从原始视觉先验开始 |
-| `pcf_rac` | 有 | PCF，K60 | 移动锚 RAC，从 PCF 修正目标开始 |
-
-两个 RAC 分支使用耗散移动锚：锚点随接触修正逐渐移动，松弛时间由
-`online_contact_manifold/wrench_guided/anchor_relaxation_time_s` 设置，默认 **1 s**。
-原来的刚度构造尺度仍为 5 s；增益、修正上限及 **10 s 执行＋2 s 保持**不变。
-每次捕获将修正量和锚点清零，执行结束后两者一起冻结；保持阶段仍取 10–12 s RMS。
-新记录标记 `capture_anchor_model: dissipative_moving_anchor_v1`，并在
-`capture_anchor_steps.csv` 中保存锚点前后状态、内部耗散和完整储能余量。
-本次更换后需要在现有容器中运行 `catkin build space_assembly_estimation`，
-再重新启动实验任务；不需要重建 Docker 镜像。
+| `rac_only` | 有，与完整方法同轨迹 | **不调用配准求解器** | 约束阻尼 RAC，从原始视觉先验开始 |
+| `pcf_rac` | 有 | PCF，K60 | 约束阻尼 RAC，从 PCF 修正目标开始 |
 
 ```bash
 # 终端 1：启动 franka_control、设置末端负载并发布硬件 ready
@@ -167,10 +158,10 @@ tools/start_control_stack.sh admittance_algorithm:=se3
 # 终端 4：先完成上面的运行环境检查；下面每轮只执行一个变体。
 
 # 单次相机误差验证
-tools/run_experiment.sh experiment_variant:=compliance bias_set:=camera_conjugated bias_id:=B11
-tools/run_experiment.sh experiment_variant:=pcf_compliance bias_set:=camera_conjugated bias_id:=B11
-tools/run_experiment.sh experiment_variant:=rac_only bias_set:=camera_conjugated bias_id:=B11
-tools/run_experiment.sh experiment_variant:=pcf_rac bias_set:=camera_conjugated bias_id:=B11
+tools/run_experiment.sh experiment_variant:=compliance bias_set:=camera_conjugated
+tools/run_experiment.sh experiment_variant:=pcf_compliance bias_set:=camera_conjugated
+tools/run_experiment.sh experiment_variant:=rac_only bias_set:=camera_conjugated
+tools/run_experiment.sh experiment_variant:=pcf_rac bias_set:=camera_conjugated
 
 # 矩阵实验：每条命令对应一个完整 B00--B12 批次。(续跑时在对应矩阵命令后加 start_bias:=B07，会建立新的续跑批次。)
 tools/run_target_matrix.sh experiment_variant:=compliance
@@ -188,6 +179,44 @@ tools/run_target_matrix.sh experiment_variant:=pcf_rac dry_run:=true
 ```bash
 conda activate sim_env
 python tools/plot_benchmark_results.py --show
+```
+
+## 三类重复实验测试
+
+```bash
+
+# 终端 1：启动 franka_control、设置末端负载并发布硬件 ready
+tools/start_hardware.sh
+
+# 终端 2：发布标定补偿后的 attachment wrench
+tools/start_ft_contact_publisher.sh
+
+# 终端 3：启动导纳控制器和 Cartesian planner
+tools/start_control_stack.sh admittance_algorithm:=se3
+
+# 终端 4：在控制与传感器终端已启动的条件下，每次执行下面一条命令：
+# `test`: matrix/camera/camera_scale;
+# `rounds` ：1–5;
+
+# 5轮 × 4方法 × B00–B12，共260次
+tools/run_test.sh test:=matrix rounds:=5
+
+# 5轮 × 4方法 × 唯一camera bias，共20次
+tools/run_test.sh test:=camera rounds:=5
+
+# 5轮 × 2方法 × 0.5/1.5/2倍，共30次；不重复1倍
+tools/run_test.sh test:=camera_scale rounds:=5
+
+# 实验中断继续跑实验指令
+# 矩阵：从第 3 轮 RAC-only 的 B05 继续
+tools/run_test.sh test:=matrix rounds:=5 resume_round:=3 resume_method:=rac_only resume_bias:=B05
+# 普通相机：从第 3 轮 PCF+RAC 继续
+tools/run_test.sh test:=camera rounds:=5 resume_round:=3 resume_method:=pcf_rac
+# 倍率相机：从第 3 轮、1.5 倍的 PCF+RAC 继续
+tools/run_test.sh test:=camera_scale rounds:=5 resume_round:=3 resume_scale:=1.5 resume_method:=pcf_rac
+
+# 只预览，不启动ROS实验、不创建数据目录
+tools/run_test.sh test:=camera_scale rounds:=5 dry_run:=true
 ```
 
 ## Reset Home

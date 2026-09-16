@@ -70,7 +70,8 @@ bool loadBenchmarkTargetBiasTransform(
     const std::string &requested_bias_set,
     const std::string &requested_bias_id, std::string *resolved_bias_set,
     std::string *resolved_bias_id,
-    Eigen::Matrix4d *transform_target_bias, std::string *detail);
+    Eigen::Matrix4d *transform_target_bias, std::string *detail,
+    double camera_bias_scale = 1.0);
 
 /**
  * 由示教对准时的 attachment 位姿定义 female 位姿。

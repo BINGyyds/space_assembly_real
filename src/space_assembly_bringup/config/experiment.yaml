@@ -12,7 +12,7 @@ benchmark:
     position: [0.561789635, -0.131338483, 0.188952801]
     orientation_rotation_vector: [0.313557237, 3.101943075, -0.014543741]
 
-  # bias_set与bias_id共同定义一次实验。默认使用论文主矩阵。
+  # target_matrix 使用 bias_id；camera_conjugated 仅使用一个固定 bias，无编号。
   default_bias_set: target_matrix
   bias_sets:
     # 主定量矩阵：偏差直接定义在示教female目标坐标系中，包含单轴平移与多轴耦合旋转。
@@ -39,27 +39,14 @@ benchmark:
     # 该集合允许因相机视距产生平移--旋转耦合，不与主矩阵合并统计。
     camera_conjugated:
       representation: camera_left_rpy
-      default_bias_id: B00
       camera:
         frame_id: panda_link0
         # 相机原点相对示教attachment目标原点的base系平移。
         position_offset_base: [0.0, 0.0, 0.5]
         orientation_rpy_base_deg: [180.0, 0.0, 0.0]
-      bias_profiles:
-        B00: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
-        B01: {translation_camera: [0.004, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
-        B02: {translation_camera: [-0.004, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
-        B03: {translation_camera: [0.0, 0.004, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
-        B04: {translation_camera: [0.0, -0.004, 0.0], rpy_camera_deg: [0.0, 0.0, 0.0]}
-        B05: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [1.0, 0.0, 0.0]}
-        B06: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [-1.0, 0.0, 0.0]}
-        B07: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 1.0, 0.0]}
-        B08: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, -1.0, 0.0]}
-        B09: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, 1.0]}
-        B10: {translation_camera: [0.0, 0.0, 0.0], rpy_camera_deg: [0.0, 0.0, -1.0]}
-        # 与仿真 Fig. 6 的 C11 使用相同相机输入；目标系等效偏差由各自几何换算。
-        B11: {translation_camera: [0.002, -0.002, 0.0], rpy_camera_deg: [0.5, -0.5, 2.0]}
-        B12: {translation_camera: [-0.002, 0.002, -0.0], rpy_camera_deg: [-0.5, 0.5, -2.0]}
+      bias:
+        translation_camera: [0.002, -0.002, 0.0]
+        rpy_camera_deg: [0.5, -0.5, 2.0]
 
 # =============================================================================
 # 2. 轨迹规划、命令与运动profile
@@ -422,15 +409,17 @@ online_contact_manifold:
       rotation_tolerance_deg: 0.01
 
   wrench_guided:
-    # 两个RAC分支共用耗散移动锚，分别从视觉先验/PCF目标开始接受接触修正。
-    # 四种系统均使用final_contact保持轴向接触；本段只增加XY与姿态wrench偏移。
-    # 内部锚点松弛时间；不改变原5秒刚度尺度或10+2秒捕获时序。
-    anchor_relaxation_time_s: 1.0
+    # 两个RAC分支共用约束阻尼导纳：零广义接触力时保留累计修正，无内部弹簧/移动锚。
+    # D=G^-1+shape_time*K；K仅提供配准灵敏度的方向形状，不产生恢复力。
+    # 保持公共轴向力环、速度/修正上限及10+2秒时序。
+    capture_shape_time_s: 1.0
     force_velocity_gain: [0.04, 0.04]
-    moment_velocity_gain: [5.0, 5.0, 5.0]
+    # 真机末段姿态波动的小幅降增益试验：两个RAC分支统一从5降至4。
+    moment_velocity_gain: [4.0, 4.0, 4.0]
     # contact_wrench 是环境作用在机器人上的外部wrench；同向更新参考以释放接触载荷。
     force_sign: 1.0
     moment_sign: 1.0
+    # 旧WGRA死区/限幅不进入RAC；RAC使用完整滤波wrench。
     wrench_deadzone: [0.05, 0.05, 0.0, 0.005, 0.005, 0.005]
     wrench_limit: [5.0, 5.0, 0.0, 1.0, 1.0, 1.0]
     max_lateral_speed: [0.001, 0.001]

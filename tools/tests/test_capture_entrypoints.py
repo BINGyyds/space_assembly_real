@@ -20,7 +20,7 @@ class EntryTests(unittest.TestCase):
         self.assertIn('contact_field_python:=/opt/contact_field_env/bin/python',opts['research_arguments'])
     def invoke(self,*args):
         with tempfile.TemporaryDirectory() as td:
-            fake=Path(td)/'roslaunch';fake.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n');fake.chmod(0o755)
+            fake=Path(td)/'roslaunch';fake.write_text('#!/bin/sh\nprintf "%s\n" "$@"\n');fake.chmod(0o755)
             return subprocess.run(['bash',str(TREE/'tools/run_experiment.sh'),*args],env=dict(os.environ,PATH=td+os.pathsep+os.environ['PATH']),capture_output=True,text=True)
     def test_roles_bind_algorithms_without_installation_configuration(self):
         for role in ['compliance','pcf_compliance','rac_only','pcf_rac']:
@@ -28,6 +28,125 @@ class EntryTests(unittest.TestCase):
             self.assertEqual(self.invoke(*args).returncode,0)
             for extra in ['capture_controller:=wgra','contact_field_k60:=false','registration_knn_neighbors:=20']:
                 self.assertNotEqual(self.invoke(*args,extra).returncode,0)
+    def test_all_matrix_expands_four_independent_protocols(self):
+        batches=matrix.expand_batches(['experiment_variant:=all','dry_run:=true'])
+        self.assertEqual([o['variant'] for o in batches],list(matrix.VARIANT_ORDER))
+        self.assertEqual(sum(len(o['bias_ids']) for o in batches),52)
+        for o in batches:
+            single=matrix.parse_arguments(['experiment_variant:='+o['variant'],'dry_run:=true'])
+            single["round"]=1
+            self.assertEqual({k:v for k,v in o.items() if k!="resume_arguments"},single)
+        limited=matrix.expand_batches(['experiment_variant:=all','start_bias:=B10','end_bias:=B12'])
+        self.assertTrue(all(o['bias_ids']==['B10','B11','B12'] for o in limited))
+
+    def test_all_matrix_stops_on_error_and_interrupt(self):
+        from threading import Event
+        batches=matrix.expand_batches(['experiment_variant:=all'])
+        # Use a mock wait so successful sequencing costs no wall time.
+        from unittest.mock import Mock
+        event=Mock();event.is_set.return_value=False;event.wait.return_value=False
+        with patch.object(matrix,'run_batch',return_value=0) as run:
+            self.assertEqual(matrix.run_batches(batches,event),0)
+            self.assertEqual([c.args[0]['variant'] for c in run.call_args_list],list(matrix.VARIANT_ORDER))
+        for code in [5,6,7,130]:
+            with patch.object(matrix,'run_batch',side_effect=[0,code]) as run:
+                self.assertEqual(matrix.run_batches(batches,event),code)
+                self.assertEqual(run.call_count,2)
+        event.wait.return_value=True
+        with patch.object(matrix,'run_batch',return_value=0) as run:
+            self.assertEqual(matrix.run_batches(batches,event),130)
+            self.assertEqual(run.call_count,1)
+        stopped=Event();stopped.set()
+        with patch.object(matrix,'run_batch') as run:
+            self.assertEqual(matrix.run_batches(batches,stopped),130)
+            run.assert_not_called()
+
+    def test_all_dry_run_never_initializes_ros_or_creates_batches(self):
+        with patch.object(matrix.sys,'argv',['run_target_matrix.py','experiment_variant:=all','dry_run:=true']), patch.object(matrix,'preflight') as preflight, patch.object(matrix,'create_batch_directory') as create:
+            self.assertEqual(matrix.main(),0)
+            preflight.assert_not_called();create.assert_not_called()
+
+    def test_three_suites_counts_and_no_duplicate_nominal_scale(self):
+        for scenario,count in [('matrix',260),('camera',20),('camera_scale',30)]:
+            batches=matrix.expand_batches(['test:='+scenario,'rounds:=5','dry_run:=true'])
+            self.assertEqual(sum(len(o['bias_ids']) for o in batches),count)
+            self.assertEqual({o['round'] for o in batches},{1,2,3,4,5})
+            if scenario=='camera_scale':
+                self.assertEqual({o['camera_scale'] for o in batches},{.5,1.5,2.})
+                self.assertEqual({o['variant'] for o in batches},{'rac_only','pcf_rac'})
+            else:self.assertTrue(all(o['camera_scale']==1 for o in batches))
+        for args in [['test:=bad'],['rounds:=0'],['rounds:=6'],['test:=camera','start_bias:=B01'],['test:=camera_scale','experiment_variant:=compliance']]:
+            with self.assertRaises(ValueError):matrix.expand_batches(args)
+
+    def test_camera_scale_is_forwarded_and_used_to_match_records(self):
+        with patch.object(matrix.subprocess,'Popen') as launch:
+            matrix.run_command('pcf_rac','',Path('/tmp/runs'),None,(), 'camera_conjugated',1.5)
+            args=launch.call_args.args[0]
+            self.assertIn('camera_bias_scale:=1.5',args)
+            self.assertFalse(any(a.startswith('bias_id:=') for a in args))
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);run=root/'date_pcf_rac_camera_conjugated';run.mkdir()
+            (run/'metadata.yaml').write_text('experiment_variant: pcf_rac\nbias_set: camera_conjugated\nbias_id: ""\ncamera_bias_scale: 1.5\n')
+            self.assertEqual(matrix.find_run_directory(root,'pcf_rac','',str(run),0,'','camera_conjugated',1.5),run)
+            self.assertIsNone(matrix.find_run_directory(root,'pcf_rac','',str(run),0,'','camera_conjugated',2.))
+
+    def test_duration_minimum_approach_hold_once_and_all_gaps(self):
+        import yaml
+        config=yaml.safe_load((TREE/'src/space_assembly_bringup/config/experiment.yaml').read_text())
+        expected={'matrix':260,'camera':20,'camera_scale':30}
+        for scenario,count in expected.items():
+            batches=matrix.expand_batches(['test:='+scenario,'rounds:=5'])
+            total,by_method=matrix.estimated_duration(batches,config)
+            motion=sum(by_method[o['variant']]*len(o['bias_ids']) for o in batches)
+            self.assertAlmostEqual(total,motion+2*(count-1))
+        batches=matrix.expand_batches(['test:=camera','rounds:=1'])
+        before,times=matrix.estimated_duration(batches,config)
+        self.assertAlmostEqual(times['pcf_rac']-times['compliance'],29.)
+        config['trajectory']['profiles']['contact_manifold_preapproach']['approach_min_duration']+=3
+        after,_=matrix.estimated_duration(batches,config)
+        self.assertAlmostEqual(after-before,12.)
+        for o in batches:o['post_terminal_duration']+=1
+        later,_=matrix.estimated_duration(batches,config)
+        self.assertAlmostEqual(later-after,4.)
+
+    def test_resume_matrix_only_truncates_first_batch(self):
+        args=['test:=matrix','rounds:=5','resume_round:=3','resume_method:=rac_only','resume_bias:=B05']
+        batches=matrix.expand_batches(args)
+        self.assertEqual((batches[0]['round'],batches[0]['variant']),(3,'rac_only'))
+        self.assertEqual(batches[0]['bias_ids'],matrix.BIAS_IDS[5:])
+        self.assertEqual(sum(len(o['bias_ids']) for o in batches),125)
+        self.assertTrue(all(o['bias_ids']==matrix.BIAS_IDS for o in batches[1:]))
+        self.assertEqual((batches[-1]['round'],batches[-1]['variant']),(5,'pcf_rac'))
+
+    def test_resume_camera_and_scale_follow_original_order(self):
+        camera=matrix.expand_batches(['test:=camera','rounds:=5','resume_round:=3','resume_method:=pcf_rac'])
+        self.assertEqual(len(camera),9)
+        scaled=matrix.expand_batches(['test:=camera_scale','rounds:=5','resume_round:=3','resume_method:=pcf_rac','resume_scale:=1.5'])
+        self.assertEqual(len(scaled),15)
+        self.assertEqual([(o['round'],o['camera_scale'],o['variant']) for o in scaled[:3]],[(3,1.5,'pcf_rac'),(3,2.,'rac_only'),(3,2.,'pcf_rac')])
+        self.assertTrue(all(o['camera_scale']!=1 for o in scaled))
+        import shlex
+        custom=['test:=matrix','rounds:=5','experiment_variant:=rac_only','start_bias:=B02','trial_timeout:=200']
+        original=matrix.expand_batches(custom)[2]
+        command=matrix.continuation_command(original,'B05')
+        resumed=matrix.expand_batches(shlex.split(command)[1:])
+        self.assertTrue(all(o['variant']=='rac_only' and o['trial_timeout']==200 for o in resumed))
+        self.assertEqual(resumed[0]['round'],3)
+        self.assertEqual(resumed[0]['bias_ids'][0],'B05')
+        self.assertEqual(resumed[1]['bias_ids'][0],'B02')
+        for args in [['rounds:=5','resume_round:=6'],['test:=camera','resume_bias:=B01'],['test:=camera_scale','resume_scale:=1'],['test:=camera_scale','resume_method:=compliance']]:
+            with self.assertRaises(ValueError):matrix.expand_batches(args)
+
+    def test_single_camera_has_no_profile_id(self):
+        for role in ['compliance','pcf_compliance','rac_only','pcf_rac']:
+            args=['experiment_variant:='+role,'bias_set:=camera_conjugated']
+            result=self.invoke(*args)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertNotIn('bias_id:=',result.stdout)
+            for extra in ['bias_id:=B00','bias_id:=B11','bias_id:=C11','bias_scale:=2']:
+                self.assertNotEqual(self.invoke(*args,extra).returncode,0)
+        self.assertNotEqual(self.invoke('experiment_variant:=compliance','bias_set:=target_matrix').returncode,0)
+
     def test_old_names_and_duplicate_parameters_rejected(self):
         for role in ['benchmark','nr_cmr','wgra_only','nr_cmr_wgc']:
             self.assertNotEqual(self.invoke('experiment_variant:='+role,'bias_set:=target_matrix','bias_id:=B00').returncode,0)
@@ -46,4 +165,24 @@ class EntryTests(unittest.TestCase):
             root=Path(td);old=root/'date_nr_cmr_wgc_target_matrix_B00';old.mkdir()
             (old/'metadata.yaml').write_text('experiment_variant: nr_cmr_wgc\nbias_set: target_matrix\nbias_id: B00\n')
             self.assertIsNone(matrix.find_run_directory(root,'pcf_rac','B00',str(old),0))
+
+    def test_damping_recording_gate_rejects_old_kernel_and_missing_log(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            for name in ['actual_trajectory.csv','aligned_attachment_pose.csv','contact_wrench.csv','desired_trajectory.csv','online_spiral_contact_data.csv','registration_used_observations.csv','trajectory_segments.csv']:
+                (root/name).write_text('t\n0\n12.1\n')
+            (root/'metadata.yaml').write_text('experiment_variant: pcf_rac\n')
+            (root/'task_events.csv').write_text('t,task_phase,registration_completed\n0,wrench_guide,1\n10,hold,1\n')
+            md='registration_backend: contact_field_k60\ncapture_controller: registration_anchor\ncapture_anchor_bound: true\ncapture_anchor_model: registration_shaped_damping_v1\ncapture_shape_time_s: 1\ncapture_anchor_steps_schema_version: 5\n'
+            md += 'capture_damping_row_major: [' + ','.join(['1']*25) + ']\n'
+            (root/'online_contact_points_metadata.yaml').write_text(md)
+            (root/'capture_anchor_steps.csv').write_text('capture_time,reference_dissipation_j\n1,0\n')
+            options={'contact_field_k60':True,'capture_controller':'registration_anchor'}
+            self.assertEqual(matrix.validate_run_files(root,'pcf_rac',options),[])
+            (root/'online_contact_points_metadata.yaml').write_text(md.replace('registration_shaped_damping_v1','dissipative_moving_anchor_v1'))
+            self.assertTrue(any('expected_shaped_damping' in x for x in matrix.validate_run_files(root,'pcf_rac',options)))
+            (root/'online_contact_points_metadata.yaml').write_text(md)
+            (root/'capture_anchor_steps.csv').write_text('capture_time\n1\n')
+            self.assertIn('capture_anchor_steps.csv(missing_viscous_dissipation)',matrix.validate_run_files(root,'pcf_rac',options))
+
 if __name__=='__main__':unittest.main()

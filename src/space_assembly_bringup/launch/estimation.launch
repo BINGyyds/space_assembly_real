@@ -13,21 +13,23 @@
   <arg name="contact_field_timeout_s" default="30.0" />
   <arg name="bias_set" default="target_matrix" />
   <arg name="bias_id" default="" />
+  <arg name="camera_bias_scale" default="1.0" />
+  <arg name="validated_camera_scale" value="$(eval float(arg('camera_bias_scale')) if 0 &lt; float(arg('camera_bias_scale')) &lt;= 2 and (arg('bias_set') == 'camera_conjugated' or float(arg('camera_bias_scale')) == 1) else 1 / 0)" />
   <!-- 正式实验变体由节点唯一映射到固定后端与后续策略。 -->
   <arg name="start_contact_detector" default="true" />
   <arg name="recording_output_root" default="" />
   <arg name="franka_state_topic"
        default="/franka_state_controller/franka_states" />
   <arg name="validated_bias_id"
-       value="$(eval arg('bias_id') if not arg('bias_id') or arg('bias_id').isascii() and arg('bias_id')[0].isalpha() and arg('bias_id').replace('_', '').isalnum() else 1 / 0)" />
+       value="$(eval arg('bias_id') if not arg('bias_id') or arg('bias_set') == 'target_matrix' and arg('bias_id') in ['B%02d' % i for i in range(13)] else 1 / 0)" />
   <arg name="resolved_bias_id"
-       value="$(eval arg('validated_bias_id') if arg('validated_bias_id') else 'B00')" />
+       value="$(eval arg('validated_bias_id') if arg('validated_bias_id') else ('' if arg('bias_set') == 'camera_conjugated' else 'B00'))" />
   <arg name="validated_bias_set"
        value="$(eval arg('bias_set') if arg('bias_set') in ['target_matrix', 'camera_conjugated'] else 1 / 0)" />
   <arg name="validated_experiment_variant"
        value="$(eval arg('experiment_variant') if arg('experiment_variant') in ['compliance', 'pcf_compliance', 'rac_only', 'pcf_rac'] else 1 / 0)" />
   <arg name="recording_run_id"
-       value="$(eval arg('validated_experiment_variant') + '_' + arg('validated_bias_set') + '_' + arg('resolved_bias_id'))" />
+       value="$(eval arg('validated_experiment_variant') + '_' + arg('validated_bias_set') + ('_' + arg('resolved_bias_id') if arg('resolved_bias_id') else ''))" />
 
   <!-- 接近、在线探索和后续插入阶段写入同一记录目录。 -->
   <include file="$(find space_assembly_bringup)/launch/experiment.launch">
@@ -37,6 +39,7 @@
          value="$(arg validated_experiment_variant)" />
     <arg name="bias_set" value="$(arg validated_bias_set)" />
     <arg name="bias_id" value="$(arg resolved_bias_id)" />
+    <arg name="camera_bias_scale" value="$(arg validated_camera_scale)" />
     <arg name="group_trajectories" value="true" />
     <arg name="follow_task_completion" value="true" />
     <arg name="recording_output_root"
@@ -86,6 +89,7 @@
            value="$(arg manifold_path)" />
     <param name="bias_set" value="$(arg validated_bias_set)" />
     <param name="bias_id" value="$(arg resolved_bias_id)" />
+    <param name="camera_bias_scale" type="double" value="$(arg validated_camera_scale)" />
     <param name="capture_controller" value="$(arg capture_controller)" />
     <param name="contact_field_k60" type="bool" value="$(arg contact_field_k60)" />
     <param name="registration_knn_neighbors" type="int" value="$(arg registration_knn_neighbors)" />

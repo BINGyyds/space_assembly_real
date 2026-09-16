@@ -11,11 +11,11 @@ using M5 = Eigen::Matrix<double, 5, 5>;
 
 struct Config {
   V5 mobility;
-  M5 stiffness;
+  M5 stiffness;  // Historical name: PSD registration shape only, not a spring.
   V5 max_body_speed;
   V5 correction_box;
-  // Internal anchor relaxation; distinct from the 5 s stiffness design scale.
-  double relaxation_time_s = 1.0;
+  // Seconds converting the registration shape into a viscous metric.
+  double shape_time_s = 1.0;
 };
 
 struct Result {
@@ -35,6 +35,7 @@ struct Result {
   double dissipation_j = 0.;
   double reference_dissipation_j = 0.;
   double anchor_dissipation_j = 0.;
+  double relative_dissipation_j = 0.;
   double quadratic_remainder_j = 0.;
   double certificate_margin_j = 0.;
   double finite_step_fraction = 1.;
@@ -45,19 +46,20 @@ struct Result {
 class AnchoredStep {
  public:
   explicit AnchoredStep(Config config);
-  // A new capture starts from q = a = 0; never retain a previous run's center.
-  void reset() noexcept { anchor_center_.setZero(); }
-  const V5& anchorCenter() const noexcept { return anchor_center_; }
-  // R: estimated target/female -> current reference-male rotation.
-  // q: target xy correction [m], followed by Log(R_c) [rad].
-  // w: full signed [force, moment] at reference-male origin, in that frame.
-  // dt: remaining active correction time; 0 freezes q AND the internal center.
-  // Caller owns the 10+2 s gate. Only a validated successful step commits a.
+  // Historical API name; there is no moving-center state in this controller.
+  void reset() noexcept {}
+  const V5& anchorCenter() const noexcept { return unused_center_; }
+  const M5& dampingMatrix() const noexcept { return damping_; }
+  // R: target -> current reference rotation; q: target xy and right rotvec.
+  // w is the signed wrench about/in the reference frame. dt=0 freezes q.
+  // Q=0 preserves q exactly. Damping is fixed, D=diag(1/G)+shape_time*K.
+  // Legacy anchor/storage diagnostics are zero, explicitly versioned in logs.
   Result step(const Eigen::Matrix3d& R, const V5& q, const V6& w,
               double dt);
  private:
   Config c_;
-  V5 anchor_center_ = V5::Zero();
+  M5 damping_;
+  V5 unused_center_ = V5::Zero();
 };
 
 Eigen::Matrix3d exp_so3(const Eigen::Vector3d& phi);

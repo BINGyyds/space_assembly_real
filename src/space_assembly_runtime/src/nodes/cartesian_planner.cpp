@@ -162,7 +162,8 @@ private:
   benchmarkTrajectoryPlan(const YAML::Node &profile,
                           const std::string &requested_bias_set,
                           const std::string &requested_bias_id,
-                          const Eigen::Matrix4d &start_transform) const {
+                          const Eigen::Matrix4d &start_transform,
+                          double camera_bias_scale) const {
     if (!profile || !profile.IsMap() || !profile["mode"] ||
         profile["mode"].as<std::string>() != "benchmark" ||
         !profile["preapproach_distance"]) {
@@ -246,7 +247,7 @@ private:
             robot_profile_.base_frame_id, transform_base_aligned_attachment_,
             transform_base_taught_female, requested_bias_set,
             requested_bias_id, &bias_set, &bias_id, &transform_target_bias,
-            &detail)) {
+            &detail, camera_bias_scale)) {
       throw std::runtime_error("cartesian_planner: " + detail);
     }
     // Bxx 在female目标系中右乘；再用同一安装外参反推attachment控制目标。
@@ -400,7 +401,8 @@ private:
           const BenchmarkTrajectoryPlan benchmark_plan =
               benchmarkTrajectoryPlan(request.profile, message->bias_set,
                                       message->bias_id,
-                                      request.start_transform);
+                                      request.start_transform,
+                                      message->camera_bias_scale == 0.0 ? 1.0 : message->camera_bias_scale);
           request.profile = benchmark_plan.cartesian_profile;
           ROS_INFO_STREAM("cartesian_planner: applied benchmark "
                           "bias=" << benchmark_plan.bias_set << "/"
@@ -444,7 +446,8 @@ private:
                     transform_base_aligned_attachment_,
                     taught_transform_base_female, message->bias_set,
                     message->bias_id, &resolved_bias_set, &resolved_bias_id,
-                    &transform_target_bias, &detail)) {
+                    &transform_target_bias, &detail,
+                    message->camera_bias_scale == 0.0 ? 1.0 : message->camera_bias_scale)) {
               throw std::runtime_error("cartesian_planner: " + detail);
             }
             request.transform_base_female =
