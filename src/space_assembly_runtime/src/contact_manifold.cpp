@@ -384,8 +384,8 @@ bool loadAlignedAttachmentPose(
 
 bool loadBenchmarkTargetBiasTransform(
     const ros::NodeHandle &experiment_config_root,
-    const std::string &expected_base_frame,
-    const Eigen::Matrix4d &transform_base_aligned_attachment,
+    const std::string & /* expected_base_frame */,
+    const Eigen::Matrix4d & /* transform_base_aligned_attachment */,
     const Eigen::Matrix4d &transform_base_taught_female,
     const std::string &requested_bias_set,
     const std::string &requested_bias_id, std::string *resolved_bias_set,
@@ -454,45 +454,38 @@ bool loadBenchmarkTargetBiasTransform(
   } else if (representation == "camera_left_rpy") {
     const ros::NodeHandle camera_node(bias_set_node, "camera");
     std::string camera_frame;
-    std::vector<double> camera_position_offset_values;
-    std::vector<double> camera_orientation_values;
-    std::vector<double> translation_values;
-    std::vector<double> rpy_values;
-    if (!camera_node.getParam("frame_id", camera_frame) ||
-        camera_frame != expected_base_frame ||
-        !camera_node.getParam("position_offset_base",
-                             camera_position_offset_values) ||
-        !camera_node.getParam("orientation_rpy_base_deg",
-                             camera_orientation_values) ||
+    double camera_distance = 0.0;
+    std::vector<double> camera_direction_values, camera_rotation_values;
+    std::vector<double> translation_values, rpy_values;
+    if (!camera_node.getParam("reference_frame", camera_frame) || camera_frame != "target" ||
+        !camera_node.getParam("distance_m", camera_distance) ||
+        !camera_node.getParam("direction_target", camera_direction_values) ||
+        !camera_node.getParam("rotation_target", camera_rotation_values) ||
         !bias_node.getParam("translation_camera", translation_values) ||
         !bias_node.getParam("rpy_camera_deg", rpy_values) ||
-        camera_position_offset_values.size() != 3U ||
-        camera_orientation_values.size() != 3U ||
+        camera_direction_values.size() != 3U || camera_rotation_values.size() != 9U ||
         translation_values.size() != 3U || rpy_values.size() != 3U) {
-      return fail(detail, "invalid camera benchmark bias profile: " +
-                              bias_set + "/" + bias_id);
+      return fail(detail, "invalid target-relative camera benchmark profile");
     }
-    const Eigen::Vector3d camera_position_offset(
-        camera_position_offset_values[0], camera_position_offset_values[1],
-        camera_position_offset_values[2]);
-    const Eigen::Vector3d camera_orientation_degrees(
-        camera_orientation_values[0], camera_orientation_values[1],
-        camera_orientation_values[2]);
-    const Eigen::Vector3d bias_translation(
-        translation_values[0], translation_values[1], translation_values[2]);
-    const Eigen::Vector3d bias_rpy_degrees(rpy_values[0], rpy_values[1],
-                                           rpy_values[2]);
-    if (!camera_position_offset.allFinite() ||
-        !camera_orientation_degrees.allFinite() ||
+    const Eigen::Vector3d direction(camera_direction_values[0], camera_direction_values[1], camera_direction_values[2]);
+    Eigen::Matrix3d rotation;
+    for (Eigen::Index i = 0; i < 3; ++i)
+      for (Eigen::Index j = 0; j < 3; ++j)
+        rotation(i, j) = camera_rotation_values[3 * i + j];
+    const Eigen::Vector3d bias_translation(translation_values[0], translation_values[1], translation_values[2]);
+    const Eigen::Vector3d bias_rpy_degrees(rpy_values[0], rpy_values[1], rpy_values[2]);
+    if (!std::isfinite(camera_distance) || camera_distance <= 0.0 ||
+        !direction.allFinite() || std::abs(direction.norm() - 1.0) > kRotationTolerance ||
+        !rotation.allFinite() ||
+        (rotation.transpose() * rotation - Eigen::Matrix3d::Identity()).norm() > kRotationTolerance ||
+        std::abs(rotation.determinant() - 1.0) > kRotationTolerance ||
         !bias_translation.allFinite() || !bias_rpy_degrees.allFinite()) {
-      return fail(detail, "camera benchmark bias profile must be finite");
+      return fail(detail, "camera benchmark requires finite distance, unit direction and proper rotation");
     }
-    const Eigen::Vector3d camera_position =
-        transform_base_aligned_attachment.block<3, 1>(0, 3) +
-        camera_position_offset;
-    const Eigen::Matrix4d transform_base_camera =
-        transformFromPositionRpyDegrees(camera_position,
-                                        camera_orientation_degrees);
+    Eigen::Matrix4d transform_target_camera = Eigen::Matrix4d::Identity();
+    transform_target_camera.block<3, 3>(0, 0) = rotation;
+    transform_target_camera.block<3, 1>(0, 3) = camera_distance * direction;
+    const Eigen::Matrix4d transform_base_camera = transform_base_taught_female * transform_target_camera;
     const Eigen::Matrix4d transform_camera_bias =
         transformFromPositionRpyDegrees(camera_bias_scale * bias_translation,
                                        camera_bias_scale * bias_rpy_degrees);

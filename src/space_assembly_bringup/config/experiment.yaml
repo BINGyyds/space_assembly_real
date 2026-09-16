@@ -40,10 +40,11 @@ benchmark:
     camera_conjugated:
       representation: camera_left_rpy
       camera:
-        frame_id: panda_link0
-        # 相机原点相对示教attachment目标原点的base系平移。
-        position_offset_base: [0.0, 0.0, 0.5]
-        orientation_rpy_base_deg: [180.0, 0.0, 0.0]
+        # Camera pose relative to the aligned interface target, independent of attachment.
+        reference_frame: target
+        distance_m: 0.5
+        direction_target: [-0.0218083917619565, 0.0060994399156254755, 0.9997435625606563]
+        rotation_target: [-0.9794906048969427, -0.1999796510202766, 0.024623039951021046, -0.2002017485850804, 0.9797304904516152, -0.006886649614543677, -0.022746753221008196, -0.011674984250337389, -0.9996730865441247]
       bias:
         translation_camera: [0.002, -0.002, 0.0]
         rpy_camera_deg: [0.5, -0.5, 2.0]
