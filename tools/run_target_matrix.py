@@ -22,6 +22,7 @@ import interface_metrics
 
 
 VARIANT_ORDER = ("compliance", "pcf_compliance", "rac_only", "pcf_rac")
+CAMERA_SCALES = (0.75, 1.25, 1.5)
 VALID_VARIANTS = {
     "compliance",
     "pcf_compliance",
@@ -105,8 +106,8 @@ def parse_arguments(arguments):
     if resume_bias and (scenario != 'matrix' or resume_bias not in BIAS_IDS):
         raise ValueError('resume_bias 仅用于 matrix，取 B00--B12')
     resume_scale = float(values['resume_scale']) if values['resume_scale'] else None
-    if resume_scale is not None and (scenario != 'camera_scale' or resume_scale not in [.5,1.5,2.]):
-        raise ValueError('resume_scale 仅用于 camera_scale，取 0.5、1.5 或 2')
+    if resume_scale is not None and (scenario != 'camera_scale' or resume_scale not in CAMERA_SCALES):
+        raise ValueError('resume_scale 仅用于 camera_scale，取 0.75、1.25 或 1.5')
     variant = values["experiment_variant"] or 'all'
 
     if variant not in VALID_VARIANTS and variant != "all":
@@ -312,6 +313,22 @@ class RunMonitor:
             }
 
 
+def validate_active_protocol(active, expected):
+    # The control stack loads YAML once. Editing the file does not update ROS.
+    for key in ('benchmark', 'online_contact_manifold'):
+        if active is None or active.get(key) != expected.get(key):
+            raise RuntimeError(f"运行中的 {key} 配置与仓库不一致；请结束当前实验并重启终端3控制栈后再运行")
+
+
+def print_active_protocol(config):
+    camera = config['benchmark']['bias_sets']['camera_conjugated']
+    online = config['online_contact_manifold']
+    gains = online['wrench_guided']
+    print(f"  相机基准：距离 {camera['camera']['distance_m']:g} m，平移(m) {camera['bias']['translation_camera']}，XYZ RPY(°) {camera['bias']['rpy_camera_deg']}")
+    print(f"  RAC增益：{gains['force_velocity_gain'] + gains['moment_velocity_gain']}；探索 {online['common']['observation_duration']:g} s（Compliance除外）")
+    print("  捕获：进入阶段即计时，10 s执行＋2 s保持；RMS窗口10–12 s")
+
+
 def preflight():
     import rosnode
     import rospy
@@ -319,6 +336,10 @@ def preflight():
     from franka_msgs.msg import FrankaState
     from space_assembly_msgs.msg import FtWrenchStamped, PlannerStatus
     from space_assembly_msgs.srv import HardwareSafetyStatus
+
+    import yaml
+    expected = yaml.safe_load((WORKSPACE / 'src/space_assembly_bringup/config/experiment.yaml').read_text())
+    validate_active_protocol(rospy.get_param('/space_assembly/config/experiment', None), expected)
 
     active_nodes = set(rosnode.get_node_names())
     forbidden = {
@@ -560,7 +581,9 @@ def validate_run_files(run_directory, variant, options=None):
             problems.append("task_events.csv(missing_capture_start)")
         else:
             capture_start = float(capture_events[0]["t"])
-            if not 9.85 <= hold_time - capture_start <= 20.15:
+            protocol = read_flat_yaml(run_directory / "online_contact_points_metadata.yaml").get("capture_protocol")
+            latest_hold = 20.15 if protocol == "contact_relative_10s_execute_2s_hold_v2" else 10.15
+            if not 9.85 <= hold_time - capture_start <= latest_hold:
                 problems.append("task_events.csv(capture_deadline_mismatch)")
             if float(actual_rows[-1]["t"]) < hold_time + 2.0 - 1e-6:
                 problems.append("actual_trajectory.csv(incomplete_fixed_evaluation_window)")
@@ -624,7 +647,8 @@ def rotation_error(first, second):
 def final_pose_rms(run_directory):
     metadata = read_flat_yaml(run_directory / "online_contact_points_metadata.yaml")
     if metadata.get("capture_protocol") not in {
-        "fixed_10s_execute_2s_hold_v1", "contact_relative_10s_execute_2s_hold_v2"
+        "fixed_10s_execute_2s_hold_v1", "contact_relative_10s_execute_2s_hold_v2",
+        "capture_entry_10s_execute_2s_hold_v3"
     }:
         return None, None
     aligned_path = run_directory / "aligned_attachment_pose.csv"
@@ -661,8 +685,12 @@ def final_pose_rms(run_directory):
     holds = [float(r["t"]) for r in events if r.get("task_phase") == "hold"]
     if not holds:
         return None, None
-    start_time = (capture[0] + 10.0 if metadata.get("capture_protocol") ==
-                  "fixed_10s_execute_2s_hold_v1" else holds[0])
+    entry_clock = metadata.get("capture_protocol") in {
+        "fixed_10s_execute_2s_hold_v1", "capture_entry_10s_execute_2s_hold_v3"
+    }
+    if entry_clock and not 9.85 <= holds[0] - capture[0] <= 10.15:
+        return None, None
+    start_time = capture[0] + 10.0 if entry_clock else holds[0]
     end_time = start_time + 2.0
     if float(actual_rows[-1]["t"]) < end_time - 1e-6:
         return None, None
@@ -907,7 +935,7 @@ def expand_batches(arguments):
     batches=[]
     for repeat in range(1,options['rounds']+1):
         # Scale 1 is evaluated by the camera suite, never executed again here.
-        for scale in ([.5,1.5,2.] if options['scenario']=='camera_scale' else [1.]):
+        for scale in (CAMERA_SCALES if options['scenario']=='camera_scale' else [1.]):
             for variant in variants:
                 batch=parse_arguments(shared + ['experiment_variant:=' + variant])
                 batch.update(round=repeat,camera_scale=scale)
@@ -916,7 +944,7 @@ def expand_batches(arguments):
     method = options['resume_method'] or variants[0]
     if method not in variants:
         raise ValueError('resume_method 不在当前测试的方法列表中')
-    scale = options['resume_scale'] if options['resume_scale'] is not None else (.5 if options['scenario']=='camera_scale' else 1.)
+    scale = options['resume_scale'] if options['resume_scale'] is not None else (CAMERA_SCALES[0] if options['scenario']=='camera_scale' else 1.)
     first = next(i for i,o in enumerate(batches)
                  if o['round']==options['resume_round'] and o['variant']==method and o['camera_scale']==scale)
     batches = batches[first:]
@@ -988,6 +1016,7 @@ def print_estimated_duration(batches, config=None):
             import yaml
             path = SCRIPT_DIRECTORY.parent / 'src/space_assembly_bringup/config/experiment.yaml'
             config = yaml.safe_load(path.read_text(encoding='utf-8'))
+        print_active_protocol(config)
         seconds, per_method = estimated_duration(batches, config)
         minutes = math.ceil(seconds / 60)
         hours, minutes = divmod(minutes, 60)
@@ -1008,7 +1037,7 @@ def main():
 
     print(f"测试计划：{options['scenario']}，共 {options['rounds']} 轮")
     if options["scenario"] == "camera_scale":
-        print("  倍率：0.5、1.5、2；1倍复用 camera 测试，不重复运行")
+        print("  倍率：0.75、1.25、1.5；1倍复用 camera 测试，不重复运行")
     print(f"  从第 {options['round']} 轮开始：{options['variant']}，工况 {options['bias_ids'][0] or 'camera'}，倍率 {options['camera_scale']:g}")
     print("  方法顺序：" + " → ".join(dict.fromkeys(o["variant"] for o in batches)))
     total = sum(len(o["bias_ids"]) for o in batches)

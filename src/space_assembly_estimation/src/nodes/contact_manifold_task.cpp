@@ -315,8 +315,6 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   common_node.param("insertion_duration", config.direct_insertion_duration,
                     config.direct_insertion_duration);
   config.wrench_reference.motion_duration = config.direct_insertion_duration;
-  common_node.param("capture_approach_timeout", config.wrench_reference.approach_timeout,
-                    config.wrench_reference.approach_timeout);
   common_node.param("capture_execution_duration",
                     config.wrench_reference.capture_duration,
                     config.wrench_reference.capture_duration);
@@ -2037,16 +2035,6 @@ private:
             : 0.0;
     last_guidance_time_ = now;
     has_last_guidance_time_ = true;
-    if (!final_axial_contact_established_ &&
-        motion_elapsed >= config_.wrench_reference.approach_timeout) {
-      ROS_WARN_STREAM("contact_manifold_task: no confirmed axial contact within "
-                      << config_.wrench_reference.approach_timeout
-                      << " s; freezing current reference for recording hold without force ramp");
-      last_reference_sample_.reference_male_body_twist.setZero();
-      setPhase(Phase::kHold);
-      publishReference(source_frame_number);
-      return;
-    }
     const capture_research::V5 previous_anchor_q =
         last_reference_sample_.has_anchor_diagnostics
             ? last_reference_sample_.anchor_diagnostics.q_new : capture_research::V5::Zero();
@@ -2067,16 +2055,15 @@ private:
       return;
     }
     if (last_reference_sample_.motion_finished) {
-      if (!final_axial_contact_established_ ||
-          axial_contact_elapsed < config_.wrench_reference.axial_force_activation_duration +
-                                      config_.wrench_reference.axial_force_hold_duration) {
-        ROS_ERROR_STREAM(
-            "contact_manifold_task: axial capture/ramp/hold incomplete at contact-relative deadline "
-            << config_.wrench_reference.capture_duration
-            << " s; stopping final contact action");
-        setPhase(Phase::kFailed);
-        publishInactiveReference(true);
-        return;
+      if (!final_axial_contact_established_) {
+        ROS_WARN_STREAM("contact_manifold_task: no confirmed axial contact within the "
+                        << config_.wrench_reference.capture_duration
+                        << " s capture budget; freezing reference for evaluation");
+      } else if (axial_contact_elapsed <
+                 config_.wrench_reference.axial_force_activation_duration +
+                     config_.wrench_reference.axial_force_hold_duration) {
+        ROS_WARN_STREAM("contact_manifold_task: axial force ramp/quality interval incomplete "
+                        "at the fixed capture deadline; no time extension");
       }
       const Phase finished_phase = phase_;
       ROS_INFO_STREAM("contact_manifold_task: target force quality: longest continuous interval="
@@ -2481,9 +2468,8 @@ private:
                    ? 0.0
                    : config_.post_observation_wait_duration)
            << '\n';
-    stream << "capture_protocol: contact_relative_10s_execute_2s_hold_v2\n";
-    stream << "no_contact_timeout_policy: warn_and_freeze_for_hold\n";
-    stream << "capture_approach_timeout: " << config_.wrench_reference.approach_timeout << '\n';
+    stream << "capture_protocol: capture_entry_10s_execute_2s_hold_v3\n";
+    stream << "no_contact_timeout_policy: warn_and_freeze_at_capture_deadline\n";
     stream << "final_contact_force_quality_tolerance_n: 0.3\n";
     stream << "final_contact_force_quality_max_continuous_s: " << force_quality_max_duration_ << '\n';
     stream << "final_contact_force_quality_passed: "
@@ -2492,10 +2478,10 @@ private:
     stream << "capture_hold_reference_policy: frozen_pose_zero_twist_no_integration\n";
     stream << "capture_execution_duration: " << config_.wrench_reference.capture_duration << '\n';
     stream << "capture_hold_duration: 2\n";
-    stream << "capture_evaluation: time_integral_rms_hold_first_2s\n";
+    stream << "capture_evaluation: time_integral_rms_capture_10_to_12s\n";
     stream << "registration_rotation_limit: right_rotvec_componentwise\n";
     stream << "registration_executed: " << (appliesRegistrationCorrection(config_.experiment_variant) && registration_result_ready_ ? "true" : "false") << '\n';
-    stream << "capture_evaluation_window_relative_to_hold: [0, 2]\n";
+    stream << "capture_evaluation_window_relative_to_capture: [10, 12]\n";
     stream << "followup_motion_duration: " << config_.direct_insertion_duration
            << '\n';
     stream << "final_contact_target_force_z_attachment: "

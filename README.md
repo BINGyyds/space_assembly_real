@@ -138,10 +138,6 @@ tools/run_offline_collection.sh --run-id offline_collection_001
 
 ## Experiment
 
-相机工况以接口目标坐标系定义观察位姿：`camera.distance_m: 0.5` 表示相机原点到接口原点的精确距离，`direction_target` 与 `rotation_target` 固定观察方向和相对朝向；不再使用 attachment 上方高度作为观察距离。
-
-三个探索变体结束探索后统一执行 3 秒轴向回撤、3 秒回位和 1 秒稳定。回位的 xy 与姿态使用原始带 bias 的视觉目标；z 使用首次接触公件位姿在该目标坐标系中的轴向坐标加 1 mm。到位误差须不超过 0.5 mm／0.5°，随后直接进入原有捕获流程，不增加下降或重新确认接触阶段。首次接触未记录或回位不达标时停止本次实验。Compliance 仍直接捕获；控制增益与捕获计时规则不变。
-
 | 变体 | 接触后的探索 | 位姿配准 | 捕获方法与目标 |
 | --- | --- | --- | --- |
 | `compliance` | 无 | 无 | 公共轴向柔顺捕获，保持视觉先验 |
@@ -208,7 +204,7 @@ tools/run_test.sh test:=matrix rounds:=5
 # 5轮 × 4方法 × 唯一camera bias，共20次
 tools/run_test.sh test:=camera rounds:=5
 
-# 5轮 × 2方法 × 0.5/1.5/2倍，共30次；不重复1倍
+# 5轮 × 2方法 × 0.75/1.25/1.5倍，共30次；不重复1倍
 tools/run_test.sh test:=camera_scale rounds:=5
 
 # 实验中断继续跑实验指令

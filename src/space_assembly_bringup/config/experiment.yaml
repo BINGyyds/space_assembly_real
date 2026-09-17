@@ -47,7 +47,7 @@ benchmark:
         rotation_target: [-0.9794906048969427, -0.1999796510202766, 0.024623039951021046, -0.2002017485850804, 0.9797304904516152, -0.006886649614543677, -0.022746753221008196, -0.011674984250337389, -0.9996730865441247]
       bias:
         translation_camera: [0.002, -0.002, 0.0]
-        rpy_camera_deg: [0.5, -0.5, 2.0]
+        rpy_camera_deg: [1.0, -1.0, 1.5]
 
 # =============================================================================
 # 2. 轨迹规划、命令与运动profile
@@ -146,9 +146,9 @@ trajectory:
           duration: 8.0
           z: -0.003
           radius: 0.015
-          rotation_amplitude: [0.0872664625997165,
-                               0.0872664625997165,
-                               0.0872664625997165]
+          rotation_amplitude: [0.0523598775598299,
+                               0.0523598775598299,
+                               0.0523598775598299]
         stage2:
           duration: 12.0
           z: -0.005
@@ -166,9 +166,9 @@ trajectory:
         random_phase: false
         amplitude_jitter_ratio: 0.0
         center_jitter_ratio: 0.0
-    # 正式采集：50轮确定性分层覆盖螺旋与三个姿态相位。
+    # 正式采集：20轮确定性分层覆盖螺旋与三个姿态相位。
     # 不再随机改变中心和幅值，避免固定种子恰好留下覆盖空洞。
-    # 初始预算50轮、每轮先用2 s居中建立浅接触，再执行20 s两阶段探索；
+    # 初始预算20轮、每轮先用2 s居中建立浅接触，再执行20 s两阶段探索；
     # 每轮结束仍执行退出、回中和稳定段。
     spiral_collection_experiment:
       mode: spiral_exploration
@@ -183,7 +183,7 @@ trajectory:
         transfer_max_translation_speed: 0.03
         transfer_max_rotation_speed: 0.30
         approach_duration: 5.0
-        episodes: 50
+        episodes: 20
         episode_sampling: stratified
         # 真机按 episode 分段发送，避免一次向 franka_control 传入约 24k 点。
         episodes_per_trajectory: 1
@@ -195,9 +195,9 @@ trajectory:
           duration: 8.0
           z: -0.003
           radius: 0.015
-          rotation_amplitude: [0.0872664625997165,
-                               0.0872664625997165,
-                               0.0872664625997165]
+          rotation_amplitude: [0.0523598775598299,
+                               0.0523598775598299,
+                               0.0523598775598299]
         stage2:
           duration: 12.0
           z: -0.005
@@ -322,7 +322,7 @@ offline_contact_manifold:
   min_sample_force_norm: 1.0
   max_sample_force_norm: 5.0
   # 以(source timestamp, source frame number)去重，达到目标后安全收尾。
-  max_contact_samples: 50000
+  max_contact_samples: 20000
 
 # 3.2 在线配准任务
 # 初始female位姿直接复用benchmark所选bias_set/Bxx的等价目标偏差。正式入口将实验变体唯一映射为：
@@ -345,9 +345,8 @@ online_contact_manifold:
     # 观测结束后统一等待现有3+3+1 s恢复段，同时在后台完成配准。
     post_observation_wait_duration: 7.0
     insertion_duration: 10.0
-    # Approach <=10 s; confirmed contact starts 10 s control, then 2 s frozen hold.
+    # Capture entry starts the shared 10 s budget, including contact acquisition.
     capture_execution_duration: 10.0
-    capture_approach_timeout: 10.0
     correction_alpha: 1.0
     # 窗口结束时所有方法都必须同时满足唯一点数和SE(3)覆盖范围。
     minimum_translation_coverage: 0.005
@@ -415,9 +414,9 @@ online_contact_manifold:
     # D=G^-1+shape_time*K；K仅提供配准灵敏度的方向形状，不产生恢复力。
     # 保持公共轴向力环、速度/修正上限及10+2秒时序。
     capture_shape_time_s: 1.0
-    force_velocity_gain: [0.04, 0.04]
-    # 真机末段姿态波动的小幅降增益试验：两个RAC分支统一从5降至4。
-    moment_velocity_gain: [4.0, 4.0, 4.0]
+    force_velocity_gain: [0.03, 0.03]
+    # 两个RAC分支使用相同的真机增益。
+    moment_velocity_gain: [3.0, 3.0, 3.0]
     # contact_wrench 是环境作用在机器人上的外部wrench；同向更新参考以释放接触载荷。
     force_sign: 1.0
     moment_sign: 1.0

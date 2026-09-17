@@ -10,8 +10,8 @@
 namespace space_assembly_estimation {
 
 struct WrenchReferenceConfig {
-  Eigen::Vector2d force_velocity_gain = Eigen::Vector2d::Constant(0.04);
-  Eigen::Vector3d moment_velocity_gain = Eigen::Vector3d::Constant(5.0);
+  Eigen::Vector2d force_velocity_gain = Eigen::Vector2d::Constant(0.03);
+  Eigen::Vector3d moment_velocity_gain = Eigen::Vector3d::Constant(3.0);
   double force_sign = 1.0;
   double moment_sign = 1.0;
   space_assembly_common::lie_group::Vector6d wrench_deadzone =
@@ -37,8 +37,7 @@ struct WrenchReferenceConfig {
   double max_axial_speed = 0.0005;
   double max_axial_offset = 0.002;
   double motion_duration = 5.0;
-  double approach_timeout = 10.0;
-  // Starts at confirmed contact; nominal interpolation keeps its original clock.
+  // Starts at capture entry; contact acquisition is part of this fixed budget.
   double capture_duration = 10.0;
   double capture_shape_time_s = 1.0;
 };

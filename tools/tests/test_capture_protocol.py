@@ -48,6 +48,17 @@ class CaptureMetric(unittest.TestCase):
             ep,er=matrix.final_pose_rms(root)
             self.assertAlmostEqual(ep,.3); self.assertAlmostEqual(er,0.)
 
+    def test_entry_clock_protocol_scores_exact_two_seconds(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder); self.fixture(root)
+            (root/'online_contact_points_metadata.yaml').write_text(
+                'capture_protocol: capture_entry_10s_execute_2s_hold_v3\n')
+            ep,er=matrix.final_pose_rms(root)
+            self.assertAlmostEqual(ep,.2);self.assertAlmostEqual(er,0.)
+            # Late contact must not authorize an extra capture period.
+            (root/'task_events.csv').write_text('t,task_phase\n1,direct_insert\n12,hold\n')
+            self.assertEqual(matrix.final_pose_rms(root),(None,None))
+
     def test_old_protocol_is_not_silently_reinterpreted(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder); self.fixture(root)

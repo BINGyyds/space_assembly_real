@@ -65,6 +65,7 @@ void generator_reset_and_deadline() {
   cfg.force_sign=-1.;cfg.moment_sign=-1.;
   est::WrenchReferenceGenerator generator(cfg);
   auto c=config();c.shape_time_s=cfg.capture_shape_time_s;
+  c.mobility << cfg.force_velocity_gain, cfg.moment_velocity_gain;
   AnchoredStep direct(c);generator.enableResearchRegistrationAnchor(c.stiffness,"test/moving");
   Eigen::Matrix4d I=Eigen::Matrix4d::Identity();Eigen::Matrix4d start=I;start(2,3)=.005;
   for(int round=0;round<2;++round) {
@@ -73,14 +74,14 @@ void generator_reset_and_deadline() {
       const double t=i*.005;V6 w;w<<.1*std::sin(t),-.07*std::cos(t),2.,.02*std::sin(2*t),.015,-.01;
       const auto r=generator.update(i?.005:0.,t,w,true,t>=.4,std::max(0.,t-.4));
       require(r.correction_backend=="registration_shaped_admittance","moving backend mislabeled");
-      if(i<=2080) {
+      if(i<=2000) {
         const auto d=direct.step(previous.topLeftCorner<3,3>(),q,-w,i?.005:0.);
         require(r.has_anchor_diagnostics,"missing active step diagnostics");
         require((d.q_new-r.anchor_diagnostics.q_new).norm()<1e-10,"generator/numerical kernel mismatch");
         require((d.anchor_after-r.anchor_diagnostics.anchor_after).norm()<1e-10,"generator center/reset mismatch");
         if(i==0)require(r.anchor_diagnostics.anchor_before.norm()==0.,"new capture retained old anchor");
         q=d.q_new;previous=r.transform_base_reference_male;
-        if(i==2080){held=previous;}
+        if(i==2000){held=previous;}
       } else {
         require(!r.has_anchor_diagnostics && r.motion_finished,"hold continued internal updates");
         require((r.transform_base_reference_male-held).norm()==0. && r.reference_male_body_twist.norm()==0.,"hold reference moved");
@@ -90,21 +91,31 @@ void generator_reset_and_deadline() {
 }
 void late_contact_and_timeout() {
   est::WrenchReferenceConfig cfg;
-  est::WrenchReferenceGenerator g(cfg);
   const Eigen::Matrix4d I=Eigen::Matrix4d::Identity();
-  g.reset(I,I,I);
-  const V6 w=V6::Zero();
-  g.update(.005,7.625,w,true,false,0.);
-  const auto before=g.update(.005,7.63,w,true,true,0.);
-  require(before.transform_base_reference_male.allFinite(),"contact transition invalid");
-  require(!g.update(.005,10.,w,true,true,2.37).motion_finished,"late contact cut short");
-  require(!g.update(.005,17.62,w,true,true,9.99).motion_finished,"capture ended early");
-  require(g.update(.005,17.63,w,true,true,10.).motion_finished,"capture did not finish");
-  g.reset(I,I,I);
-  bool rejected=false;
-  try { g.update(.005,10.,w,true,false,0.); }
-  catch(const std::runtime_error&) { rejected=true; }
-  require(rejected,"no-contact approach did not time out");
+  for(double contact_time : {0., .4, 7.63, 9.9, 20.}) {
+    est::WrenchReferenceGenerator g(cfg);g.reset(I,I,I);
+    V6 w=V6::Zero();w.x()=.001;
+    Eigen::Matrix4d held=I;
+    for(int i=0;i<=2400;++i) {
+      const double t=i*.005;
+      auto r=g.update(i?.005:0.,t,w,true,t>=contact_time,std::max(0.,t-contact_time));
+      require(r.motion_finished==(i>=2000),"contact time changed capture deadline");
+      if(i==2000)held=r.transform_base_reference_male;
+      if(i>2000)require((held-r.transform_base_reference_male).norm()==0. &&
+                        r.reference_male_body_twist.norm()==0.,"hold did not freeze");
+    }
+  }
+  // A delayed timer must not integrate past 10 seconds, or twice at one time.
+  est::WrenchReferenceGenerator g(cfg);g.reset(I,I,I);
+  V6 w=V6::Zero();w.x()=.001;
+  auto before=g.update(.005,9.999,w,true,false,0.);
+  auto duplicate=g.update(.005,9.999,w,true,false,0.);
+  require((before.transform_base_reference_male-duplicate.transform_base_reference_male).norm()==0.,
+          "duplicate timestamp integrated twice");
+  auto end=g.update(.005,10.004,w,true,false,0.);
+  require(end.motion_finished,"late timer missed deadline");
+  require(std::abs(end.transform_base_reference_male(0,3)-before.transform_base_reference_male(0,3)-
+                   .001*cfg.force_velocity_gain.x()*w.x())<1e-12,"deadline integration overshot");
 }
 
 int main(){try{zero_input_and_free_response();constrained_dissipation();generator_reset_and_deadline();late_contact_and_timeout();std::cout<<"Constrained damping: zero force, bounds, certificate, generator and 10+2 hold passed\n";}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

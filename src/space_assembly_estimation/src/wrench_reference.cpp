@@ -54,7 +54,6 @@ WrenchReferenceGenerator::WrenchReferenceGenerator(WrenchReferenceConfig config)
       config_.max_axial_offset <= 0.0 ||
       !std::isfinite(config_.motion_duration) ||
       config_.motion_duration <= 0.0 ||
-      !std::isfinite(config_.approach_timeout) || config_.approach_timeout <= 0.0 ||
       !std::isfinite(config_.capture_duration) ||
       config_.capture_duration < config_.motion_duration ||
       !std::isfinite(config_.capture_shape_time_s) ||
@@ -127,13 +126,14 @@ WrenchReferenceSample WrenchReferenceGenerator::update(
     held.registration_anchor_id = research_anchor_id_;
     return held;
   }
-  if (!axial_contact_established && motion_elapsed >= config_.approach_timeout) {
-    throw std::runtime_error("final approach timed out before confirmed contact");
-  }
+  // Use one clock for every branch. Contact time only controls the axial
+  // force ramp; it must never extend the capture budget. Clip a late timer
+  // tick at the deadline and do not integrate twice at the same timestamp.
+  const double next_capture_elapsed = std::clamp(
+      motion_elapsed, capture_elapsed_, config_.capture_duration);
   wrench_integration_dt = std::min(wrench_integration_dt,
-      std::max(0.0, config_.capture_duration - capture_elapsed_));
-  capture_elapsed_ = axial_contact_established
-      ? std::clamp(axial_contact_elapsed, 0.0, config_.capture_duration) : 0.0;
+      next_capture_elapsed - capture_elapsed_);
+  capture_elapsed_ = next_capture_elapsed;
 
   if (axial_contact_established && !axial_contact_established_) {
     if (!wrench_valid) {
@@ -223,7 +223,7 @@ WrenchReferenceSample WrenchReferenceGenerator::update(
   }
 
   const double previous_motion_elapsed = motion_elapsed_;
-  motion_elapsed_ = std::clamp(motion_elapsed, 0.0, config_.motion_duration);
+  motion_elapsed_ = std::clamp(capture_elapsed_, 0.0, config_.motion_duration);
   const double blend = quinticBlend(motion_elapsed_ / config_.motion_duration);
   const Eigen::Matrix4d nominal_transform_female_male =
       transformations::interpolateTransform(transform_female_start_male_,
