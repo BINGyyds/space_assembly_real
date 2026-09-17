@@ -27,7 +27,7 @@ def stop(process):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run-id',default='offline_collection')
-    parser.add_argument('--timeout',type=float,default=1200)
+    parser.add_argument('--timeout',type=float,default=3600)
     args=parser.parse_args()
     if not math.isfinite(args.timeout) or args.timeout<=0:parser.error('timeout must be positive')
     import rospy

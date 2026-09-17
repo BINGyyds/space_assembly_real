@@ -166,9 +166,9 @@ trajectory:
         random_phase: false
         amplitude_jitter_ratio: 0.0
         center_jitter_ratio: 0.0
-    # 正式采集：20轮确定性分层覆盖螺旋与三个姿态相位。
+    # 正式采集：50轮确定性分层覆盖螺旋与三个姿态相位。
     # 不再随机改变中心和幅值，避免固定种子恰好留下覆盖空洞。
-    # 初始预算20轮、每轮先用2 s居中建立浅接触，再执行20 s两阶段探索；
+    # 初始预算50轮、每轮先用2 s居中建立浅接触，再执行20 s两阶段探索；
     # 每轮结束仍执行退出、回中和稳定段。
     spiral_collection_experiment:
       mode: spiral_exploration
@@ -183,7 +183,7 @@ trajectory:
         transfer_max_translation_speed: 0.03
         transfer_max_rotation_speed: 0.30
         approach_duration: 5.0
-        episodes: 20
+        episodes: 50
         episode_sampling: stratified
         # 真机按 episode 分段发送，避免一次向 franka_control 传入约 24k 点。
         episodes_per_trajectory: 1
@@ -322,7 +322,7 @@ offline_contact_manifold:
   min_sample_force_norm: 1.0
   max_sample_force_norm: 5.0
   # 以(source timestamp, source frame number)去重，达到目标后安全收尾。
-  max_contact_samples: 20000
+  max_contact_samples: 50000
 
 # 3.2 在线配准任务
 # 初始female位姿直接复用benchmark所选bias_set/Bxx的等价目标偏差。正式入口将实验变体唯一映射为：
