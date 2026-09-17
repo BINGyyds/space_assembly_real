@@ -1,0 +1,182 @@
+"""Opt-in state-machine test with fake robot/sensor/planner and estimator services.
+
+Run only inside an isolated, network-disabled container with a private roscore:
+SPACE_ASSEMBLY_MOCK_ONLY=1 python3 tools/tests/test_final_contact_ros.py
+This exercises the compiled task node, not contact physics or hardware accuracy.
+"""
+import os
+import unittest
+from pathlib import Path
+
+@unittest.skipUnless(os.environ.get('SPACE_ASSEMBLY_MOCK_ONLY') == '1', 'isolated ROS mock test only')
+class FinalContactROS(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import rospy
+        rospy.init_node('final_contact_protocol_mock', anonymous=True)
+
+    def run_case(self, role, never_contact=False):
+        import copy, math, signal, subprocess, tempfile, time
+        import numpy as np
+        import rospy, yaml
+        from tf.transformations import quaternion_from_matrix, quaternion_matrix, rotation_matrix
+        from geometry_msgs.msg import PoseStamped
+        from franka_msgs.msg import FrankaState
+        from std_msgs.msg import String, Empty
+        from space_assembly_msgs.msg import TrajectoryCommand, ContactState, FtWrenchStamped, ContactManifoldReference
+        from space_assembly_estimation.srv import RegisterContactField, RegisterContactFieldResponse, EvaluateCaptureAnchor, EvaluateCaptureAnchorResponse
+        root=Path(__file__).resolve().parents[2]
+        robot=yaml.safe_load((root/'src/space_assembly_bringup/config/robot.yaml').read_text())
+        config=yaml.safe_load((root/'src/space_assembly_bringup/config/experiment.yaml').read_text())
+        # Shorten mock-only positioning/exploration; leave capture at real 10+2 s.
+        common=config['online_contact_manifold']['common']
+        common['observation_duration']=1.5
+        common['contact_probe_timeout']=.8 if never_contact else 2.
+        common['approach_settle_duration']=.02
+        common['manifold_path']=str(root/'src/space_assembly_estimation/lib/offline_data.csv')
+        profiles=config['trajectory']['profiles']
+        profiles['contact_manifold_preapproach']['approach_min_duration']=.1
+        for name in ('online_contact_probe','online_contact_capture'):
+            sp=profiles[name]['spiral']
+            sp.update(transfer_min_duration=.05,approach_duration=.1,contact_establish_duration=.1,
+                      retract_duration=.1,recenter_duration=.1,settle_duration=.05,
+                      transfer_max_translation_speed=5.,transfer_max_rotation_speed=5.)
+        probe=profiles['online_contact_probe']['spiral']
+        probe['exploration_duration']=1.5
+        probe['stage1']['duration']=.75;probe['stage2']['duration']=.75
+        config['trajectory']['planner']['trajectory_start_delay']=.01
+        # Exact orthogonal rotations in fake state generation.
+        robot['tcp']['rotation_ee_tcp']=[1.,0.,0.,0.,1.,0.,0.,0.,1.]
+        def transform(rot,pos):
+            t=np.eye(4);t[:3,:3]=np.asarray(rot).reshape(3,3);t[:3,3]=pos;return t
+        ee_tcp=transform(robot['tcp']['rotation_ee_tcp'],robot['tcp']['position_ee_tcp'])
+        male=transform(robot['docking_interface']['rotation_attachment_male'],robot['docking_interface']['position_attachment_male'])
+        aligned=config['benchmark']['aligned_attachment_pose']
+        rv=np.asarray(aligned['orientation_rotation_vector']);theta=np.linalg.norm(rv)
+        attachment=rotation_matrix(theta,rv/theta);attachment[:3,3]=aligned['position']
+        prior=attachment@male
+        pre=prior.copy();pre[:3,3]+=prior[:3,2]*.1
+        state={'pose':pre@np.linalg.inv(male),'phase':'waiting','phase_time':time.monotonic(),
+               'events':[],'commands':[],'operations':[],'cancel':0,'capture_start':None,
+               'count':0,'last_reference':None}
+        def set_phase(msg):
+            if msg.data!=state['phase']:
+                state['phase']=msg.data;state['phase_time']=time.monotonic()
+                state['events'].append((msg.data,time.monotonic()))
+                if msg.data in ('direct_insert','wrench_guide'):state['capture_start']=time.monotonic()
+        def command(msg):
+            state['commands'].append(msg)
+            if msg.command_id in ('contact_manifold_retract','contact_manifold_align_adopted_target'):
+                po=msg.waypoints[-1].pose
+                t=quaternion_matrix([po.orientation.x,po.orientation.y,po.orientation.z,po.orientation.w])
+                t[:3,3]=[po.position.x,po.position.y,po.position.z];state['pose']=t;state['command_pose']=t.copy()
+        def reference(msg):
+            if msg.active:state['last_reference']=copy.deepcopy(msg)
+        def cancel(_):state['cancel']+=1
+        def registration(req):
+            state['operations'].append(req.operation);state['count']=req.observation_count
+            response=RegisterContactFieldResponse()
+            for key in ('request_id','operation','run_id','model_id','base_frame_id'):setattr(response,key,getattr(req,key))
+            response.success=True;response.observation_token='mock-observations';response.observations=req.observation_count
+            t=np.asarray(req.prior_row_major).reshape(4,4)
+            if req.operation=='register_pose':
+                correction=rotation_matrix(.01,[0,0,1]);correction[:3,3]=[.002,-.001,0.]
+                t=t@correction;response.iterations=1;response.final_rank=5
+            response.estimate_row_major=t.reshape(-1).tolist();response.diagnostics_json='{}'
+            return response
+        def information(req):
+            response=EvaluateCaptureAnchorResponse()
+            for key in ('request_id','registration_request_id','observation_token','run_id','model_id','base_frame_id'):
+                setattr(response,key,getattr(req,key))
+            response.success=True;response.applied_target_row_major=req.applied_target_row_major
+            response.information_target6_row_major=np.diag([100.,100.,100.,1.,1.,1.]).reshape(-1).tolist()
+            response.information_coordinates='target_local_right_x_y_z_rx_ry_rz'
+            response.information_units='standardized_height_squared_per_m_rad_outer_product'
+            response.observations=state['count'];response.diagnostics_json='{}';return response
+        stem='/space_assembly'
+        handles=[rospy.Subscriber(stem+'/estimation/state',String,set_phase),
+                 rospy.Subscriber(stem+'/planner/command',TrajectoryCommand,command),
+                 rospy.Subscriber(stem+'/estimation/contact_manifold_reference',ContactManifoldReference,reference),
+                 rospy.Subscriber(stem+'/control/cancel',Empty,cancel)]
+        services=[rospy.Service(stem+'/registration/contact_field_k60',RegisterContactField,registration),
+                  rospy.Service(stem+'/registration/contact_field_k60/anchor',EvaluateCaptureAnchor,information)]
+        pubs=[rospy.Publisher('/franka_states',FrankaState,queue_size=1),
+              rospy.Publisher(stem+'/ft_sensor/contact_wrench',FtWrenchStamped,queue_size=1),
+              rospy.Publisher(stem+'/data/contact_state',ContactState,queue_size=1),
+              rospy.Publisher(stem+'/data/trajectory_tracking_output_directory',String,queue_size=1,latch=True)]
+        rospy.set_param(stem+'/config/robot',robot);rospy.set_param(stem+'/config/experiment',config)
+        private='/contact_manifold_task'
+        rospy.set_param(private,dict(experiment_variant=role,bias_set='target_matrix',bias_id='B00',
+                                    contact_field_run_id='mock_'+role,
+                                    contact_field_model_id='hardware_20260909_wrench_single60_frozen'))
+        with tempfile.TemporaryDirectory(prefix='capture_ros_') as tmp:
+            log_path=Path(tmp)/'task.log'
+            with log_path.open('w') as log:
+                node=subprocess.Popen([str(root/'devel/lib/space_assembly_estimation/contact_manifold_task')],stdout=log,stderr=subprocess.STDOUT)
+            try:
+                pubs[3].publish(String(tmp));deadline=time.monotonic()+25;seq=0
+                while time.monotonic()<deadline:
+                    if node.poll() is not None:
+                        time.sleep(.05);self.fail(log_path.read_text() or 'task exited before motion')
+                    phase=state['phase'];elapsed=time.monotonic()-state['phase_time']
+                    pose=state.get('command_pose',state['pose']).copy() if phase in ('register','pre_capture_align','contact_probe') else state['pose'].copy();force=0.
+                    if phase=='explore':
+                        local=rotation_matrix(.05*math.sin(elapsed*17),[1,1,1])
+                        local[:3,3]=[.01*math.sin(elapsed*19),.01*math.cos(elapsed*13),.003]
+                        pose=prior@local@np.linalg.inv(male);state['pose']=pose;force=-2.
+                    elif phase=='contact_probe' and not never_contact and elapsed>.30:
+                        force=-1.
+                    elif phase in ('direct_insert','wrench_guide','hold'):
+                        # Contact loss must not pause/restart the ten-second clock.
+                        force=0. if 2.<elapsed<3. else -2.
+                    stamp=rospy.Time.now();seq+=1
+                    paired=PoseStamped();paired.header.stamp=stamp;paired.header.frame_id=robot['base_frame_id']
+                    p=pose[:3,3];q=quaternion_from_matrix(pose)
+                    paired.pose.position.x,paired.pose.position.y,paired.pose.position.z=p
+                    paired.pose.orientation.x,paired.pose.orientation.y,paired.pose.orientation.z,paired.pose.orientation.w=q
+                    fs=FrankaState();fs.O_T_EE=(pose@np.linalg.inv(ee_tcp)).T.reshape(-1).tolist();pubs[0].publish(fs)
+                    ft=FtWrenchStamped();ft.header.stamp=stamp;ft.header.frame_id='attachment';ft.source_frame_number=seq
+                    ft.paired_tcp_pose=paired;ft.wrench.force.z=force;pubs[1].publish(ft)
+                    cs=ContactState();cs.header=ft.header;cs.source_frame_number=seq;cs.paired_tcp_pose=paired
+                    cs.valid=True;cs.in_contact=phase=='explore';cs.force_norm=abs(force);pubs[2].publish(cs)
+                    if phase=='failed':break
+                    if phase=='hold' and elapsed>=2.05:break
+                    time.sleep(.004)
+                phases=[p for p,_ in state['events']]
+                if never_contact:
+                    self.assertIn('failed',phases,log_path.read_text());self.assertIsNone(state['capture_start'])
+                    time.sleep(.05);self.assertGreater(state['cancel'],0)
+                else:
+                    self.assertIn('hold',phases,log_path.read_text());self.assertNotIn('failed',phases)
+                    self.assertLess(phases.index('pre_capture_align'),phases.index('contact_probe'))
+                    ts=dict(state['events']);capture='wrench_guide' if 'rac' in role else 'direct_insert'
+                    self.assertGreater(ts[capture]-ts['contact_probe'],.30)
+                    self.assertAlmostEqual(ts['hold']-ts[capture],10.,delta=.15)
+                    self.assertIsNotNone(state['last_reference']);self.assertEqual(state['last_reference'].task_phase,'hold')
+                    self.assertEqual(state['operations'],[] if role=='compliance' else ['cache_prior' if role=='rac_only' else 'register_pose'])
+                    descent=[c for c in state['commands'] if c.command_id=='contact_manifold_final_descent'][0]
+                    p=descent.waypoints[0].pose;descent_t=quaternion_matrix([p.orientation.x,p.orientation.y,p.orientation.z,p.orientation.w])
+                    descent_t[:3,3]=[p.position.x,p.position.y,p.position.z]
+                    local=np.linalg.inv(prior)@descent_t@male
+                    self.assertAlmostEqual(local[2,3],0.,places=8)
+                    self.assertAlmostEqual(local[0,3],.002 if role.startswith('pcf') else 0.,delta=2e-5)
+                    md=yaml.safe_load((Path(tmp)/'online_contact_points_metadata.yaml').read_text())
+                    self.assertEqual(md['capture_protocol'],'final_contact_10s_execute_2s_hold_v4')
+                    self.assertTrue(md['final_contact_established'])
+            finally:
+                node.send_signal(signal.SIGINT)
+                try:node.wait(timeout=5)
+                except subprocess.TimeoutExpired:node.kill();node.wait()
+                for h in handles:h.unregister()
+                for p in pubs:p.unregister()
+                for service in services:service.shutdown()
+                print('ROS mock:',role,'never_contact=',never_contact,'phases=',[p for p,_ in state['events']],flush=True)
+
+    def test_four_roles_final_contact_clock(self):
+        for role in ('compliance','pcf_compliance','rac_only','pcf_rac'):
+            with self.subTest(role=role):self.run_case(role)
+
+    def test_missing_contact_fails_without_capture(self):
+        self.run_case('compliance',never_contact=True)
+
+if __name__=='__main__':unittest.main()

@@ -27,6 +27,8 @@
 #include <space_assembly_msgs/FtWrenchStamped.h>
 #include <space_assembly_msgs/TrajectoryCommand.h>
 #include <std_msgs/String.h>
+#include <std_msgs/Empty.h>
+#include <space_assembly_estimation/capture_protocol.h>
 
 #include <space_assembly_runtime/contact_manifold.h>
 #include <space_assembly_runtime/trajectory.h>
@@ -188,7 +190,9 @@ struct TaskConfig {
   double contact_probe_timeout = 20.0;
   bool exploration_starts_from_current_pose = false;
   double observation_duration = 20.0;
-  double post_observation_wait_duration = 7.0;
+  double final_descent_duration = 5.0;
+  double final_descent_extension_duration = 2.0;
+  double final_descent_extension_z = -0.003;
   double recovery_retract_duration = 3.0;
   double recovery_recenter_duration = 3.0;
   double recovery_settle_duration = 1.0;
@@ -309,9 +313,15 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
                     config.approach_timeout_margin);
   common_node.param("observation_duration", config.observation_duration,
                     config.observation_duration);
-  common_node.param("post_observation_wait_duration",
-                    config.post_observation_wait_duration,
-                    config.post_observation_wait_duration);
+  std::string capture_protocol;
+  common_node.getParam("capture_protocol", capture_protocol);
+  if (capture_protocol != "final_contact_10s_execute_2s_hold_v4")
+    throw std::runtime_error("reload experiment.yaml: final-contact capture protocol required");
+  const ros::NodeHandle final_probe_node(experiment_root,
+      "trajectory/profiles/" + config.contact_probe_profile + "/spiral");
+  final_probe_node.param("approach_duration", config.final_descent_duration, 5.0);
+  final_probe_node.param("contact_establish_duration", config.final_descent_extension_duration, 2.0);
+  final_probe_node.param("stage1/z", config.final_descent_extension_z, -0.003);
   common_node.param("insertion_duration", config.direct_insertion_duration,
                     config.direct_insertion_duration);
   config.wrench_reference.motion_duration = config.direct_insertion_duration;
@@ -705,10 +715,10 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
       !std::isfinite(config.recovery_retract_duration) || config.recovery_retract_duration <= 0.0 ||
       !std::isfinite(config.recovery_recenter_duration) || config.recovery_recenter_duration <= 0.0 ||
       !std::isfinite(config.recovery_settle_duration) || config.recovery_settle_duration < 0.0 ||
-      std::abs(config.post_observation_wait_duration - config.recovery_retract_duration -
-               config.recovery_recenter_duration - config.recovery_settle_duration) > 1e-6 ||
+      !std::isfinite(config.final_descent_duration) || config.final_descent_duration <= 0.0 ||
+      !std::isfinite(config.final_descent_extension_duration) || config.final_descent_extension_duration <= 0.0 ||
+      !std::isfinite(config.final_descent_extension_z) || config.final_descent_extension_z >= 0.0 ||
       std::abs(config.observation_duration - config.exploration_duration) > 1e-6 ||
-      config.post_observation_wait_duration < 0.0 ||
       config.min_observation_force_norm <= 0.0 ||
       config.max_observation_force_norm < config.min_observation_force_norm ||
       config.dedup_translation <= 0.0 || config.dedup_rotation <= 0.0 ||
@@ -954,6 +964,8 @@ public:
     command_publisher_ =
         public_node.advertise<space_assembly_msgs::TrajectoryCommand>(
             interface_names_.planner_command, 1, false);
+    cancel_publisher_ = public_node.advertise<std_msgs::Empty>(
+        interface_names_.controller_cancel, 1, false);
     phase_publisher_ =
         public_node.advertise<std_msgs::String>("estimation/state", 1, true);
     reference_publisher_ =
@@ -994,6 +1006,7 @@ private:
     kContactProbe,
     kExplore,
     kRegister,
+    kPreCaptureAlign,
     kDirectInsert,
     kGuide,
     kHold,
@@ -1129,14 +1142,25 @@ private:
       return;
     }
     if (phase_ == Phase::kContactProbe) {
+      if (precontact_wrench_time_.isZero() ||
+          (ros::WallTime::now() - precontact_wrench_time_).toSec() > kMaxFreshStateAge) {
+        ROS_ERROR("contact_manifold_task: final descent lost fresh paired wrench");
+        setPhase(Phase::kFailed);
+        publishInactiveReference(true);
+        return;
+      }
       if (ros::WallTime::now() >= contact_probe_deadline_) {
         ROS_ERROR_STREAM(
-            "contact_manifold_task: Compliance contact probe timed out after "
+            "contact_manifold_task: final descent timed out after "
             << config_.contact_probe_timeout
             << " s without a valid contact; refusing to start capture");
         setPhase(Phase::kFailed);
         publishInactiveReference();
       }
+      return;
+    }
+    if (phase_ == Phase::kPreCaptureAlign) {
+      if (preCapturePoseReady()) startContactProbe();
       return;
     }
     if (phase_ == Phase::kRegister) {
@@ -1163,6 +1187,7 @@ private:
   }
 
   void startApproach() {
+    capture_approach_frame_ = transform_base_female_;
     expected_preapproach_transform_ = attachmentTarget(
         transform_base_female_, malePose(0.0, 0.0, config_.preapproach_z));
     active_initial_approach_duration_ =
@@ -1273,7 +1298,14 @@ private:
           << 1000.0 * translation_error << " mm, rotation_error="
           << rotation_error / kDegreesToRadians
           << " deg; starting contact-only descent before Compliance capture");
-      startContactProbe();
+      resetRunData();
+      recovery_base_male_ = estimation::preCapturePose(
+          capture_approach_frame_, transform_base_female_, config_.preapproach_z);
+      recovery_transition_earliest_time_ = now;
+      recovery_deadline_ = now + ros::WallDuration(config_.approach_timeout_margin);
+      recovery_pose_reached_since_ = ros::WallTime{};
+      setPhase(Phase::kPreCaptureAlign);
+      publishInactiveReference();
     } else {
       ROS_INFO_STREAM(
           "contact_manifold_task: preapproach pose settled, "
@@ -1331,17 +1363,11 @@ private:
           docking_interface_.transform_attachment_male;
       has_first_contact_pose_ = true;
     }
-    if (phase_ == Phase::kContactProbe) {
-      appendOnlineContactPoint(*message, false);
-      ROS_INFO_STREAM(
-          "contact_manifold_task: Direct-capture system established contact; starting "
-          "capture directly without exploration or registration");
-      startFinalContactReference(usesWrenchGuidance(config_.post_registration_policy)
-                                     ? Phase::kGuide : Phase::kDirectInsert);
-      return;
-    }
-    if (phase_ == Phase::kRegister || phase_ == Phase::kDirectInsert ||
+    if (phase_ == Phase::kContactProbe || phase_ == Phase::kPreCaptureAlign ||
+        phase_ == Phase::kRegister || phase_ == Phase::kDirectInsert ||
         phase_ == Phase::kGuide || phase_ == Phase::kHold) {
+      // ContactState records observations only. The final capture clock is
+      // triggered exclusively by the same fresh axial-wrench gate for all roles.
       appendOnlineContactPoint(*message, false);
       return;
     }
@@ -1397,31 +1423,88 @@ private:
     executed_registration_delta_.setZero();
   }
 
-  void startContactProbe() {
-    resetRunData();
+  bool preCapturePoseReady() {
+    const ros::WallTime now = ros::WallTime::now();
+    if (now < recovery_transition_earliest_time_) return false;
+    const Eigen::Matrix4d actual = latest_transform_base_attachment_ *
+        docking_interface_.transform_attachment_male;
+    const bool ready = has_state_ &&
+        (now - latest_state_wall_time_).toSec() <= kMaxFreshStateAge &&
+        !precontact_wrench_time_.isZero() &&
+        (now - precontact_wrench_time_).toSec() <= kMaxFreshStateAge &&
+        precontact_force_norm_ < config_.final_contact_capture_force_z &&
+        (actual.block<3, 1>(0, 3) - recovery_base_male_.block<3, 1>(0, 3)).norm() <= 0.0005 &&
+        lie::logRotation(recovery_base_male_.block<3, 3>(0, 0).transpose() *
+                         actual.block<3, 3>(0, 0)).norm() <= 0.5 * kDegreesToRadians;
+    if (!ready) recovery_pose_reached_since_ = ros::WallTime{};
+    else if (recovery_pose_reached_since_.isZero()) recovery_pose_reached_since_ = now;
+    if (ready && (now - recovery_pose_reached_since_).toSec() >= config_.recovery_settle_duration)
+      return true;
+    if (now >= recovery_deadline_) {
+      ROS_ERROR("contact_manifold_task: pre-capture pose/unloaded-wrench gate timed out");
+      setPhase(Phase::kFailed);
+      publishInactiveReference(true);
+    }
+    return false;
+  }
 
+  void commandPreCapturePose(const Eigen::Matrix4d &pose, double minimum_duration,
+                             const std::string &command_id) {
+    const Eigen::Matrix4d attachment = pose * docking_interface_.transform_attachment_male.inverse();
+    const double duration = space_assembly_runtime::adaptiveQuinticDuration(
+        latest_transform_base_attachment_, attachment, minimum_duration,
+        config_.transfer_max_duration, config_.transfer_max_translation_speed,
+        config_.transfer_max_rotation_speed);
     space_assembly_msgs::TrajectoryCommand command;
     command.header.stamp = ros::Time::now();
     command.header.frame_id = robot_profile_.base_frame_id;
-    command.command_id = "contact_manifold_contact_probe";
-    command.mode = space_assembly_msgs::TrajectoryCommand::MODE_PROFILE;
-    command.profile_name = config_.contact_probe_profile;
-    command.bias_set = bias_set_;
-    command.bias_id = bias_id_;
-    command.camera_bias_scale = camera_bias_scale_;
-    command.spiral_episode_count = 1U;
+    command.command_id = command_id;
+    command.mode = space_assembly_msgs::TrajectoryCommand::MODE_MULTI_CARTESIAN;
+    command.target_type = space_assembly_msgs::TrajectoryCommand::TARGET_TYPE_ABSOLUTE;
     command.hold_last_point = true;
+    space_assembly_msgs::CartesianWaypoint waypoint;
+    waypoint.pose = transformations::poseFromTransform(attachment);
+    waypoint.duration_from_previous = ros::Duration(duration);
+    command.waypoints.push_back(waypoint);
+    recovery_base_male_ = pose;
+    recovery_transition_earliest_time_ = ros::WallTime::now() +
+        ros::WallDuration(config_.trajectory_start_delay + duration);
+    recovery_deadline_ = recovery_transition_earliest_time_ +
+        ros::WallDuration(config_.recovery_settle_duration + config_.approach_timeout_margin);
+    recovery_pose_reached_since_ = ros::WallTime{};
     command_publisher_.publish(command);
+  }
 
-    contact_probe_deadline_ =
-        ros::WallTime::now() + ros::WallDuration(config_.contact_probe_timeout);
+  void startContactProbe() {
+    // All four roles descend along the frozen prior's axis, holding the adopted
+    // lateral pose and attitude. No RAC update and no capture time accrue here.
+    space_assembly_msgs::TrajectoryCommand command;
+    command.header.stamp = ros::Time::now();
+    command.header.frame_id = robot_profile_.base_frame_id;
+    command.command_id = "contact_manifold_final_descent";
+    command.mode = space_assembly_msgs::TrajectoryCommand::MODE_MULTI_CARTESIAN;
+    command.target_type = space_assembly_msgs::TrajectoryCommand::TARGET_TYPE_ABSOLUTE;
+    command.hold_last_point = true;
+    const Eigen::Matrix4d male_attachment = docking_interface_.transform_attachment_male.inverse();
+    for (const double height : {0.0, config_.final_descent_extension_z}) {
+      space_assembly_msgs::CartesianWaypoint waypoint;
+      waypoint.pose = transformations::poseFromTransform(
+          estimation::preCapturePose(capture_approach_frame_, transform_base_female_, height) * male_attachment);
+      waypoint.duration_from_previous = ros::Duration(command.waypoints.empty()
+          ? config_.final_descent_duration : config_.final_descent_extension_duration);
+      command.waypoints.push_back(waypoint);
+    }
+    final_descent_gate_.begin(command.header.stamp.toSec() + config_.trajectory_start_delay,
+        config_.final_contact_capture_force_z, config_.final_contact_capture_debounce);
+    final_descent_start_time_ = ros::WallTime::now();
+    contact_probe_deadline_ = final_descent_start_time_ + ros::WallDuration(config_.contact_probe_timeout);
+    command_publisher_.publish(command);
     setPhase(Phase::kContactProbe);
-    publishInactiveReference();
-    ROS_INFO_STREAM(
-        "contact_manifold_task: Compliance uses `"
-        << config_.contact_probe_profile
-        << "` to establish contact, then starts shared capture immediately; timeout="
-        << config_.contact_probe_timeout << " s");
+    publishInactiveReference(true);
+    ROS_INFO_STREAM("contact_manifold_task: final descent; capture begins only after Fz threshold "
+                    << config_.final_contact_capture_force_z << " N persists for "
+                    << config_.final_contact_capture_debounce << " s; timeout="
+                    << config_.contact_probe_timeout << " s");
   }
 
   void startExploration() {
@@ -1486,31 +1569,13 @@ private:
       publishInactiveReference(true);
       return;
     }
-    const Eigen::Matrix4d first_local = transform_base_female_.inverse() * first_contact_base_male_;
-    Eigen::Matrix4d lift_local = transform_base_female_.inverse() *
+    // Lift without changing lateral pose or attitude while the estimate is
+    // computed. Only after unloading do we align above the adopted target.
+    Eigen::Matrix4d lift_local = capture_approach_frame_.inverse() *
         latest_transform_base_attachment_ * docking_interface_.transform_attachment_male;
-    lift_local(2, 3) = std::max(lift_local(2, 3), first_local(2, 3)) + 0.005;
-    recovery_base_male_ = transform_base_female_ * malePose(0.0, 0.0, first_local(2, 3) + 0.001);
-    const Eigen::Matrix4d male_attachment = docking_interface_.transform_attachment_male.inverse();
-    space_assembly_msgs::TrajectoryCommand recovery;
-    recovery.header.stamp = ros::Time::now();
-    recovery.header.frame_id = robot_profile_.base_frame_id;
-    recovery.command_id = "contact_manifold_first_contact_recovery";
-    recovery.mode = space_assembly_msgs::TrajectoryCommand::MODE_MULTI_CARTESIAN;
-    recovery.target_type = space_assembly_msgs::TrajectoryCommand::TARGET_TYPE_ABSOLUTE;
-    recovery.hold_last_point = true;
-    for (const auto &pose : {Eigen::Matrix4d(transform_base_female_ * lift_local * male_attachment),
-                            Eigen::Matrix4d(recovery_base_male_ * male_attachment)}) {
-      space_assembly_msgs::CartesianWaypoint waypoint;
-      waypoint.pose = transformations::poseFromTransform(pose);
-      waypoint.duration_from_previous = ros::Duration(recovery.waypoints.empty()
-          ? config_.recovery_retract_duration : config_.recovery_recenter_duration);
-      recovery.waypoints.push_back(waypoint);
-    }
-    command_publisher_.publish(recovery);
-    // Two 3-s segments, then 1-s settling; no descent/recontact stage.
-    registration_action_earliest_time_ = ros::WallTime::now() +
-        ros::WallDuration(config_.trajectory_start_delay + config_.post_observation_wait_duration);
+    lift_local(2, 3) = std::max(config_.preapproach_z, lift_local(2, 3) + 0.005);
+    commandPreCapturePose(capture_approach_frame_ * lift_local,
+                          config_.recovery_retract_duration, "contact_manifold_retract");
     // 两种配准方法使用完全相同的力门控、位姿变化去重和全部有效点；
     // 对比只改变配准目标，不再保留旧基线的60点覆盖采样差异。
     processed_observations_ = estimation::filterObservationsByPoseChange(
@@ -1671,13 +1736,12 @@ private:
     }
     ROS_INFO_STREAM("contact_manifold_task: frozen "
                     << selected_observations_.size()
-                    << " observations; registration runs "
-                       "in the background during the "
-                    << config_.post_observation_wait_duration
-                    << " s shared recovery window");
+                    << " observations; registration runs in the background during retraction");
   }
 
   void finishRegistration() {
+    const bool retracted_and_unloaded = preCapturePoseReady();
+    if (phase_ == Phase::kFailed) return;
     if (config_.contact_field_k60 && !registration_result_ready_ &&
         ros::WallTime::now() >= contact_field_deadline_) {
       ROS_ERROR_STREAM("contact_field_k60 request timed out: " << contact_field_request_id_
@@ -1698,10 +1762,10 @@ private:
       }
       if (registration_future_.wait_for(std::chrono::seconds(0)) !=
           std::future_status::ready) {
-        if (ros::WallTime::now() >= registration_action_earliest_time_) {
+        if (ros::WallTime::now() >= recovery_transition_earliest_time_) {
           ROS_WARN_STREAM_THROTTLE(
               1.0, "contact_manifold_task: registration exceeded the shared "
-                   "recovery window; holding until the result is ready");
+                   "retract interval; holding until the result is ready");
         }
         return;
       }
@@ -1742,33 +1806,7 @@ private:
       }
     }
 
-    if (ros::WallTime::now() < registration_action_earliest_time_) {
-      return;
-    }
-    if (!has_state_ || latest_state_wall_time_.isZero() ||
-        (ros::WallTime::now() - latest_state_wall_time_).toSec() >
-            kMaxFreshStateAge) {
-      ROS_WARN_STREAM_THROTTLE(
-          1.0, "contact_manifold_task: registration is ready but the latest "
-               "robot state is stale; holding before the follow-up action");
-      return;
-    }
-
-    const Eigen::Matrix4d actual_male = latest_transform_base_attachment_ *
-        docking_interface_.transform_attachment_male;
-    const double return_position_error = (actual_male.block<3, 1>(0, 3) -
-        recovery_base_male_.block<3, 1>(0, 3)).norm();
-    const double return_rotation_error = Eigen::AngleAxisd(
-        recovery_base_male_.block<3, 3>(0, 0).transpose() *
-        actual_male.block<3, 3>(0, 0)).angle();
-    if (!std::isfinite(return_position_error) || !std::isfinite(return_rotation_error) ||
-        return_position_error > 0.0005 || return_rotation_error > 0.5 * kDegreesToRadians) {
-      ROS_ERROR_STREAM("contact_manifold_task: recovery tolerance exceeded (m/rad): "
-                       << return_position_error << "/" << return_rotation_error);
-      setPhase(Phase::kFailed);
-      publishInactiveReference(true);
-      return;
-    }
+    if (!retracted_and_unloaded) return;
 
     const estimation::CorrectionResult &result = registration_result_;
     registration_correction_applied_ =
@@ -1804,19 +1842,26 @@ private:
         << (registration_correction_applied_ ? "true" : "false")
         << ", executed_delta=" << executed_registration_delta_.transpose());
 
-    startFinalContactReference(
-        usesWrenchGuidance(config_.post_registration_policy)
-            ? Phase::kGuide
-            : Phase::kDirectInsert);
+    const Eigen::Matrix4d pre_capture = estimation::preCapturePose(
+        capture_approach_frame_, transform_base_female_, config_.preapproach_z);
+    commandPreCapturePose(pre_capture, config_.recovery_recenter_duration,
+                          "contact_manifold_align_adopted_target");
+    setPhase(Phase::kPreCaptureAlign);
+    publishInactiveReference(true);
   }
 
-  void startFinalContactReference(Phase phase) {
-    if (phase != Phase::kDirectInsert && phase != Phase::kGuide) {
-      throw std::runtime_error("invalid final contact phase");
-    }
+  void startFinalContactReference(const space_assembly_msgs::FtWrenchStamped &contact) {
+    const Phase phase = usesWrenchGuidance(config_.post_registration_policy)
+        ? Phase::kGuide : Phase::kDirectInsert;
+    // Latch the actual paired pose at confirmed contact, not the pre-descent
+    // reference or an independently sampled robot state.
     const Eigen::Matrix4d transform_base_reference_male =
-        latest_transform_base_attachment_ *
+        transformations::transformFromPose(contact.paired_tcp_pose.pose) *
         docking_interface_.transform_attachment_male;
+    final_contact_base_male_ = transform_base_reference_male;
+    const lie::Vector6d initial_wrench = transformations::wrenchInTargetFrame(
+        docking_interface_.transform_attachment_male.inverse(),
+        transformations::vectorFromWrench(contact.wrench));
     if (config_.capture_controller == "registration_anchor") {
       try {
         if (!has_capture_anchor_ ||
@@ -1840,23 +1885,30 @@ private:
                                        transform_base_reference_male,
                                        malePose(0.0, 0.0, config_.insertion_z));
     last_reference_sample_ = wrench_reference_generator_->update(
-        0.0, 0.0, lie::Vector6d::Zero(), false, false, 0.0);
+        0.0, 0.0, initial_wrench, true, true, 0.0);
     ++reference_generation_;
     if (reference_generation_ == 0U) {
       ++reference_generation_;
     }
-    has_last_guidance_source_frame_ = false;
-    has_last_guidance_time_ = false;
-    has_latest_guidance_wrench_ = false;
-    final_axial_contact_established_ = false;
-    final_axial_contact_candidate_start_ = ros::WallTime{};
-    final_axial_contact_established_time_ = ros::WallTime{};
+    has_last_guidance_source_frame_ = true;
+    last_guidance_source_frame_ = contact.source_frame_number;
+    has_last_guidance_time_ = true;
+    has_latest_guidance_wrench_ = true;
+    latest_guidance_wrench_reference_male_ = initial_wrench;
+    latest_guidance_wrench_attachment_ = transformations::vectorFromWrench(contact.wrench);
+    latest_guidance_transform_base_attachment_ = transformations::transformFromPose(contact.paired_tcp_pose.pose);
+    latest_guidance_source_stamp_ = contact.header.stamp;
+    latest_guidance_pose_stamp_ = contact.paired_tcp_pose.header.stamp;
+    final_axial_contact_established_ = true;
+    final_axial_contact_established_time_ = ros::WallTime::now();
     force_quality_since_ = ros::WallTime{};
     force_quality_last_ = ros::WallTime{};
     force_quality_max_duration_ = 0.0;
-    guidance_start_time_ = ros::WallTime::now();
+    guidance_start_time_ = final_axial_contact_established_time_;
+    last_guidance_time_ = latest_guidance_wrench_time_ = guidance_start_time_;
+    final_descent_elapsed_ = (guidance_start_time_ - final_descent_start_time_).toSec();
     setPhase(phase);
-    publishReference(0U);
+    publishReference(contact.source_frame_number);
     ROS_INFO_STREAM(
         "contact_manifold_task: "
         << experimentVariantName(config_.experiment_variant)
@@ -1869,6 +1921,40 @@ private:
 
   void
   wrenchCallback(const space_assembly_msgs::FtWrenchStampedConstPtr &message) {
+    if (message && message->header.frame_id == robot_profile_.tcp.frame_id &&
+        message->paired_tcp_pose.header.frame_id == robot_profile_.base_frame_id) {
+      const auto &pose = message->paired_tcp_pose.pose;
+      const Eigen::Vector3d p(pose.position.x, pose.position.y, pose.position.z);
+      const Eigen::Vector4d r(pose.orientation.w, pose.orientation.x, pose.orientation.y, pose.orientation.z);
+      const auto w = transformations::vectorFromWrench(message->wrench);
+      const ros::Time received = ros::Time::now();
+      const bool fresh = !received.isZero() && !message->header.stamp.isZero() &&
+          !message->paired_tcp_pose.header.stamp.isZero() &&
+          p.allFinite() && r.allFinite() && std::abs(r.norm() - 1.) <= 1e-8 && w.allFinite() &&
+          (received - message->header.stamp).toSec() <= kMaxFreshStateAge &&
+          (received - message->paired_tcp_pose.header.stamp).toSec() <= kMaxFreshStateAge &&
+          (message->header.stamp - received).toSec() <= 0.001 &&
+          (message->paired_tcp_pose.header.stamp - received).toSec() <= 0.001;
+      if (fresh) {
+        precontact_wrench_time_ = ros::WallTime::now();
+        precontact_force_norm_ = w.head<3>().norm();
+      }
+      if (phase_ == Phase::kRegister || phase_ == Phase::kPreCaptureAlign || phase_ == Phase::kContactProbe) {
+        if (fresh && precontact_force_norm_ >= config_.final_contact_abort_force_norm) {
+          ROS_ERROR("contact_manifold_task: force limit exceeded during capture preparation");
+          setPhase(Phase::kFailed);
+          publishInactiveReference(true);
+          return;
+        }
+        if (phase_ == Phase::kContactProbe && fresh && final_descent_gate_.observe(
+                received.toSec(), message->header.stamp.toSec(),
+                message->paired_tcp_pose.header.stamp.toSec(), message->source_frame_number,
+                std::copysign(1.0, config_.target_force_z_attachment) * w.z())) {
+          startFinalContactReference(*message);
+        }
+        return;
+      }
+    }
     if (phase_ == Phase::kHold && message != nullptr &&
         message->header.frame_id == robot_profile_.tcp.frame_id) {
       const lie::Vector6d wrench = transformations::vectorFromWrench(message->wrench);
@@ -1951,27 +2037,6 @@ private:
       setPhase(Phase::kFailed);
       publishInactiveReference(true);
       return;
-    }
-    if (!final_axial_contact_established_) {
-      const double target_direction =
-          std::copysign(1.0, config_.target_force_z_attachment);
-      const double directed_axial_force =
-          target_direction * wrench_attachment.z();
-      if (directed_axial_force >= config_.final_contact_capture_force_z) {
-        if (final_axial_contact_candidate_start_.isZero()) {
-          final_axial_contact_candidate_start_ = now;
-        } else if ((now - final_axial_contact_candidate_start_).toSec() >=
-                   config_.final_contact_capture_debounce) {
-          final_axial_contact_established_ = true;
-          final_axial_contact_established_time_ = now;
-          ROS_INFO_STREAM(
-              "contact_manifold_task: final axial contact captured at Fz="
-              << wrench_attachment.z()
-              << " N; freezing nominal z and ramping target force");
-        }
-      } else {
-        final_axial_contact_candidate_start_ = ros::WallTime{};
-      }
     }
     const lie::Vector6d wrench_actual_male =
         transformations::wrenchInTargetFrame(transform_actual_male_attachment,
@@ -2246,6 +2311,8 @@ private:
       return "explore";
     case Phase::kRegister:
       return "register";
+    case Phase::kPreCaptureAlign:
+      return "pre_capture_align";
     case Phase::kDirectInsert:
       return "direct_insert";
     case Phase::kGuide:
@@ -2278,12 +2345,12 @@ private:
     stream << "followup_phases: ";
     if (bypassesExplorationAndRegistration(config_.experiment_variant)) {
       stream << (usesWrenchGuidance(config_.post_registration_policy)
-                     ? "[contact_probe, wrench_guide, hold]\n"
-                     : "[contact_probe, direct_insert, hold]\n");
+                     ? "[pre_capture_align, contact_probe, wrench_guide, hold]\n"
+                     : "[pre_capture_align, contact_probe, direct_insert, hold]\n");
     } else if (usesWrenchGuidance(config_.post_registration_policy)) {
-      stream << "[register, wrench_guide, hold]\n";
+      stream << "[register, pre_capture_align, contact_probe, wrench_guide, hold]\n";
     } else {
-      stream << "[register, direct_insert, hold]\n";
+      stream << "[register, pre_capture_align, contact_probe, direct_insert, hold]\n";
     }
     stream << "spiral_data: online_spiral_contact_data.csv\n";
     stream << "spiral_plus_followup_data: "
@@ -2463,25 +2530,31 @@ private:
                    ? 0.0
                    : config_.observation_duration)
            << '\n';
-    stream << "post_observation_wait_duration: "
-           << (bypassesExplorationAndRegistration(config_.experiment_variant)
-                   ? 0.0
-                   : config_.post_observation_wait_duration)
-           << '\n';
-    stream << "capture_protocol: capture_entry_10s_execute_2s_hold_v3\n";
-    stream << "no_contact_timeout_policy: warn_and_freeze_at_capture_deadline\n";
+    stream << "capture_approach_frame_base_row_major: [";
+    for (int i = 0; i < 16; ++i) stream << (i ? ", " : "") << capture_approach_frame_(i / 4, i % 4);
+    stream << "]\n";
+    stream << "final_contact_base_male_row_major: [";
+    for (int i = 0; i < 16; ++i) stream << (i ? ", " : "") << final_contact_base_male_(i / 4, i % 4);
+    stream << "]\n";
+    stream << "capture_preparation: retract_align_adopted_target_then_final_descent\n";
+    stream << "capture_preapproach_height_prior_m: " << config_.preapproach_z << '\n';
+    stream << "final_descent_duration_actual_s: " << final_descent_elapsed_ << '\n';
+    stream << "capture_protocol: final_contact_10s_execute_2s_hold_v4\n";
+    stream << "no_contact_timeout_policy: fail_and_cancel_final_descent\n";
     stream << "final_contact_force_quality_tolerance_n: 0.3\n";
     stream << "final_contact_force_quality_max_continuous_s: " << force_quality_max_duration_ << '\n';
     stream << "final_contact_force_quality_passed: "
            << (force_quality_max_duration_ >= config_.wrench_reference.axial_force_hold_duration ? "true" : "false") << '\n';
     stream << "capture_hold_reference_refresh_hz: 20\n";
     stream << "capture_hold_reference_policy: frozen_pose_zero_twist_no_integration\n";
+    stream << "capture_clock_origin: final_descent_confirmed_axial_contact\n";
+    stream << "capture_contact_loss_policy: continue_clock_without_restart\n";
     stream << "capture_execution_duration: " << config_.wrench_reference.capture_duration << '\n';
     stream << "capture_hold_duration: 2\n";
-    stream << "capture_evaluation: time_integral_rms_capture_10_to_12s\n";
+    stream << "capture_evaluation: time_integral_rms_hold_first_2s\n";
     stream << "registration_rotation_limit: right_rotvec_componentwise\n";
     stream << "registration_executed: " << (appliesRegistrationCorrection(config_.experiment_variant) && registration_result_ready_ ? "true" : "false") << '\n';
-    stream << "capture_evaluation_window_relative_to_capture: [10, 12]\n";
+    stream << "capture_evaluation_window_relative_to_capture: [10, 12]\ncapture_evaluation_window_relative_to_hold: [0, 2]\n";
     stream << "followup_motion_duration: " << config_.direct_insertion_duration
            << '\n';
     stream << "final_contact_target_force_z_attachment: "
@@ -2660,6 +2733,7 @@ private:
 
   void setPhase(Phase phase) {
     phase_ = phase;
+    if (phase == Phase::kFailed) cancel_publisher_.publish(std_msgs::Empty{});
     std_msgs::String message;
     message.data = phaseName(phase_);
     phase_publisher_.publish(message);
@@ -2750,11 +2824,19 @@ private:
   ros::WallTime approach_transition_earliest_time_;
   ros::WallTime approach_deadline_;
   ros::WallTime approach_pose_reached_since_;
-  ros::WallTime registration_action_earliest_time_;
+  ros::WallTime recovery_transition_earliest_time_;
+  ros::WallTime recovery_deadline_;
+  ros::WallTime recovery_pose_reached_since_;
+  ros::WallTime precontact_wrench_time_;
+  double precontact_force_norm_ = std::numeric_limits<double>::infinity();
+  estimation::FinalContactGate final_descent_gate_;
+  ros::WallTime final_descent_start_time_;
+  double final_descent_elapsed_ = 0.;
+  Eigen::Matrix4d capture_approach_frame_ = Eigen::Matrix4d::Identity();
+  Eigen::Matrix4d final_contact_base_male_ = Eigen::Matrix4d::Identity();
   ros::WallTime last_guidance_time_;
   ros::WallTime latest_guidance_wrench_time_;
   ros::WallTime guidance_start_time_;
-  ros::WallTime final_axial_contact_candidate_start_;
   ros::WallTime final_axial_contact_established_time_;
   ros::WallTime force_quality_since_;
   ros::WallTime force_quality_last_;
@@ -2767,6 +2849,7 @@ private:
   ros::Subscriber recording_directory_subscriber_;
   ros::Publisher command_publisher_;
   ros::Publisher phase_publisher_;
+  ros::Publisher cancel_publisher_;
   ros::Publisher reference_publisher_;
   ros::WallTimer task_timer_;
   std::string recording_output_directory_;

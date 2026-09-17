@@ -19,6 +19,9 @@ class EntryTests(unittest.TestCase):
         old=copy.deepcopy(expected)
         old['online_contact_manifold']['wrench_guided']['moment_velocity_gain']=[5.,5.,5.]
         with self.assertRaises(RuntimeError):matrix.validate_active_protocol(old,expected)
+        old=copy.deepcopy(expected)
+        old['online_contact_manifold']['common']['capture_protocol']='capture_entry_10s_execute_2s_hold_v3'
+        with self.assertRaises(RuntimeError):matrix.validate_active_protocol(old,expected)
         with self.assertRaises(RuntimeError):matrix.validate_active_protocol(None,expected)
 
     def test_container_defaults_and_explicit_override(self):
@@ -114,7 +117,13 @@ class EntryTests(unittest.TestCase):
             self.assertAlmostEqual(total,motion+2*(count-1))
         batches=matrix.expand_batches(['test:=camera','rounds:=1'])
         before,times=matrix.estimated_duration(batches,config)
-        self.assertAlmostEqual(times['pcf_rac']-times['compliance'],29.)
+        spiral=config['trajectory']['profiles']['online_contact_probe']['spiral']
+        lift=1.875*(spiral['preapproach_z']-min(spiral['stage1']['z'],spiral['stage2']['z']))/spiral['transfer_max_translation_speed']
+        delay=config['trajectory']['planner']['trajectory_start_delay']
+        self.assertAlmostEqual(times['pcf_rac']-times['compliance'],
+            spiral['transfer_min_duration']+spiral['approach_duration']+
+            spiral['contact_establish_duration']+20+max(lift,spiral['retract_duration'])+
+            spiral['recenter_duration']+spiral['settle_duration']+3*delay)
         config['trajectory']['profiles']['contact_manifold_preapproach']['approach_min_duration']+=3
         after,_=matrix.estimated_duration(batches,config)
         self.assertAlmostEqual(after-before,12.)
@@ -192,6 +201,11 @@ class EntryTests(unittest.TestCase):
             (root/'capture_anchor_steps.csv').write_text('capture_time,reference_dissipation_j\n1,0\n')
             options={'contact_field_k60':True,'capture_controller':'registration_anchor'}
             self.assertEqual(matrix.validate_run_files(root,'pcf_rac',options),[])
+            strict=dict(options,capture_protocol='final_contact_10s_execute_2s_hold_v4')
+            self.assertIn('online_contact_points_metadata.yaml(wrong_capture_protocol_rebuild_required)',
+                          matrix.validate_run_files(root,'pcf_rac',strict))
+            (root/'online_contact_points_metadata.yaml').write_text(md+'capture_protocol: final_contact_10s_execute_2s_hold_v4\n')
+            self.assertEqual(matrix.validate_run_files(root,'pcf_rac',strict),[])
             (root/'online_contact_points_metadata.yaml').write_text(md.replace('registration_shaped_damping_v1','dissipative_moving_anchor_v1'))
             self.assertTrue(any('expected_shaped_damping' in x for x in matrix.validate_run_files(root,'pcf_rac',options)))
             (root/'online_contact_points_metadata.yaml').write_text(md)

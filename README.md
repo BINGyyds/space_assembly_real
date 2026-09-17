@@ -145,6 +145,10 @@ tools/run_offline_collection.sh --run-id offline_collection_001
 | `rac_only` | 有，与完整方法同轨迹 | **不调用配准求解器** | 约束阻尼 RAC，从原始视觉先验开始 |
 | `pcf_rac` | 有 | PCF，K60 | 约束阻尼 RAC，从 PCF 修正目标开始 |
 
+后三种方法探索后先回撤，再在原始视觉先验坐标系的预对接平面（`preapproach_z=0.10 m`）完成横向和姿态调整：RAC-only 保留视觉目标，PCF 两种方法采用修正目标。四种方法到位并确认卸载后，沿共同接近轴下降；最终轴向接触达到 0.8 N 并持续 0.05 s 时才开始 **10 秒捕获＋2 秒保持**，RMS 取接触确认后的 10–12 秒。下降有独立的 20 秒超时和终点限制；捕获期间断触不暂停、不重新计时。回位、下降、捕获分别记录，未建立接触按失败处理。
+
+更新这部分 C++ 逻辑后，需要在容器内重新 `catkin build space_assembly_estimation`，并重启终端 3 控制栈以加载配置；无需重建 Docker 镜像。
+
 ```bash
 # 终端 1：启动 franka_control、设置末端负载并发布硬件 ready
 tools/start_hardware.sh

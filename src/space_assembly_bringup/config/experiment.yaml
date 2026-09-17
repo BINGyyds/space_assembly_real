@@ -260,7 +260,7 @@ trajectory:
     # 使在线探索与离线流形共享同一female坐标系定义。为避免接触状态下参考跳变，
     # 轨迹会先从当前位姿平滑转移到估计female上方，再下降建立浅接触。
     # PCF+Compliance、RAC-only、PCF+RAC共用20 s两阶段轨迹，断触期间暂停取样，
-    # 恢复接触后继续累计有效观测；WGRA-only不使用该profile。
+    # 恢复接触后继续累计有效观测；Compliance不使用该profile。
     online_contact_probe:
       mode: spiral_exploration
       spiral:
@@ -330,7 +330,7 @@ offline_contact_manifold:
 online_contact_manifold:
   common:
     # 后三系统共用真机流形、探索和观测窗；RAC-only仅在视觉先验处计算信息。
-    # Compliance使用contact_probe_profile建立接触后直接进入公共捕获。
+    # 四系统共用contact_probe_profile的下降时长/行程和轴向接触判据。
     manifold_path: /home/developer/catkin_ws/src/space_assembly_estimation/lib/offline_data.csv
     approach_profile: contact_manifold_preapproach
     exploration_profile: online_contact_probe
@@ -342,10 +342,10 @@ online_contact_manifold:
     approach_settle_duration: 0.25
     approach_timeout_margin: 10.0
     observation_duration: 20.0
-    # 观测结束后统一等待现有3+3+1 s恢复段，同时在后台完成配准。
-    post_observation_wait_duration: 7.0
+    # 探索后回撤到原始先验预对接平面，按采用目标先对齐，再统一下降确认接触。
+    capture_protocol: final_contact_10s_execute_2s_hold_v4
     insertion_duration: 10.0
-    # Capture entry starts the shared 10 s budget, including contact acquisition.
+    # 最终下降确认接触才开始10 s捕获；接近单独限时，断触不暂停或重置计时。
     capture_execution_duration: 10.0
     correction_alpha: 1.0
     # 窗口结束时所有方法都必须同时满足唯一点数和SE(3)覆盖范围。

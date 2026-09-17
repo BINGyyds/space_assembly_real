@@ -36,6 +36,7 @@ NONTERMINAL_PHASES = {
     "contact_probe",
     "explore",
     "register",
+    "pre_capture_align",
     "direct_insert",
     "wrench_guide",
 }
@@ -156,6 +157,7 @@ def parse_arguments(arguments):
         "run_suffix": run_suffix,
         "contact_field_k60": field,
         "capture_controller": controller,
+        "capture_protocol": "final_contact_10s_execute_2s_hold_v4",
 
         "bias_ids": BIAS_IDS[start_index : end_index + 1] if scenario == "matrix" else [""],
         "trial_timeout": trial_timeout,
@@ -223,6 +225,7 @@ def create_batch_directory(options):
         f"experiment_variant: {options['variant']}",
         "research_arguments: " + json.dumps(options["research_arguments"]),
         "capture_controller: " + options["capture_controller"],
+        "capture_protocol: " + options["capture_protocol"],
         f"bias_set: {options['bias_set']}",
         f"test: {options['scenario']}",
         f"round: {options.get('round',1)}",
@@ -326,7 +329,7 @@ def print_active_protocol(config):
     gains = online['wrench_guided']
     print(f"  相机基准：距离 {camera['camera']['distance_m']:g} m，平移(m) {camera['bias']['translation_camera']}，XYZ RPY(°) {camera['bias']['rpy_camera_deg']}")
     print(f"  RAC增益：{gains['force_velocity_gain'] + gains['moment_velocity_gain']}；探索 {online['common']['observation_duration']:g} s（Compliance除外）")
-    print("  捕获：进入阶段即计时，10 s执行＋2 s保持；RMS窗口10–12 s")
+    print("  捕获：最终下降确认接触后计时，10 s执行＋2 s保持；RMS窗口10–12 s；下降单独限时")
 
 
 def preflight():
@@ -507,6 +510,10 @@ def validate_run_files(run_directory, variant, options=None):
             else has_payload(run_directory / name)
         )
     )
+    if options and options.get("capture_protocol"):
+        md = read_flat_yaml(run_directory / "online_contact_points_metadata.yaml")
+        if md.get("capture_protocol") != options["capture_protocol"]:
+            problems.append("online_contact_points_metadata.yaml(wrong_capture_protocol_rebuild_required)")
     if options and options.get("contact_field_k60"):
         md = read_flat_yaml(run_directory / "online_contact_points_metadata.yaml")
         if md.get("registration_backend") != ("none_prior_information_k60" if variant == "rac_only" else "contact_field_k60"):
@@ -648,7 +655,7 @@ def final_pose_rms(run_directory):
     metadata = read_flat_yaml(run_directory / "online_contact_points_metadata.yaml")
     if metadata.get("capture_protocol") not in {
         "fixed_10s_execute_2s_hold_v1", "contact_relative_10s_execute_2s_hold_v2",
-        "capture_entry_10s_execute_2s_hold_v3"
+        "capture_entry_10s_execute_2s_hold_v3", "final_contact_10s_execute_2s_hold_v4"
     }:
         return None, None
     aligned_path = run_directory / "aligned_attachment_pose.csv"
@@ -686,11 +693,15 @@ def final_pose_rms(run_directory):
     if not holds:
         return None, None
     entry_clock = metadata.get("capture_protocol") in {
-        "fixed_10s_execute_2s_hold_v1", "capture_entry_10s_execute_2s_hold_v3"
+        "fixed_10s_execute_2s_hold_v1", "capture_entry_10s_execute_2s_hold_v3", "final_contact_10s_execute_2s_hold_v4"
     }
     if entry_clock and not 9.85 <= holds[0] - capture[0] <= 10.15:
         return None, None
-    start_time = capture[0] + 10.0 if entry_clock else holds[0]
+    # The v4 capture event is confirmed contact. Check its 10 s deadline above,
+    # then score two complete seconds of the actual frozen hold (timer jitter
+    # must not replace the first hold samples with the last moving samples).
+    start_time = (holds[0] if metadata.get("capture_protocol") == "final_contact_10s_execute_2s_hold_v4"
+                  else capture[0] + 10.0 if entry_clock else holds[0])
     end_time = start_time + 2.0
     if float(actual_rows[-1]["t"]) < end_time - 1e-6:
         return None, None
@@ -992,14 +1003,25 @@ def estimated_duration(batches, config):
     for batch_index, options in enumerate(batches):
         method = options['variant']
         exploring = method != 'compliance'
-        profile = common['exploration_profile' if exploring else 'contact_probe_profile']
-        spiral = profiles[profile]['spiral']
-        seconds = float(initial) + common['approach_settle_duration'] + 2 * start_delay
-        if not spiral.get('start_from_current_pose', False):
-            seconds += spiral['transfer_min_duration'] + spiral['approach_duration']
+        spiral = profiles[common['exploration_profile']]['spiral']
+        final_probe = profiles[common['contact_probe_profile']]['spiral']
+        seconds = float(initial) + common['approach_settle_duration'] + start_delay
         if exploring:
-            seconds += spiral['contact_establish_duration']
-            seconds += common['observation_duration'] + common['post_observation_wait_duration']
+            seconds += start_delay
+            if not spiral.get('start_from_current_pose', False):
+                seconds += spiral['transfer_min_duration'] + spiral['approach_duration']
+            seconds += spiral['contact_establish_duration'] + common['observation_duration']
+            # Lift to the original preapproach plane before lateral/attitude
+            # alignment; use the same quintic peak-speed duration as the task.
+            nominal_lift = spiral['preapproach_z'] - min(spiral['stage1']['z'], spiral['stage2']['z'])
+            lift_time = min(spiral['transfer_max_duration'], max(spiral['retract_duration'],
+                1.875 * nominal_lift / spiral['transfer_max_translation_speed']))
+            seconds += lift_time + spiral['recenter_duration'] + 2 * (start_delay + spiral['settle_duration'])
+        else:
+            seconds += spiral['settle_duration']
+        # Estimate contact at the end of the nominal descent, not at its timeout.
+        seconds += start_delay + final_probe['approach_duration']
+        seconds += config['online_contact_manifold']['final_contact']['capture_debounce_duration']
         # post_terminal_duration covers the 2s hold; do not count hold twice.
         seconds += common['capture_execution_duration'] + options['post_terminal_duration']
         count = len(options['bias_ids'])

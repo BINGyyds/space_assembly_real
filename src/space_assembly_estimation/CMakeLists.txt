@@ -92,6 +92,9 @@ install(DIRECTORY lib/contact_field_runtime/
 )
 
 if(CATKIN_ENABLE_TESTING)
+  add_executable(test_capture_protocol tests/test_capture_protocol.cpp)
+  target_compile_features(test_capture_protocol PRIVATE cxx_std_17)
+  add_test(NAME capture_protocol COMMAND $<TARGET_FILE:test_capture_protocol>)
   add_executable(test_moving_anchor tests/test_moving_anchor.cpp)
   target_compile_features(test_moving_anchor PRIVATE cxx_std_17)
   target_link_libraries(test_moving_anchor ${PROJECT_NAME} ${catkin_LIBRARIES})
