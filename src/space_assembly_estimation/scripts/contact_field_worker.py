@@ -64,6 +64,10 @@ def response_values(request, result, bridge):
         raise ValueError('solver result identity/status mismatch')
     estimate = bridge.check_se3(result['estimate_base_target'], 'service estimate')
     diag = result['diagnostics']
+    if (diag.get('solver_version') != bridge.SOLVER_VERSION
+            or diag.get('registration_dof') != bridge.REGISTRATION_DOF
+            or diag.get('initial_guesses') != bridge.INITIAL_GUESSES):
+        raise ValueError('solver version/dimension/initial-guess mismatch')
     if (int(diag['observations']) != int(request.observation_count)
             or not 1 <= int(diag['iterations']) <= 20
             or not diag['numeric_result_valid'] or not diag['input_gate_passed']
@@ -75,7 +79,7 @@ def response_values(request, result, bridge):
         if not math.isfinite(float(value)) or float(value) < 0:
             raise ValueError('nonfinite/negative result: ' + name)
     rank = int(diag['final_rank'])
-    if not 0 <= rank <= 5:
+    if not 0 <= rank <= bridge.REGISTRATION_DOF:
         raise ValueError('invalid rank')
     finite_condition = bool(diag['condition_is_finite'])
     condition = float(diag['final_condition']) if finite_condition else 0.0
@@ -88,6 +92,8 @@ def response_values(request, result, bridge):
         solver_seconds=float(result['solver_seconds']),
         processing_seconds=float(result['request_processing_seconds']),
         observations=int(diag['observations']), iterations=int(diag['iterations']),
+        solver_version=bridge.SOLVER_VERSION, registration_dof=bridge.REGISTRATION_DOF,
+        initial_guesses=bridge.INITIAL_GUESSES,
         final_rank=rank, condition_is_finite=finite_condition, final_condition=condition,
         final_loss=float(diag['final_loss']),
         diagnostics_json=json.dumps(diag, allow_nan=False, separators=(',', ':')))
@@ -159,6 +165,7 @@ class Worker:
                     base_frame_id=request.base_frame_id,success=True,error='',
                     estimate_row_major=prior.reshape(16,order='C').tolist(),solver_seconds=0.,
                     processing_seconds=self.clock()-started,observations=len(checked_obs),iterations=0,
+                    solver_version=self.bridge.SOLVER_VERSION, registration_dof=0,initial_guesses=0,
                     final_rank=0,condition_is_finite=False,final_condition=0.,final_loss=0.,
                     diagnostics_json=json.dumps(dict(registration_executed=False,information_at='visual_prior',
                         observations=len(checked_obs),distinct_exact_matrices=distinct,

@@ -10,6 +10,9 @@ from contact_field_registration import ContactField,estimate
 from contact_field_registration.model import fit_single_all
 from space_assembly.estimator.manifold import ContactManifold
 K=60
+REGISTRATION_DOF=6
+SOLVER_VERSION="pcf_se3_single60_v1"
+INITIAL_GUESSES=1
 
 
 class SingleField(ContactField):
@@ -63,4 +66,4 @@ def resources(domain):
 
 def solve(method,observations,prior,manifold,fields):
     if method!='single60':raise ValueError('Only fixed single60 is deployed')
-    return estimate(observations,prior,manifold,fields['single60'],mode='single',iterations=20,support_mode='all')
+    return estimate(observations,prior,manifold,fields['single60'],mode='single',iterations=20,support_mode='all',optimize_axial=True)

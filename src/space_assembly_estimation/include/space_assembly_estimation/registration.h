@@ -13,6 +13,8 @@
 
 namespace space_assembly_estimation {
 
+inline constexpr const char* kPcfSolverVersion = "pcf_se3_single60_v1";
+
 using TransformVector =
     std::vector<Eigen::Matrix4d, Eigen::aligned_allocator<Eigen::Matrix4d>>;
 
@@ -31,6 +33,9 @@ struct RegistrationResult {
   std::size_t iterations = 0U;
   double mean_projection_distance = 0.0;
   std::string backend;
+  std::string solver_version;
+  std::size_t registration_dof = 0U;
+  std::size_t initial_guesses = 0U;
   std::size_t quality_observation_count = 0U;
   std::size_t inlier_observation_count = 0U;
   double robust_loss_initial = std::numeric_limits<double>::quiet_NaN();
@@ -67,7 +72,7 @@ struct LocalNormalRegistrationOptions {
 };
 
 // 单初值Symmetric CMR基线：在线侧和参考侧都由局部PCA估计法向，
-// 两侧点到面投影取平均后直接生成五自由度右乘更新。为保证公平比较，
+// 两侧点到面投影取平均后直接生成六自由度右乘更新。为保证公平比较，
 // 它与RN-CMR共用特征尺度、KNN邻域、步长限幅和收敛阈值，但不使用
 // RN-CMR新增的质量门控、trim、Huber、LM接受规则或SVD方向截断。
 RegistrationResult estimateFemalePoseSymmetricCmr(
@@ -85,7 +90,7 @@ RegistrationResult estimateFemalePoseLocalNormal(
         LocalNormalRegistrationOptions{});
 
 struct CorrectionOptions {
-  // 平移限幅作用于 xy；z 方向估计只保留在 raw_delta 中，不下发修正。
+  // 对右误差 Log(prior^-1 estimate) 的三维平移向量作范数限幅，保留 z。
   double alpha = 1.0;
   double max_translation = 0.012;
   // Per-component bound on the right-error rotation vector, in radians.
@@ -104,7 +109,7 @@ struct CorrectionResult {
   RegistrationResult registration;
 };
 
-// Shared existing right-error/z-mask/norm-limit rule for an external raw estimate.
+// Shared six-DOF right-error translation-norm/rotation-component limiter.
 CorrectionResult applyRegistrationCorrection(
     const Eigen::Matrix4d &current_transform_base_female,
     const RegistrationResult &registration,

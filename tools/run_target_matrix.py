@@ -778,6 +778,27 @@ def registration_metrics(run_directory):
     return result
 
 
+def registration_pose_metrics(run_directory, metadata):
+    # No truth enters the estimator: this runs only during post-run summarization.
+    if not (metadata.get("registration_performed") is True
+            or metadata.get("registration_executed") is True):
+        return {}
+    try:
+        truth = interface_metrics.aligned_target(run_directory)
+        result = {}
+        for kind, key in (("raw", "registration_raw_estimate_base_target_row_major"),
+                          ("limited", "registration_limited_target_row_major")):
+            flat = metadata[key]
+            if len(flat) != 16:
+                raise ValueError("Invalid saved registration pose")
+            pose = [flat[i:i+4] for i in range(0,16,4)]
+            result.update({"registration_"+kind+"_"+k:v
+                           for k,v in interface_metrics.pose_errors(pose,truth).items()})
+        return result
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        return {}  # Missing calibration/estimate is never scored as zero error.
+
+
 def vector_norm(values, scale=1.0):
     if not isinstance(values, (list, tuple)) or len(values) != 3:
         return None
@@ -811,6 +832,21 @@ def write_summary(batch, manifest_rows):
         "registration_selected_observations",
         "quality_observations",
         "inlier_observations",
+        "registration_solver_version",
+        "registration_dof",
+        "registration_initial_guesses",
+        "registration_raw_x_mm",
+        "registration_raw_y_mm",
+        "registration_raw_z_mm",
+        "registration_raw_xy_mm",
+        "registration_raw_position_mm",
+        "registration_raw_rotation_deg",
+        "registration_limited_x_mm",
+        "registration_limited_y_mm",
+        "registration_limited_z_mm",
+        "registration_limited_xy_mm",
+        "registration_limited_position_mm",
+        "registration_limited_rotation_deg",
         "registration_compute_time_s",
         "capture_information_time_s",
         "field_preparation_total_time_s",
@@ -884,6 +920,11 @@ def write_summary(batch, manifest_rows):
                 ),
                 "quality_observations": registration.get("quality_observations", ""),
                 "inlier_observations": registration.get("inlier_observations", ""),
+                "registration_solver_version": metadata.get("registration_solver_version", ""),
+                "registration_dof": metadata.get("registration_dof", ""),
+                "registration_initial_guesses": metadata.get("registration_initial_guesses", ""),
+                **{key: format_number(value) for key, value in
+                   (registration_pose_metrics(run_directory, metadata) if run_directory else {}).items()},
                 "registration_compute_time_s": metadata.get("registration_solver_seconds",
                     registration.get("registration_compute_time", "")),
                 "capture_information_time_s": metadata.get("capture_anchor_information_seconds", ""),

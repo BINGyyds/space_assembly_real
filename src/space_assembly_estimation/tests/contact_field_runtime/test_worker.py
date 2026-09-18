@@ -91,6 +91,23 @@ def main():
     expected_prior=information.extract_information(obs,prior,'hardware',manifold=solver.manifold,field=solver.fields['single60'])
     assert np.allclose(np.array(answer.information_target6_row_major).reshape(6,6),expected_prior['information_target6'],atol=1e-12,rtol=1e-12)
     native_result=solver.process(bridge.request_from_frozen_npz(args.input,'stub'))
+    assert native_result['diagnostics']['registration_dof']==6
+    assert native_result['diagnostics']['initial_guesses']==1
+    assert native_result['diagnostics']['solver_version']==bridge.SOLVER_VERSION
+    assert response.registration_dof==6 and response.initial_guesses==1
+    assert rr.registration_dof==0 and rr.initial_guesses==0
+    # Rank six is accepted; stale five-DOF solvers and impossible ranks are rejected.
+    for changed, accept in [({'final_rank':6},True),({'final_rank':7},False),
+                            ({'registration_dof':5},False),({'initial_guesses':5},False),
+                            ({'solver_version':'old'},False)]:
+        fixture=copy.deepcopy(native_result);fixture['request_id']=request.request_id
+        fixture['diagnostics'].update(changed)
+        try:
+            worker.response_values(request,fixture,bridge)
+        except ValueError:
+            assert not accept,changed
+        else:
+            assert accept,changed
     # From this point only stubs; no more numerical solves are needed.
     class StubSolver:
         manifold=solver.manifold;fields=solver.fields

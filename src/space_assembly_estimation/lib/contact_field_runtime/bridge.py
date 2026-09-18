@@ -28,6 +28,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 API_PATH = HERE / "api.py"
 MODEL_ID = "hardware_20260909_wrench_single60_frozen"
+SOLVER_VERSION = "pcf_se3_single60_v1"
+REGISTRATION_DOF = 6
+INITIAL_GUESSES = 1
 CONTRACT = {
     "model_id": MODEL_ID,
     "coordinate_convention": "base_T_male__base_T_target",
@@ -112,7 +115,10 @@ class FrozenHardwareRegistration:
             spec.loader.exec_module(self.api)
             self.manifold, self.fields, metadata = self.api.resources("hardware")
         field = self.fields["single60"]
-        if (self.api.K != 60 or field.local.knn_neighbors != 60
+        if (self.api.REGISTRATION_DOF != REGISTRATION_DOF
+                or self.api.SOLVER_VERSION != SOLVER_VERSION
+                or self.api.INITIAL_GUESSES != INITIAL_GUESSES
+                or self.api.K != 60 or field.local.knn_neighbors != 60
                 or len(self.manifold.transforms) != 19843
                 or int(np.count_nonzero(field.local.usable)) != 10577
                 or not np.array_equal(self.manifold.reference_pose, np.zeros(6))
@@ -137,6 +143,8 @@ class FrozenHardwareRegistration:
         self.metadata = {
             **CONTRACT, **metadata,
             "method": "single60", "iteration_budget": 20,
+            "solver_version": SOLVER_VERSION, "registration_dof": REGISTRATION_DOF,
+            "initial_guesses": INITIAL_GUESSES,
             "valid_offline_derivatives": int(np.count_nonzero(field.local.usable)),
             "feature_scale": field.feature_scale.tolist(),
             "reference_pose": field.reference_pose.tolist(),
@@ -186,7 +194,9 @@ class FrozenHardwareRegistration:
             "final_loss": float(final["loss"]), "final_rank": int(final["rank"]),
             "final_condition": final["condition"],
             "condition_is_finite": bool(np.isfinite(final["condition"])),
-            "rank_deficient": int(final["rank"]) < 5,
+            "rank_deficient": int(final["rank"]) < REGISTRATION_DOF,
+            "solver_version": SOLVER_VERSION, "registration_dof": REGISTRATION_DOF,
+            "initial_guesses": INITIAL_GUESSES,
             "final_mean_neighborhood_radius": final["mean_neighborhood_radius"],
             "input_gate_passed": True,
             "numeric_result_valid": True,

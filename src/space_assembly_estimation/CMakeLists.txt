@@ -92,6 +92,10 @@ install(DIRECTORY lib/contact_field_runtime/
 )
 
 if(CATKIN_ENABLE_TESTING)
+  add_executable(test_registration_correction tests/test_registration_correction.cpp)
+  target_compile_features(test_registration_correction PRIVATE cxx_std_17)
+  target_link_libraries(test_registration_correction ${PROJECT_NAME} ${catkin_LIBRARIES})
+  add_test(NAME registration_correction COMMAND $<TARGET_FILE:test_registration_correction>)
   add_executable(test_capture_protocol tests/test_capture_protocol.cpp)
   target_compile_features(test_capture_protocol PRIVATE cxx_std_17)
   add_test(NAME capture_protocol COMMAND $<TARGET_FILE:test_capture_protocol>)

@@ -32,8 +32,8 @@ benchmark:
         B08: {translation_target: [0, 0, 0], rotation_vector_target_deg: [-2, 0, -2]}
         B09: {translation_target: [0, 0, 0], rotation_vector_target_deg: [0, 2, 2]}
         B10: {translation_target: [0, 0, 0], rotation_vector_target_deg: [0, -2, -2]}
-        B11: {translation_target: [0.006, -0.006, 0], rotation_vector_target_deg: [2, -2, 2]}
-        B12: {translation_target: [-0.006, 0.006, 0], rotation_vector_target_deg: [-2, 2, -2]}
+        B11: {translation_target: [0.006, -0.006, 0.003], rotation_vector_target_deg: [2, -2, 2]}
+        B12: {translation_target: [-0.006, 0.006, -0.003], rotation_vector_target_deg: [-2, 2, -2]}
 
     # 真实感知验证：在固定观测相机系中左乘误差，随后换算为female目标偏差。
     # 该集合允许因相机视距产生平移--旋转耦合，不与主矩阵合并统计。
@@ -350,7 +350,7 @@ online_contact_manifold:
     # 窗口结束时所有方法都必须同时满足唯一点数和SE(3)覆盖范围。
     minimum_translation_coverage: 0.005
     minimum_rotation_coverage_deg: 2.0
-    # z为插入轴：记录估计值，但不下发z位置修正。
+    # 六维目标修正：右误差平移向量整体限幅12 mm，保留z；捕获RAC仍为五维。
     max_translation_correction: 0.012
     # 配准右误差旋转向量逐分量±2°，不是总转角2°。
     max_rotation_correction_deg: 2.0
@@ -411,7 +411,7 @@ online_contact_manifold:
   wrench_guided:
     # 两个RAC分支共用约束阻尼导纳：零广义接触力时保留累计修正，无内部弹簧/移动锚。
     # D=G^-1+shape_time*K；K仅提供配准灵敏度的方向形状，不产生恢复力。
-    # 保持公共轴向力环、速度/修正上限及10+2秒时序。
+    # 保持公共轴向力环、速度/修正上限及13+2秒时序。
     capture_shape_time_s: 1.0
     force_velocity_gain: [0.03, 0.03]
     # 两个RAC分支使用相同的真机增益。

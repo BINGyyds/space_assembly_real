@@ -72,6 +72,9 @@ def main():
                 (register._response_class, 'observation_token'),
                 (register._request_class, 'operation'),
                 (register._response_class, 'operation'),
+                (register._response_class, 'solver_version'),
+                (register._response_class, 'registration_dof'),
+                (register._response_class, 'initial_guesses'),
                 (anchor._request_class, 'registration_request_id'),
                 (anchor._request_class, 'observation_token'),
                 (anchor._request_class, 'applied_target_row_major'),
@@ -104,7 +107,9 @@ def main():
                 solver = bridge.FrozenHardwareRegistration()
                 match = bridge.verify_runtime_manifold_csv(manifold, solver.manifold)
             record('frozen_model_and_manifold', True, runtime=str(runtime), manifold=str(manifold),
-                   model_id=bridge.MODEL_ID,
+                   model_id=bridge.MODEL_ID, solver_version=solver.metadata['solver_version'],
+                   registration_dof=solver.metadata['registration_dof'],
+                   initial_guesses=solver.metadata['initial_guesses'],
                    runtime_k=60, points=match['points'],
                    maximum_matrix_difference=match['maximum_matrix_difference'])
         except Exception as exc:

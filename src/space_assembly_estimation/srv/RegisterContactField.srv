@@ -27,6 +27,10 @@ float64 solver_seconds
 float64 processing_seconds
 uint32 observations
 uint32 iterations
+string solver_version
+# Zero dimensions/starts for cache_prior: RAC-only does not run registration.
+uint32 registration_dof
+uint32 initial_guesses
 uint32 final_rank
 bool condition_is_finite
 float64 final_condition

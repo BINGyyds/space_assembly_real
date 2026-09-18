@@ -841,7 +841,10 @@ estimation::RegistrationResult fieldValidateResponse(
   if (response.observations != request.observation_count ||
       (request.operation == "register_pose" && (response.iterations == 0U || response.iterations > 20U)) ||
       (request.operation == "cache_prior" && (response.iterations != 0U || response.solver_seconds != 0.0 || response.final_rank != 0U)) ||
-      response.final_rank > 5U ||
+      response.solver_version != estimation::kPcfSolverVersion ||
+      response.registration_dof != (request.operation == "register_pose" ? 6U : 0U) ||
+      response.initial_guesses != (request.operation == "register_pose" ? 1U : 0U) ||
+      response.final_rank > response.registration_dof ||
       !std::isfinite(response.solver_seconds) || response.solver_seconds < 0.0 ||
       !std::isfinite(response.processing_seconds) || response.processing_seconds < 0.0 ||
       !std::isfinite(response.final_loss) || response.final_loss < 0.0 ||
@@ -857,6 +860,9 @@ estimation::RegistrationResult fieldValidateResponse(
   }
   result.backend = request.operation == "cache_prior" ? "none_prior_information_k60" : "contact_field_k60";
   result.iterations = response.iterations;
+  result.solver_version = response.solver_version;
+  result.registration_dof = response.registration_dof;
+  result.initial_guesses = response.initial_guesses;
   result.robust_loss_final = response.final_loss;
   result.scaled_jacobian_rank = response.final_rank;
   result.scaled_jacobian_condition = response.condition_is_finite
@@ -1497,7 +1503,7 @@ private:
     command_publisher_.publish(command);
     setPhase(Phase::kContactProbe);
     publishInactiveReference(true);
-    ROS_INFO_STREAM("contact_manifold_task: final descent; capture begins only after Fz threshold "
+    ROS_INFO_STREAM("contact_manifold_task: final descent; adjustment starts by 5 s or earlier after Fz threshold "
                     << config_.final_contact_capture_force_z << " N persists for "
                     << config_.final_contact_capture_debounce << " s; common execution deadline="
                     << config_.wrench_reference.capture_duration << " s from preapproach");
@@ -2415,6 +2421,12 @@ private:
            << '\n';
     if (config_.contact_field_k60) {
       stream << "registration_method: contact_field_k60\n";
+      if (registration_result_ready_) {
+        const auto& reg = registration_result_.registration;
+        stream << "registration_solver_version: " << reg.solver_version << '\n';
+        stream << "registration_dof: " << reg.registration_dof << '\n';
+        stream << "registration_initial_guesses: " << reg.initial_guesses << '\n';
+      }
       stream << "experiment_variant_is_legacy_flow_role: true\n";
       stream << "registration_model_id: " << config_.contact_field_model_id << '\n';
       stream << "registration_run_id: " << config_.contact_field_run_id << '\n';

@@ -417,8 +417,8 @@ correctionFromRegistration(const Eigen::Matrix4d &current_transform_base_female,
   result.raw_delta = lie::logTransform(current_transform_base_female.inverse() *
                                        result.estimated_transform_base_female);
   lie::Vector6d limited_delta = result.raw_delta;
-  // 接触流形只修正横向位置和姿态；插入轴 z 不参与目标位置修正。
-  limited_delta.z() = 0.0;
+  // Retain all six estimated target coordinates. Axial force control remains
+  // separate from the five-coordinate RAC correction during capture.
   limitNorm(limited_delta.head<3>(), correction_options.max_translation);
   // Execution bound on each component of Log(prior^-1 estimate), matching simulation.
   limited_delta.tail<3>() = limited_delta.tail<3>().cwiseMax(-correction_options.max_rotation)
@@ -539,18 +539,16 @@ RegistrationResult estimateFemalePoseSymmetricCmr(
     result.mean_projection_distance =
         0.5 * squared_projection_sum / static_cast<double>(features.size());
 
-    // 标准化特征恢复为物理量后，只更新任务允许的x、y和三轴姿态。
-    const lie::Vector6d update_six =
+    lie::Vector6d update =
         mean_symmetric_projection.cwiseProduct(manifold.featureScale());
-    Vector5d update;
-    update << update_six[0], update_six[1], update_six[3], update_six[4],
-        update_six[5];
-    limitUpdate(&update, options.max_translation_step,
-                options.max_rotation_step);
-    result.transform_base_female =
-        rightUpdateFiveDof(result.transform_base_female, update);
+    limitNorm(update.head<3>(), options.max_translation_step);
+    limitNorm(update.tail<3>(), options.max_rotation_step);
+    result.transform_base_female *= lie::expTransform(update);
+    result.registration_dof = 6U;
+    result.initial_guesses = 1U;
+    result.solver_version = "symmetric_cmr_se3_single_v1";
     result.iterations = iteration + 1U;
-    if (update.head<2>().norm() <= options.translation_tolerance &&
+    if (update.head<3>().norm() <= options.translation_tolerance &&
         update.tail<3>().norm() <= options.rotation_tolerance) {
       break;
     }

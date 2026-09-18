@@ -1,8 +1,9 @@
 """Pose-only registration with the frozen research contact field.
 
 Every observation is retained. Target truth is not an accepted input.
-Updates are iterated right five-DOF increments, as in the matched research
-control; cumulative axial log drift can occur and is not hidden.
+Updates are right SE(3) increments in all six pose coordinates. The field still
+uses five inputs to predict contact height; this does not constrain target z.
+The optional five-DOF path is retained only for reproducing historical inputs.
 """
 import numpy as np
 from space_assembly.estimator.registration import (
@@ -11,10 +12,18 @@ from space_assembly.estimator.registration import (
 from .model import evaluate_fixed_planes
 AX=[0,1,3,4,5]
 
-def estimate(obs,prior,m,field,mode='max',iterations=20,support_mode='all'):
+def estimate(obs,prior,m,field,mode='max',iterations=20,support_mode='all',optimize_axial=True):
     p=prior.copy();damping=.005;history=[]
-    steps=np.array([1e-5,1e-5,1e-4,1e-4,1e-4])
-    scales=np.array([.002,.002,*np.deg2rad([1,1,1])])
+    ntrans=3 if optimize_axial else 2
+    ndof=ntrans+3
+    steps=np.r_[np.repeat(1e-5,ntrans),np.repeat(1e-4,3)]
+    scales=np.r_[np.repeat(.002,ntrans),np.deg2rad([1,1,1])]
+    if optimize_axial:
+        from space_assembly.common.se3_lie import SE3LieGroup
+        lie=SE3LieGroup()
+        update_pose=lambda T,d: T@lie.exp_se3(d)
+    else:
+        update_pose=_right_update_five_dof
     def state(p):
         q=_normalized_observation_features(p,obs,m)
         local=field.query(q[:,AX])
@@ -40,19 +49,19 @@ def estimate(obs,prior,m,field,mode='max',iterations=20,support_mode='all'):
         return q,local,r,g,w,float(loss),int(keep.sum())
     q,local,r,g,w,loss,nkeep=state(p)
     for it in range(iterations):
-        J=np.zeros((len(r),5))
+        J=np.zeros((len(r),ndof))
         for j,e in enumerate(steps):
-            d=np.zeros(5);d[j]=e
-            qp=_normalized_observation_features(_right_update_five_dof(p,d),obs,m)
-            qm=_normalized_observation_features(_right_update_five_dof(p,-d),obs,m)
+            d=np.zeros(ndof);d[j]=e
+            qp=_normalized_observation_features(update_pose(p,d),obs,m)
+            qm=_normalized_observation_features(update_pose(p,-d),obs,m)
             dq=(qp-qm)/(2*e)
             J[:,j]=dq[:,2]-np.einsum('ni,ni->n',g,dq[:,AX])
         accepted=False;oldloss=loss
         for trial in range(6):
             u,rank,cond=_solve_scaled_damped_least_squares(jacobian=J,residuals=r,weights=w,
                 parameter_scales=scales,damping=damping,relative_cutoff=1e-6)
-            _limit_vector_norm(u[:2],.003);_limit_vector_norm(u[2:],np.deg2rad(1))
-            candidate=_right_update_five_dof(p,u)
+            _limit_vector_norm(u[:ntrans],.003);_limit_vector_norm(u[ntrans:],np.deg2rad(1))
+            candidate=update_pose(p,u)
             ns=state(candidate)
             if ns[-2]<loss:
                 p=candidate;q,local,r,g,w,loss,nkeep=ns
@@ -61,6 +70,6 @@ def estimate(obs,prior,m,field,mode='max',iterations=20,support_mode='all'):
         history.append(dict(iteration=it,loss=loss,accepted=accepted,rank=rank,condition=cond,
             used=nkeep,two_sheet_fraction=float(np.mean(local['two_sheet_used'])),
             mean_neighborhood_radius=float(np.mean(local['neighborhood_radius']))))
-        if (not accepted or (np.linalg.norm(u[:2])<1e-6 and np.linalg.norm(u[2:])<np.deg2rad(.01))
+        if (not accepted or (np.linalg.norm(u[:ntrans])<1e-6 and np.linalg.norm(u[ntrans:])<np.deg2rad(.01))
             or (oldloss-loss)/max(oldloss,1e-12)<1e-5):break
     return p,history

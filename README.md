@@ -141,13 +141,15 @@ tools/run_offline_collection.sh --run-id offline_collection_001
 | 变体 | 接触后的探索 | 位姿配准 | 捕获方法与目标 |
 | --- | --- | --- | --- |
 | `compliance` | 无 | 无 | 公共轴向柔顺捕获，保持视觉先验 |
-| `pcf_compliance` | 有 | PCF，K60 | 公共轴向柔顺捕获，采用 PCF 修正目标 |
+| `pcf_compliance` | 有 | 六维 PCF，单初值、K60 | 公共轴向柔顺捕获，采用 PCF 修正目标 |
 | `rac_only` | 有，与完整方法同轨迹 | **不调用配准求解器** | 约束阻尼 RAC，从原始视觉先验开始 |
-| `pcf_rac` | 有 | PCF，K60 | 约束阻尼 RAC，从 PCF 修正目标开始 |
+| `pcf_rac` | 有 | 六维 PCF，单初值、K60 | 约束阻尼 RAC，从 PCF 修正目标开始 |
 
 后三种方法探索后先回撤，再回到与 Compliance 相同的原始视觉先验预对接位姿（沿先验轴上方 `preapproach_z=0.03 m`）。PCF 只修正后续运动目标，不改变共同出发位姿。四种方法到位并确认卸载后，开始统一 **15 秒**计时：名义轨迹用 **5 秒**运动到各自目标；最终轴向接触达到 0.8 N 并持续 0.05 s 后立即启动柔顺／RAC，提前接触即获得更长调整时间；在统一 **第13秒冻结参考，第13–15秒保持**。到第5秒尚未确认接触也进入调整；晚接触、断触均不延长预算。始终未确认接触仍记录两秒保持，但不得记为完成接触对接。`contact_probe` 事件是绘图零点，RMS 使用实际 hold 后完整两秒（允许调度误差）；`direct_insert`／`wrench_guide` 事件记录调整阶段起点，实际确认接触时刻另记（可能晚于调整启动）。
 
-更新这部分 C++ 逻辑后，需要在容器内重新 `catkin build space_assembly_estimation`，并重启终端 3 控制栈以加载配置；无需重建 Docker 镜像。
+配准估计完整六维目标并执行含 z 的有界修正；捕获保持独立轴向力环和五维 RAC，真机增益为 `[0.03,0.03,3,3,3]`。B11/B12 的目标系物理平移为 `[6,-6,3]`／`[-6,6,-3] mm`，旋转向量仍为 `[2,-2,2]`／`[-2,2,-2]°`；不增加工况。相机参数保持 0.5 m、`[2,-2,0] mm`、XYZ RPY `[1,-1,1.5]°`。
+
+更新后在容器内执行 `catkin build space_assembly_estimation`、`source devel/setup.bash`，再运行 `"$CONTACT_FIELD_PYTHON" tools/check_contact_field_runtime.py`。服务新增六维求解器版本检查，需重启实验进程及终端 3 控制栈；无需重建 Docker 镜像。
 
 ```bash
 # 终端 1：启动 franka_control、设置末端负载并发布硬件 ready
@@ -177,6 +179,14 @@ tools/run_target_matrix.sh experiment_variant:=pcf_rac
 tools/run_target_matrix.sh experiment_variant:=pcf_rac dry_run:=true
 
 ```
+
+已有 PCF 实验的配准对比可直接回放同一组在线观测（单初值、K60、六自由度、未限幅误差和求解时间）：
+
+```bash
+"$CONTACT_FIELD_PYTHON" tools/replay_registration.py --runs output/实际实验目录 --output output/registration_replay.csv
+```
+
+`--runs` 可提供多个实验目录；输出不会覆盖已有文件。模型加载和预热不计入求解时间，方法顺序在实验之间交替。批量实验汇总同时记录原始估计和限幅后目标的误差，使用每次记录的 male 接口标定评分。
 
 实验结果绘图分析，宿主机执行：
 

@@ -221,12 +221,15 @@ def estimate_socket_pose_symmetric_cmr(
     manifold: ContactManifold,
     *,
     config: LocalNormalRegistrationConfig | None = None,
+    optimize_axial: bool = True,
 ) -> RegistrationResult:
     """用双侧对称法向投影估计 ``B_T_h``。
 
+    默认使用六自由度右乘更新；False 仅用于复现历史五维记录。
+
     这是Negi等接触流形配准在本文任务中的单初值对照：在线侧和离线侧
     分别由局部PCA估计法向，两侧点到面投影取平均后直接聚合更新。为公平
-    比较，特征标准化、五自由度任务空间和单步限幅与RN-CMR一致；本函数
+    比较，特征标准化、六自由度任务空间和单步限幅与PCF一致；本函数
     不使用质量门控、trim、Huber、LM接受规则或SVD方向截断。
     """
     observations = _validate_transform_batch(
@@ -300,7 +303,7 @@ def estimate_socket_pose_symmetric_cmr(
             0.5 * np.mean(np.sum(symmetric_projection**2, axis=1))
         )
 
-        # 把标准化特征中的平均投影恢复为物理量，并屏蔽已知的轴向z。
+        # 把平均投影恢复为物理量；默认保留完整六维。
         update_six = (
             np.mean(symmetric_projection, axis=0) * manifold.feature_scale
         )
@@ -314,20 +317,24 @@ def estimate_socket_pose_symmetric_cmr(
             ],
             dtype=np.float64,
         )
-        _limit_vector_norm(update[:2], params.max_translation_step_m)
-        _limit_vector_norm(update[2:], params.max_rotation_step_rad)
-        base_t_socket = _right_update_five_dof(base_t_socket, update)
+        ntrans = 3 if optimize_axial else 2
+        if optimize_axial:
+            update = update_six.copy()
+        _limit_vector_norm(update[:ntrans], params.max_translation_step_m)
+        _limit_vector_norm(update[ntrans:], params.max_rotation_step_rad)
+        base_t_socket = (base_t_socket @ _SE3.exp_se3(update) if optimize_axial
+                         else _right_update_five_dof(base_t_socket, update))
         history.append(
             {
                 "iteration": float(iteration),
                 "symmetric_projection_loss": objective,
-                "update_translation_m": float(np.linalg.norm(update[:2])),
-                "update_rotation_rad": float(np.linalg.norm(update[2:])),
+                "update_translation_m": float(np.linalg.norm(update[:ntrans])),
+                "update_rotation_rad": float(np.linalg.norm(update[ntrans:])),
             }
         )
         if (
-            np.linalg.norm(update[:2]) <= params.translation_tolerance_m
-            and np.linalg.norm(update[2:]) <= params.rotation_tolerance_rad
+            np.linalg.norm(update[:ntrans]) <= params.translation_tolerance_m
+            and np.linalg.norm(update[ntrans:]) <= params.rotation_tolerance_rad
         ):
             break
 

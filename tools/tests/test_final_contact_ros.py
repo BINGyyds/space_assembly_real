@@ -15,7 +15,7 @@ class FinalContactROS(unittest.TestCase):
         import rospy
         rospy.init_node('final_contact_protocol_mock', anonymous=True)
 
-    def run_case(self, role, never_contact=False, late_contact=False):
+    def run_case(self, role, never_contact=False, late_contact=False, stale_solver=False):
         import copy, math, signal, subprocess, tempfile, time
         import numpy as np
         import rospy, yaml
@@ -77,10 +77,13 @@ class FinalContactROS(unittest.TestCase):
             response=RegisterContactFieldResponse()
             for key in ('request_id','operation','run_id','model_id','base_frame_id'):setattr(response,key,getattr(req,key))
             response.success=True;response.observation_token='mock-observations';response.observations=req.observation_count
+            response.solver_version='old_five_dof' if stale_solver else 'pcf_se3_single60_v1'
+            response.registration_dof=6 if req.operation=='register_pose' else 0
+            response.initial_guesses=1 if req.operation=='register_pose' else 0
             t=np.asarray(req.prior_row_major).reshape(4,4)
             if req.operation=='register_pose':
-                correction=rotation_matrix(.01,[0,0,1]);correction[:3,3]=[.002,-.001,0.]
-                t=t@correction;response.iterations=1;response.final_rank=5
+                correction=rotation_matrix(.01,[0,0,1]);correction[:3,3]=[.002,-.001,.003]
+                t=t@correction;response.iterations=1;response.final_rank=6
             response.estimate_row_major=t.reshape(-1).tolist();response.diagnostics_json='{}'
             return response
         def information(req):
@@ -142,6 +145,11 @@ class FinalContactROS(unittest.TestCase):
                     if phase=='hold' and elapsed>=2.05:break
                     time.sleep(.004)
                 phases=[p for p,_ in state['events']]
+                if stale_solver:
+                    self.assertIn('failed',phases,log_path.read_text())
+                    self.assertNotIn('contact_probe',phases)
+                    self.assertIn('invalid diagnostics',log_path.read_text())
+                    return
                 self.assertIn('hold',phases,log_path.read_text());self.assertNotIn('failed',phases)
                 self.assertLess(phases.index('pre_capture_align'),phases.index('contact_probe'))
                 ts=dict(state['events']);capture='wrench_guide' if 'rac' in role else 'direct_insert'
@@ -157,7 +165,7 @@ class FinalContactROS(unittest.TestCase):
                 p=descent.waypoints[0].pose;descent_t=quaternion_matrix([p.orientation.x,p.orientation.y,p.orientation.z,p.orientation.w])
                 descent_t[:3,3]=[p.position.x,p.position.y,p.position.z]
                 local=np.linalg.inv(prior)@descent_t@male
-                self.assertAlmostEqual(local[2,3],0.,places=8)
+                self.assertAlmostEqual(local[2,3],.003 if role.startswith('pcf') else 0.,places=8)
                 self.assertAlmostEqual(local[0,3],.002 if role.startswith('pcf') else 0.,delta=2e-5)
                 md=yaml.safe_load((Path(tmp)/'online_contact_points_metadata.yaml').read_text())
                 self.assertEqual(md['capture_protocol'],'preapproach_fixed_13s_execute_2s_hold_v5')
@@ -165,6 +173,10 @@ class FinalContactROS(unittest.TestCase):
                 self.assertEqual(md['capture_clock_origin'],'preapproach_final_descent_command')
                 self.assertEqual(md['capture_evaluation_window_relative_to_capture'],[13,15])
                 self.assertEqual(md['capture_plot_time_origin'],'contact_probe_event')
+                if role!='compliance':
+                    self.assertEqual(md['registration_solver_version'],'pcf_se3_single60_v1')
+                    self.assertEqual(md['registration_dof'],6 if role.startswith('pcf') else 0)
+                    self.assertEqual(md['registration_initial_guesses'],1 if role.startswith('pcf') else 0)
                 if role!='compliance':
                     ret=[c for c in state['commands'] if c.command_id=='contact_manifold_return_common_preapproach'][0]
                     pp=ret.waypoints[-1].pose
@@ -178,6 +190,9 @@ class FinalContactROS(unittest.TestCase):
                 for p in pubs:p.unregister()
                 for service in services:service.shutdown()
                 print('ROS mock:',role,'never_contact=',never_contact,'phases=',[p for p,_ in state['events']],flush=True)
+
+    def test_stale_solver_is_rejected_before_capture(self):
+        self.run_case('pcf_compliance',stale_solver=True)
 
     def test_four_roles_final_contact_clock(self):
         for role in ('compliance','pcf_compliance','rac_only','pcf_rac'):
