@@ -59,6 +59,25 @@ class CaptureMetric(unittest.TestCase):
             (root/'task_events.csv').write_text('t,task_phase\n1,direct_insert\n12,hold\n')
             self.assertEqual(matrix.final_pose_rms(root),(None,None))
 
+    def test_preapproach_clock_scores_same_hold_for_early_or_timed_activation(self):
+        for adjustment_start in (2., 4., 6.):
+            with self.subTest(adjustment_start=adjustment_start), tempfile.TemporaryDirectory() as folder:
+                root=Path(folder); self.fixture(root,20)
+                (root/'online_contact_points_metadata.yaml').write_text(
+                    'capture_protocol: preapproach_fixed_13s_execute_2s_hold_v5\n')
+                (root/'task_events.csv').write_text(
+                    f't,task_phase\n1,contact_probe\n{adjustment_start},wrench_guide\n14.01,hold\n')
+                p=root/'actual_trajectory.csv'
+                with p.open() as f: rows=list(csv.DictReader(f))
+                for row in rows: row['x']='0.0004' if 14.01<=float(row['t'])<=16.01 else '.1'
+                with p.open('w',newline='') as f:
+                    w=csv.DictWriter(f,fieldnames=list(rows[0]));w.writeheader();w.writerows(rows)
+                self.assertAlmostEqual(matrix.final_pose_rms(root)[0],.4)
+                # Wrongly restarting a fresh 13 s at contact is rejected.
+                (root/'task_events.csv').write_text(
+                    f't,task_phase\n1,contact_probe\n{adjustment_start},wrench_guide\n17,hold\n')
+                self.assertEqual(matrix.final_pose_rms(root),(None,None))
+
     def test_old_protocol_is_not_silently_reinterpreted(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder); self.fixture(root)

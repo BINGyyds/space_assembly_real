@@ -15,7 +15,7 @@ class FinalContactROS(unittest.TestCase):
         import rospy
         rospy.init_node('final_contact_protocol_mock', anonymous=True)
 
-    def run_case(self, role, never_contact=False):
+    def run_case(self, role, never_contact=False, late_contact=False):
         import copy, math, signal, subprocess, tempfile, time
         import numpy as np
         import rospy, yaml
@@ -28,15 +28,14 @@ class FinalContactROS(unittest.TestCase):
         root=Path(__file__).resolve().parents[2]
         robot=yaml.safe_load((root/'src/space_assembly_bringup/config/robot.yaml').read_text())
         config=yaml.safe_load((root/'src/space_assembly_bringup/config/experiment.yaml').read_text())
-        # Shorten mock-only positioning/exploration; leave capture at real 10+2 s.
+        # Shorten mock-only positioning/exploration; leave the real 5/13/15 s deadlines unchanged.
         common=config['online_contact_manifold']['common']
         common['observation_duration']=1.5
-        common['contact_probe_timeout']=.8 if never_contact else 2.
         common['approach_settle_duration']=.02
         common['manifold_path']=str(root/'src/space_assembly_estimation/lib/offline_data.csv')
         profiles=config['trajectory']['profiles']
         profiles['contact_manifold_preapproach']['approach_min_duration']=.1
-        for name in ('online_contact_probe','online_contact_capture'):
+        for name in ('online_contact_probe',):
             sp=profiles[name]['spiral']
             sp.update(transfer_min_duration=.05,approach_duration=.1,contact_establish_duration=.1,
                       retract_duration=.1,recenter_duration=.1,settle_duration=.05,
@@ -55,7 +54,7 @@ class FinalContactROS(unittest.TestCase):
         rv=np.asarray(aligned['orientation_rotation_vector']);theta=np.linalg.norm(rv)
         attachment=rotation_matrix(theta,rv/theta);attachment[:3,3]=aligned['position']
         prior=attachment@male
-        pre=prior.copy();pre[:3,3]+=prior[:3,2]*.1
+        pre=prior.copy();pre[:3,3]+=prior[:3,2]*.03
         state={'pose':pre@np.linalg.inv(male),'phase':'waiting','phase_time':time.monotonic(),
                'events':[],'commands':[],'operations':[],'cancel':0,'capture_start':None,
                'count':0,'last_reference':None}
@@ -66,7 +65,7 @@ class FinalContactROS(unittest.TestCase):
                 if msg.data in ('direct_insert','wrench_guide'):state['capture_start']=time.monotonic()
         def command(msg):
             state['commands'].append(msg)
-            if msg.command_id in ('contact_manifold_retract','contact_manifold_align_adopted_target'):
+            if msg.command_id in ('contact_manifold_retract','contact_manifold_return_common_preapproach'):
                 po=msg.waypoints[-1].pose
                 t=quaternion_matrix([po.orientation.x,po.orientation.y,po.orientation.z,po.orientation.w])
                 t[:3,3]=[po.position.x,po.position.y,po.position.z];state['pose']=t;state['command_pose']=t.copy()
@@ -114,7 +113,7 @@ class FinalContactROS(unittest.TestCase):
             with log_path.open('w') as log:
                 node=subprocess.Popen([str(root/'devel/lib/space_assembly_estimation/contact_manifold_task')],stdout=log,stderr=subprocess.STDOUT)
             try:
-                pubs[3].publish(String(tmp));deadline=time.monotonic()+25;seq=0
+                pubs[3].publish(String(tmp));deadline=time.monotonic()+35;seq=0
                 while time.monotonic()<deadline:
                     if node.poll() is not None:
                         time.sleep(.05);self.fail(log_path.read_text() or 'task exited before motion')
@@ -124,11 +123,11 @@ class FinalContactROS(unittest.TestCase):
                         local=rotation_matrix(.05*math.sin(elapsed*17),[1,1,1])
                         local[:3,3]=[.01*math.sin(elapsed*19),.01*math.cos(elapsed*13),.003]
                         pose=prior@local@np.linalg.inv(male);state['pose']=pose;force=-2.
-                    elif phase=='contact_probe' and not never_contact and elapsed>.30:
+                    elif phase=='contact_probe' and not never_contact and not late_contact and elapsed>.30:
                         force=-1.
                     elif phase in ('direct_insert','wrench_guide','hold'):
-                        # Contact loss must not pause/restart the ten-second clock.
-                        force=0. if 2.<elapsed<3. else -2.
+                        # Missing/late contact and contact loss must not shift the 13 s deadline.
+                        force=0. if never_contact or (late_contact and elapsed<1.) or 2.<elapsed<3. else -2.
                     stamp=rospy.Time.now();seq+=1
                     paired=PoseStamped();paired.header.stamp=stamp;paired.header.frame_id=robot['base_frame_id']
                     p=pose[:3,3];q=quaternion_from_matrix(pose)
@@ -143,26 +142,34 @@ class FinalContactROS(unittest.TestCase):
                     if phase=='hold' and elapsed>=2.05:break
                     time.sleep(.004)
                 phases=[p for p,_ in state['events']]
-                if never_contact:
-                    self.assertIn('failed',phases,log_path.read_text());self.assertIsNone(state['capture_start'])
-                    time.sleep(.05);self.assertGreater(state['cancel'],0)
+                self.assertIn('hold',phases,log_path.read_text());self.assertNotIn('failed',phases)
+                self.assertLess(phases.index('pre_capture_align'),phases.index('contact_probe'))
+                ts=dict(state['events']);capture='wrench_guide' if 'rac' in role else 'direct_insert'
+                self.assertGreater(ts[capture]-ts['contact_probe'],.30)
+                self.assertAlmostEqual(ts['hold']-ts['contact_probe'],13.,delta=.15)
+                if never_contact or late_contact:
+                    self.assertAlmostEqual(ts[capture]-ts['contact_probe'],5.,delta=.15)
                 else:
-                    self.assertIn('hold',phases,log_path.read_text());self.assertNotIn('failed',phases)
-                    self.assertLess(phases.index('pre_capture_align'),phases.index('contact_probe'))
-                    ts=dict(state['events']);capture='wrench_guide' if 'rac' in role else 'direct_insert'
-                    self.assertGreater(ts[capture]-ts['contact_probe'],.30)
-                    self.assertAlmostEqual(ts['hold']-ts[capture],10.,delta=.15)
-                    self.assertIsNotNone(state['last_reference']);self.assertEqual(state['last_reference'].task_phase,'hold')
-                    self.assertEqual(state['operations'],[] if role=='compliance' else ['cache_prior' if role=='rac_only' else 'register_pose'])
-                    descent=[c for c in state['commands'] if c.command_id=='contact_manifold_final_descent'][0]
-                    p=descent.waypoints[0].pose;descent_t=quaternion_matrix([p.orientation.x,p.orientation.y,p.orientation.z,p.orientation.w])
-                    descent_t[:3,3]=[p.position.x,p.position.y,p.position.z]
-                    local=np.linalg.inv(prior)@descent_t@male
-                    self.assertAlmostEqual(local[2,3],0.,places=8)
-                    self.assertAlmostEqual(local[0,3],.002 if role.startswith('pcf') else 0.,delta=2e-5)
-                    md=yaml.safe_load((Path(tmp)/'online_contact_points_metadata.yaml').read_text())
-                    self.assertEqual(md['capture_protocol'],'final_contact_10s_execute_2s_hold_v4')
-                    self.assertTrue(md['final_contact_established'])
+                    self.assertLess(ts[capture]-ts['contact_probe'],1.)
+                self.assertIsNotNone(state['last_reference']);self.assertEqual(state['last_reference'].task_phase,'hold')
+                self.assertEqual(state['operations'],[] if role=='compliance' else ['cache_prior' if role=='rac_only' else 'register_pose'])
+                descent=[c for c in state['commands'] if c.command_id=='contact_manifold_final_descent'][0]
+                p=descent.waypoints[0].pose;descent_t=quaternion_matrix([p.orientation.x,p.orientation.y,p.orientation.z,p.orientation.w])
+                descent_t[:3,3]=[p.position.x,p.position.y,p.position.z]
+                local=np.linalg.inv(prior)@descent_t@male
+                self.assertAlmostEqual(local[2,3],0.,places=8)
+                self.assertAlmostEqual(local[0,3],.002 if role.startswith('pcf') else 0.,delta=2e-5)
+                md=yaml.safe_load((Path(tmp)/'online_contact_points_metadata.yaml').read_text())
+                self.assertEqual(md['capture_protocol'],'preapproach_fixed_13s_execute_2s_hold_v5')
+                self.assertEqual(md['final_contact_established'],not never_contact)
+                self.assertEqual(md['capture_clock_origin'],'preapproach_final_descent_command')
+                self.assertEqual(md['capture_evaluation_window_relative_to_capture'],[13,15])
+                self.assertEqual(md['capture_plot_time_origin'],'contact_probe_event')
+                if role!='compliance':
+                    ret=[c for c in state['commands'] if c.command_id=='contact_manifold_return_common_preapproach'][0]
+                    pp=ret.waypoints[-1].pose
+                    rt=quaternion_matrix([pp.orientation.x,pp.orientation.y,pp.orientation.z,pp.orientation.w]);rt[:3,3]=[pp.position.x,pp.position.y,pp.position.z]
+                    self.assertTrue(np.allclose(rt@male,pre,atol=1e-8))
             finally:
                 node.send_signal(signal.SIGINT)
                 try:node.wait(timeout=5)
@@ -176,7 +183,10 @@ class FinalContactROS(unittest.TestCase):
         for role in ('compliance','pcf_compliance','rac_only','pcf_rac'):
             with self.subTest(role=role):self.run_case(role)
 
-    def test_missing_contact_fails_without_capture(self):
+    def test_missing_contact_starts_at_five_seconds_and_preserves_hold(self):
         self.run_case('compliance',never_contact=True)
+
+    def test_late_contact_does_not_restart_clock(self):
+        self.run_case('rac_only',late_contact=True)
 
 if __name__=='__main__':unittest.main()

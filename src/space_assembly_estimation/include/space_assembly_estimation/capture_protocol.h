@@ -2,6 +2,7 @@
 
 #include <Eigen/Geometry>
 #include <cmath>
+#include <algorithm>
 #include <cstdint>
 
 namespace space_assembly_estimation {
@@ -15,6 +16,16 @@ inline Eigen::Matrix4d preCapturePose(const Eigen::Matrix4d& prior,
   Eigen::Matrix4d local = prior.inverse() * adopted;
   local(2, 3) = height;
   return prior * local;
+}
+
+// All methods return to exactly the same visual-prior pose before the clock starts.
+inline Eigen::Matrix4d commonPreCapturePose(const Eigen::Matrix4d& prior, double height) {
+  return preCapturePose(prior, prior, height);
+}
+
+// Contact selects the adjustment start, never its global deadline.
+inline double remainingCaptureBudget(double elapsed, double execute_duration) {
+  return std::max(0.0, execute_duration - elapsed);
 }
 
 // A new final descent owns a fresh gate. Exploration contacts, stale samples,

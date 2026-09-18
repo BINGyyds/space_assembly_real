@@ -137,7 +137,7 @@ def parse_arguments(arguments):
     if not 30.0 <= trial_timeout <= 600.0:
         raise ValueError("trial_timeout 必须在 30--600 s")
     if not 2.2 <= post_terminal_duration <= 10.0:
-        raise ValueError("post_terminal_duration 必须在 2.2--10 s（覆盖固定 10--12 s 评价窗）")
+        raise ValueError("post_terminal_duration 必须在 2.2--10 s（覆盖两秒保持评价窗）")
     if not 1.0 <= inter_trial_delay <= 30.0:
         raise ValueError("inter_trial_delay 必须在 1--30 s")
     output_root = Path(values["batch_output_root"])
@@ -157,7 +157,7 @@ def parse_arguments(arguments):
         "run_suffix": run_suffix,
         "contact_field_k60": field,
         "capture_controller": controller,
-        "capture_protocol": "final_contact_10s_execute_2s_hold_v4",
+        "capture_protocol": "preapproach_fixed_13s_execute_2s_hold_v5",
 
         "bias_ids": BIAS_IDS[start_index : end_index + 1] if scenario == "matrix" else [""],
         "trial_timeout": trial_timeout,
@@ -329,7 +329,7 @@ def print_active_protocol(config):
     gains = online['wrench_guided']
     print(f"  相机基准：距离 {camera['camera']['distance_m']:g} m，平移(m) {camera['bias']['translation_camera']}，XYZ RPY(°) {camera['bias']['rpy_camera_deg']}")
     print(f"  RAC增益：{gains['force_velocity_gain'] + gains['moment_velocity_gain']}；探索 {online['common']['observation_duration']:g} s（Compliance除外）")
-    print("  捕获：最终下降确认接触后计时，10 s执行＋2 s保持；RMS窗口10–12 s；下降单独限时")
+    print("  捕获：共同先验上方30 mm出发计时；5 s名义运动，接触即调整、最晚5 s启动；13 s冻结＋2 s保持；RMS窗口13–15 s")
 
 
 def preflight():
@@ -589,9 +589,14 @@ def validate_run_files(run_directory, variant, options=None):
         else:
             capture_start = float(capture_events[0]["t"])
             protocol = read_flat_yaml(run_directory / "online_contact_points_metadata.yaml").get("capture_protocol")
-            latest_hold = 20.15 if protocol == "contact_relative_10s_execute_2s_hold_v2" else 10.15
-            if not 9.85 <= hold_time - capture_start <= latest_hold:
-                problems.append("task_events.csv(capture_deadline_mismatch)")
+            if protocol == "preapproach_fixed_13s_execute_2s_hold_v5":
+                starts = [float(r["t"]) for r in events if r.get("task_phase") == "contact_probe"]
+                if not starts or not 12.85 <= hold_time - starts[0] <= 13.15 or not starts[0] <= capture_start < hold_time:
+                    problems.append("task_events.csv(capture_deadline_mismatch)")
+            else:
+                latest_hold = 20.15 if protocol == "contact_relative_10s_execute_2s_hold_v2" else 10.15
+                if not 9.85 <= hold_time - capture_start <= latest_hold:
+                    problems.append("task_events.csv(capture_deadline_mismatch)")
             if float(actual_rows[-1]["t"]) < hold_time + 2.0 - 1e-6:
                 problems.append("actual_trajectory.csv(incomplete_fixed_evaluation_window)")
     except (KeyError, OSError, TypeError, ValueError):
@@ -655,7 +660,8 @@ def final_pose_rms(run_directory):
     metadata = read_flat_yaml(run_directory / "online_contact_points_metadata.yaml")
     if metadata.get("capture_protocol") not in {
         "fixed_10s_execute_2s_hold_v1", "contact_relative_10s_execute_2s_hold_v2",
-        "capture_entry_10s_execute_2s_hold_v3", "final_contact_10s_execute_2s_hold_v4"
+        "capture_entry_10s_execute_2s_hold_v3", "final_contact_10s_execute_2s_hold_v4",
+        "preapproach_fixed_13s_execute_2s_hold_v5"
     }:
         return None, None
     aligned_path = run_directory / "aligned_attachment_pose.csv"
@@ -700,7 +706,12 @@ def final_pose_rms(run_directory):
     # The v4 capture event is confirmed contact. Check its 10 s deadline above,
     # then score two complete seconds of the actual frozen hold (timer jitter
     # must not replace the first hold samples with the last moving samples).
-    start_time = (holds[0] if metadata.get("capture_protocol") == "final_contact_10s_execute_2s_hold_v4"
+    if metadata.get("capture_protocol") == "preapproach_fixed_13s_execute_2s_hold_v5":
+        starts = [float(r["t"]) for r in events if r.get("task_phase") == "contact_probe"]
+        if not starts or not 12.85 <= holds[0] - starts[0] <= 13.15 or not starts[0] <= capture[0] < holds[0]:
+            return None, None
+    start_time = (holds[0] if metadata.get("capture_protocol") in {
+                      "final_contact_10s_execute_2s_hold_v4", "preapproach_fixed_13s_execute_2s_hold_v5"}
                   else capture[0] + 10.0 if entry_clock else holds[0])
     end_time = start_time + 2.0
     if float(actual_rows[-1]["t"]) < end_time - 1e-6:
@@ -1019,9 +1030,7 @@ def estimated_duration(batches, config):
             seconds += lift_time + spiral['recenter_duration'] + 2 * (start_delay + spiral['settle_duration'])
         else:
             seconds += spiral['settle_duration']
-        # Estimate contact at the end of the nominal descent, not at its timeout.
-        seconds += start_delay + final_probe['approach_duration']
-        seconds += config['online_contact_manifold']['final_contact']['capture_debounce_duration']
+        # The final motion and any early-contact adjustment share one 13 s budget.
         # post_terminal_duration covers the 2s hold; do not count hold twice.
         seconds += common['capture_execution_duration'] + options['post_terminal_duration']
         count = len(options['bias_ids'])

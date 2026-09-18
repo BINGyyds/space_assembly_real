@@ -86,12 +86,12 @@ trajectory:
       # 表达在base下，单位m。
       trajectory_dt: 0.01
       command_offset_base: [0.0, 0.0, 0.0]
-      preapproach_distance: 0.10
+      preapproach_distance: 0.03
       approach_min_duration: 5.0
       approach_max_duration: 35.0
       approach_max_translation_speed: 0.03
       approach_max_rotation_speed: 0.30
-      insertion_duration: 10.0
+      insertion_duration: 5.0
 
     # 在线接触流形任务的第一段只到有偏female目标的局部+z预接近点。
     # 到位并稳定后由任务节点下发online_contact_probe，后者负责唯一一次
@@ -101,7 +101,7 @@ trajectory:
       preapproach_only: true
       preapproach_frame: female_z
       trajectory_dt: 0.01
-      preapproach_distance: 0.10
+      preapproach_distance: 0.03
       approach_min_duration: 5.0
       approach_max_duration: 35.0
       approach_max_translation_speed: 0.03
@@ -225,7 +225,7 @@ trajectory:
         axial_contact_support: true
         trajectory_dt: 0.02
         start_from_current_pose: false
-        preapproach_z: 0.10
+        preapproach_z: 0.03
         sample_start_z: 0.0
         transfer_min_duration: 2.0
         transfer_max_duration: 20.0
@@ -268,7 +268,7 @@ trajectory:
         trajectory_dt: 0.02
         start_from_current_pose: false
         task_managed_recovery: true
-        preapproach_z: 0.10
+        preapproach_z: 0.03
         sample_start_z: 0.0
         transfer_min_duration: 2.0
         transfer_max_duration: 20.0
@@ -335,18 +335,17 @@ online_contact_manifold:
     approach_profile: contact_manifold_preapproach
     exploration_profile: online_contact_probe
     contact_probe_profile: online_contact_capture
-    contact_probe_timeout: 20.0
     # 初始轨迹完成后还必须满足实际attachment位姿容差并连续稳定，才允许下降。
     approach_position_tolerance: 0.002
     approach_rotation_tolerance_deg: 0.5
     approach_settle_duration: 0.25
     approach_timeout_margin: 10.0
     observation_duration: 20.0
-    # 探索后回撤到原始先验预对接平面，按采用目标先对齐，再统一下降确认接触。
-    capture_protocol: final_contact_10s_execute_2s_hold_v4
-    insertion_duration: 10.0
-    # 最终下降确认接触才开始10 s捕获；接近单独限时，断触不暂停或重置计时。
-    capture_execution_duration: 10.0
+    # 探索后回到共同视觉先验预对接位姿（30 mm），PCF仅修正后续运动目标。
+    capture_protocol: preapproach_fixed_13s_execute_2s_hold_v5
+    insertion_duration: 5.0
+    # 离开共同预对接位姿计时；5 s名义运动，提前接触即调整，最晚5 s切换，13 s冻结并保持2 s。
+    capture_execution_duration: 13.0
     correction_alpha: 1.0
     # 窗口结束时所有方法都必须同时满足唯一点数和SE(3)覆盖范围。
     minimum_translation_coverage: 0.005
