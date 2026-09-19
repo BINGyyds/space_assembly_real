@@ -342,10 +342,10 @@ online_contact_manifold:
     approach_timeout_margin: 10.0
     observation_duration: 20.0
     # 探索后回到共同视觉先验预对接位姿（30 mm），PCF仅修正后续运动目标。
-    capture_protocol: preapproach_fixed_13s_execute_2s_hold_v5
+    capture_protocol: preapproach_fixed_18s_execute_2s_hold_v6
     insertion_duration: 5.0
-    # 离开共同预对接位姿计时；5 s名义运动，提前接触即调整，最晚5 s切换，13 s冻结并保持2 s。
-    capture_execution_duration: 13.0
+    # 离开共同预对接位姿计时；5 s名义运动，提前接触即调整，最晚5 s切换，18 s冻结并保持2 s。
+    capture_execution_duration: 18.0
     correction_alpha: 1.0
     # 窗口结束时所有方法都必须同时满足唯一点数和SE(3)覆盖范围。
     minimum_translation_coverage: 0.005
@@ -411,7 +411,7 @@ online_contact_manifold:
   wrench_guided:
     # 两个RAC分支共用约束阻尼导纳：零广义接触力时保留累计修正，无内部弹簧/移动锚。
     # D=G^-1+shape_time*K；K仅提供配准灵敏度的方向形状，不产生恢复力。
-    # 保持公共轴向力环、速度/修正上限及13+2秒时序。
+    # 保持公共轴向力环、速度/修正上限及18+2秒时序。
     capture_shape_time_s: 1.0
     force_velocity_gain: [0.03, 0.03]
     # 两个RAC分支使用相同的真机增益。

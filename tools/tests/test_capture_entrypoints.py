@@ -22,6 +22,10 @@ class EntryTests(unittest.TestCase):
         old=copy.deepcopy(expected)
         old['online_contact_manifold']['common']['capture_protocol']='capture_entry_10s_execute_2s_hold_v3'
         with self.assertRaises(RuntimeError):matrix.validate_active_protocol(old,expected)
+        old=copy.deepcopy(expected)
+        old['online_contact_manifold']['common']['capture_protocol']='preapproach_fixed_13s_execute_2s_hold_v5'
+        old['online_contact_manifold']['common']['capture_execution_duration']=13.
+        with self.assertRaises(RuntimeError):matrix.validate_active_protocol(old,expected)
         with self.assertRaises(RuntimeError):matrix.validate_active_protocol(None,expected)
 
     def test_container_defaults_and_explicit_override(self):
@@ -130,6 +134,40 @@ class EntryTests(unittest.TestCase):
         for o in batches:o['post_terminal_duration']+=1
         later,_=matrix.estimated_duration(batches,config)
         self.assertAlmostEqual(later-after,4.)
+
+    def test_twenty_second_protocol_and_duration_for_all_four_methods(self):
+        import copy,yaml
+        config=yaml.safe_load((TREE/'src/space_assembly_bringup/config/experiment.yaml').read_text())
+        batches=matrix.expand_batches(['test:=camera','rounds:=1'])
+        self.assertEqual(config['online_contact_manifold']['common']['capture_protocol'],matrix.ACTIVE_CAPTURE_PROTOCOL)
+        self.assertEqual(config['online_contact_manifold']['common']['capture_execution_duration'],18.)
+        self.assertTrue(all(o['capture_protocol']==matrix.ACTIVE_CAPTURE_PROTOCOL for o in batches))
+        old=copy.deepcopy(config)
+        old['online_contact_manifold']['common']['capture_execution_duration']=13.
+        previous,old_times=matrix.estimated_duration(batches,old)
+        current,new_times=matrix.estimated_duration(batches,config)
+        self.assertAlmostEqual(current-previous,20.)
+        for role in matrix.VARIANT_ORDER:
+            self.assertAlmostEqual(new_times[role]-old_times[role],5.)
+
+    def test_new_record_deadline_validation_rejects_old_schedule(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            for name in ['aligned_attachment_pose.csv','contact_wrench.csv','desired_trajectory.csv',
+                         'online_spiral_contact_data.csv','registration_used_observations.csv','trajectory_segments.csv']:
+                (root/name).write_text('t\n0\n22\n')
+            (root/'metadata.yaml').write_text('experiment_variant: compliance\n')
+            (root/'actual_trajectory.csv').write_text('t\n0\n22\n')
+            (root/'online_contact_points_metadata.yaml').write_text(
+                f'capture_protocol: {matrix.ACTIVE_CAPTURE_PROTOCOL}\n')
+            options={'capture_protocol':matrix.ACTIVE_CAPTURE_PROTOCOL}
+            events=root/'task_events.csv'
+            events.write_text('t,task_phase,registration_backend\n1,contact_probe,none\n6,direct_insert,none\n19,hold,none\n')
+            self.assertEqual(matrix.validate_run_files(root,'compliance',options),[])
+            for wrong_hold in (14.,24.):
+                events.write_text(f't,task_phase,registration_backend\n1,contact_probe,none\n6,direct_insert,none\n{wrong_hold},hold,none\n')
+                self.assertIn('task_events.csv(capture_deadline_mismatch)',
+                              matrix.validate_run_files(root,'compliance',options))
 
     def test_resume_matrix_only_truncates_first_batch(self):
         args=['test:=matrix','rounds:=5','resume_round:=3','resume_method:=rac_only','resume_bias:=B05']

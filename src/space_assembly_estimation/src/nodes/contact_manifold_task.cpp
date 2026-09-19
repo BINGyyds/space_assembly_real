@@ -310,8 +310,8 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
                     config.observation_duration);
   std::string capture_protocol;
   common_node.getParam("capture_protocol", capture_protocol);
-  if (capture_protocol != "preapproach_fixed_13s_execute_2s_hold_v5")
-    throw std::runtime_error("reload experiment.yaml: fixed preapproach 13+2 capture protocol required");
+  if (capture_protocol != "preapproach_fixed_18s_execute_2s_hold_v6")
+    throw std::runtime_error("reload experiment.yaml: fixed preapproach 18+2 capture protocol required");
   const ros::NodeHandle final_probe_node(experiment_root,
       "trajectory/profiles/" + config.contact_probe_profile + "/spiral");
   final_probe_node.param("approach_duration", config.final_descent_duration, 5.0);
@@ -742,7 +742,7 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
       config.wrench_reference.max_axial_offset <= 0.0 ||
       config.wrench_reference.motion_duration <= 0.0 ||
       !std::isfinite(config.wrench_reference.capture_duration) ||
-      std::abs(config.wrench_reference.capture_duration - 13.0) > 1e-9 ||
+      std::abs(config.wrench_reference.capture_duration - 18.0) > 1e-9 ||
       config.direct_insertion_duration <= 0.0 ||
       config.correction.alpha <= 0.0 || config.correction.alpha > 1.0 ||
       config.correction.max_translation < 0.0 ||
@@ -1480,7 +1480,7 @@ private:
 
   void startContactProbe() {
     // All roles start at the same prior pose, then move toward their adopted
-    // target. This command starts the shared 13 s execution + 2 s hold clock.
+    // target. This command starts the shared 18 s execution + 2 s hold clock.
     space_assembly_msgs::TrajectoryCommand command;
     command.header.stamp = ros::Time::now();
     command.header.frame_id = robot_profile_.base_frame_id;
@@ -2580,17 +2580,18 @@ private:
     stream << "capture_preparation: return_common_prior_preapproach_then_move_to_adopted_target\n";
     stream << "capture_plot_time_origin: contact_probe_event\n";
     stream << "capture_anchor_step_time_origin: contact_probe_event\n";
-    stream << "capture_nominal_motion_duration_s: 5\n";
-    stream << "capture_execution_from_preapproach_s: 13\n";
+    stream << "capture_nominal_motion_duration_s: " << config_.final_descent_duration << '\n';
+    stream << "capture_execution_from_preapproach_s: " << config_.wrench_reference.capture_duration << '\n';
     stream << "capture_hold_duration_s: 2\n";
-    stream << "capture_hold_window_s: [13, 15]\n";
+    stream << "capture_hold_window_s: [" << config_.wrench_reference.capture_duration
+           << ", " << config_.wrench_reference.capture_duration + 2.0 << "]\n";
     stream << "capture_preapproach_height_prior_m: " << config_.preapproach_z << '\n';
     stream << "adjustment_start_from_preapproach_s: " << final_descent_elapsed_ << '\n';
     stream << "confirmed_contact_from_preapproach_s: "
            << (final_axial_contact_established_ ?
                (final_axial_contact_established_time_ - final_descent_start_time_).toSec() : -1.0) << '\n';
-    stream << "capture_protocol: preapproach_fixed_13s_execute_2s_hold_v5\n";
-    stream << "no_contact_timeout_policy: start_adjustment_at_5s_hold_at_13s_report_no_contact\n";
+    stream << "capture_protocol: preapproach_fixed_18s_execute_2s_hold_v6\n";
+    stream << "no_contact_timeout_policy: start_adjustment_at_5s_hold_at_18s_report_no_contact\n";
     stream << "final_contact_force_quality_tolerance_n: 0.3\n";
     stream << "final_contact_force_quality_max_continuous_s: " << force_quality_max_duration_ << '\n';
     stream << "final_contact_force_quality_passed: "
@@ -2604,7 +2605,9 @@ private:
     stream << "capture_evaluation: time_integral_rms_hold_first_2s\n";
     stream << "registration_rotation_limit: right_rotvec_componentwise\n";
     stream << "registration_executed: " << (appliesRegistrationCorrection(config_.experiment_variant) && registration_result_ready_ ? "true" : "false") << '\n';
-    stream << "capture_evaluation_window_relative_to_capture: [13, 15]\ncapture_evaluation_window_relative_to_hold: [0, 2]\n";
+    stream << "capture_evaluation_window_relative_to_capture: [" << config_.wrench_reference.capture_duration
+           << ", " << config_.wrench_reference.capture_duration + 2.0
+           << "]\ncapture_evaluation_window_relative_to_hold: [0, 2]\n";
     stream << "followup_motion_duration: " << config_.direct_insertion_duration
            << '\n';
     stream << "final_contact_target_force_z_attachment: "

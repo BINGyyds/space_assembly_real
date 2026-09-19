@@ -78,6 +78,33 @@ class CaptureMetric(unittest.TestCase):
                     f't,task_phase\n1,contact_probe\n{adjustment_start},wrench_guide\n17,hold\n')
                 self.assertEqual(matrix.final_pose_rms(root),(None,None))
 
+    def test_twenty_second_capture_scores_only_the_new_hold(self):
+        for phase in ('direct_insert', 'wrench_guide'):
+            for adjustment_start in (2., 4., 6.):
+                with self.subTest(phase=phase, start=adjustment_start), tempfile.TemporaryDirectory() as folder:
+                    root=Path(folder); self.fixture(root,25)
+                    (root/'online_contact_points_metadata.yaml').write_text(
+                        'capture_protocol: preapproach_fixed_18s_execute_2s_hold_v6\n')
+                    events=root/'task_events.csv'
+                    events.write_text(f't,task_phase\n1,contact_probe\n{adjustment_start},{phase}\n19.01,hold\n')
+                    path=root/'actual_trajectory.csv'
+                    with path.open() as f: rows=list(csv.DictReader(f))
+                    for row in rows:
+                        row['x']='.0004' if 19.01<=float(row['t'])<=21.01 else '.1'
+                    def write_rows(values):
+                        with path.open('w',newline='') as f:
+                            writer=csv.DictWriter(f,fieldnames=list(rows[0]))
+                            writer.writeheader();writer.writerows(values)
+                    write_rows(rows)
+                    self.assertAlmostEqual(matrix.final_pose_rms(root)[0],.4)
+                    write_rows([r for r in rows if float(r['t'])<=20.5])
+                    self.assertEqual(matrix.final_pose_rms(root),(None,None))
+                    write_rows(rows)
+                    # Reject both the old 15 s schedule and a clock restarted at contact.
+                    for wrong_hold in (14.01, adjustment_start+18.):
+                        events.write_text(f't,task_phase\n1,contact_probe\n{adjustment_start},{phase}\n{wrong_hold},hold\n')
+                        self.assertEqual(matrix.final_pose_rms(root),(None,None))
+
     def test_old_protocol_is_not_silently_reinterpreted(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder); self.fixture(root)

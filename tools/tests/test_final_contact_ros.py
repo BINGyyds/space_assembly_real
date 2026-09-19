@@ -28,7 +28,7 @@ class FinalContactROS(unittest.TestCase):
         root=Path(__file__).resolve().parents[2]
         robot=yaml.safe_load((root/'src/space_assembly_bringup/config/robot.yaml').read_text())
         config=yaml.safe_load((root/'src/space_assembly_bringup/config/experiment.yaml').read_text())
-        # Shorten mock-only positioning/exploration; leave the real 5/13/15 s deadlines unchanged.
+        # Shorten mock-only positioning/exploration; leave the real 5/18/20 s deadlines unchanged.
         common=config['online_contact_manifold']['common']
         common['observation_duration']=1.5
         common['approach_settle_duration']=.02
@@ -129,7 +129,7 @@ class FinalContactROS(unittest.TestCase):
                     elif phase=='contact_probe' and not never_contact and not late_contact and elapsed>.30:
                         force=-1.
                     elif phase in ('direct_insert','wrench_guide','hold'):
-                        # Missing/late contact and contact loss must not shift the 13 s deadline.
+                        # Missing/late contact and contact loss must not shift the 18 s deadline.
                         force=0. if never_contact or (late_contact and elapsed<1.) or 2.<elapsed<3. else -2.
                     stamp=rospy.Time.now();seq+=1
                     paired=PoseStamped();paired.header.stamp=stamp;paired.header.frame_id=robot['base_frame_id']
@@ -154,7 +154,7 @@ class FinalContactROS(unittest.TestCase):
                 self.assertLess(phases.index('pre_capture_align'),phases.index('contact_probe'))
                 ts=dict(state['events']);capture='wrench_guide' if 'rac' in role else 'direct_insert'
                 self.assertGreater(ts[capture]-ts['contact_probe'],.30)
-                self.assertAlmostEqual(ts['hold']-ts['contact_probe'],13.,delta=.15)
+                self.assertAlmostEqual(ts['hold']-ts['contact_probe'],18.,delta=.15)
                 if never_contact or late_contact:
                     self.assertAlmostEqual(ts[capture]-ts['contact_probe'],5.,delta=.15)
                 else:
@@ -168,10 +168,10 @@ class FinalContactROS(unittest.TestCase):
                 self.assertAlmostEqual(local[2,3],.003 if role.startswith('pcf') else 0.,places=8)
                 self.assertAlmostEqual(local[0,3],.002 if role.startswith('pcf') else 0.,delta=2e-5)
                 md=yaml.safe_load((Path(tmp)/'online_contact_points_metadata.yaml').read_text())
-                self.assertEqual(md['capture_protocol'],'preapproach_fixed_13s_execute_2s_hold_v5')
+                self.assertEqual(md['capture_protocol'],'preapproach_fixed_18s_execute_2s_hold_v6')
                 self.assertEqual(md['final_contact_established'],not never_contact)
                 self.assertEqual(md['capture_clock_origin'],'preapproach_final_descent_command')
-                self.assertEqual(md['capture_evaluation_window_relative_to_capture'],[13,15])
+                self.assertEqual(md['capture_evaluation_window_relative_to_capture'],[18,20])
                 self.assertEqual(md['capture_plot_time_origin'],'contact_probe_event')
                 if role!='compliance':
                     self.assertEqual(md['registration_solver_version'],'pcf_se3_single60_v1')

@@ -40,11 +40,14 @@ int main() {
           "common prior attitude independent of PCF");
   require(((prior.inverse() * common).topRightCorner<3,1>() - Eigen::Vector3d(0,0,.03)).norm() < 1e-12,
           "common prior position 30mm");
-  for (double contact_time : {0.3, 3., 5.}) {
-    const double active = space_assembly_estimation::remainingCaptureBudget(contact_time, 13.);
-    require(std::abs(contact_time + active - 13.) < 1e-12, "early contact never shifts hold");
+  for (double execute_duration : {13., 18.}) {
+    for (double contact_time : {0.3, 3., 5.}) {
+      const double active = space_assembly_estimation::remainingCaptureBudget(contact_time, execute_duration);
+      require(std::abs(contact_time + active - execute_duration) < 1e-12, "early contact never shifts hold");
+    }
+    require(space_assembly_estimation::remainingCaptureBudget(execute_duration + 1., execute_duration) == 0.,
+            "expired window");
   }
-  require(space_assembly_estimation::remainingCaptureBudget(14.,13.) == 0., "expired window");
   for (int role = 0; role < 4; ++role) {
     FinalContactGate gate;
     gate.begin(10., .8, .05);
