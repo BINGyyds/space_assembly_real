@@ -203,8 +203,12 @@ Result AnchoredStep::step(const Eigen::Matrix3d& R, const V5& q,
   const V5 c = Q;
   if (!H.allFinite() || !c.allFinite()) throw std::runtime_error("nonfinite optimization system");
   V5 u = H.partialPivLu().solve(c);
-  const V5 lo = (-c_.correction_box-q)/dt;
-  const V5 hi = (c_.correction_box-q)/dt;
+  // The initial-state check already bounds floating-point overshoot. Keep
+  // zero velocity feasible when Exp/Log roundoff puts q just outside a face;
+  // dividing that tiny excess by the final short timer step would otherwise
+  // demand an artificial inward velocity. Further outward motion is forbidden.
+  const V5 lo = (-c_.correction_box-q).cwiseMin(0.0)/dt;
+  const V5 hi = (c_.correction_box-q).cwiseMax(0.0)/dt;
   auto feasible = [&](const V5& v) {
     return v.allFinite() && (v-lo).minCoeff() >= -1e-10 &&
         (v-hi).maxCoeff() <= 1e-10 &&

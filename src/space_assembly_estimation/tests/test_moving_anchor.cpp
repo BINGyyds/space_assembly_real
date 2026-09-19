@@ -60,6 +60,31 @@ void constrained_dissipation() {
   }
   require(shrunk>0,"finite SO3 scaling was not tested");
 }
+void deadline_roundoff_at_correction_bound() {
+  auto c=config();AnchoredStep step(c);
+  // Exp/Log round trips can put a saturated correction a few ulps outside
+  // the box. A short final timer step must not amplify this into QP failure.
+  for (int axis=0;axis<5;++axis) {
+    for (double sign : {-1.,1.}) {
+      V5 q=V5::Zero();q[axis]=sign*(c.correction_box[axis]+3e-15);
+      V6 w=V6::Zero();w[axis<2?axis:axis+1]=sign*.2;
+      for (double dt : {.004,1e-5,1e-8}) {
+        const auto R=exp_so3(q.tail<3>());
+        auto r=step.step(R,q,w,dt);
+        require(r.solver_success,"roundoff at deadline rejected feasible zero velocity");
+        require(r.box_violation<1e-11 && r.body_speed_violation<1e-10,
+                "roundoff recovery violated correction or speed bounds");
+        require(r.certificate_margin_j>=-1e-12,"roundoff recovery violated dissipation");
+        require(sign*(r.q_new[axis]-q[axis])<1e-12,"roundoff recovery moved outward");
+        auto zero=step.step(R,q,V6::Zero(),dt);
+        require((zero.q_new-q).norm()==0.,"roundoff recovery changed zero-input hold");
+      }
+      q[axis]+=sign*1e-8;bool caught=false;
+      try{step.step(exp_so3(q.tail<3>()),q,w,.004);}catch(const std::invalid_argument&){caught=true;}
+      require(caught,"a genuinely out-of-bounds correction was accepted");
+    }
+  }
+}
 void generator_reset_and_deadline() {
   est::WrenchReferenceConfig cfg;cfg.capture_shape_time_s=.7;cfg.target_axial_force=2.;
   cfg.force_sign=-1.;cfg.moment_sign=-1.;
@@ -118,4 +143,4 @@ void late_contact_and_timeout() {
                    .001*cfg.force_velocity_gain.x()*w.x())<1e-12,"deadline integration overshot");
 }
 
-int main(){try{zero_input_and_free_response();constrained_dissipation();generator_reset_and_deadline();late_contact_and_timeout();std::cout<<"Constrained damping: zero force, bounds, certificate, generator and 10+2 hold passed\n";}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main(){try{zero_input_and_free_response();constrained_dissipation();deadline_roundoff_at_correction_bound();generator_reset_and_deadline();late_contact_and_timeout();std::cout<<"Constrained damping: zero force, bounds, certificate, generator and 10+2 hold passed\n";}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
