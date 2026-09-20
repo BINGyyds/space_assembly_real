@@ -399,9 +399,7 @@ Vector5d solveScaledDampedLeastSquares(const Eigen::MatrixXd &jacobian,
 
 void validateCorrectionOptions(const CorrectionOptions &options) {
   if (!std::isfinite(options.alpha) || options.alpha <= 0.0 ||
-      options.alpha > 1.0 || !std::isfinite(options.max_translation) ||
-      options.max_translation < 0.0 || !std::isfinite(options.max_rotation) ||
-      options.max_rotation < 0.0) {
+      options.alpha > 1.0) {
     throw std::runtime_error("contact manifold correction options are invalid");
   }
 }
@@ -416,14 +414,8 @@ correctionFromRegistration(const Eigen::Matrix4d &current_transform_base_female,
       result.registration.transform_base_female;
   result.raw_delta = lie::logTransform(current_transform_base_female.inverse() *
                                        result.estimated_transform_base_female);
-  lie::Vector6d limited_delta = result.raw_delta;
-  // Retain all six estimated target coordinates. Axial force control remains
-  // separate from the five-coordinate RAC correction during capture.
-  limitNorm(limited_delta.head<3>(), correction_options.max_translation);
-  // Execution bound on each component of Log(prior^-1 estimate), matching simulation.
-  limited_delta.tail<3>() = limited_delta.tail<3>().cwiseMax(-correction_options.max_rotation)
-      .cwiseMin(correction_options.max_rotation);
-  result.applied_delta = correction_options.alpha * limited_delta;
+  // Do not truncate the estimated target; RAC has independent capture bounds.
+  result.applied_delta = correction_options.alpha * result.raw_delta;
   result.corrected_transform_base_female =
       current_transform_base_female * lie::expTransform(result.applied_delta);
   return result;

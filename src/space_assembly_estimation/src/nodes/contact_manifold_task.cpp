@@ -515,13 +515,6 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
                     minimum_rotation_coverage_degrees);
   common_node.param("correction_alpha", config.correction.alpha,
                     config.correction.alpha);
-  common_node.param("max_translation_correction",
-                    config.correction.max_translation,
-                    config.correction.max_translation);
-  double max_rotation_degrees =
-      config.correction.max_rotation / kDegreesToRadians;
-  common_node.param("max_rotation_correction_deg", max_rotation_degrees,
-                    max_rotation_degrees);
   common_node.param("insertion_z", config.insertion_z, config.insertion_z);
   final_contact_node.param("target_force_z_attachment",
                            config.target_force_z_attachment,
@@ -665,7 +658,6 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
       rotation_tolerance_degrees * kDegreesToRadians;
   config.minimum_rotation_coverage =
       minimum_rotation_coverage_degrees * kDegreesToRadians;
-  config.correction.max_rotation = max_rotation_degrees * kDegreesToRadians;
   config.approach_rotation_tolerance =
       approach_rotation_tolerance_degrees * kDegreesToRadians;
 
@@ -744,9 +736,8 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
       !std::isfinite(config.wrench_reference.capture_duration) ||
       std::abs(config.wrench_reference.capture_duration - 18.0) > 1e-9 ||
       config.direct_insertion_duration <= 0.0 ||
-      config.correction.alpha <= 0.0 || config.correction.alpha > 1.0 ||
-      config.correction.max_translation < 0.0 ||
-      config.correction.max_rotation < 0.0) {
+      !std::isfinite(config.correction.alpha) ||
+      config.correction.alpha <= 0.0 || config.correction.alpha > 1.0) {
     throw std::runtime_error("online contact manifold task config is invalid");
   }
   return config;

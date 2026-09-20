@@ -90,11 +90,8 @@ RegistrationResult estimateFemalePoseLocalNormal(
         LocalNormalRegistrationOptions{});
 
 struct CorrectionOptions {
-  // 对右误差 Log(prior^-1 estimate) 的三维平移向量作范数限幅，保留 z。
+  // Apply the full six-DoF estimate at alpha=1; capture bounds are separate.
   double alpha = 1.0;
-  double max_translation = 0.012;
-  // Per-component bound on the right-error rotation vector, in radians.
-  double max_rotation = 0.03490658503988659;
 };
 
 struct CorrectionResult {

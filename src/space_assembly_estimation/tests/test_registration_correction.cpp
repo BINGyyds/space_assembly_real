@@ -1,4 +1,4 @@
-// Six-DOF target application and right-frame bounds; no robot connection.
+// Six-DOF target application and unclipped right-frame corrections; no robot connection.
 #include <space_assembly_estimation/registration.h>
 #include <Eigen/Geometry>
 #include <Eigen/LU>
@@ -25,11 +25,11 @@ int main(){
   }
   lie::Vector6d large;large<<.02,-.01,.03,.08,-.05,.01;
   est::RegistrationResult reg;reg.transform_base_female=prior*lie::expTransform(large);
-  const auto limited=est::applyRegistrationCorrection(prior,reg,options);
-  require((limited.estimated_transform_base_female-reg.transform_base_female).norm()<1e-12,"raw estimate clipped");
-  require(std::abs(limited.applied_delta.head<3>().norm()-.012)<1e-12,"3D translation norm bound");
-  require((limited.applied_delta.head<3>().normalized()-large.head<3>().normalized()).norm()<1e-12,"translation direction changed");
-  require(std::abs(limited.applied_delta[3]-options.max_rotation)<1e-12 && std::abs(limited.applied_delta[4]+options.max_rotation)<1e-12,"rotation component bounds");
-  require(std::abs(limited.applied_delta[5]-.01)<1e-12,"unbounded rotation changed");
-  std::cout<<"six-DOF correction, limits and frame equivariance passed\n";
+  const auto out=est::applyRegistrationCorrection(prior,reg,options);
+  require((out.applied_delta-large).norm()<1e-12,"large correction was truncated");
+  require((out.corrected_transform_base_female-reg.transform_base_female).norm()<1e-12,"full target was not applied");
+  options.alpha=.5;
+  const auto blended=est::applyRegistrationCorrection(prior,reg,options);
+  require((blended.applied_delta-.5*large).norm()<1e-12,"correction alpha mismatch");
+  std::cout<<"six-DOF full correction and frame equivariance passed\n";
 }

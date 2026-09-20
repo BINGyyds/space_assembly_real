@@ -350,10 +350,7 @@ online_contact_manifold:
     # 窗口结束时所有方法都必须同时满足唯一点数和SE(3)覆盖范围。
     minimum_translation_coverage: 0.005
     minimum_rotation_coverage_deg: 2.0
-    # 六维目标修正：右误差平移向量整体限幅12 mm，保留z；捕获RAC仍为五维。
-    max_translation_correction: 0.012
-    # 配准右误差旋转向量逐分量±2°，不是总转角2°。
-    max_rotation_correction_deg: 2.0
+    # 完整采用六维配准目标，不截断平移或旋转；RAC捕获限幅独立保留。
     insertion_z: 0.0
 
   # 四种系统共享的最终轴向接触控制。目标力表达在attachment坐标系中，
