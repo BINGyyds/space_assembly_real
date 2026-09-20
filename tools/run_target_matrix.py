@@ -22,7 +22,7 @@ import interface_metrics
 
 
 VARIANT_ORDER = ("compliance", "pcf_compliance", "rac_only", "pcf_rac")
-CAMERA_SCALES = (0.75, 1.25, 1.5)
+CAMERA_SCALES = (0.75, 1.25, 1.5, 1.75, 2.0)
 ACTIVE_CAPTURE_PROTOCOL = "preapproach_fixed_18s_execute_2s_hold_v6"
 # Retain historical deadlines when replaying archived trials.
 PREAPPROACH_EXECUTION_DURATIONS = {
@@ -114,7 +114,7 @@ def parse_arguments(arguments):
         raise ValueError('resume_bias 仅用于 matrix，取 B00--B12')
     resume_scale = float(values['resume_scale']) if values['resume_scale'] else None
     if resume_scale is not None and (scenario != 'camera_scale' or resume_scale not in CAMERA_SCALES):
-        raise ValueError('resume_scale 仅用于 camera_scale，取 0.75、1.25 或 1.5')
+        raise ValueError('resume_scale 仅用于 camera_scale，取 ' + '、'.join(f'{s:g}' for s in CAMERA_SCALES))
     variant = values["experiment_variant"] or 'all'
 
     if variant not in VALID_VARIANTS and variant != "all":
@@ -1118,7 +1118,7 @@ def main():
 
     print(f"测试计划：{options['scenario']}，共 {options['rounds']} 轮")
     if options["scenario"] == "camera_scale":
-        print("  倍率：0.75、1.25、1.5；1倍复用 camera 测试，不重复运行")
+        print("  倍率：" + '、'.join(f'{s:g}' for s in CAMERA_SCALES) + "；1倍复用 camera 测试，不重复运行")
     print(f"  从第 {options['round']} 轮开始：{options['variant']}，工况 {options['bias_ids'][0] or 'camera'}，倍率 {options['camera_scale']:g}")
     print("  方法顺序：" + " → ".join(dict.fromkeys(o["variant"] for o in batches)))
     total = sum(len(o["bias_ids"]) for o in batches)

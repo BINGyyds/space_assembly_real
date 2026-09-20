@@ -87,12 +87,12 @@ class EntryTests(unittest.TestCase):
             preflight.assert_not_called();create.assert_not_called()
 
     def test_three_suites_counts_and_no_duplicate_nominal_scale(self):
-        for scenario,count in [('matrix',260),('camera',20),('camera_scale',30)]:
+        for scenario,count in [('matrix',260),('camera',20),('camera_scale',50)]:
             batches=matrix.expand_batches(['test:='+scenario,'rounds:=5','dry_run:=true'])
             self.assertEqual(sum(len(o['bias_ids']) for o in batches),count)
             self.assertEqual({o['round'] for o in batches},{1,2,3,4,5})
             if scenario=='camera_scale':
-                self.assertEqual({o['camera_scale'] for o in batches},{.75,1.25,1.5})
+                self.assertEqual({o['camera_scale'] for o in batches},{.75,1.25,1.5,1.75,2.0})
                 self.assertEqual({o['variant'] for o in batches},{'rac_only','pcf_rac'})
             else:self.assertTrue(all(o['camera_scale']==1 for o in batches))
         for args in [['test:=bad'],['rounds:=0'],['rounds:=6'],['test:=camera','start_bias:=B01'],['test:=camera_scale','experiment_variant:=compliance']]:
@@ -182,7 +182,7 @@ class EntryTests(unittest.TestCase):
         camera=matrix.expand_batches(['test:=camera','rounds:=5','resume_round:=3','resume_method:=pcf_rac'])
         self.assertEqual(len(camera),9)
         scaled=matrix.expand_batches(['test:=camera_scale','rounds:=5','resume_round:=3','resume_method:=pcf_rac','resume_scale:=1.25'])
-        self.assertEqual(len(scaled),15)
+        self.assertEqual(len(scaled),27)
         self.assertEqual([(o['round'],o['camera_scale'],o['variant']) for o in scaled[:3]],[(3,1.25,'pcf_rac'),(3,1.5,'rac_only'),(3,1.5,'pcf_rac')])
         self.assertTrue(all(o['camera_scale']!=1 for o in scaled))
         import shlex

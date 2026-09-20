@@ -410,9 +410,9 @@ online_contact_manifold:
     # D=G^-1+shape_time*K；K仅提供配准灵敏度的方向形状，不产生恢复力。
     # 保持公共轴向力环、速度/修正上限及18+2秒时序。
     capture_shape_time_s: 1.0
-    force_velocity_gain: [0.03, 0.03]
+    force_velocity_gain: [0.04, 0.04]
     # 两个RAC分支使用相同的真机增益。
-    moment_velocity_gain: [3.0, 3.0, 3.0]
+    moment_velocity_gain: [4.0, 4.0, 4.0]
     # contact_wrench 是环境作用在机器人上的外部wrench；同向更新参考以释放接触载荷。
     force_sign: 1.0
     moment_sign: 1.0
