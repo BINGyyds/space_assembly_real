@@ -113,7 +113,7 @@ class EntryTests(unittest.TestCase):
     def test_duration_minimum_approach_hold_once_and_all_gaps(self):
         import yaml
         config=yaml.safe_load((TREE/'src/space_assembly_bringup/config/experiment.yaml').read_text())
-        expected={'matrix':260,'camera':20,'camera_scale':30}
+        expected={'matrix':260,'camera':20,'camera_scale':50}
         for scenario,count in expected.items():
             batches=matrix.expand_batches(['test:='+scenario,'rounds:=5'])
             total,by_method=matrix.estimated_duration(batches,config)

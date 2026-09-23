@@ -91,6 +91,8 @@ class FinalContactROS(unittest.TestCase):
             for key in ('request_id','registration_request_id','observation_token','run_id','model_id','base_frame_id'):
                 setattr(response,key,getattr(req,key))
             response.success=True;response.applied_target_row_major=req.applied_target_row_major
+            response.information_source="applied_target"
+            response.information_target_row_major=req.applied_target_row_major
             response.information_target6_row_major=np.diag([100.,100.,100.,1.,1.,1.]).reshape(-1).tolist()
             response.information_coordinates='target_local_right_x_y_z_rx_ry_rz'
             response.information_units='standardized_height_squared_per_m_rad_outer_product'

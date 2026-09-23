@@ -1,6 +1,6 @@
 # Frozen pose-only K60 research backend. All matrices row-major, SI units.
 string request_id
-# register_pose or cache_prior (RAC-only; no pose solver)
+# register_pose, cache_prior (RAC-only), or explicit paired_cmr / paired_pcf
 string operation
 string run_id
 string model_id
@@ -13,7 +13,7 @@ float64[] observations_row_major
 float64[16] prior_row_major
 ---
 string request_id
-# register_pose or cache_prior (RAC-only; no pose solver)
+# register_pose, cache_prior (RAC-only), or explicit paired_cmr / paired_pcf
 string operation
 string run_id
 string model_id
@@ -36,3 +36,6 @@ bool condition_is_finite
 float64 final_condition
 float64 final_loss
 string diagnostics_json
+
+# Set only for paired target-source experiments; raw shadow PCF target.
+float64[16] pcf_estimate_row_major

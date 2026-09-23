@@ -523,7 +523,9 @@ def validate_run_files(run_directory, variant, options=None):
             problems.append("online_contact_points_metadata.yaml(wrong_capture_protocol_rebuild_required)")
     if options and options.get("contact_field_k60"):
         md = read_flat_yaml(run_directory / "online_contact_points_metadata.yaml")
-        if md.get("registration_backend") != ("none_prior_information_k60" if variant == "rac_only" else "contact_field_k60"):
+        expected_backend = ("symmetric_cmr_nearest_group6_single60" if options.get("paired_target_source") == "cmr"
+            else "none_prior_information_k60" if variant == "rac_only" else "contact_field_k60")
+        if md.get("registration_backend") != expected_backend:
             problems.append("online_contact_points_metadata.yaml(wrong_registration_backend)")
         if md.get("capture_controller") != options["capture_controller"] and variant in {"rac_only", "pcf_rac"}:
             problems.append("online_contact_points_metadata.yaml(wrong_capture_controller)")
@@ -550,6 +552,25 @@ def validate_run_files(run_directory, variant, options=None):
                 problems.append("online_contact_points_metadata.yaml(missing_damping_matrix)")
             if str(md.get("capture_anchor_bound")).lower() != "true":
                 problems.append("online_contact_points_metadata.yaml(anchor_not_bound)")
+    if options and options.get("paired_target_source"):
+        md = read_flat_yaml(run_directory / "online_contact_points_metadata.yaml")
+        source = options["paired_target_source"]
+        if md.get("paired_target_source") != source or md.get("capture_information_source") != "paired_first_shadow_pcf":
+            problems.append("paired_target_source_or_information_provenance")
+        expected_solver = "symmetric_cmr_nearest_group6_single60_v1" if source == "cmr" else "pcf_se3_single60_v1"
+        if md.get("registration_solver_version") != expected_solver:
+            problems.append("paired_solver_version")
+        try:
+            diag = json.loads(md["registration_diagnostics_json"])
+            anchor = json.loads(md["capture_anchor_diagnostics_json"])["paired_cache"]
+            if (diag["paired_target_source"] != source or not diag["same_observations_and_prior"]
+                    or len(diag["cmr_estimate_row_major"]) != 16 or len(diag["pcf_estimate_row_major"]) != 16
+                    or anchor["pair_id"] != options["pair_id"]
+                    or anchor["cache_path"] != options["pair_cache"]
+                    or not anchor["shared_numeric_information"]):
+                problems.append("paired_registration_diagnostics")
+        except (KeyError, TypeError, ValueError):
+            problems.append("paired_missing_diagnostics")
     if problems:
         return problems
 
@@ -1229,6 +1250,8 @@ def run_batch(options, interrupted):
 
 
 def continuation_command(options, bias_id):
+    if options.get('paired_target_source'):
+        return shlex.join(['tools/run_target_pair.sh', 'resume_dir:=' + str(options['pair_suite_root'])])
     args = list(options.get('resume_arguments', [f"test:={options['scenario']}", f"rounds:={options['rounds']}"]))
     args += [f"resume_round:={options['round']}", f"resume_method:={options['variant']}"]
     if options['scenario']=='matrix':

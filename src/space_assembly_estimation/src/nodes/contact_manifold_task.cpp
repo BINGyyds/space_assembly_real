@@ -178,6 +178,7 @@ struct TaskConfig {
       PostRegistrationPolicy::kWrenchGuided;
   RegistrationBackend registration_backend = RegistrationBackend::kContactFieldK60;
   bool contact_field_k60 = true;
+  std::string paired_target_source;
   std::string capture_controller = "registration_anchor";
   std::string contact_field_model_id;
   std::string contact_field_run_id;
@@ -249,6 +250,12 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
     throw std::runtime_error("private parameter experiment_variant is missing");
   }
   config.experiment_variant = parseExperimentVariant(experiment_variant_name);
+  private_node.param<std::string>("paired_target_source", config.paired_target_source, "");
+  if (!config.paired_target_source.empty() &&
+      (config.experiment_variant != ExperimentVariant::kPcfRac ||
+       (config.paired_target_source != "cmr" && config.paired_target_source != "pcf"))) {
+    throw std::runtime_error("paired target source requires pcf_rac flow and cmr/pcf source");
+  }
   config.registration_backend =
       registrationBackendFor(config.experiment_variant);
   config.post_registration_policy =
@@ -515,6 +522,9 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
                     minimum_rotation_coverage_degrees);
   common_node.param("correction_alpha", config.correction.alpha,
                     config.correction.alpha);
+  if (!config.paired_target_source.empty() && config.correction.alpha != 1.0) {
+    throw std::runtime_error("paired target experiment requires the unchanged alpha=1 execution policy");
+  }
   common_node.param("insertion_z", config.insertion_z, config.insertion_z);
   final_contact_node.param("target_force_z_attachment",
                            config.target_force_z_attachment,
@@ -820,7 +830,10 @@ void fieldSetPoseArrays(const estimation::TransformVector &observations,
 estimation::RegistrationResult fieldValidateResponse(
     const estimation::RegisterContactField::Request &request,
     const estimation::RegisterContactField::Response &response) {
-  if ((request.operation != "register_pose" && request.operation != "cache_prior") ||
+  const bool paired = request.operation == "paired_cmr" || request.operation == "paired_pcf";
+  const bool cmr = request.operation == "paired_cmr";
+  const bool solves = request.operation != "cache_prior";
+  if ((request.operation != "register_pose" && request.operation != "cache_prior" && !paired) ||
       response.request_id != request.request_id || response.run_id != request.run_id ||
       response.model_id != request.model_id || response.operation != request.operation ||
       response.base_frame_id != request.base_frame_id) {
@@ -830,11 +843,11 @@ estimation::RegistrationResult fieldValidateResponse(
     throw std::runtime_error("contact field rejected request: " + response.error);
   }
   if (response.observations != request.observation_count ||
-      (request.operation == "register_pose" && (response.iterations == 0U || response.iterations > 20U)) ||
+      (solves && (response.iterations == 0U || response.iterations > (cmr ? 100U : 20U))) ||
       (request.operation == "cache_prior" && (response.iterations != 0U || response.solver_seconds != 0.0 || response.final_rank != 0U)) ||
-      response.solver_version != estimation::kPcfSolverVersion ||
-      response.registration_dof != (request.operation == "register_pose" ? 6U : 0U) ||
-      response.initial_guesses != (request.operation == "register_pose" ? 1U : 0U) ||
+      response.solver_version != (cmr ? "symmetric_cmr_nearest_group6_single60_v1" : estimation::kPcfSolverVersion) ||
+      response.registration_dof != (solves ? 6U : 0U) ||
+      response.initial_guesses != (solves ? 1U : 0U) ||
       response.final_rank > response.registration_dof ||
       !std::isfinite(response.solver_seconds) || response.solver_seconds < 0.0 ||
       !std::isfinite(response.processing_seconds) || response.processing_seconds < 0.0 ||
@@ -849,7 +862,8 @@ estimation::RegistrationResult fieldValidateResponse(
       (result.transform_base_female - fieldMatrixFromRowMajor(request.prior_row_major)).cwiseAbs().maxCoeff() > 1e-12) {
     throw std::runtime_error("RAC-only worker must return the unchanged visual prior");
   }
-  result.backend = request.operation == "cache_prior" ? "none_prior_information_k60" : "contact_field_k60";
+  result.backend = cmr ? "symmetric_cmr_nearest_group6_single60" :
+      (request.operation == "cache_prior" ? "none_prior_information_k60" : "contact_field_k60");
   result.iterations = response.iterations;
   result.solver_version = response.solver_version;
   result.registration_dof = response.registration_dof;
@@ -1626,6 +1640,7 @@ private:
         request.model_id = kContactFieldModelId;
         request.operation = appliesRegistrationCorrection(config_.experiment_variant)
             ? "register_pose" : "cache_prior";
+        if (!config_.paired_target_source.empty()) request.operation = "paired_" + config_.paired_target_source;
         request.coordinate_convention = "base_T_male__base_T_target";
         request.target_definition = "taught_female_with_aligned_male_identity";
         request.units = "m_rad";
@@ -1677,12 +1692,15 @@ private:
                 for (std::size_t i = 0; i < 16U; ++i) {
                   ar.applied_target_row_major[i] =
                       timed.correction.corrected_transform_base_female(i / 4U, i % 4U);
+                  ar.pcf_target_row_major[i] = service.request.operation.compare(0, 7, "paired_") == 0
+                      ? service.response.pcf_estimate_row_major[i] : ar.applied_target_row_major[i];
                 }
                 if (!anchor_client.call(anchor_service)) {
                   throw std::runtime_error("capture anchor ROS service transport failed");
                 }
                 timed.capture_anchor = capture_research::validateAnchorResponse(
-                    ar, anchor_service.response, service.request.observation_count);
+                    ar, anchor_service.response, service.request.observation_count,
+                    service.request.operation.compare(0, 7, "paired_") == 0);
                 timed.anchor_binding = capture_research::bindCaptureAnchor(
                     timed.capture_anchor.information_target6, anchor_goal, anchor_mobility);
                 timed.has_capture_anchor = true;
@@ -2403,15 +2421,17 @@ private:
            << postRegistrationPolicyName(config_.post_registration_policy)
            << '\n';
     stream << "registration_backend: "
-           << registrationBackendLabel(config_.experiment_variant,
-                                       config_.registration_backend)
+           << (config_.paired_target_source == "cmr" ? "symmetric_cmr_nearest_group6_single60" :
+               registrationBackendLabel(config_.experiment_variant, config_.registration_backend))
            << '\n';
+    stream << "paired_target_source: " << (config_.paired_target_source.empty() ? "none" : config_.paired_target_source) << '\n';
     stream << "registration_effective_knn_neighbors: "
            << (bypassesExplorationAndRegistration(config_.experiment_variant) ? 0U :
                config_.contact_field_k60 ? 60U : config_.local_normal_registration.knn_neighbors)
            << '\n';
     if (config_.contact_field_k60) {
-      stream << "registration_method: contact_field_k60\n";
+      stream << "registration_method: " << (config_.paired_target_source == "cmr"
+          ? "symmetric_cmr_nearest_group6_single60" : "contact_field_k60") << '\n';
       if (registration_result_ready_) {
         const auto& reg = registration_result_.registration;
         stream << "registration_solver_version: " << reg.solver_version << '\n';
@@ -2481,6 +2501,8 @@ private:
           stream << "]\n";
         };
         write_dense("capture_anchor_applied_target_row_major", capture_anchor_payload_.applied_target);
+        write_dense("capture_information_evaluation_target_row_major", capture_anchor_payload_.information_target);
+        stream << "capture_information_source: " << capture_anchor_payload_.information_source << '\n';
         write_dense("capture_anchor_nominal_goal_row_major", malePose(0.0, 0.0, config_.insertion_z));
         write_dense("capture_anchor_information_target6_row_major", capture_anchor_payload_.information_target6);
         write_dense("capture_anchor_information_q5_row_major", capture_anchor_binding_.information_q5);

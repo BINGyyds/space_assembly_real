@@ -106,7 +106,7 @@ struct CorrectionResult {
   RegistrationResult registration;
 };
 
-// Shared six-DOF right-error translation-norm/rotation-component limiter.
+// Apply the six-DOF right-error update scaled by alpha; no execution clipping.
 CorrectionResult applyRegistrationCorrection(
     const Eigen::Matrix4d &current_transform_base_female,
     const RegistrationResult &registration,

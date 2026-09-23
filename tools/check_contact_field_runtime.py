@@ -75,10 +75,14 @@ def main():
                 (register._response_class, 'solver_version'),
                 (register._response_class, 'registration_dof'),
                 (register._response_class, 'initial_guesses'),
+                (register._response_class, 'pcf_estimate_row_major'),
                 (anchor._request_class, 'registration_request_id'),
                 (anchor._request_class, 'observation_token'),
                 (anchor._request_class, 'applied_target_row_major'),
                 (anchor._response_class, 'information_target6_row_major'),
+                (anchor._request_class, 'pcf_target_row_major'),
+                (anchor._response_class, 'information_target_row_major'),
+                (anchor._response_class, 'information_source'),
             ]
             for message, field in required:
                 if field not in message.__slots__:

@@ -174,6 +174,28 @@ tools/run_target_matrix.sh experiment_variant:=pcf_rac dry_run:=true
 
 ```
 
+### 目标来源配对验证（补充实验）
+
+继续使用终端 1–3 的硬件、力传感器和 SE(3) 导纳控制栈。终端 4：
+
+```bash
+# 默认 B07、B11、B12；每工况每目标来源 5 次，共 30 次执行。
+tools/run_target_pair.sh rounds:=5
+# 查看计划和预计时间，不启动 ROS、不创建结果。
+tools/run_target_pair.sh rounds:=5 dry_run:=true
+# 可选工况和轮数。
+tools/run_target_pair.sh rounds:=2 cases:=B07,B11
+# 中断后按原目录继续；不覆盖已完成试验。
+tools/run_target_pair.sh resume_dir:=/home/developer/catkin_ws/output/test/本次_target_source_pairs
+```
+
+此入口比较 **CMR 目标＋同一 RAC** 与 **PCF 目标＋同一 RAC**，不增加第五种正式系统，也不修改现有四系统、增益、偏差、20 秒捕获时序或修正约束。每次都真实执行在线探索，同一组观测和先验同时运行六维 PCF 与审计版 Symmetric CMR（均为单初值、K60）；CMR 使用最近离线位姿及其缓存 PCA 法向、在线 K60 PCA 法向和一致的 SE(3) 群更新，迭代上限 100，PCF 保持 20。CMR 是明确约定的复现，不声称是原作者源码。
+
+每一对的第一条试验从其 PCF 估计构建信息矩阵并冻结；第二条复用同一个数值矩阵及相同增益生成 RAC 阻尼。第一条由 CMR 或 PCF 执行按轮次／工况交替，第二条也保存新观测下的两种估计和 PCF 信息，但不以新信息替换控制阻尼。缓存绑定模型、先验和活动控制／机器人／实验配置，缺失或不匹配即停止。两次真实执行的状态和观测不能完全复制，因此这是按工况、轮次成对的目标来源对照。
+
+输出保留两种原始位姿估计、各自求解时间、实际执行目标、冻结信息来源、阻尼矩阵和全部轨迹。失败、超时或记录不完整会停止后续执行；重试首条保留旧尝试并生成新缓存，续跑第二条必须使用首条已完成的缓存。更新后需要重新编译 catkin 工作空间（本次扩展了 ROS 服务），无需重建 Docker 镜像。
+
+
 已有 PCF 实验的配准对比可直接回放同一组在线观测（单初值、K60、六自由度、未限幅误差和求解时间）：
 
 ```bash
