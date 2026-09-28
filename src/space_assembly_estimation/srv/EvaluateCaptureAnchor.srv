@@ -1,5 +1,5 @@
-# Evaluate frozen single60 information at the applied target, or share the
-# first shadow-PCF metric across an explicitly paired target-source experiment.
+# Evaluate single60 information at the applied target, or reuse the frozen
+# information at that same target from the shared matrix probe.
 # This request supplies no observations; the token selects the exact Register
 # observation set. All matrices are explicit row-major. No covariance claim.
 string request_id
@@ -12,8 +12,6 @@ string target_definition
 string units
 string base_frame_id
 float64[16] applied_target_row_major
-# paired trials: the same correction policy applied to the shadow PCF target
-float64[16] pcf_target_row_major
 ---
 string request_id
 string registration_request_id

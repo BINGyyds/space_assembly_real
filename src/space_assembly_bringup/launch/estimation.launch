@@ -1,13 +1,12 @@
 <launch>
   <arg name="experiment_variant" />
-  <arg name="paired_target_source" default="" />
-  <arg name="pair_cache" default="" />
-  <arg name="pair_cache_mode" default="" />
-  <arg name="pair_id" default="" />
+  <arg name="shared_probe_mode" default="" />
+  <arg name="shared_probe_path" default="" />
+  <arg name="shared_block_id" default="" />
   <arg name="manifold_path" default="" />
-  <!-- Fixed identities: Compliance / PCF+Compliance / RAC-only / PCF+RAC. -->
+  <!-- Fixed roles, including CMR+RAC in the shared target-matrix protocol. -->
   <arg name="contact_field_k60" value="$(eval arg('experiment_variant') != 'compliance')" />
-  <arg name="capture_controller" value="$(eval 'registration_anchor' if arg('experiment_variant') in ['rac_only', 'pcf_rac'] else 'none')" />
+  <arg name="capture_controller" value="$(eval 'registration_anchor' if arg('experiment_variant') in ['rac_only', 'cmr_rac', 'pcf_rac'] else 'none')" />
   <arg name="registration_knn_neighbors" value="$(eval 0 if arg('experiment_variant') == 'compliance' else 60)" />
   <arg name="contact_field_backend_root" default="$(find space_assembly_estimation)/lib/contact_field_runtime" />
   <arg name="contact_field_python" default="$(optenv CONTACT_FIELD_PYTHON /opt/contact_field_env/bin/python)" />
@@ -31,9 +30,9 @@
   <arg name="validated_bias_set"
        value="$(eval arg('bias_set') if arg('bias_set') in ['target_matrix', 'camera_conjugated'] else 1 / 0)" />
   <arg name="validated_experiment_variant"
-       value="$(eval arg('experiment_variant') if arg('experiment_variant') in ['compliance', 'pcf_compliance', 'rac_only', 'pcf_rac'] else 1 / 0)" />
+       value="$(eval arg('experiment_variant') if arg('experiment_variant') in ['compliance', 'pcf_compliance', 'rac_only', 'cmr_rac', 'pcf_rac'] else 1 / 0)" />
   <arg name="recording_run_id"
-       value="$(eval arg('validated_experiment_variant') + '_' + arg('validated_bias_set') + ('_' + arg('resolved_bias_id') if arg('resolved_bias_id') else '') + ('_target_' + arg('paired_target_source') if arg('paired_target_source') else ''))" />
+       value="$(eval arg('validated_experiment_variant') + '_' + arg('validated_bias_set') + ('_' + arg('resolved_bias_id') if arg('resolved_bias_id') else '') + ('_shared_' + arg('shared_probe_mode') if arg('shared_probe_mode') else ''))" />
 
   <!-- 接近、在线探索和后续插入阶段写入同一记录目录。 -->
   <include file="$(find space_assembly_bringup)/launch/experiment.launch">
@@ -68,16 +67,17 @@
         type="contact_field_worker.py" name="contact_field_k60_worker"
         clear_params="true" output="screen" required="true"
         launch-prefix="$(arg contact_field_python)">
+    <param name="experiment_variant" value="$(arg validated_experiment_variant)" />
+    <param name="bias_id" value="$(arg resolved_bias_id)" />
     <param name="backend_root" value="$(arg contact_field_backend_root)" />
     <param name="model_id" value="$(arg contact_field_model_id)" />
     <param name="base_frame_id" value="$(arg contact_field_base_frame)" />
     <param name="service_name" value="$(arg contact_field_service)" />
     <param name="request_timeout_s" type="double" value="$(arg contact_field_timeout_s)" />
     <param name="runtime_manifold_path" value="$(arg manifold_path)" />
-    <param name="paired_target_source" value="$(arg paired_target_source)" />
-    <param name="pair_cache" value="$(arg pair_cache)" />
-    <param name="pair_cache_mode" value="$(arg pair_cache_mode)" />
-    <param name="pair_id" value="$(arg pair_id)" />
+    <param name="shared_probe_mode" value="$(arg shared_probe_mode)" />
+    <param name="shared_probe_path" value="$(arg shared_probe_path)" />
+    <param name="shared_block_id" value="$(arg shared_block_id)" />
   </node>
 
   <node pkg="space_assembly_estimation"
@@ -86,7 +86,9 @@
         clear_params="true"
         output="screen"
         required="true">
-    <param name="paired_target_source" value="$(arg paired_target_source)" />
+    <param name="shared_probe_mode" value="$(arg shared_probe_mode)" />
+    <param name="shared_probe_path" value="$(arg shared_probe_path)" />
+    <param name="shared_block_id" value="$(arg shared_block_id)" />
     <param name="interface_namespace" value="/space_assembly" />
     <param name="robot_config_root" value="/space_assembly/config/robot" />
     <param name="experiment_config_root"

@@ -44,7 +44,7 @@ def validate_identity(request, contract, expected_base_frame):
 
 def request_to_bridge(request, contract, expected_base_frame):
     validate_identity(request, contract, expected_base_frame)
-    if request.operation not in {'register_pose','cache_prior','paired_cmr','paired_pcf'}:
+    if request.operation not in {'register_pose','cache_prior','register_cmr'}:
         raise ValueError('unsupported registration operation')
     count = int(request.observation_count)
     if not 100 <= count <= 10000 or len(request.observations_row_major) != 16 * count:
@@ -111,7 +111,7 @@ class Worker:
     def __init__(self, bridge, solver, response_type, base_frame,
                  anchor_response_type=None, information_function=None,
                  request_timeout_s=30., cache_ttl_s=60., clock=time.monotonic,
-                 paired_source="", pair_information=None, cmr_solver=None):
+                 cmr_solver=None, shared_probe=None, shared_variant=""):
         if not math.isfinite(request_timeout_s) or not 1 <= request_timeout_s <= 60:
             raise ValueError('request_timeout_s must lie in [1,60]')
         if not math.isfinite(cache_ttl_s) or cache_ttl_s <= 0:
@@ -123,7 +123,8 @@ class Worker:
         self.clock = clock
         self.lock = threading.Lock()
         self.cache = None
-        self.paired_source, self.pair_information, self.cmr_solver = paired_source, pair_information, cmr_solver
+        self.cmr_solver = cmr_solver
+        self.shared_probe, self.shared_variant = shared_probe, shared_variant
         self.seen_registration_ids = set()
         self.seen_anchor_ids = set()
 
@@ -141,6 +142,70 @@ class Worker:
         values.update(operation=getattr(request,'operation',''), observation_token='', estimate_row_major=[0.]*16)
         return self.response_type(**values)
 
+    def shared_values(self, request, pose_request):
+        context = self.shared_probe
+        if context.mode == 'collect':
+            if request.operation != 'register_pose' or self.shared_variant != 'pcf_compliance':
+                raise ValueError('collection must use PCF without capture')
+            result = self.solver.process(pose_request)
+            pcf = response_values(request, result, self.bridge)
+            started = self.clock()
+            cmr_target, history = self.cmr_solver(pose_request['observations_base_male'], pose_request['prior_base_target'])
+            cmr_seconds = self.clock() - started
+            cmr_target = self.bridge.check_se3(cmr_target, 'shared CMR target')
+            if not history or len(history) > 100:
+                raise ValueError('invalid CMR iteration history')
+            cmr = dict(pcf, estimate_row_major=cmr_target.reshape(16).tolist(),
+                solver_seconds=cmr_seconds, iterations=len(history),
+                solver_version='symmetric_cmr_nearest_group6_single60_v1',
+                final_rank=0, condition_is_finite=False, final_condition=0., final_loss=0.,
+                diagnostics_json=json.dumps(dict(cmr_history=history, runtime_query_K=60,
+                    initial_guesses=1, registration_dof=6, cmr_loss_and_rank_available=False)))
+            prior = dict(pcf, estimate_row_major=pose_request['prior_base_target'].reshape(16).tolist(),
+                solver_seconds=0., iterations=0, registration_dof=0, initial_guesses=0,
+                final_rank=0, condition_is_finite=False, final_condition=0., final_loss=0.,
+                diagnostics_json=json.dumps(dict(registration_executed=False, information_at='visual_prior')))
+            responses = dict(pcf=pcf, cmr=cmr, prior=prior)
+            information = {}
+            for role, values in responses.items():
+                target = np.asarray(values['estimate_row_major']).reshape(4,4)
+                info = self.information_function(pose_request['observations_base_male'], target, 'hardware',
+                    manifold=self.solver.manifold, field=self.solver.fields['single60'])
+                self.validate_information(info, target, request.observation_count)
+                information[role] = info
+            content = context.publish(pose_request['observations_base_male'], pose_request['prior_base_target'],
+                responses, information, request.request_id)
+            role = 'pcf'
+        else:
+            from shared_probe import ROLES
+            role = ROLES[self.shared_variant]
+            expected = {'pcf':'register_pose', 'cmr':'register_cmr', 'prior':'cache_prior'}[role]
+            if request.operation != expected:
+                raise ValueError('shared operation does not match capture role')
+            content = context.matched(pose_request['observations_base_male'], pose_request['prior_base_target'])
+        values = dict(content['responses'][role])
+        diag = json.loads(values['diagnostics_json'])
+        diag.update(context.diagnostics(content), registration_recomputed=context.mode == 'collect',
+            selected_target_source=role, solver_time_source='shared_collection')
+        values.update(request_id=request.request_id, operation=request.operation, run_id=request.run_id,
+            model_id=request.model_id, base_frame_id=request.base_frame_id, diagnostics_json=json.dumps(diag))
+        return values
+
+    @staticmethod
+    def validate_information(result, target, count):
+        if not np.array_equal(np.asarray(result['estimate_B_F']), target):
+            raise ValueError('information evaluated at a different target')
+        matrix = np.asarray(result['information_target6'], float)
+        if matrix.shape != (6,6) or not np.isfinite(matrix).all() or not np.allclose(matrix, matrix.T, atol=1e-10, rtol=0):
+            raise ValueError('invalid information matrix')
+        scale = np.array([.001,.001,.001,*np.deg2rad([1.,1.,1.])])
+        normalized = scale[:,None] * matrix * scale[None,:]
+        if np.linalg.eigvalsh(normalized).min() < -1e-10 * max(1., np.linalg.norm(normalized)):
+            raise ValueError('information matrix is not PSD')
+        support = result['support']
+        if support['observations'] != count or not support['all_observations_retained'] or support['runtime_query_K'] != 60:
+            raise ValueError('information changed observation set or K')
+
     def handle(self, request):
         # Concurrent callbacks are rejected; a new registration invalidates the
         # previous observation cache even if this new registration later fails.
@@ -156,39 +221,14 @@ class Worker:
             if len(self.seen_registration_ids) >= 4096:
                 raise ValueError('request identity capacity reached; restart worker explicitly')
             self.seen_registration_ids.add(request.request_id)
-            paired = request.operation.startswith('paired_')
-            if paired != bool(self.paired_source) or (paired and request.operation != 'paired_' + self.paired_source):
-                raise ValueError('paired operation does not match the explicitly launched experiment')
-            shadow_pcf = None
-            if request.operation == 'register_pose' or paired:
+            if self.shared_probe is not None:
+                values = self.shared_values(request, pose_request)
+                values['processing_seconds'] = self.clock() - started
+            elif request.operation == 'register_cmr':
+                raise ValueError('CMR+RAC requires an explicit shared matrix bundle')
+            elif request.operation == 'register_pose':
                 result = self.solver.process(pose_request)
                 values = response_values(request, result, self.bridge)
-                if paired:
-                    if self.cmr_solver is None or self.pair_information is None:
-                        raise ValueError('paired solver and information cache are required')
-                    shadow_pcf = self.bridge.check_se3(result['estimate_base_target'], 'shadow PCF')
-                    cmr_started = self.clock()
-                    cmr_target, history = self.cmr_solver(pose_request['observations_base_male'], pose_request['prior_base_target'])
-                    cmr_seconds = self.clock() - cmr_started
-                    cmr_target = self.bridge.check_se3(cmr_target, 'paired CMR')
-                    if not history or len(history) > 100:
-                        raise ValueError('invalid audited CMR history')
-                    diagnostics = dict(paired_target_source=self.paired_source, runtime_query_K=60,
-                        same_observations_and_prior=True, initial_guesses=1, registration_dof=6,
-                        pcf_estimate_row_major=shadow_pcf.reshape(16).tolist(),
-                        cmr_estimate_row_major=cmr_target.reshape(16).tolist(),
-                        pcf_solver_seconds=result['solver_seconds'], cmr_solver_seconds=cmr_seconds,
-                        pcf_diagnostics=result['diagnostics'], cmr_history=history,
-                        cmr_loss_and_rank_available=False,
-                        information_policy='first_trial_shadow_pcf_numeric_matrix_shared_with_second_trial')
-                    values['pcf_estimate_row_major'] = shadow_pcf.reshape(16).tolist()
-                    values['diagnostics_json'] = json.dumps(diagnostics, allow_nan=False)
-                    if self.paired_source == 'cmr':
-                        values.update(estimate_row_major=cmr_target.reshape(16).tolist(),
-                            solver_seconds=cmr_seconds, iterations=len(history),
-                            solver_version='symmetric_cmr_nearest_group6_single60_v1',
-                            final_rank=0, condition_is_finite=False, final_condition=0., final_loss=0.)
-                    values['processing_seconds'] = self.clock() - started
             else:
                 _, checked_obs, prior, distinct, tcover, rcover = self.solver.validate_observations(pose_request)
                 # No call to process/solve; cache the shared observations for information at the visual prior.
@@ -210,7 +250,7 @@ class Worker:
             self.cache = dict(registration_request_id=request.request_id, token=token,
                 run_id=request.run_id, model_id=request.model_id,
                 base_frame_id=request.base_frame_id, observations=observations,
-                operation=request.operation,prior=pose_request['prior_base_target'].copy(),shadow_pcf=shadow_pcf,
+                operation=request.operation,prior=pose_request['prior_base_target'].copy(),
                 selected_target=np.array(values['estimate_row_major']).reshape(4,4),
                 chain_started=started, created=self.clock())
             values['observation_token'] = token
@@ -253,18 +293,18 @@ class Worker:
                 raise ValueError('RAC-only information target must equal the unchanged visual prior')
             self.seen_anchor_ids.add(request.request_id)
             information_target = target
-            paired = cache['operation'].startswith('paired_')
-            if paired:
+            if self.shared_probe is not None:
+                from shared_probe import ROLES
+                content = self.shared_probe.matched(cache['observations'], cache['prior'])
                 if not np.allclose(target, cache['selected_target'], atol=1e-12, rtol=0):
-                    raise ValueError('paired applied target differs from selected estimator output')
-                information_target = self.bridge.check_se3(np.asarray(request.pcf_target_row_major, float).reshape(4,4), 'shadow PCF applied target')
-                # Execution clipping is disabled for this diagnostic protocol;
-                # do not permit a caller to move the shared metric to a CMR target.
-                if not np.allclose(information_target, cache['shadow_pcf'], atol=1e-12, rtol=0):
-                    raise ValueError('paired information target must equal the raw shadow PCF estimate')
-            result = self.information_function(cache['observations'], information_target, 'hardware',
-                manifold=self.solver.manifold, field=self.solver.fields['single60'])
-            if not np.array_equal(result['estimate_B_F'], information_target):
+                    raise ValueError('shared capture must use the frozen raw target without clipping')
+                result = content['information'][ROLES[self.shared_variant]]
+                information_target = np.asarray(result['estimate_B_F'])
+                result = dict(result, diagnostic_scaled_singular_values=np.asarray(result['diagnostic_scaled_singular_values']))
+            else:
+                result = self.information_function(cache['observations'], information_target, 'hardware',
+                    manifold=self.solver.manifold, field=self.solver.fields['single60'])
+            if not np.array_equal(np.asarray(result['estimate_B_F']), information_target):
                 raise ValueError('information evaluated at a different applied target')
             I = np.asarray(result['information_target6'], float)
             if I.shape != (6,6) or not np.isfinite(I).all() or not np.allclose(I,I.T,atol=1e-10,rtol=0):
@@ -280,23 +320,14 @@ class Worker:
             if self.clock() - cache['chain_started'] > self.request_timeout_s:
                 self.cache = None
                 raise TimeoutError('information completed after full-chain timeout; late result rejected')
-            cache_diagnostics = {}
-            if paired:
-                I, information_target, cache_diagnostics = self.pair_information.bind(
-                    cache['prior'], I, information_target, request.registration_request_id, cache['token'])
-                # Validate reused values with the same physical-coordinate checks.
-                normalized = scale[:,None]*I*scale[None,:]
-                if (not np.isfinite(I).all() or not np.allclose(I,I.T,atol=1e-10,rtol=0)
-                        or np.linalg.eigvalsh(normalized).min() < -1e-10*max(1.,np.linalg.norm(normalized))):
-                    raise ValueError('invalid cached information')
             elapsed = self.clock() - started
             diagnostics = dict(support=support,
                 diagnostic_scaled_rank6=result['diagnostic_scaled_rank6'],
                 diagnostic_scaled_singular_values=result['diagnostic_scaled_singular_values'].tolist(),
-                observed_count=len(cache['observations']), information_at='shared_first_trial_shadow_pcf' if paired else 'exact_applied_target',
-                paired_cache=cache_diagnostics,
-                all_observations_from_registration_cache=not (paired and self.pair_information.mode == 'reuse'),
-                live_information_from_current_observations=True,
+                observed_count=len(cache['observations']), information_at='exact_applied_target',
+                all_observations_from_registration_cache=True,
+                live_information_from_current_observations=self.shared_probe is None,
+                shared_probe=self.shared_probe.diagnostics(content) if self.shared_probe else {},
                 cache_age_s=self.clock()-cache['created'],
                 full_chain_elapsed_s=self.clock()-cache['chain_started'],
                 request_timeout_s=self.request_timeout_s, cache_ttl_s=self.cache_ttl_s,
@@ -310,7 +341,7 @@ class Worker:
                 base_frame_id=request.base_frame_id, success=True, error='',
                 applied_target_row_major=target.reshape(16,order='C').tolist(),
                 information_target_row_major=information_target.reshape(16,order='C').tolist(),
-                information_source='paired_first_shadow_pcf' if paired else 'applied_target',
+                information_source='applied_target',
                 information_target6_row_major=I.reshape(36,order='C').tolist(),
                 information_coordinates=INFORMATION_COORDINATES, information_units=INFORMATION_UNITS,
                 observations=len(cache['observations']), processing_seconds=elapsed,
@@ -356,24 +387,29 @@ def main():
     if not runtime_csv:
         runtime_csv = rospy.get_param('/space_assembly/config/experiment/online_contact_manifold/common/manifold_path')
     match = bridge.verify_runtime_manifold_csv(Path(runtime_csv),solver.manifold)
-    paired_source = rospy.get_param('~paired_target_source', '')
-    pair_information = cmr_solver = None
-    if paired_source:
-        if paired_source not in {'cmr','pcf'}:
-            raise ValueError('invalid paired target source')
-        from paired_capture import PairInformation
+    shared_mode = rospy.get_param('~shared_probe_mode', '')
+    shared_probe = None
+    cmr_solver = None
+    shared_variant = rospy.get_param('~experiment_variant', '')
+    if shared_mode:
+        if shared_mode not in {'collect','reuse'}:
+            raise ValueError('invalid shared matrix probe mode')
+        from shared_probe import SharedProbe
         from symmetric_cmr import SymmetricCMR
         active = {name: rospy.get_param('/space_assembly/config/' + name) for name in ('experiment','control','robot')}
         active['controller_identity'] = {name: rospy.get_param('/space_assembly_controller/' + name)
             for name in ('type','algorithm','joint_hold_only')}
-        pair_information = PairInformation(rospy.get_param('~pair_cache'), rospy.get_param('~pair_cache_mode'),
-            rospy.get_param('~pair_id'), active, json.loads((backend_root/'model_manifest.json').read_text()))
-        cmr_solver = SymmetricCMR(solver.manifold)
+        shared_probe = SharedProbe(rospy.get_param('~shared_probe_path'), shared_mode,
+            rospy.get_param('~shared_block_id'), rospy.get_param('~bias_id'), base_frame,
+            active, json.loads((backend_root/'model_manifest.json').read_text()))
+        if shared_mode == 'collect':
+            cmr_solver = SymmetricCMR(solver.manifold)
     worker = Worker(bridge,solver,RegisterContactFieldResponse,base_frame,
         anchor_response_type=EvaluateCaptureAnchorResponse,
         information_function=information.extract_information,
         request_timeout_s=float(rospy.get_param('~request_timeout_s',30.)),cache_ttl_s=60.,
-        paired_source=paired_source,pair_information=pair_information,cmr_solver=cmr_solver)
+        cmr_solver=cmr_solver,
+        shared_probe=shared_probe, shared_variant=shared_variant)
     rospy.loginfo('contact_field_k60 model preflight: %d exact model positions; max difference=%g',
         match['points'],match['maximum_matrix_difference'])
     service = rospy.Service(service_name,RegisterContactField,worker.handle)

@@ -22,7 +22,7 @@ space_assembly_bringup -> 集成以上全部包
 - `space_assembly_control`：位置导纳、直接力矩阻抗、参数校验、共享轨迹邮箱和 Franka 运动学。
 - `space_assembly_sensor`：FT 采样、标定和补偿后的 contact wrench。
 - `space_assembly_runtime`：Cartesian planner、命令发送、记录、回位和负载设置。
-- `space_assembly_estimation`：离线流形 KDTree、SE(3) 配准和在线任务状态机。
+- `space_assembly_estimation`：PCF/CMR 配准服务、RAC 参考修正和在线任务状态机。
 - `space_assembly_bringup`：4 个 YAML 和 7 个 launch 入口。
 
 `space_assembly_control` 不依赖 runtime。planner、CSV 记录和 libfranka 维护工具不会进入控制器依赖链。
@@ -88,10 +88,7 @@ transform_base_compliant_attachment
 未收到轨迹、轨迹取消或不保持末点的轨迹结束后，当前实际 attachment 位姿会成为
 新的静态 reference。
 
-benchmark 由两段笛卡尔五次轨迹组成：当前 attachment 位姿到世界 +z 高位
-预接近点，以及预接近点到估计目标。两段都作为普通
-`ReferenceTrajectory.points`，统一经过导纳、DLS 和关节参考积分。
-在阻抗 A/B 模式下，相同轨迹改由直接力矩阻抗跟踪。
+正式实验由在线任务节点调度，planner 生成预接近、探索和复位轨迹；捕获阶段通过在线参考接口下发目标。五种方法共用捕获时序和轴向控制，PCF/CMR 改变估计目标，RAC 进一步调整横向与姿态参考。
 
 离线接触流形使用独立的物理接口坐标：
 
@@ -119,50 +116,15 @@ $$
 {}^{\mathrm A}_{\mathrm M}T
 $$
 
-定义固定 female frame。两个 `spiral_collection_*` profile 在 female/male frame
-中规划后换算为 attachment 轨迹；`experiment_recorder` 则从实际 attachment FK
-恢复 $^{\mathrm F}_{\mathrm M}T$，保证 CSV 与仿真采集程序规范化后的离线输出
-使用同一坐标语义。离线与在线probe都先执行2 s居中接触建立，再从`z=-3 mm`
-开始“浅层展开、深层收缩”的两阶段探索，并共用1--5 N有效样本区间。离线正式episode
-与三个在线CMR变体均以8+12 s完成两阶段。阶段深度、半径和姿态振幅均通过
-五次曲线连续变化。安装平移外参为空时，
-仅这两条正式采集路径fail closed。
+定义固定 female frame。离线轨迹在接口坐标中规划，再转换到 attachment；记录器从实际 attachment FK 恢复 $^{\mathrm F}_{\mathrm M}T$。位姿和 wrench 的转换共用安装外参，离线采集命令为 `run_offline_collection.sh`。
 
-在线任务只加载一个 $^{\mathrm F}_{\mathrm M}T$ 流形，并去除文件内的精确重复位姿。
-初值直接复用benchmark所选bias set换算后的female目标系右乘偏差；
-`target_matrix`用于解耦主矩阵，`camera_conjugated`用于相机系误差验证，两者不合并统计。
-配准保留六维 `raw_delta`，
-但应用修正时固定令插入轴`applied_delta.z=0`。三个CMR变体共用同一20 s probe轨迹
-与完整观察窗口。Hard-NN CMR按六维覆盖固定选择60点并执行单最近邻均值更新；
-NR-CMR与NR-CMR+WGC均对观测做位姿阈值去重，并将全部有效点送入同一NR-CMR求解器。
-在线观察从2 s接触建立段结束时开始；短时断触仅暂停取样，恢复接触后继续累计。
-窗口结束时数据集不达标才终止本轮，不提前配准或延长probe。
+在线目标来自同一个视觉先验：`target_matrix` 直接指定目标局部偏差，`camera_conjugated` 将唯一相机偏差经外参换算。两类结果分别统计。PCF 和 Symmetric CMR 使用六自由度、单初值、K60；完整采用原始估计，RAC 的累计修正限制独立生效。
 
-`nr_cmr_wgc`单次修正后，估计节点从当前实际male位姿连续生成参考male位姿。
-attachment原点的补偿wrench先精确变换到实际male中心，再由当前实际male变换到
-参考male：
+目标矩阵每轮按 B00–B12 分组：Compliance 直接捕获；之后采集一段 20 秒探索，计算 PCF 和 CMR 目标，再供 PCF+Compliance、RAC-only、CMR+RAC、PCF+RAC 复用。后四方法不重复探索。RAC-only 使用先验，两个 PCF 分支使用相同 PCF 目标；RAC 信息矩阵由同一观测分别在各自采用的目标处构建。共享文件绑定工况、模型和活动配置，不能跨组复用。
 
-```text
-wrench_A -> wrench_M -> wrench_Mr
-```
+矩阵每次执行先抬升卸载，再返回共同先验上方 30 mm 的预对接位姿。捕获从最终下降开始计时：名义运动 5 秒，接触时提前进入调整，最晚 5 秒启动调整；18 秒冻结参考，再保持 2 秒。探索准备阶段不计入捕获评价。
 
-三个CMR变体的最终10 s先以名义轨迹捕获接触；轴向压缩力连续达到阈值后冻结名义z，
-再使用 $F_z$ 生成有界轴向参考，并从捕获力渐进过渡到设定接触力；
-`nr_cmr_wgc`再使用 $F_x,F_y,N_x,N_y,N_z$ 生成有界横向/姿态body rate。参考male
-通过固定安装外参换回在线attachment参考，并发布到
-`/space_assembly/estimation/contact_manifold_reference`。
-
-导纳模式收到新generation时只清零一次导纳状态。在线最终阶段的wrench由外层参考
-统一消费，内层导纳动态屏蔽全部wrench通道；DLS和关节位置积分保持不变。阻抗模式
-直接跟踪同一在线pose/twist参考，不使用内层wrench。两种模式均在消息间隔内按body
-twist外推，超过100 ms则保持最近参考。
-
-所有在线probe在首次接触后从当前位姿连续起步，不重复预接近和接近。
-`hard_nn_cmr`与`nr_cmr`在单次配准后发布只含轴向力保持的活动在线参考。
-`nr_cmr_wgc`使用与`nr_cmr`相同的观测预处理、配准和轴向力保持，只额外开放
-横向与姿态wrench引导。
-
-配准后的目标构型仍定义为：
+配准后的目标通过固定外参换回 attachment：
 
 $$
 {}^{\mathrm B}_{\mathrm A}T_{goal}
@@ -172,8 +134,9 @@ $$
 ({}^{\mathrm A}_{\mathrm M}T)^{-1}.
 $$
 
-`nr_cmr_wgc`由在线参考消息接入1 kHz控制器；其余两个CMR变体发布普通插入轨迹。
-ROS回调、配准和wrench参考生成均位于非实时路径。
+捕获阶段，轴向进给单独处理；RAC 接收统一坐标及作用原点的接触 wrench，生成受约束的横向/姿态参考修正。任务节点发布 `/space_assembly/estimation/contact_manifold_reference`，内层导纳不重复注入外层已经消费的 wrench。配准服务、任务调度和参考修正位于非实时路径，1 kHz 控制器负责跟踪。
+
+具体入口、续跑方法见 [README](../README.md#experiment)。各次实际参数以配置快照和任务记录为准。
 
 ## 实时边界
 

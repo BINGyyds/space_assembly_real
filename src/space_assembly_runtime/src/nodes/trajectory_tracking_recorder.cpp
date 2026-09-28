@@ -316,6 +316,7 @@ private:
       finished = phase == "hold" && hold_sample_time_ >= 0.0 &&
           sample_time >= hold_sample_time_ + 2.0 - 1e-9 &&
           (now - hold_started_).toSec() >= 2.0;
+      if (phase == "prepared") finished = true;  // collection completed safely; no capture/hold score
       if (phase == "failed" || (now - session_started_).toSec() >= 600.0) {
         finished = true;
         successful = false;

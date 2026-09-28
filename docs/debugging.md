@@ -87,69 +87,22 @@ tools/send_trajectory_command.sh trajectory:=circle_test \
   run_id:=circle_test
 ```
 
-论文 benchmark 使用 `experiment.yaml/trajectory/profiles/benchmark`。该 profile 只配置
-预接近距离和两段笛卡尔轨迹时长，不再重复手写绝对 waypoint。`target_matrix`中的
-B00--B12直接在示教female目标系定义，并按
-`T_base_female_est = T_base_female_taught * T_female_bias`右乘施加；
-`camera_conjugated`先在相机系中左乘观测误差，再换算为等价的female局部偏差。
-planner再由同一male安装外参反推attachment控制目标，因此benchmark、在线探索和
-估计节点严格共用同一个有偏female目标。`command_offset_base`只叠加到下发目标，不修改供记录和绘图使用的
-`aligned_attachment_pose`。planner 再生成控制目标世界 +z 上方 0.10 m 的
-预接近点。当前 TCP 到预接近点、预接近点到控制目标均使用
-笛卡尔五次时间律，并通过导纳+DLS执行：
+正式实验使用 [README](../README.md#experiment) 中的 `run_test.sh` 三类入口；单次调试使用 `run_experiment.sh`。这些入口同时启动记录器，不要再单独启动轨迹记录。矩阵采用五方法共享探索；相机和倍率测试分别采用四方法和两方法。
+
+实验中止时先检查本次目录的任务事件、配置快照和 `online_contact_points_metadata.yaml`：
+
+- 探索数据不足或覆盖不足会停止本轮，不提前配准、不延长探索窗口。RAC-only 保留先验，但仍需要同一段有效观测来构建信息矩阵。
+- 共享探索以 `prepared` 结束，属于正常准备完成，不是捕获成功或失败。共享目标、观测和信息矩阵保存在 `probes/`。
+- 矩阵捕获复用已保存的观测，不重复探索。配置、标定或共享文件与原计划不一致时会拒绝继续；不要手改文件绕过检查。
+- 捕获从共同预对接位姿开始下降时计时，18 秒冻结参考，保持 2 秒；提前接触会提前开始调整，不重置总时长。评价使用实际保持窗口。
+- `registration_completed` 不能代替任务完成判据。Compliance 和 RAC-only 不执行位姿配准；是否满足对接精度需根据保持阶段误差判断。
+- 更新服务定义后出现类型或字段不匹配时，重新 `catkin build`，加载 `devel/setup.bash` 并重启节点；不能混用新源码与旧生成服务。
+
+矩阵中断后使用原目录续跑，已完成捕获不重复：
 
 ```bash
-tools/record_trajectory_tracking.sh run_id:=benchmark_target_matrix_B03 \
-  experiment_variant:=benchmark bias_set:=target_matrix bias_id:=B03
-tools/send_trajectory_command.sh trajectory:=benchmark \
-  bias_set:=target_matrix bias_id:=B03 run_id:=benchmark_target_matrix_B03
+tools/run_test.sh test:=matrix resume_dir:=/home/developer/catkin_ws/output/test/本次_shared_matrix
 ```
-
-命令入口可省略bias配置并使用`target_matrix/B00`，正式CMR入口则要求显式指定
-`bias_set`和`bias_id`。未知bias、在非benchmark profile上传入偏差或未批准的
-对准位姿时，planner均拒绝生成轨迹。对比不同bias时
-应从同一初始 TCP 位姿发送命令。
-
-在线接触流形实验显式选择误差集合：
-
-```bash
-tools/start_contact_manifold_task.sh experiment_variant:=symmetric_cmr bias_set:=target_matrix bias_id:=B11
-tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr bias_set:=target_matrix bias_id:=B11
-tools/start_contact_manifold_task.sh experiment_variant:=wgra_only bias_set:=target_matrix bias_id:=B11
-tools/start_contact_manifold_task.sh experiment_variant:=nr_cmr_wgc bias_set:=camera_conjugated bias_id:=B11
-```
-
-脚本同时启动轨迹记录器，整轮只创建一个
-`<experiment_variant>_<bias_set>_<Bxx>`目录；不要再
-单独运行 `record_trajectory_tracking.sh`。所有变体的接近段直接复用 benchmark
-profile。CMR有效观测只取窗口内唯一源帧和1--5 N接触力范围；位姿去重后
-少于100点或覆盖不足时，节点输出`phase=failed`。
-
-CMR在线probe以估计female为原点，先用2 s进入`z=-3 mm`浅接触，再执行
-浅层展开、深层收缩的两阶段探索；观察窗口从接触建立段结束时开始，短时断触
-只暂停取样。所有CMR变体均使用
-`online_contact_probe`完成20 s探索，窗口结束时必须满足最小样本数及5 mm/2 deg
-覆盖要求，不会提前配准。WGRA-only则使用`online_contact_capture`只做轴向下降，
-收到去抖后的有效接触后立即进入`wrench_guide`，不执行探索或配准。
-
-三个CMR变体在配准后的10 s均激活在线参考。接触前轴向力积分关闭；attachment轴向
-压缩力达到`0.8 N`并持续50 ms后冻结名义z，再从捕获瞬间的实测力用2 s渐进建立
-`Fz=-2.0 N`，并继续闭环保持至少5 s。轴向速度、偏移和总力均有限幅；10 s内未捕获接触则安全失败。
-`symmetric_cmr`与`nr_cmr`只使用这一轴向力保持，`wgra_only`和
-`nr_cmr_wgc`再叠加由
-`Fx/Fy/Nx/Ny/Nz`生成的有界参考偏移。三者的
-配准z修正仍固定为0；在线参考激活后，外层统一消费wrench，内层导纳不再重复注入。
-CSV中的
-`registration_completed`用于判断配准是否成功，不能用只表示在线参考的`active`替代。
-WGRA-only没有配准，因此该字段按设计保持0；其矩阵实验以进入`hold`且建立最终
-接触作为完成依据，配准输入CSV也按设计只有表头。
-
-对`target_matrix`，估计节点日志中的`initial_female_error`对应配置的female局部
-六维初值误差：B01--B04为纯`+-6 mm`横向平移，B05--B10为纯`+-1.5 deg`
-单轴旋转，B11/B12为`[+-3, -+3] mm`与
-`[+-0.5, -+0.5, +-1] deg`混合偏差。`camera_conjugated`中的同名Bxx不是这些
-解耦误差，必须按日志中的实际female初值误差统计。在线xy修正限幅保持12 mm。
-`raw_delta` 保留完整配准结果，`applied_delta` 的 z 分量固定为0。
 
 ## 5. FT 传感器
 

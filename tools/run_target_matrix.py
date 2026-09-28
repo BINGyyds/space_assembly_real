@@ -34,10 +34,12 @@ VALID_VARIANTS = {
     "pcf_compliance",
     "rac_only",
     "pcf_rac",
+    "cmr_rac",
 }
 BIAS_IDS = [f"B{index:02d}" for index in range(13)]
 NONTERMINAL_PHASES = {
     "waiting",
+    "reset_retract",
     "approach",
     "contact_probe",
     "explore",
@@ -46,7 +48,7 @@ NONTERMINAL_PHASES = {
     "direct_insert",
     "wrench_guide",
 }
-TERMINAL_PHASES = {"hold", "failed"}
+TERMINAL_PHASES = {"hold", "failed", "prepared"}
 DEFAULT_OUTPUT_ROOT = Path("/home/developer/catkin_ws/output/test")
 WORKSPACE = Path("/home/developer/catkin_ws")
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
@@ -120,7 +122,7 @@ def parse_arguments(arguments):
     if variant not in VALID_VARIANTS and variant != "all":
         raise ValueError(
             "experiment_variant 必须是 compliance、"
-            "pcf_compliance、rac_only、pcf_rac 或 all"
+            "pcf_compliance、rac_only、cmr_rac（共享矩阵）或 pcf_rac / all"
         )
     if values["start_bias"] not in BIAS_IDS or values["end_bias"] not in BIAS_IDS:
         raise ValueError("start_bias/end_bias 只允许 B00--B12")
@@ -130,7 +132,7 @@ def parse_arguments(arguments):
         raise ValueError("start_bias 不能晚于 end_bias")
 
     field = variant != "compliance"
-    controller = "registration_anchor" if variant in {"rac_only","pcf_rac"} else "none"
+    controller = "registration_anchor" if variant in {"rac_only","cmr_rac","pcf_rac"} else "none"
     research_arguments = []
     if field:
         research_arguments += ["contact_field_python:=" + values["contact_field_python"]]
@@ -506,6 +508,7 @@ def validate_run_files(run_directory, variant, options=None):
     header_only_allowed = (
         {"online_spiral_contact_data.csv", "registration_used_observations.csv"}
         if variant == "compliance"
+        else {"online_spiral_contact_data.csv"} if options and options.get("shared_probe_mode") == "reuse"
         else set()
     )
     problems = sorted(
@@ -523,11 +526,11 @@ def validate_run_files(run_directory, variant, options=None):
             problems.append("online_contact_points_metadata.yaml(wrong_capture_protocol_rebuild_required)")
     if options and options.get("contact_field_k60"):
         md = read_flat_yaml(run_directory / "online_contact_points_metadata.yaml")
-        expected_backend = ("symmetric_cmr_nearest_group6_single60" if options.get("paired_target_source") == "cmr"
+        expected_backend = ("symmetric_cmr_nearest_group6_single60" if variant == "cmr_rac"
             else "none_prior_information_k60" if variant == "rac_only" else "contact_field_k60")
         if md.get("registration_backend") != expected_backend:
             problems.append("online_contact_points_metadata.yaml(wrong_registration_backend)")
-        if md.get("capture_controller") != options["capture_controller"] and variant in {"rac_only", "pcf_rac"}:
+        if md.get("capture_controller") != options["capture_controller"] and variant in {"rac_only", "cmr_rac", "pcf_rac"}:
             problems.append("online_contact_points_metadata.yaml(wrong_capture_controller)")
         if options["capture_controller"] == "registration_anchor":
             if md.get("capture_anchor_model") != "registration_shaped_damping_v1":
@@ -552,25 +555,20 @@ def validate_run_files(run_directory, variant, options=None):
                 problems.append("online_contact_points_metadata.yaml(missing_damping_matrix)")
             if str(md.get("capture_anchor_bound")).lower() != "true":
                 problems.append("online_contact_points_metadata.yaml(anchor_not_bound)")
-    if options and options.get("paired_target_source"):
-        md = read_flat_yaml(run_directory / "online_contact_points_metadata.yaml")
-        source = options["paired_target_source"]
-        if md.get("paired_target_source") != source or md.get("capture_information_source") != "paired_first_shadow_pcf":
-            problems.append("paired_target_source_or_information_provenance")
-        expected_solver = "symmetric_cmr_nearest_group6_single60_v1" if source == "cmr" else "pcf_se3_single60_v1"
-        if md.get("registration_solver_version") != expected_solver:
-            problems.append("paired_solver_version")
-        try:
-            diag = json.loads(md["registration_diagnostics_json"])
-            anchor = json.loads(md["capture_anchor_diagnostics_json"])["paired_cache"]
-            if (diag["paired_target_source"] != source or not diag["same_observations_and_prior"]
-                    or len(diag["cmr_estimate_row_major"]) != 16 or len(diag["pcf_estimate_row_major"]) != 16
-                    or anchor["pair_id"] != options["pair_id"]
-                    or anchor["cache_path"] != options["pair_cache"]
-                    or not anchor["shared_numeric_information"]):
-                problems.append("paired_registration_diagnostics")
-        except (KeyError, TypeError, ValueError):
-            problems.append("paired_missing_diagnostics")
+    if options and options.get('shared_probe_mode'):
+        md = read_flat_yaml(run_directory / 'online_contact_points_metadata.yaml')
+        if any(md.get(key) != options[key] for key in ('shared_probe_mode','shared_probe_path','shared_block_id')):
+            problems.append('shared_probe_metadata_mismatch')
+        if options['shared_probe_mode'] != 'direct':
+            try:
+                diag = json.loads(md['registration_diagnostics_json'])
+                if (diag['shared_block_id'] != options['shared_block_id']
+                        or diag['shared_probe_path'] != options['shared_probe_path']
+                        or not diag['shared_observations']
+                        or diag['registration_recomputed'] != (options['shared_probe_mode'] == 'collect')):
+                    problems.append('shared_solver_provenance_mismatch')
+            except (KeyError, TypeError, ValueError):
+                problems.append('missing_shared_solver_provenance')
     if problems:
         return problems
 
@@ -593,6 +591,13 @@ def validate_run_files(run_directory, variant, options=None):
             problems.append("task_events.csv(rac_only_performed_registration)")
         if any(row.get("task_phase") == "failed" for row in events):
             problems.append("task_events.csv(task_entered_failed)")
+        if options and options.get('shared_probe_mode') == 'collect':
+            if not any(r.get('task_phase') == 'prepared' for r in events) or any(
+                    r.get('task_phase') in {'contact_probe','direct_insert','wrench_guide','hold'} for r in events):
+                problems.append('collection_only_must_finish_prepared_without_capture')
+            return problems
+        if options and options.get('shared_probe_mode') == 'reuse' and any(r.get('task_phase') == 'explore' for r in events):
+            problems.append('shared_capture_must_not_explore')
         hold_events = [
             row for row in events
             if row.get("task_phase") == "hold"
@@ -1084,7 +1089,8 @@ def estimated_duration(batches, config):
     total = 0.0
     for batch_index, options in enumerate(batches):
         method = options['variant']
-        exploring = method != 'compliance'
+        mode = options.get('shared_probe_mode','')
+        exploring = method != 'compliance' and mode != 'reuse'
         spiral = profiles[common['exploration_profile']]['spiral']
         final_probe = profiles[common['contact_probe_profile']]['spiral']
         seconds = float(initial) + common['approach_settle_duration'] + start_delay
@@ -1103,12 +1109,19 @@ def estimated_duration(batches, config):
             seconds += spiral['settle_duration']
         # The final motion and any early-contact adjustment share the configured execution budget.
         # post_terminal_duration covers the 2s hold; do not count hold twice.
-        seconds += common['capture_execution_duration'] + options['post_terminal_duration']
+        if mode != 'collect':
+            seconds += common['capture_execution_duration'] + options['post_terminal_duration']
+        else:
+            seconds += options['post_terminal_duration']
+        if mode:
+            seconds += spiral['retract_duration'] + spiral['settle_duration'] + start_delay
+        if mode == 'reuse':
+            seconds += spiral['recenter_duration'] + spiral['settle_duration'] + start_delay
         count = len(options['bias_ids'])
         total += seconds * count + options['inter_trial_delay'] * (count - 1)
         if batch_index + 1 < len(batches):
             total += options['inter_trial_delay']
-        by_method[method] = seconds
+        by_method["shared_probe" if mode == "collect" else method] = seconds
     return total, by_method
 
 
@@ -1130,6 +1143,10 @@ def print_estimated_duration(batches, config=None):
 
 
 def main():
+    supplied = dict(a.split(':=',1) for a in sys.argv[1:] if ':=' in a)
+    if supplied.get('test','matrix') == 'matrix' and (supplied.get('experiment_variant','all') == 'all' or 'resume_dir' in supplied):
+        import run_shared_matrix
+        return run_shared_matrix.main(sys.argv[1:])
     try:
         batches = expand_batches(sys.argv[1:])
         options = batches[0]
@@ -1217,6 +1234,8 @@ def main():
 def run_batch(options, interrupted):
     batch = create_batch_directory(options)
     options["batch_directory"] = str(batch)
+    if options.get('batch_created_callback'):
+        options['batch_created_callback'](str(batch))
     runs_root = batch / "runs"
     manifest_path = batch / "manifest.csv"
     manifest_fields = [
@@ -1250,8 +1269,8 @@ def run_batch(options, interrupted):
 
 
 def continuation_command(options, bias_id):
-    if options.get('paired_target_source'):
-        return shlex.join(['tools/run_target_pair.sh', 'resume_dir:=' + str(options['pair_suite_root'])])
+    if options.get('shared_suite_root'):
+        return shlex.join(['tools/run_test.sh', 'test:=matrix', 'resume_dir:=' + str(options['shared_suite_root'])])
     args = list(options.get('resume_arguments', [f"test:={options['scenario']}", f"rounds:={options['rounds']}"]))
     args += [f"resume_round:={options['round']}", f"resume_method:={options['variant']}"]
     if options['scenario']=='matrix':
@@ -1302,7 +1321,8 @@ def run_trials(options, interrupted, batch, runs_root, manifest_path,
                         break
                     if snapshot["terminal_phase"]:
                         terminal_phase = snapshot["terminal_phase"]
-                        status = "completed" if terminal_phase == "hold" else "failed"
+                        expected_terminal = "prepared" if options.get("shared_probe_mode") == "collect" else "hold"
+                        status = "completed" if terminal_phase == expected_terminal else "failed"
                         if terminal_phase == "failed":
                             publish_cancel()
                         hold_deadline = time.monotonic() + options["post_terminal_duration"]
@@ -1395,7 +1415,8 @@ def run_trials(options, interrupted, batch, runs_root, manifest_path,
             stream.flush()
             os.fsync(stream.fileno())
         try:
-            write_summary(batch, manifest_rows)
+            if options.get("shared_probe_mode") != "collect":
+                write_summary(batch, manifest_rows)
         except Exception as error:
             detail = f"实验数据汇总失败：{error}"
             write_batch_status(batch, "stopped", manifest_rows, detail)
@@ -1420,7 +1441,10 @@ def run_trials(options, interrupted, batch, runs_root, manifest_path,
             time.sleep(options["inter_trial_delay"])
 
     write_batch_status(batch, "completed", manifest_rows, "全部工况完成")
-    print(f"全部工况完成。批次汇总：{batch / 'matrix_summary.csv'}")
+    if options.get('shared_probe_mode') == 'collect':
+        print(f"共享探索完成。冻结数据：{options['shared_probe_path']}")
+    else:
+        print(f"全部工况完成。批次汇总：{batch / 'matrix_summary.csv'}")
     return 0
 
 

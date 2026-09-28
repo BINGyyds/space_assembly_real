@@ -20,7 +20,7 @@ struct AnchorPayload {
 // No robot state, taught target, logging path, or command publisher is accepted.
 template<class Request, class Response>
 AnchorPayload validateAnchorResponse(const Request &request, const Response &response,
-                                     std::size_t observation_count, bool paired = false) {
+                                     std::size_t observation_count) {
   if (!response.success) throw std::runtime_error("capture anchor rejected: " + response.error);
   if (request.observation_token.empty() || request.registration_request_id.empty() ||
       request.request_id != request.registration_request_id + "/anchor" ||
@@ -39,7 +39,7 @@ AnchorPayload validateAnchorResponse(const Request &request, const Response &res
       response.information_target6_row_major.size() != 36U) {
     throw std::runtime_error("capture anchor coordinates/units/diagnostics mismatch");
   }
-  if (response.information_source != (paired ? "paired_first_shadow_pcf" : "applied_target") ||
+  if (response.information_source != "applied_target" ||
       response.information_target_row_major.size() != 16U) {
     throw std::runtime_error("capture information provenance mismatch");
   }
@@ -52,7 +52,7 @@ AnchorPayload validateAnchorResponse(const Request &request, const Response &res
     }
     out.applied_target(i/4U,i%4U)=response.applied_target_row_major[i];
     if (!std::isfinite(response.information_target_row_major[i]) ||
-        (!paired && response.information_target_row_major[i] != request.applied_target_row_major[i])) {
+        response.information_target_row_major[i] != request.applied_target_row_major[i]) {
       throw std::runtime_error("capture information evaluation target mismatch");
     }
     out.information_target(i/4U,i%4U)=response.information_target_row_major[i];

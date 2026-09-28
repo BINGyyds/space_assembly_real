@@ -75,18 +75,20 @@ def main():
                 (register._response_class, 'solver_version'),
                 (register._response_class, 'registration_dof'),
                 (register._response_class, 'initial_guesses'),
-                (register._response_class, 'pcf_estimate_row_major'),
                 (anchor._request_class, 'registration_request_id'),
                 (anchor._request_class, 'observation_token'),
                 (anchor._request_class, 'applied_target_row_major'),
                 (anchor._response_class, 'information_target6_row_major'),
-                (anchor._request_class, 'pcf_target_row_major'),
                 (anchor._response_class, 'information_target_row_major'),
                 (anchor._response_class, 'information_source'),
             ]
             for message, field in required:
                 if field not in message.__slots__:
                     raise RuntimeError('Generated service schema is stale: ' + message.__name__ + '.' + field)
+            for message, field in ((register._response_class, 'pcf_estimate_row_major'),
+                                   (anchor._request_class, 'pcf_target_row_major')):
+                if field in message.__slots__:
+                    raise RuntimeError('Retired service fields remain; rebuild the catkin workspace and source devel/setup.bash')
             record('ros_imports', True, skipped=False, rospy=str(Path(rospy.__file__).resolve()),
                    generated_services=str(Path(srv.__file__).resolve()),
                    master_contacted=False, node_initialized=False)

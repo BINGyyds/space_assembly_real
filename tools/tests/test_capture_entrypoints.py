@@ -8,6 +8,16 @@ class EntryTests(unittest.TestCase):
     def setUp(self):
         self.env_patch=patch.dict(os.environ,{"CONTACT_FIELD_PYTHON":"/opt/contact_field_env/bin/python"})
         self.env_patch.start();self.addCleanup(self.env_patch.stop)
+    def test_retired_pair_options_rejected_before_launch(self):
+        for arg in ['paired_target_source:=cmr', 'pair_cache:=/tmp/unused.json',
+                    'pair_cache_mode:=create', 'pair_id:=unused']:
+            with self.subTest(arg=arg):
+                result = subprocess.run(['bash', str(TREE/'tools/run_experiment.sh'),
+                    'experiment_variant:=pcf_rac', 'bias_set:=target_matrix',
+                    'bias_id:=B07', arg], text=True, capture_output=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('不支持或由正式变体自动确定的参数', result.stderr)
+
     def test_loaded_protocol_rejects_old_camera_or_gains(self):
         import copy,yaml
         expected=yaml.safe_load((TREE/'src/space_assembly_bringup/config/experiment.yaml').read_text())

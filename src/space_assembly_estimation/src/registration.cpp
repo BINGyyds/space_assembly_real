@@ -416,8 +416,13 @@ correctionFromRegistration(const Eigen::Matrix4d &current_transform_base_female,
                                        result.estimated_transform_base_female);
   // Do not truncate the estimated target; RAC has independent capture bounds.
   result.applied_delta = correction_options.alpha * result.raw_delta;
-  result.corrected_transform_base_female =
-      current_transform_base_female * lie::expTransform(result.applied_delta);
+  if (correction_options.alpha == 1.0) {
+    // Preserve the frozen target exactly; avoid an unnecessary Log/Exp round trip.
+    result.corrected_transform_base_female = result.estimated_transform_base_female;
+  } else {
+    result.corrected_transform_base_female =
+        current_transform_base_female * lie::expTransform(result.applied_delta);
+  }
   return result;
 }
 

@@ -16,6 +16,8 @@
 #include <utility>
 #include <vector>
 
+#include <boost/property_tree/json_parser.hpp>
+#include <boost/property_tree/ptree.hpp>
 #include <Eigen/Core>
 #include <franka_msgs/FrankaState.h>
 #include <ros/ros.h>
@@ -59,6 +61,7 @@ enum class ExperimentVariant {
   kSymmetricCmr,
   kPcfCompliance,
   kRacOnly,
+  kCmrRac,
   kPcfRac
 };
 enum class PostRegistrationPolicy { kDirectInsert, kWrenchGuided };
@@ -77,11 +80,12 @@ ExperimentVariant parseExperimentVariant(const std::string &name) {
   if (name == "rac_only") {
     return ExperimentVariant::kRacOnly;
   }
+  if (name == "cmr_rac") return ExperimentVariant::kCmrRac;
   if (name == "pcf_rac") {
     return ExperimentVariant::kPcfRac;
   }
   throw std::runtime_error(
-      "experiment_variant must be compliance, pcf_compliance, rac_only, or "
+      "experiment_variant must be compliance, pcf_compliance, rac_only, cmr_rac, or "
       "pcf_rac");
 }
 
@@ -97,6 +101,8 @@ std::string experimentVariantName(ExperimentVariant variant) {
     return "rac_only";
   case ExperimentVariant::kPcfRac:
     return "pcf_rac";
+  case ExperimentVariant::kCmrRac:
+    return "cmr_rac";
   }
   throw std::runtime_error("unknown contact manifold experiment variant");
 }
@@ -110,7 +116,7 @@ RegistrationBackend registrationBackendFor(ExperimentVariant variant) {
 
 constexpr PostRegistrationPolicy
 postRegistrationPolicyFor(ExperimentVariant variant) {
-  return (variant == ExperimentVariant::kRacOnly ||
+  return (variant == ExperimentVariant::kRacOnly || variant == ExperimentVariant::kCmrRac ||
           variant == ExperimentVariant::kPcfRac)
              ? PostRegistrationPolicy::kWrenchGuided
              : PostRegistrationPolicy::kDirectInsert;
@@ -165,7 +171,8 @@ std::string registrationBackendName(RegistrationBackend backend) {
 std::string registrationBackendLabel(ExperimentVariant variant,
                                      RegistrationBackend backend) {
   return variant == ExperimentVariant::kRacOnly ? "none_prior_information_k60" :
-      (bypassesExplorationAndRegistration(variant) ? "none" : registrationBackendName(backend));
+      (variant == ExperimentVariant::kCmrRac ? "symmetric_cmr_nearest_group6_single60" :
+       bypassesExplorationAndRegistration(variant) ? "none" : registrationBackendName(backend));
 }
 
 bool isLocalNormalBackend(RegistrationBackend backend) {
@@ -178,7 +185,7 @@ struct TaskConfig {
       PostRegistrationPolicy::kWrenchGuided;
   RegistrationBackend registration_backend = RegistrationBackend::kContactFieldK60;
   bool contact_field_k60 = true;
-  std::string paired_target_source;
+  std::string shared_probe_mode, shared_probe_path, shared_block_id;
   std::string capture_controller = "registration_anchor";
   std::string contact_field_model_id;
   std::string contact_field_run_id;
@@ -250,24 +257,31 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
     throw std::runtime_error("private parameter experiment_variant is missing");
   }
   config.experiment_variant = parseExperimentVariant(experiment_variant_name);
-  private_node.param<std::string>("paired_target_source", config.paired_target_source, "");
-  if (!config.paired_target_source.empty() &&
-      (config.experiment_variant != ExperimentVariant::kPcfRac ||
-       (config.paired_target_source != "cmr" && config.paired_target_source != "pcf"))) {
-    throw std::runtime_error("paired target source requires pcf_rac flow and cmr/pcf source");
+  private_node.param<std::string>("shared_probe_mode", config.shared_probe_mode, "");
+  private_node.param<std::string>("shared_probe_path", config.shared_probe_path, "");
+  private_node.param<std::string>("shared_block_id", config.shared_block_id, "");
+  if (!config.shared_probe_mode.empty()) {
+    if (config.shared_block_id.empty() ||
+        config.shared_probe_path.empty() || config.shared_probe_path.front() != '/' ||
+        (config.shared_probe_mode != "collect" && config.shared_probe_mode != "reuse" && config.shared_probe_mode != "direct") ||
+        (config.shared_probe_mode == "collect" && config.experiment_variant != ExperimentVariant::kPcfCompliance) ||
+        ((config.shared_probe_mode == "direct") != (config.experiment_variant == ExperimentVariant::kCompliance)))
+      throw std::runtime_error("invalid shared target-matrix stage/role/bundle identity");
   }
+  if (config.experiment_variant == ExperimentVariant::kCmrRac && config.shared_probe_mode != "reuse")
+    throw std::runtime_error("CMR+RAC requires a frozen shared matrix probe");
   config.registration_backend =
       registrationBackendFor(config.experiment_variant);
   config.post_registration_policy =
       postRegistrationPolicyFor(config.experiment_variant);
-  // Algorithm identity is determined by the four-system role, never independent switches.
+  // Algorithm identity is determined by the experiment role, never independent switches.
   const bool expected_field = config.experiment_variant != ExperimentVariant::kCompliance;
   const std::string expected_controller = usesWrenchGuidance(config.post_registration_policy)
       ? "registration_anchor" : "none";
   private_node.param("contact_field_k60", config.contact_field_k60, expected_field);
   private_node.param<std::string>("capture_controller", config.capture_controller, expected_controller);
   if (config.contact_field_k60 != expected_field || config.capture_controller != expected_controller) {
-    throw std::runtime_error("algorithm switches do not match the declared four-system role");
+    throw std::runtime_error("algorithm switches do not match the declared experiment role");
   }
   if (config.contact_field_k60) {
     if (bypassesExplorationAndRegistration(config.experiment_variant)) {
@@ -522,8 +536,8 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
                     minimum_rotation_coverage_degrees);
   common_node.param("correction_alpha", config.correction.alpha,
                     config.correction.alpha);
-  if (!config.paired_target_source.empty() && config.correction.alpha != 1.0) {
-    throw std::runtime_error("paired target experiment requires the unchanged alpha=1 execution policy");
+  if (!config.shared_probe_mode.empty() && config.correction.alpha != 1.0) {
+    throw std::runtime_error("shared matrix requires the unchanged alpha=1 execution policy");
   }
   common_node.param("insertion_z", config.insertion_z, config.insertion_z);
   final_contact_node.param("target_force_z_attachment",
@@ -830,10 +844,9 @@ void fieldSetPoseArrays(const estimation::TransformVector &observations,
 estimation::RegistrationResult fieldValidateResponse(
     const estimation::RegisterContactField::Request &request,
     const estimation::RegisterContactField::Response &response) {
-  const bool paired = request.operation == "paired_cmr" || request.operation == "paired_pcf";
-  const bool cmr = request.operation == "paired_cmr";
+  const bool cmr = request.operation == "register_cmr";
   const bool solves = request.operation != "cache_prior";
-  if ((request.operation != "register_pose" && request.operation != "cache_prior" && !paired) ||
+  if ((request.operation != "register_pose" && request.operation != "cache_prior" && !cmr) ||
       response.request_id != request.request_id || response.run_id != request.run_id ||
       response.model_id != request.model_id || response.operation != request.operation ||
       response.base_frame_id != request.base_frame_id) {
@@ -921,6 +934,9 @@ public:
       : node_handle_(std::move(node_handle)),
         private_node_handle_(std::move(private_node_handle)) {
     loadParameters();
+    if (!config_.shared_probe_mode.empty() && bias_set_ != "target_matrix")
+      throw std::runtime_error("shared exploration is only defined for target_matrix");
+    if (config_.shared_probe_mode == "reuse") loadSharedObservations();
     if (!bypassesExplorationAndRegistration(config_.experiment_variant)) {
       manifold_ = std::make_unique<estimation::ContactManifold>(
           estimation::ContactManifold::loadCsv(config_.manifold_path));
@@ -1004,6 +1020,8 @@ private:
   enum class Phase {
     kWaiting,
     kApproach,
+    kResetRetract,
+    kPrepared,
     kContactProbe,
     kExplore,
     kRegister,
@@ -1117,12 +1135,17 @@ private:
                       << message->data);
     }
     recording_output_directory_ = message->data;
-    if (phase_ == Phase::kHold || phase_ == Phase::kFailed) {
+    if (phase_ == Phase::kHold || phase_ == Phase::kFailed || phase_ == Phase::kPrepared) {
       writeOnlineContactDatasets("recording_directory_available");
     }
   }
 
   void taskTimerCallback(const ros::WallTimerEvent &) {
+    if (phase_ == Phase::kPrepared) { publishInactiveReference(); return; }
+    if (phase_ == Phase::kResetRetract) {
+      if (preCapturePoseReady()) startApproach();
+      return;
+    }
     if (phase_ == Phase::kHold) {
       // Preserve the same reference through the evaluation window. The inner
       // position controller otherwise expires the last message after 0.5 s.
@@ -1135,7 +1158,18 @@ private:
       if (!has_state_ || command_publisher_.getNumSubscribers() == 0U) {
         return;
       }
-      startApproach();
+      if (!config_.shared_probe_mode.empty()) {
+        if ((ros::WallTime::now() - latest_state_wall_time_).toSec() > kMaxFreshStateAge) return;
+        // Unload vertically at the current lateral pose/attitude before recentering.
+        capture_approach_frame_ = transform_base_female_;
+        Eigen::Matrix4d local = capture_approach_frame_.inverse() *
+            latest_transform_base_attachment_ * docking_interface_.transform_attachment_male;
+        local(2,3) = std::max(local(2,3), config_.preapproach_z);
+        commandPreCapturePose(capture_approach_frame_ * local,
+            config_.recovery_retract_duration, "shared_matrix_reset_retract");
+        setPhase(Phase::kResetRetract);
+        publishInactiveReference();
+      } else startApproach();
       return;
     }
     if (phase_ == Phase::kApproach) {
@@ -1168,7 +1202,12 @@ private:
       return;
     }
     if (phase_ == Phase::kPreCaptureAlign) {
-      if (preCapturePoseReady()) startContactProbe();
+      if (preCapturePoseReady()) {
+        if (config_.shared_probe_mode == "collect") {
+          setPhase(Phase::kPrepared);
+          publishInactiveReference();
+        } else startContactProbe();
+      }
       return;
     }
     if (phase_ == Phase::kRegister) {
@@ -1314,6 +1353,10 @@ private:
       recovery_pose_reached_since_ = ros::WallTime{};
       setPhase(Phase::kPreCaptureAlign);
       publishInactiveReference();
+    } else if (config_.shared_probe_mode == "reuse") {
+      resetRunData();
+      observations_ = shared_observations_;
+      startRegistration();  // consumes frozen solver outputs, never explores or solves again
     } else {
       ROS_INFO_STREAM(
           "contact_manifold_task: preapproach pose settled, "
@@ -1568,8 +1611,34 @@ private:
            metrics.rotation_coverage >= config_.minimum_rotation_coverage;
   }
 
+  void loadSharedObservations() {
+    boost::property_tree::ptree tree;
+    boost::property_tree::read_json(config_.shared_probe_path, tree);
+    const auto &content = tree.get_child("content");
+    if (content.get<std::string>("identity.schema") != "shared_target_matrix_probe_v1" ||
+        content.get<std::string>("identity.block_id") != config_.shared_block_id ||
+        content.get<std::string>("identity.bias_id") != bias_id_ ||
+        content.get<std::string>("identity.base_frame") != robot_profile_.base_frame_id)
+      throw std::runtime_error("shared probe block/bias/frame mismatch");
+    const auto read_matrix = [](const boost::property_tree::ptree &values) {
+      if (values.size() != 16U) throw std::runtime_error("shared probe matrix must have 16 values");
+      boost::array<double,16> array{};
+      std::size_t index = 0;
+      for (const auto &value : values) array[index++] = value.second.get_value<double>();
+      return fieldMatrixFromRowMajor(array);
+    };
+    const Eigen::Matrix4d prior = read_matrix(content.get_child("prior_row_major"));
+    if ((prior - transform_base_female_).cwiseAbs().maxCoeff() > 1e-12)
+      throw std::runtime_error("shared probe visual prior differs from this trial");
+    for (const auto &entry : content.get_child("observations_row_major"))
+      shared_observations_.push_back(read_matrix(entry.second));
+    if (shared_observations_.size() < config_.minimum_registration_observations || shared_observations_.size() > 10000U)
+      throw std::runtime_error("invalid shared observation count");
+  }
+
   void startRegistration() {
-    if (!has_first_contact_pose_ || !has_state_ ||
+    const bool reuse = config_.shared_probe_mode == "reuse";
+    if ((!reuse && !has_first_contact_pose_) || !has_state_ ||
         (ros::WallTime::now() - latest_state_wall_time_).toSec() > kMaxFreshStateAge) {
       ROS_ERROR("contact_manifold_task: missing first-contact pose or fresh state; recovery/capture cancelled");
       setPhase(Phase::kFailed);
@@ -1578,14 +1647,21 @@ private:
     }
     // Lift without changing lateral pose or attitude while the estimate is
     // computed. Only after unloading do we align above the adopted target.
-    Eigen::Matrix4d lift_local = capture_approach_frame_.inverse() *
-        latest_transform_base_attachment_ * docking_interface_.transform_attachment_male;
-    lift_local(2, 3) = std::max(config_.preapproach_z, lift_local(2, 3) + 0.005);
-    commandPreCapturePose(capture_approach_frame_ * lift_local,
-                          config_.recovery_retract_duration, "contact_manifold_retract");
+    if (reuse) {
+      recovery_base_male_ = estimation::commonPreCapturePose(capture_approach_frame_, config_.preapproach_z);
+      recovery_transition_earliest_time_ = ros::WallTime::now();
+      recovery_deadline_ = recovery_transition_earliest_time_ + ros::WallDuration(config_.approach_timeout_margin);
+      recovery_pose_reached_since_ = ros::WallTime{};
+    } else {
+      Eigen::Matrix4d lift_local = capture_approach_frame_.inverse() *
+          latest_transform_base_attachment_ * docking_interface_.transform_attachment_male;
+      lift_local(2, 3) = std::max(config_.preapproach_z, lift_local(2, 3) + 0.005);
+      commandPreCapturePose(capture_approach_frame_ * lift_local,
+                            config_.recovery_retract_duration, "contact_manifold_retract");
+    }
     // 两种配准方法使用完全相同的力门控、位姿变化去重和全部有效点；
     // 对比只改变配准目标，不再保留旧基线的60点覆盖采样差异。
-    processed_observations_ = estimation::filterObservationsByPoseChange(
+    processed_observations_ = reuse ? shared_observations_ : estimation::filterObservationsByPoseChange(
         observations_, config_.dedup_translation, config_.dedup_rotation);
     registration_metrics_ = observationSetMetrics(processed_observations_);
     unique_observation_count_ = registration_metrics_.unique_count;
@@ -1640,7 +1716,7 @@ private:
         request.model_id = kContactFieldModelId;
         request.operation = appliesRegistrationCorrection(config_.experiment_variant)
             ? "register_pose" : "cache_prior";
-        if (!config_.paired_target_source.empty()) request.operation = "paired_" + config_.paired_target_source;
+        if (config_.experiment_variant == ExperimentVariant::kCmrRac) request.operation = "register_cmr";
         request.coordinate_convention = "base_T_male__base_T_target";
         request.target_definition = "taught_female_with_aligned_male_identity";
         request.units = "m_rad";
@@ -1692,15 +1768,12 @@ private:
                 for (std::size_t i = 0; i < 16U; ++i) {
                   ar.applied_target_row_major[i] =
                       timed.correction.corrected_transform_base_female(i / 4U, i % 4U);
-                  ar.pcf_target_row_major[i] = service.request.operation.compare(0, 7, "paired_") == 0
-                      ? service.response.pcf_estimate_row_major[i] : ar.applied_target_row_major[i];
                 }
                 if (!anchor_client.call(anchor_service)) {
                   throw std::runtime_error("capture anchor ROS service transport failed");
                 }
                 timed.capture_anchor = capture_research::validateAnchorResponse(
-                    ar, anchor_service.response, service.request.observation_count,
-                    service.request.operation.compare(0, 7, "paired_") == 0);
+                    ar, anchor_service.response, service.request.observation_count);
                 timed.anchor_binding = capture_research::bindCaptureAnchor(
                     timed.capture_anchor.information_target6, anchor_goal, anchor_mobility);
                 timed.has_capture_anchor = true;
@@ -1821,13 +1894,13 @@ private:
 
     const estimation::CorrectionResult &result = registration_result_;
     registration_correction_applied_ =
-        appliesRegistrationCorrection(config_.experiment_variant);
+        config_.shared_probe_mode != "collect" && appliesRegistrationCorrection(config_.experiment_variant);
     executed_registration_delta_.setZero();
     if (registration_correction_applied_) {
       transform_base_female_ = result.corrected_transform_base_female;
       executed_registration_delta_ = result.applied_delta;
     }
-    registration_completed_ = appliesRegistrationCorrection(config_.experiment_variant);
+    registration_completed_ = registration_correction_applied_;
 
     ROS_INFO_STREAM(
         "contact_manifold_task: registration experiment_variant="
@@ -1983,7 +2056,7 @@ private:
             docking_interface_.transform_attachment_male;
         // Only the force ramp starts here. The common execution clock is unchanged.
       }
-      if (phase_ == Phase::kRegister || phase_ == Phase::kPreCaptureAlign || phase_ == Phase::kContactProbe) {
+      if (phase_ == Phase::kResetRetract || phase_ == Phase::kRegister || phase_ == Phase::kPreCaptureAlign || phase_ == Phase::kContactProbe) {
         if (fresh && precontact_force_norm_ >= config_.final_contact_abort_force_norm) {
           ROS_ERROR("contact_manifold_task: force limit exceeded during capture preparation");
           setPhase(Phase::kFailed);
@@ -2347,6 +2420,10 @@ private:
     switch (phase) {
     case Phase::kWaiting:
       return "waiting";
+    case Phase::kResetRetract:
+      return "reset_retract";
+    case Phase::kPrepared:
+      return "prepared";
     case Phase::kApproach:
       return "approach";
     case Phase::kContactProbe:
@@ -2381,13 +2458,19 @@ private:
     }
     stream << std::setprecision(17);
     stream << "schema_version: 2\n";
+    stream << "shared_probe_mode: " << std::quoted(config_.shared_probe_mode) << '\n';
+    stream << "shared_probe_path: " << std::quoted(config_.shared_probe_path) << '\n';
+    stream << "shared_block_id: " << std::quoted(config_.shared_block_id) << '\n';
+    stream << "observations_reused: " << (config_.shared_probe_mode == "reuse" ? "true" : "false") << '\n';
     stream << "coordinate: lambda_fm\n";
     stream << "csv_columns: legacy_xi_alias_lambda_fm\n";
     stream << "coordinate_convention: taught_alignment_is_identity\n";
     stream << "sample_rule: valid_frame_matched_in_contact_force_gated_"
               "unique_source_and_robot_pose\n";
     stream << "followup_phases: ";
-    if (bypassesExplorationAndRegistration(config_.experiment_variant)) {
+    if (config_.shared_probe_mode == "collect") {
+      stream << "[register, pre_capture_align, prepared]\n";
+    } else if (bypassesExplorationAndRegistration(config_.experiment_variant)) {
       stream << (usesWrenchGuidance(config_.post_registration_policy)
                      ? "[pre_capture_align, contact_probe, wrench_guide, hold]\n"
                      : "[pre_capture_align, contact_probe, direct_insert, hold]\n");
@@ -2421,16 +2504,15 @@ private:
            << postRegistrationPolicyName(config_.post_registration_policy)
            << '\n';
     stream << "registration_backend: "
-           << (config_.paired_target_source == "cmr" ? "symmetric_cmr_nearest_group6_single60" :
+           << ((config_.experiment_variant == ExperimentVariant::kCmrRac) ? "symmetric_cmr_nearest_group6_single60" :
                registrationBackendLabel(config_.experiment_variant, config_.registration_backend))
            << '\n';
-    stream << "paired_target_source: " << (config_.paired_target_source.empty() ? "none" : config_.paired_target_source) << '\n';
     stream << "registration_effective_knn_neighbors: "
            << (bypassesExplorationAndRegistration(config_.experiment_variant) ? 0U :
                config_.contact_field_k60 ? 60U : config_.local_normal_registration.knn_neighbors)
            << '\n';
     if (config_.contact_field_k60) {
-      stream << "registration_method: " << (config_.paired_target_source == "cmr"
+      stream << "registration_method: " << ((config_.experiment_variant == ExperimentVariant::kCmrRac)
           ? "symmetric_cmr_nearest_group6_single60" : "contact_field_k60") << '\n';
       if (registration_result_ready_) {
         const auto& reg = registration_result_.registration;
@@ -2804,7 +2886,7 @@ private:
     message.data = phaseName(phase_);
     phase_publisher_.publish(message);
     ROS_INFO_STREAM("contact_manifold_task: phase=" << message.data);
-    if (phase_ == Phase::kHold || phase_ == Phase::kFailed) {
+    if (phase_ == Phase::kHold || phase_ == Phase::kFailed || phase_ == Phase::kPrepared) {
       if (capture_anchor_log_.is_open()) capture_anchor_log_.flush();
       writeOnlineContactDatasets(message.data);
     }
@@ -2823,6 +2905,7 @@ private:
   space_assembly_common::RobotKinematicsProfile robot_profile_;
   runtime_manifold::DockingInterfaceConfig docking_interface_;
   TaskConfig config_;
+  estimation::TransformVector shared_observations_;
   std::unique_ptr<estimation::ContactManifold> manifold_;
   std::unique_ptr<estimation::WrenchReferenceGenerator>
       wrench_reference_generator_;

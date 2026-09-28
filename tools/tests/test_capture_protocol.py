@@ -156,7 +156,7 @@ class CaptureMetric(unittest.TestCase):
             self.assertAlmostEqual(ep,math.sqrt((.99*.4**2+.01*(.4**2+.2**2)/2+1.*.2**2)/2))
 
     def test_four_variants_only(self):
-        self.assertEqual(matrix.VALID_VARIANTS, {'compliance','pcf_compliance','rac_only','pcf_rac'})
+        self.assertEqual(matrix.VALID_VARIANTS, {'compliance','pcf_compliance','rac_only','cmr_rac','pcf_rac'})
         with self.assertRaises(ValueError):
             matrix.parse_arguments(['experiment_variant:=symmetric_cmr'])
 

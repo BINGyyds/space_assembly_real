@@ -16,7 +16,7 @@ int main(){
     lie::Vector6d delta;delta<<.002,-.001,z,.012,-.008,.01;
     est::RegistrationResult reg;reg.transform_base_female=prior*lie::expTransform(delta);
     const auto out=est::applyRegistrationCorrection(prior,reg,options);
-    require((out.corrected_transform_base_female-reg.transform_base_female).norm()<1e-12,"z estimate lost before execution");
+    require((out.corrected_transform_base_female.array()==reg.transform_base_female.array()).all(),"raw shared target changed by execution");
     require((out.applied_delta-delta).norm()<1e-12,"right coordinate correction mismatch");
     Eigen::Matrix4d base=lie::expTransform(delta*2.);
     reg.transform_base_female=base*reg.transform_base_female;
