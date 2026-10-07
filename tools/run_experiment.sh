@@ -13,7 +13,7 @@ for arg in "$@"; do
     bias_set) case "$value" in target_matrix|camera_conjugated) bias_set="$value";ns=1;;*) exit 2;;esac;;
     bias_id) case "$value" in B0[0-9]|B1[0-2]) ni=1;;*) exit 2;;esac;;
     shared_probe_mode) case "$value" in collect|reuse|direct) ;; *) echo "共享探索阶段无效" >&2;exit 2;;esac;shared_mode="$value";;
-    shared_probe_path|shared_block_id|camera_bias_scale) ;;
+    shared_probe_path|shared_block_id|camera_bias_scale|precomputed_capture_path|precomputed_capture_block) ;;
     contact_field_python|contact_field_backend_root|contact_field_timeout_s|manifold_path|recording_output_root|franka_state_topic|start_contact_detector) ;;
     *) echo "不支持或由正式变体自动确定的参数：$key" >&2;exit 2;;
   esac
@@ -24,7 +24,11 @@ if [[ "$bias_set" == target_matrix ]]; then
 else
   [[ $ni == 0 ]] || { echo "camera_conjugated 只有一个固定 bias，请删除 bias_id" >&2;exit 2; }
 fi
-if [[ -n "${seen[shared_probe_mode]:-}" ]]; then
+if [[ -n "${seen[precomputed_capture_path]:-}" || -n "${seen[precomputed_capture_block]:-}" ]]; then
+  [[ -n "${seen[precomputed_capture_path]:-}" && -n "${seen[precomputed_capture_block]:-}" &&
+     -z "${seen[shared_probe_mode]:-}${seen[shared_probe_path]:-}${seen[shared_block_id]:-}" &&
+     "$bias_set" == target_matrix && ( "$variant" == pcf_rac || "$variant" == cmr_rac ) ]] || exit 2
+elif [[ -n "${seen[shared_probe_mode]:-}" ]]; then
   [[ "$bias_set" == target_matrix ]] || { echo "共享探索仅用于独立的 target_matrix 协议" >&2;exit 2; }
   for required in shared_probe_path shared_block_id; do
     [[ -n "${seen[$required]:-}" ]] || { echo "共享探索缺少 $required" >&2;exit 2; }
@@ -40,7 +44,7 @@ else
   [[ "$variant" != cmr_rac && -z "${seen[shared_probe_path]:-}" && -z "${seen[shared_block_id]:-}" ]] || { echo "CMR+RAC/共享数据须通过矩阵计划运行" >&2;exit 2; }
 fi
 # Explicit command arguments override the one-time container configuration.
-if [[ "$variant" != compliance ]]; then
+if [[ "$variant" != compliance && -z "${seen[precomputed_capture_path]:-}" ]]; then
   if [[ -z "${seen[contact_field_python]:-}" ]]; then
     set -- "$@" "contact_field_python:=${CONTACT_FIELD_PYTHON:-/opt/contact_field_env/bin/python}"
   fi

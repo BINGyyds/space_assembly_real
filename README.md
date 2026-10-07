@@ -181,6 +181,22 @@ tools/run_test.sh test:=camera_scale rounds:=5 resume_round:=3 resume_scale:=1.5
 tools/run_test.sh test:=camera_scale rounds:=5 dry_run:=true
 ```
 
+### 固定配准结果：补跑五轮 PCF+RAC / CMR+RAC
+
+更新代码后，在工控机现有 ROS 容器中运行一次 `catkin build`。仍按上文启动硬件、力传感器和控制栈，在实验终端只需：
+
+```bash
+tools/run_capture_replay.sh
+```
+
+无需参数。固定运行 B00–B12、五轮、两种方法，共 130 次捕获；历史探索轮次按 1、2、3、1、2 复用，两种方法先后顺序跨轮交替。沿用原示教、标定和夹具位置。
+
+配准目标及 RAC 信息已经随仓库提供，来自原 19,843 点加第一轮 B07 的 157 点所得的 **20,000 点未均衡模型**。现场只读取固定结果并执行接近、实时力反馈 RAC 捕获和保持，不探索、不加载流形、不启动配准服务。保留原有现场 `RUN` 确认和停止机制。
+
+结果位于仓库 `output/capture_replay_20000_five_rounds/`，其中 `matrix_summary.csv` 为已完成捕获的汇总，`capture_replay_state.json` 保留进度及所有尝试。中断后运行同一命令自动续跑；已经完成则显示目录并退出。完整记录中的失败对接同样计入结果，不因精度未达标而自动重试。
+
+原始探索记录和旧实验结果不被覆盖。新记录注明历史探索来源；新第 1、4 轮 B07 标记与模型新增点来源重合。这五轮是捕获重复实验，探索输入仍只有三轮。
+
 ### 单次调试与结果绘图
 
 单次实验使用 `run_experiment.sh`，例如：

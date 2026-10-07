@@ -40,6 +40,7 @@
 #include <space_assembly_estimation/RegisterContactField.h>
 #include <space_assembly_estimation/EvaluateCaptureAnchor.h>
 #include <space_assembly_estimation/capture_anchor_binding.h>
+#include <space_assembly_estimation/precomputed_capture.h>
 #include <space_assembly_estimation/capture_anchor_transport.h>
 #include "space_assembly_estimation/wrench_reference.h"
 
@@ -186,6 +187,7 @@ struct TaskConfig {
   RegistrationBackend registration_backend = RegistrationBackend::kContactFieldK60;
   bool contact_field_k60 = true;
   std::string shared_probe_mode, shared_probe_path, shared_block_id;
+  std::string precomputed_capture_path, precomputed_capture_block;
   std::string capture_controller = "registration_anchor";
   std::string contact_field_model_id;
   std::string contact_field_run_id;
@@ -260,6 +262,14 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   private_node.param<std::string>("shared_probe_mode", config.shared_probe_mode, "");
   private_node.param<std::string>("shared_probe_path", config.shared_probe_path, "");
   private_node.param<std::string>("shared_block_id", config.shared_block_id, "");
+  private_node.param<std::string>("precomputed_capture_path", config.precomputed_capture_path, "");
+  private_node.param<std::string>("precomputed_capture_block", config.precomputed_capture_block, "");
+  const bool precomputed = !config.precomputed_capture_path.empty();
+  if (precomputed != !config.precomputed_capture_block.empty() ||
+      (precomputed && (config.precomputed_capture_path.front() != '/' ||
+       !config.shared_probe_mode.empty() ||
+       (config.experiment_variant != ExperimentVariant::kPcfRac && config.experiment_variant != ExperimentVariant::kCmrRac))))
+    throw std::runtime_error("invalid fixed capture path/block/role");
   if (!config.shared_probe_mode.empty()) {
     if (config.shared_block_id.empty() ||
         config.shared_probe_path.empty() || config.shared_probe_path.front() != '/' ||
@@ -268,14 +278,14 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
         ((config.shared_probe_mode == "direct") != (config.experiment_variant == ExperimentVariant::kCompliance)))
       throw std::runtime_error("invalid shared target-matrix stage/role/bundle identity");
   }
-  if (config.experiment_variant == ExperimentVariant::kCmrRac && config.shared_probe_mode != "reuse")
+  if (config.experiment_variant == ExperimentVariant::kCmrRac && config.shared_probe_mode != "reuse" && !precomputed)
     throw std::runtime_error("CMR+RAC requires a frozen shared matrix probe");
   config.registration_backend =
       registrationBackendFor(config.experiment_variant);
   config.post_registration_policy =
       postRegistrationPolicyFor(config.experiment_variant);
   // Algorithm identity is determined by the experiment role, never independent switches.
-  const bool expected_field = config.experiment_variant != ExperimentVariant::kCompliance;
+  const bool expected_field = !precomputed && config.experiment_variant != ExperimentVariant::kCompliance;
   const std::string expected_controller = usesWrenchGuidance(config.post_registration_policy)
       ? "registration_anchor" : "none";
   private_node.param("contact_field_k60", config.contact_field_k60, expected_field);
@@ -299,6 +309,10 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
       throw std::runtime_error("explicit frozen contact field model/run and bounded timeout required");
     }
     config.registration_backend = RegistrationBackend::kContactFieldK60;
+  }
+  if (precomputed) {
+    config.contact_field_model_id = capture_research::kPrecomputedModel;
+    private_node.param<std::string>("contact_field_run_id", config.contact_field_run_id, "");
   }
   if (!private_node.getParam("manifold_path", config.manifold_path) &&
       !common_node.getParam("manifold_path", config.manifold_path)) {
@@ -536,7 +550,7 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
                     minimum_rotation_coverage_degrees);
   common_node.param("correction_alpha", config.correction.alpha,
                     config.correction.alpha);
-  if (!config.shared_probe_mode.empty() && config.correction.alpha != 1.0) {
+  if ((!config.shared_probe_mode.empty() || precomputed) && config.correction.alpha != 1.0) {
     throw std::runtime_error("shared matrix requires the unchanged alpha=1 execution policy");
   }
   common_node.param("insertion_z", config.insertion_z, config.insertion_z);
@@ -937,7 +951,16 @@ public:
     if (!config_.shared_probe_mode.empty() && bias_set_ != "target_matrix")
       throw std::runtime_error("shared exploration is only defined for target_matrix");
     if (config_.shared_probe_mode == "reuse") loadSharedObservations();
-    if (!bypassesExplorationAndRegistration(config_.experiment_variant)) {
+    if (!config_.precomputed_capture_path.empty()) {
+      if (bias_set_ != "target_matrix") throw std::runtime_error("fixed capture requires target_matrix");
+      capture_research::V5 mobility;
+      mobility << config_.wrench_reference.force_velocity_gain, config_.wrench_reference.moment_velocity_gain;
+      precomputed_capture_ = capture_research::loadPrecomputedCapture(
+          config_.precomputed_capture_path, config_.precomputed_capture_block,
+          experimentVariantName(config_.experiment_variant), bias_id_, robot_profile_.base_frame_id,
+          transform_base_female_, malePose(0., 0., config_.insertion_z), mobility);
+    }
+    if (config_.precomputed_capture_path.empty() && !bypassesExplorationAndRegistration(config_.experiment_variant)) {
       manifold_ = std::make_unique<estimation::ContactManifold>(
           estimation::ContactManifold::loadCsv(config_.manifold_path));
     }
@@ -1004,7 +1027,7 @@ public:
                       << config_.manifold_path);
     } else {
       ROS_INFO_STREAM(
-          "contact_manifold_task: Compliance bypasses manifold loading, "
+          "contact_manifold_task: direct capture bypasses manifold loading, "
           "exploration, and registration");
     }
   }
@@ -1158,7 +1181,7 @@ private:
       if (!has_state_ || command_publisher_.getNumSubscribers() == 0U) {
         return;
       }
-      if (!config_.shared_probe_mode.empty()) {
+      if (!config_.shared_probe_mode.empty() || !config_.precomputed_capture_path.empty()) {
         if ((ros::WallTime::now() - latest_state_wall_time_).toSec() > kMaxFreshStateAge) return;
         // Unload vertically at the current lateral pose/attitude before recentering.
         capture_approach_frame_ = transform_base_female_;
@@ -1338,7 +1361,9 @@ private:
         config_.approach_settle_duration) {
       return;
     }
-    if (bypassesExplorationAndRegistration(config_.experiment_variant)) {
+    if (!config_.precomputed_capture_path.empty()) {
+      activatePrecomputedCapture();
+    } else if (bypassesExplorationAndRegistration(config_.experiment_variant)) {
       ROS_INFO_STREAM(
           "contact_manifold_task: preapproach pose settled, "
           "translation_error="
@@ -1452,6 +1477,40 @@ private:
         1.0, "contact_manifold_task: raw observations="
                  << observations_.size() << ", backend="
                  << registrationBackendName(config_.registration_backend));
+  }
+
+  void activatePrecomputedCapture() {
+    resetRunData();
+    const auto &fixed = precomputed_capture_;
+    auto &reg = registration_result_.registration;
+    reg.transform_base_female = fixed.anchor.applied_target;
+    reg.backend = registrationBackendLabel(config_.experiment_variant, config_.registration_backend);
+    reg.solver_version = fixed.solver_version;
+    reg.iterations = fixed.iterations;
+    reg.registration_dof = 6;
+    reg.initial_guesses = 1;
+    reg.quality_observation_count = fixed.observations;
+    registration_prior_base_target_ = fixed.prior;
+    registration_result_.estimated_transform_base_female = fixed.anchor.applied_target;
+    registration_result_.corrected_transform_base_female = fixed.anchor.applied_target;
+    registration_result_.raw_delta = lie::logTransform(fixed.prior.inverse() * fixed.anchor.applied_target);
+    registration_result_.applied_delta = registration_result_.raw_delta;
+    executed_registration_delta_ = registration_result_.applied_delta;
+    transform_base_female_ = fixed.anchor.applied_target;
+    capture_anchor_payload_ = fixed.anchor;
+    capture_anchor_binding_ = fixed.binding;
+    has_capture_anchor_ = true;
+    registration_result_ready_ = registration_completed_ = registration_correction_applied_ = true;
+    contact_field_request_id_ = fixed.anchor.anchor_id;
+    contact_field_status_ = "precomputed";
+    contact_field_diagnostics_json_ = "{\"source\":\"precomputed\",\"registration_recomputed\":false}";
+    // Already at the common prior start. Wait for fresh unloaded state before descent.
+    recovery_base_male_ = estimation::commonPreCapturePose(capture_approach_frame_, config_.preapproach_z);
+    recovery_transition_earliest_time_ = ros::WallTime::now();
+    recovery_deadline_ = recovery_transition_earliest_time_ + ros::WallDuration(config_.approach_timeout_margin);
+    recovery_pose_reached_since_ = ros::WallTime{};
+    setPhase(Phase::kPreCaptureAlign);
+    publishInactiveReference(true);
   }
 
   void resetRunData() {
@@ -2461,7 +2520,16 @@ private:
     stream << "shared_probe_mode: " << std::quoted(config_.shared_probe_mode) << '\n';
     stream << "shared_probe_path: " << std::quoted(config_.shared_probe_path) << '\n';
     stream << "shared_block_id: " << std::quoted(config_.shared_block_id) << '\n';
-    stream << "observations_reused: " << (config_.shared_probe_mode == "reuse" ? "true" : "false") << '\n';
+    stream << "observations_reused: " << ((config_.shared_probe_mode == "reuse" || !config_.precomputed_capture_path.empty()) ? "true" : "false") << '\n';
+    if (!config_.precomputed_capture_path.empty()) {
+      stream << "registration_source: precomputed\n";
+      stream << "precomputed_capture_path: " << std::quoted(config_.precomputed_capture_path) << '\n';
+      stream << "precomputed_capture_block: " << std::quoted(config_.precomputed_capture_block) << '\n';
+      stream << "precomputed_source_content_digest: " << precomputed_capture_.source_digest << '\n';
+      stream << "precomputed_observation_count: " << precomputed_capture_.observations << '\n';
+      stream << "model_training_source_overlap: " << (precomputed_capture_.training_overlap ? "true" : "false") << '\n';
+      stream << "runtime_manifold_loaded: false\nregistration_recomputed: false\n";
+    }
     stream << "coordinate: lambda_fm\n";
     stream << "csv_columns: legacy_xi_alias_lambda_fm\n";
     stream << "coordinate_convention: taught_alignment_is_identity\n";
@@ -2470,7 +2538,7 @@ private:
     stream << "followup_phases: ";
     if (config_.shared_probe_mode == "collect") {
       stream << "[register, pre_capture_align, prepared]\n";
-    } else if (bypassesExplorationAndRegistration(config_.experiment_variant)) {
+    } else if (bypassesExplorationAndRegistration(config_.experiment_variant) || !config_.precomputed_capture_path.empty()) {
       stream << (usesWrenchGuidance(config_.post_registration_policy)
                      ? "[pre_capture_align, contact_probe, wrench_guide, hold]\n"
                      : "[pre_capture_align, contact_probe, direct_insert, hold]\n");
@@ -2509,9 +2577,9 @@ private:
            << '\n';
     stream << "registration_effective_knn_neighbors: "
            << (bypassesExplorationAndRegistration(config_.experiment_variant) ? 0U :
-               config_.contact_field_k60 ? 60U : config_.local_normal_registration.knn_neighbors)
+               (config_.contact_field_k60 || !config_.precomputed_capture_path.empty()) ? 60U : config_.local_normal_registration.knn_neighbors)
            << '\n';
-    if (config_.contact_field_k60) {
+    if (config_.contact_field_k60 || !config_.precomputed_capture_path.empty()) {
       stream << "registration_method: " << ((config_.experiment_variant == ExperimentVariant::kCmrRac)
           ? "symmetric_cmr_nearest_group6_single60" : "contact_field_k60") << '\n';
       if (registration_result_ready_) {
@@ -2602,12 +2670,12 @@ private:
                (config_.experiment_variant == ExperimentVariant::kRacOnly ? "prior_information_only" : "not_run"))
            << '\n';
     stream << "exploration_performed: "
-           << (bypassesExplorationAndRegistration(config_.experiment_variant)
+           << ((bypassesExplorationAndRegistration(config_.experiment_variant) || !config_.precomputed_capture_path.empty())
                    ? "false"
                    : "true")
            << '\n';
     stream << "registration_performed: "
-           << (appliesRegistrationCorrection(config_.experiment_variant) && registration_result_ready_ ? "true" : "false")
+           << (config_.precomputed_capture_path.empty() && appliesRegistrationCorrection(config_.experiment_variant) && registration_result_ready_ ? "true" : "false")
            << '\n';
     stream << "registration_correction_applied: "
            << (registration_correction_applied_ ? "true" : "false") << '\n';
@@ -2662,7 +2730,7 @@ private:
                    : "estimated_female")
            << '\n';
     stream << "observation_duration: "
-           << (bypassesExplorationAndRegistration(config_.experiment_variant)
+           << ((bypassesExplorationAndRegistration(config_.experiment_variant) || !config_.precomputed_capture_path.empty())
                    ? 0.0
                    : config_.observation_duration)
            << '\n';
@@ -2699,7 +2767,7 @@ private:
     stream << "capture_hold_duration: 2\n";
     stream << "capture_evaluation: time_integral_rms_hold_first_2s\n";
     stream << "registration_rotation_limit: right_rotvec_componentwise\n";
-    stream << "registration_executed: " << (appliesRegistrationCorrection(config_.experiment_variant) && registration_result_ready_ ? "true" : "false") << '\n';
+    stream << "registration_executed: " << (config_.precomputed_capture_path.empty() && appliesRegistrationCorrection(config_.experiment_variant) && registration_result_ready_ ? "true" : "false") << '\n';
     stream << "capture_evaluation_window_relative_to_capture: [" << config_.wrench_reference.capture_duration
            << ", " << config_.wrench_reference.capture_duration + 2.0
            << "]\ncapture_evaluation_window_relative_to_hold: [0, 2]\n";
@@ -2930,6 +2998,7 @@ private:
   ros::ServiceClient contact_field_client_;
   ros::ServiceClient capture_anchor_client_;
   bool has_capture_anchor_ = false;
+  capture_research::PrecomputedCapture precomputed_capture_;
   capture_research::AnchorPayload capture_anchor_payload_;
   capture_research::AnchorBinding capture_anchor_binding_;
   std::ofstream capture_anchor_log_;
