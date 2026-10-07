@@ -537,7 +537,13 @@ def validate_run_files(run_directory, variant, options=None):
         md = read_flat_yaml(run_directory / "online_contact_points_metadata.yaml")
         expected_backend = ("symmetric_cmr_nearest_group6_single60" if variant == "cmr_rac"
             else "none_prior_information_k60" if variant == "rac_only" else "contact_field_k60")
-        if md.get("registration_backend") != expected_backend:
+        # Fixed replay does not activate the online worker; older PCF nodes retain
+        # the local_normal backend label. Verify the actual frozen solver below.
+        replay_backend = (options.get('precomputed_capture_path') and variant == 'pcf_rac'
+            and md.get('registration_source') == 'precomputed'
+            and md.get('registration_backend') == 'local_normal'
+            and md.get('registration_method') == expected_backend)
+        if md.get("registration_backend") != expected_backend and not replay_backend:
             problems.append("online_contact_points_metadata.yaml(wrong_registration_backend)")
         if md.get("capture_controller") != options["capture_controller"] and variant in {"rac_only", "cmr_rac", "pcf_rac"}:
             problems.append("online_contact_points_metadata.yaml(wrong_capture_controller)")
@@ -577,6 +583,11 @@ def validate_run_files(run_directory, variant, options=None):
         try:
             fixed = json.loads(Path(options['precomputed_capture_path']).read_text())['records'][options['precomputed_capture_block']]
             target = fixed['methods'][variant]
+            expected_method = ('symmetric_cmr_nearest_group6_single60'
+                               if variant == 'cmr_rac' else 'contact_field_k60')
+            if (md.get('registration_method') != expected_method
+                    or md.get('registration_solver_version') != target['solver_version']):
+                problems.append('precomputed_capture_solver_mismatch')
             for field, expected in (
                 ('registration_raw_estimate_base_target_row_major', target['target_row_major']),
                 ('registration_limited_target_row_major', target['target_row_major']),

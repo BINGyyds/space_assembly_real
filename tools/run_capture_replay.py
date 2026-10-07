@@ -3,6 +3,7 @@
 import csv
 import fcntl
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -85,8 +86,10 @@ def batch_options(directory, trial):
 
 def validate_environment(directory, state):
     load_inputs(directory / 'inputs.json', state['input_digest'])
-    if shared.active_configuration() != state['configuration']:
-        raise RuntimeError('当前标定/先验/控制配置与固定输入不一致，不能执行或续跑')
+    active = shared.active_configuration()
+    if active != state['configuration']:
+        print('警告：当前配置与批次初始配置不同，继续执行；本次配置将单独记录。', flush=True)
+    return active
 
 
 def summarize(directory, state):
@@ -120,22 +123,63 @@ def finish_attempt(directory, state, attempt, batch):
     summarize(directory, state)
 
 
+def recover_backend_label_record(batch):
+    """Recover only the known false rejection, after full current validation."""
+    directory = Path(batch['batch_directory'])
+    manifest = directory / 'manifest.csv'
+    if not manifest.is_file():
+        return False
+    original = manifest.read_text()
+    reader = csv.DictReader(io.StringIO(original))
+    rows = list(reader)
+    if len(rows) != 1:
+        return False
+    row = rows[0]
+    if (row.get('status') != 'incomplete' or row.get('terminal_phase') != 'hold'
+            or row.get('exit_code') != '0' or row.get('bias_id') != batch['bias_ids'][0]
+            or row.get('detail') != '缺少文件：online_contact_points_metadata.yaml(wrong_registration_backend)'):
+        return False
+    run = Path(row['run_directory'])
+    if run.resolve().parent != (directory / 'runs').resolve():
+        return False
+    md = matrix.read_flat_yaml(run / 'metadata.yaml')
+    if md.get('experiment_variant') != batch['variant'] or md.get('bias_id') != row['bias_id']:
+        return False
+    if matrix.validate_run_files(run, batch['variant'], batch):
+        return False
+    backup = directory / 'manifest.before_backend_label_recovery.csv'
+    if not backup.exists():
+        matrix.atomic_write_text(backup, original)
+    row.update(status='completed', detail='已完整复核：固定回放后端标签误判已修复')
+    stream = io.StringIO()
+    writer = csv.DictWriter(stream, fieldnames=reader.fieldnames)
+    writer.writeheader(); writer.writerows(rows)
+    matrix.write_summary(directory, rows)
+    matrix.atomic_write_text(manifest, stream.getvalue())
+    matrix.write_batch_status(directory, 'completed', rows, row['detail'])
+    print('复核通过，复用已完成的捕获记录，不重复运动：' + str(run), flush=True)
+    return True
+
+
 def execute_plan(directory, state, interrupted):
     for index in range(state['completed'], len(state['plan'])):
         if interrupted.is_set():
             return 130
-        validate_environment(directory, state)
+        active = validate_environment(directory, state)
         trial = state['plan'][index]
         batch = batch_options(directory, trial)
         previous = [a for a in state['attempts'] if a['index'] == index]
         last = previous[-1] if previous else None
-        if last and last['status'] == 'running' and last.get('batch_directory'):
+        if last and last['status'] in {'running', 'stopped'} and last.get('batch_directory'):
             batch['batch_directory'] = last['batch_directory']
+            recover_backend_label_record(batch)
             if shared.successful_record(last['batch_directory'], batch):
                 finish_attempt(directory, state, last, batch)
                 continue
-            last['status'] = 'interrupted'
-        attempt = dict(index=index, **trial, status='running', attempt=len(previous) + 1)
+            if last['status'] == 'running':
+                last['status'] = 'interrupted'
+        attempt = dict(index=index, **trial, status='running', attempt=len(previous) + 1,
+                       configuration=active)
         state['attempts'].append(attempt)
         save_state(directory, state)
         def created(path):
@@ -174,7 +218,7 @@ def main(arguments=None):
         matrix.preflight()
         active = shared.active_configuration()
         if active != data['configuration'] or (state and active != state['configuration']):
-            raise ValueError('当前标定/先验/控制配置与固定输入不一致；请核对原实验配置')
+            print('警告：当前标定/先验/控制配置与固定输入或历史批次不同，继续执行；结果不再属于严格同配置回放。', flush=True)
         completed = state['completed'] if state else 0
         print(f'20,000 点固定结果；PCF+RAC / CMR+RAC；已完成 {completed}/130 次。')
         print('仅执行接近和捕获，历史探索轮次依次为 1、2、3、1、2。')

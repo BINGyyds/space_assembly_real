@@ -34,7 +34,7 @@
   <arg name="validated_experiment_variant"
        value="$(eval arg('experiment_variant') if arg('experiment_variant') in ['compliance', 'pcf_compliance', 'rac_only', 'cmr_rac', 'pcf_rac'] else 1 / 0)" />
   <arg name="recording_run_id"
-       value="$(eval arg('validated_experiment_variant') + '_' + arg('validated_bias_set') + ('_' + arg('resolved_bias_id') if arg('resolved_bias_id') else '') + ('_shared_' + arg('shared_probe_mode') if arg('shared_probe_mode') else ''))" />
+       value="$(eval arg('validated_experiment_variant') + '_' + arg('validated_bias_set') + ('_' + arg('resolved_bias_id') if arg('resolved_bias_id') else '') + ('_fixed_capture' if arg('precomputed_capture_path') else ('_shared_' + arg('shared_probe_mode') if arg('shared_probe_mode') else '')))" />
 
   <!-- 接近、在线探索和后续插入阶段写入同一记录目录。 -->
   <include file="$(find space_assembly_bringup)/launch/experiment.launch">
