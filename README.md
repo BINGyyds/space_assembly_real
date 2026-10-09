@@ -160,7 +160,7 @@ tools/start_control_stack.sh admittance_algorithm:=se3
 # `test`: matrix/camera/camera_scale;
 # `rounds` ：1–5;
 
-# 5轮 × 5方法 × B00–B12，共325次捕获；每轮每bias共享一次探索，共65段
+# 5轮 × 5方法 × B01–B12，共300次捕获；每轮每bias共享一次探索，共60段
 tools/run_test.sh test:=matrix rounds:=5
 
 # 5轮 × 4方法 × 唯一camera bias，共20次
@@ -216,3 +216,9 @@ tools/reset_home.sh
 - [末端六维力传感器标定](docs/ft_sensor_calibration.md)
 - [Remote SSH 与 Dev Container](docs/remote_ssh_devcontainer.md)
 - [坐标系与符号约定](docs/notation.md)
+
+## 当前论文数据范围
+
+论文真机主表采用原始 19,843 点离线模型的五个实际采集轮次，统一统计 B01–B12，五种方法每种 60 次。PCF+RAC 为 55/60，CMR+RAC 为 51/60；B07 的 1/5 与 5/5 均保留。Data 仓库保存唯一论文统计与来源，B00 原始记录和已完成的 20,000 点捕获补跑仍保留在原输出目录。后者不进入当前论文主表。
+
+新目标矩阵默认从 B01 开始。需要零偏差调试时可显式给出 `start_bias:=B00`；已有共享批次通过保存的计划续跑，不修改其原始工况。当前改动只调整默认工况和论文统计，不启动硬件。

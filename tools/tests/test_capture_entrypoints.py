@@ -61,7 +61,7 @@ class EntryTests(unittest.TestCase):
     def test_all_matrix_expands_four_independent_protocols(self):
         batches=matrix.expand_batches(['experiment_variant:=all','dry_run:=true'])
         self.assertEqual([o['variant'] for o in batches],list(matrix.VARIANT_ORDER))
-        self.assertEqual(sum(len(o['bias_ids']) for o in batches),52)
+        self.assertEqual(sum(len(o['bias_ids']) for o in batches),48)
         for o in batches:
             single=matrix.parse_arguments(['experiment_variant:='+o['variant'],'dry_run:=true'])
             single["round"]=1
@@ -97,7 +97,7 @@ class EntryTests(unittest.TestCase):
             preflight.assert_not_called();create.assert_not_called()
 
     def test_three_suites_counts_and_no_duplicate_nominal_scale(self):
-        for scenario,count in [('matrix',260),('camera',20),('camera_scale',50)]:
+        for scenario,count in [('matrix',240),('camera',20),('camera_scale',50)]:
             batches=matrix.expand_batches(['test:='+scenario,'rounds:=5','dry_run:=true'])
             self.assertEqual(sum(len(o['bias_ids']) for o in batches),count)
             self.assertEqual({o['round'] for o in batches},{1,2,3,4,5})
@@ -123,7 +123,7 @@ class EntryTests(unittest.TestCase):
     def test_duration_minimum_approach_hold_once_and_all_gaps(self):
         import yaml
         config=yaml.safe_load((TREE/'src/space_assembly_bringup/config/experiment.yaml').read_text())
-        expected={'matrix':260,'camera':20,'camera_scale':50}
+        expected={'matrix':240,'camera':20,'camera_scale':50}
         for scenario,count in expected.items():
             batches=matrix.expand_batches(['test:='+scenario,'rounds:=5'])
             total,by_method=matrix.estimated_duration(batches,config)
@@ -184,8 +184,8 @@ class EntryTests(unittest.TestCase):
         batches=matrix.expand_batches(args)
         self.assertEqual((batches[0]['round'],batches[0]['variant']),(3,'rac_only'))
         self.assertEqual(batches[0]['bias_ids'],matrix.BIAS_IDS[5:])
-        self.assertEqual(sum(len(o['bias_ids']) for o in batches),125)
-        self.assertTrue(all(o['bias_ids']==matrix.BIAS_IDS for o in batches[1:]))
+        self.assertEqual(sum(len(o['bias_ids']) for o in batches),116)
+        self.assertTrue(all(o['bias_ids']==matrix.BIAS_IDS[1:] for o in batches[1:]))
         self.assertEqual((batches[-1]['round'],batches[-1]['variant']),(5,'pcf_rac'))
 
     def test_resume_camera_and_scale_follow_original_order(self):

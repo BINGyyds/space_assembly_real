@@ -28,7 +28,7 @@ def active_configuration():
 
 def parse_arguments(arguments):
     values = dict(test='matrix', experiment_variant='all', rounds='5', seed='20260928',
-        start_bias='B00', end_bias='B12', resume_dir='', dry_run='false', confirm='true',
+        start_bias='B01', end_bias='B12', resume_dir='', dry_run='false', confirm='true',
         trial_timeout='150', post_terminal_duration='2.2', inter_trial_delay='2',
         batch_output_root=str(matrix.DEFAULT_OUTPUT_ROOT),
         contact_field_python=os.environ.get('CONTACT_FIELD_PYTHON', '/opt/contact_field_env/bin/python'),

@@ -122,11 +122,12 @@ class SharedWorkerTests(unittest.TestCase):
 class SchedulerTests(unittest.TestCase):
     def test_plan_counts_pairing_and_balanced_slots(self):
         options=suite.parse_arguments(['rounds:=5']); plan=suite.make_plan(options)
-        self.assertEqual(len(plan),390)
-        self.assertEqual(sum(p['mode']=='collect' for p in plan),65)
-        self.assertEqual(sum(p['mode']!='collect' for p in plan),325)
+        self.assertEqual(len(plan),360)
+        self.assertEqual(sum(p['mode']=='collect' for p in plan),60)
+        self.assertEqual(sum(p['mode']!='collect' for p in plan),300)
+        self.assertNotIn('B00',{p['bias'] for p in plan})
         self.assertEqual(plan,suite.make_plan(options))
-        for case in suite.matrix.BIAS_IDS:
+        for case in suite.matrix.BIAS_IDS[1:]:
             for method in suite.METHODS:
                 positions=[t['slot'] for t in plan if t['bias']==case and t['method']==method and t['mode']=='reuse']
                 self.assertEqual(len(positions),5)
@@ -136,6 +137,13 @@ class SchedulerTests(unittest.TestCase):
             self.assertEqual([t['mode'] for t in block],['direct','collect']+['reuse']*4)
             self.assertEqual(len({t['block_id'] for t in block}),1)
             self.assertEqual({t['method'] for t in block[2:]},set(suite.METHODS))
+
+    def test_explicit_legacy_matrix_keeps_zero_bias_and_original_plan(self):
+        options=suite.parse_arguments(['rounds:=5','start_bias:=B00'])
+        plan=suite.make_plan(options)
+        self.assertEqual(len(plan),390)
+        self.assertEqual(sum(p['mode']!='collect' for p in plan),325)
+        self.assertEqual({p['bias'] for p in plan},set(suite.matrix.BIAS_IDS))
 
     def test_dry_run_no_ros_no_files_and_bad_resume_args_rejected(self):
         with patch.object(suite.matrix,'preflight') as preflight,patch.object(suite,'save_state') as save:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""顺序运行 B00--B12，并把每轮结果归档到同一个批次目录。"""
+"""默认顺序运行论文的 B01--B12（显式 B00 调试及旧批次续跑仍支持），并把每轮结果归档到同一个批次目录。"""
 
 import ast
 import csv
@@ -72,7 +72,7 @@ def parse_arguments(arguments):
         "resume_method": "",
         "resume_bias": "",
         "resume_scale": "",
-        "start_bias": "B00",
+        "start_bias": "B01",
         "end_bias": "B12",
         "trial_timeout": "150",
         "post_terminal_duration": "2.2",
