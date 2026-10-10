@@ -226,8 +226,7 @@ def create_batch_directory(options):
             hashes[source.name] = sha256(source)
 
     manifold = WORKSPACE / "src/space_assembly_estimation/lib/offline_data.csv"
-    manifold_hash = ("not_loaded_precomputed_capture" if options.get("precomputed_capture_path")
-                     else sha256(manifold) if manifold.is_file() else "unavailable")
+    manifold_hash = sha256(manifold) if manifold.is_file() else "unavailable"
     metadata = [
         "schema_version: 1",
         f"created_at: {json.dumps(iso_now())}",
@@ -248,14 +247,6 @@ def create_batch_directory(options):
         f"manifold_sha256: {manifold_hash}",
         "config_sha256:",
     ]
-    if options.get('precomputed_capture_path'):
-        # Keep these scalar fields before the nested config_sha256 mapping.
-        metadata[-1:-1] = [
-            'registration_source: precomputed',
-            'registration_model_id: hardware_b07_add157_20000_unbalanced',
-            'precomputed_capture_block: ' + options['precomputed_capture_block'],
-            'precomputed_input_sha256: ' + sha256(Path(options['precomputed_capture_path'])),
-        ]
     for name, digest in sorted(hashes.items()):
         metadata.append(f"  {name}: {digest}")
     atomic_write_text(batch / "batch_metadata.yaml", "\n".join(metadata) + "\n")
@@ -516,7 +507,7 @@ def validate_run_files(run_directory, variant, options=None):
 
     header_only_allowed = (
         {"online_spiral_contact_data.csv", "registration_used_observations.csv"}
-        if variant == "compliance" or (options and options.get("precomputed_capture_path"))
+        if variant == "compliance"
         else {"online_spiral_contact_data.csv"} if options and options.get("shared_probe_mode") == "reuse"
         else set()
     )
@@ -533,17 +524,11 @@ def validate_run_files(run_directory, variant, options=None):
         md = read_flat_yaml(run_directory / "online_contact_points_metadata.yaml")
         if md.get("capture_protocol") != options["capture_protocol"]:
             problems.append("online_contact_points_metadata.yaml(wrong_capture_protocol_rebuild_required)")
-    if options and (options.get("contact_field_k60") or options.get("precomputed_capture_path")):
+    if options and options.get("contact_field_k60"):
         md = read_flat_yaml(run_directory / "online_contact_points_metadata.yaml")
         expected_backend = ("symmetric_cmr_nearest_group6_single60" if variant == "cmr_rac"
             else "none_prior_information_k60" if variant == "rac_only" else "contact_field_k60")
-        # Fixed replay does not activate the online worker; older PCF nodes retain
-        # the local_normal backend label. Verify the actual frozen solver below.
-        replay_backend = (options.get('precomputed_capture_path') and variant == 'pcf_rac'
-            and md.get('registration_source') == 'precomputed'
-            and md.get('registration_backend') == 'local_normal'
-            and md.get('registration_method') == expected_backend)
-        if md.get("registration_backend") != expected_backend and not replay_backend:
+        if md.get("registration_backend") != expected_backend:
             problems.append("online_contact_points_metadata.yaml(wrong_registration_backend)")
         if md.get("capture_controller") != options["capture_controller"] and variant in {"rac_only", "cmr_rac", "pcf_rac"}:
             problems.append("online_contact_points_metadata.yaml(wrong_capture_controller)")
@@ -570,41 +555,6 @@ def validate_run_files(run_directory, variant, options=None):
                 problems.append("online_contact_points_metadata.yaml(missing_damping_matrix)")
             if str(md.get("capture_anchor_bound")).lower() != "true":
                 problems.append("online_contact_points_metadata.yaml(anchor_not_bound)")
-    if options and options.get('precomputed_capture_path'):
-        md = read_flat_yaml(run_directory / 'online_contact_points_metadata.yaml')
-        if (md.get('registration_source') != 'precomputed'
-                or md.get('precomputed_capture_path') != options['precomputed_capture_path']
-                or md.get('precomputed_capture_block') != options['precomputed_capture_block']
-                or md.get('registration_model_id') != 'hardware_b07_add157_20000_unbalanced'
-                or md.get('exploration_performed') is not False
-                or md.get('registration_executed') is not False
-                or md.get('runtime_manifold_loaded') is not False):
-            problems.append('precomputed_capture_metadata_mismatch')
-        try:
-            fixed = json.loads(Path(options['precomputed_capture_path']).read_text())['records'][options['precomputed_capture_block']]
-            target = fixed['methods'][variant]
-            expected_method = ('symmetric_cmr_nearest_group6_single60'
-                               if variant == 'cmr_rac' else 'contact_field_k60')
-            if (md.get('registration_method') != expected_method
-                    or md.get('registration_solver_version') != target['solver_version']):
-                problems.append('precomputed_capture_solver_mismatch')
-            for field, expected in (
-                ('registration_raw_estimate_base_target_row_major', target['target_row_major']),
-                ('registration_limited_target_row_major', target['target_row_major']),
-                ('capture_anchor_applied_target_row_major', target['target_row_major']),
-                ('capture_anchor_information_target6_row_major', target['information_target6_row_major'])):
-                actual = md[field]
-                if len(actual) != len(expected) or any(
-                        not math.isfinite(float(a)) or abs(float(a) - b) > 1e-12 * max(1., abs(b))
-                        for a, b in zip(actual, expected)):
-                    problems.append('precomputed_capture_target_or_information_mismatch')
-                    break
-            if (md.get('precomputed_source_content_digest') != fixed['source_content_digest']
-                    or md.get('precomputed_observation_count') != fixed['observations']
-                    or md.get('model_training_source_overlap') != fixed['training_overlap']):
-                problems.append('precomputed_capture_source_mismatch')
-        except (OSError, KeyError, TypeError, ValueError):
-            problems.append('precomputed_capture_missing_result_evidence')
     if options and options.get('shared_probe_mode'):
         md = read_flat_yaml(run_directory / 'online_contact_points_metadata.yaml')
         if any(md.get(key) != options[key] for key in ('shared_probe_mode','shared_probe_path','shared_block_id')):
@@ -648,9 +598,6 @@ def validate_run_files(run_directory, variant, options=None):
             return problems
         if options and options.get('shared_probe_mode') == 'reuse' and any(r.get('task_phase') == 'explore' for r in events):
             problems.append('shared_capture_must_not_explore')
-        if options and options.get('precomputed_capture_path') and any(
-                r.get('task_phase') in {'explore', 'register'} for r in events):
-            problems.append('precomputed_capture_must_not_explore_or_register')
         hold_events = [
             row for row in events
             if row.get("task_phase") == "hold"
@@ -869,8 +816,7 @@ def registration_metrics(run_directory):
 def registration_pose_metrics(run_directory, metadata):
     # No truth enters the estimator: this runs only during post-run summarization.
     if not (metadata.get("registration_performed") is True
-            or metadata.get("registration_executed") is True
-            or metadata.get("registration_source") == "precomputed"):
+            or metadata.get("registration_executed") is True):
         return {}
     try:
         truth = interface_metrics.aligned_target(run_directory)
@@ -1143,8 +1089,8 @@ def estimated_duration(batches, config):
     total = 0.0
     for batch_index, options in enumerate(batches):
         method = options['variant']
-        mode = 'precomputed' if options.get('precomputed_capture_path') else options.get('shared_probe_mode','')
-        exploring = method != 'compliance' and mode not in {'reuse', 'precomputed'}
+        mode = options.get('shared_probe_mode','')
+        exploring = method != 'compliance' and mode != 'reuse'
         spiral = profiles[common['exploration_profile']]['spiral']
         final_probe = profiles[common['contact_probe_profile']]['spiral']
         seconds = float(initial) + common['approach_settle_duration'] + start_delay
@@ -1323,8 +1269,6 @@ def run_batch(options, interrupted):
 
 
 def continuation_command(options, bias_id):
-    if options.get('capture_replay'):
-        return 'tools/run_capture_replay.sh'
     if options.get('shared_suite_root'):
         return shlex.join(['tools/run_test.sh', 'test:=matrix', 'resume_dir:=' + str(options['shared_suite_root'])])
     args = list(options.get('resume_arguments', [f"test:={options['scenario']}", f"rounds:={options['rounds']}"]))

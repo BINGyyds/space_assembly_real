@@ -1,18 +1,16 @@
 <launch>
   <arg name="experiment_variant" />
-  <arg name="precomputed_capture_path" default="" />
-  <arg name="precomputed_capture_block" default="" />
   <arg name="shared_probe_mode" default="" />
   <arg name="shared_probe_path" default="" />
   <arg name="shared_block_id" default="" />
   <arg name="manifold_path" default="" />
   <!-- Fixed roles, including CMR+RAC in the shared target-matrix protocol. -->
-  <arg name="contact_field_k60" value="$(eval arg('experiment_variant') != 'compliance' and not arg('precomputed_capture_path'))" />
+  <arg name="contact_field_k60" value="$(eval arg('experiment_variant') != 'compliance')" />
   <arg name="capture_controller" value="$(eval 'registration_anchor' if arg('experiment_variant') in ['rac_only', 'cmr_rac', 'pcf_rac'] else 'none')" />
   <arg name="registration_knn_neighbors" value="$(eval 0 if arg('experiment_variant') == 'compliance' else 60)" />
   <arg name="contact_field_backend_root" default="$(find space_assembly_estimation)/lib/contact_field_runtime" />
   <arg name="contact_field_python" default="$(optenv CONTACT_FIELD_PYTHON /opt/contact_field_env/bin/python)" />
-  <arg name="contact_field_model_id" value="$(eval 'hardware_b07_add157_20000_unbalanced' if arg('precomputed_capture_path') else 'hardware_20260909_wrench_single60_frozen')" />
+  <arg name="contact_field_model_id" value="hardware_20260909_wrench_single60_frozen" />
   <arg name="contact_field_base_frame" default="panda_link0" />
   <arg name="contact_field_service" default="/space_assembly/registration/contact_field_k60" />
   <arg name="contact_field_timeout_s" default="30.0" />
@@ -34,7 +32,7 @@
   <arg name="validated_experiment_variant"
        value="$(eval arg('experiment_variant') if arg('experiment_variant') in ['compliance', 'pcf_compliance', 'rac_only', 'cmr_rac', 'pcf_rac'] else 1 / 0)" />
   <arg name="recording_run_id"
-       value="$(eval arg('validated_experiment_variant') + '_' + arg('validated_bias_set') + ('_' + arg('resolved_bias_id') if arg('resolved_bias_id') else '') + ('_fixed_capture' if arg('precomputed_capture_path') else ('_shared_' + arg('shared_probe_mode') if arg('shared_probe_mode') else '')))" />
+       value="$(eval arg('validated_experiment_variant') + '_' + arg('validated_bias_set') + ('_' + arg('resolved_bias_id') if arg('resolved_bias_id') else '') + ('_shared_' + arg('shared_probe_mode') if arg('shared_probe_mode') else ''))" />
 
   <!-- 接近、在线探索和后续插入阶段写入同一记录目录。 -->
   <include file="$(find space_assembly_bringup)/launch/experiment.launch">
@@ -88,8 +86,6 @@
         clear_params="true"
         output="screen"
         required="true">
-    <param name="precomputed_capture_path" value="$(arg precomputed_capture_path)" />
-    <param name="precomputed_capture_block" value="$(arg precomputed_capture_block)" />
     <param name="shared_probe_mode" value="$(arg shared_probe_mode)" />
     <param name="shared_probe_path" value="$(arg shared_probe_path)" />
     <param name="shared_block_id" value="$(arg shared_block_id)" />

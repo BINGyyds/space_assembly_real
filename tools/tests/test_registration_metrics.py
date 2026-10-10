@@ -20,8 +20,6 @@ class RegistrationMetrics(unittest.TestCase):
             self.assertAlmostEqual(out['registration_raw_rotation_deg'],0.)
             md['registration_performed']=False
             self.assertEqual(matrix.registration_pose_metrics(root,md),{})
-            md['registration_source']='precomputed'
-            self.assertAlmostEqual(matrix.registration_pose_metrics(root,md)['registration_raw_position_mm'],3.)
             md['registration_performed']=True;(root/'loaded_parameters.xml').unlink()
             self.assertEqual(matrix.registration_pose_metrics(root,md),{})
     def test_so3_angle_not_component_sum(self):

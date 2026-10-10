@@ -91,17 +91,7 @@ install(DIRECTORY lib/contact_field_runtime/
   PATTERN "__pycache__" EXCLUDE
 )
 
-install(DIRECTORY lib/precomputed_capture/
-  DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/lib/precomputed_capture
-)
-
 if(CATKIN_ENABLE_TESTING)
-  add_executable(test_precomputed_capture tests/test_precomputed_capture.cpp)
-  target_compile_features(test_precomputed_capture PRIVATE cxx_std_17)
-  target_link_libraries(test_precomputed_capture ${PROJECT_NAME} ${catkin_LIBRARIES})
-  add_test(NAME precomputed_capture COMMAND $<TARGET_FILE:test_precomputed_capture>
-    ${CMAKE_CURRENT_SOURCE_DIR}/lib/precomputed_capture/inputs.json)
-
   add_executable(test_registration_correction tests/test_registration_correction.cpp)
   target_compile_features(test_registration_correction PRIVATE cxx_std_17)
   target_link_libraries(test_registration_correction ${PROJECT_NAME} ${catkin_LIBRARIES})

@@ -181,12 +181,6 @@ tools/run_test.sh test:=camera_scale rounds:=5 resume_round:=3 resume_scale:=1.5
 tools/run_test.sh test:=camera_scale rounds:=5 dry_run:=true
 ```
 
-### 固定配准结果：补跑五轮 PCF+RAC / CMR+RAC
-
-```bash
-tools/run_capture_replay.sh
-```
-
 ### 单次调试与结果绘图
 
 单次实验使用 `run_experiment.sh`，例如：

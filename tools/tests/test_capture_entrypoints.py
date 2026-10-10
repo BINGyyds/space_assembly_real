@@ -8,9 +8,11 @@ class EntryTests(unittest.TestCase):
     def setUp(self):
         self.env_patch=patch.dict(os.environ,{"CONTACT_FIELD_PYTHON":"/opt/contact_field_env/bin/python"})
         self.env_patch.start();self.addCleanup(self.env_patch.stop)
-    def test_retired_pair_options_rejected_before_launch(self):
+    def test_retired_options_rejected_before_launch(self):
         for arg in ['paired_target_source:=cmr', 'pair_cache:=/tmp/unused.json',
-                    'pair_cache_mode:=create', 'pair_id:=unused']:
+                    'pair_cache_mode:=create', 'pair_id:=unused',
+                    'precomputed_capture_path:=/tmp/retired.json',
+                    'precomputed_capture_block:=r01_B07']:
             with self.subTest(arg=arg):
                 result = subprocess.run(['bash', str(TREE/'tools/run_experiment.sh'),
                     'experiment_variant:=pcf_rac', 'bias_set:=target_matrix',
