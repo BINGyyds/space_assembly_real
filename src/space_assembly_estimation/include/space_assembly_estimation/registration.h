@@ -9,16 +9,15 @@
 
 #include <space_assembly_common/geometry.h>
 
-#include "space_assembly_estimation/contact_manifold.h"
-
 namespace space_assembly_estimation {
 
+// Registration itself runs in the frozen contact-field worker
+// (scripts/contact_field_worker.py); this module holds the observation filter
+// and the C++ side of applying its result.
 inline constexpr const char* kPcfSolverVersion = "pcf_se3_single60_v1";
 
 using TransformVector =
     std::vector<Eigen::Matrix4d, Eigen::aligned_allocator<Eigen::Matrix4d>>;
-
-TransformVector deduplicateObservations(const TransformVector &observations);
 
 // 按相邻“已接收样本”的位姿变化去重；任一平移或姿态阈值达到即保留。
 TransformVector
@@ -47,48 +46,6 @@ struct RegistrationResult {
   bool sufficient_quality = true;
 };
 
-struct LocalNormalRegistrationOptions {
-  std::size_t knn_neighbors = 20U;
-  double trim_fraction = 0.10;
-  double huber_delta = 0.10;
-  double damping = 0.005;
-  std::size_t iterations = 20U;
-  double translation_fd_step = 1.0e-5;
-  double rotation_fd_step = 1.0e-4;
-  double max_translation_step = 0.003;
-  double max_rotation_step = 0.017453292519943295;
-  double translation_parameter_scale = 0.002;
-  double rotation_parameter_scale = 0.017453292519943295;
-  double max_eigenvalue_ratio = 0.50;
-  double max_knn_distance = 1.50;
-  std::size_t min_quality_observations = 20U;
-  std::size_t max_lm_trials = 6U;
-  double damping_increase_factor = 10.0;
-  double damping_decrease_factor = 0.3;
-  double svd_relative_cutoff = 1.0e-6;
-  double relative_loss_tolerance = 1.0e-5;
-  double translation_tolerance = 1.0e-6;
-  double rotation_tolerance = 0.00017453292519943296;
-};
-
-// 单初值Symmetric CMR基线：在线侧和参考侧都由局部PCA估计法向，
-// 两侧点到面投影取平均后直接生成六自由度右乘更新。为保证公平比较，
-// 它与RN-CMR共用特征尺度、KNN邻域、步长限幅和收敛阈值，但不使用
-// RN-CMR新增的质量门控、trim、Huber、LM接受规则或SVD方向截断。
-RegistrationResult estimateFemalePoseSymmetricCmr(
-    const TransformVector &observations_base_male,
-    const Eigen::Matrix4d &initial_transform_base_female,
-    const ContactManifold &manifold,
-    const LocalNormalRegistrationOptions &options =
-        LocalNormalRegistrationOptions{});
-
-RegistrationResult estimateFemalePoseLocalNormal(
-    const TransformVector &observations_base_male,
-    const Eigen::Matrix4d &initial_transform_base_female,
-    const ContactManifold &manifold,
-    const LocalNormalRegistrationOptions &options =
-        LocalNormalRegistrationOptions{});
-
 struct CorrectionOptions {
   // Apply the full six-DoF estimate at alpha=1; capture bounds are separate.
   double alpha = 1.0;
@@ -110,20 +67,6 @@ struct CorrectionResult {
 CorrectionResult applyRegistrationCorrection(
     const Eigen::Matrix4d &current_transform_base_female,
     const RegistrationResult &registration,
-    const CorrectionOptions &correction_options);
-
-CorrectionResult correctFemalePoseSymmetricCmr(
-    const TransformVector &observations_base_male,
-    const Eigen::Matrix4d &current_transform_base_female,
-    const ContactManifold &manifold,
-    const LocalNormalRegistrationOptions &registration_options,
-    const CorrectionOptions &correction_options);
-
-CorrectionResult correctFemalePoseLocalNormal(
-    const TransformVector &observations_base_male,
-    const Eigen::Matrix4d &current_transform_base_female,
-    const ContactManifold &manifold,
-    const LocalNormalRegistrationOptions &registration_options,
     const CorrectionOptions &correction_options);
 
 } // namespace space_assembly_estimation

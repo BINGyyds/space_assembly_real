@@ -14,12 +14,6 @@ struct WrenchReferenceConfig {
   Eigen::Vector3d moment_velocity_gain = Eigen::Vector3d::Constant(3.0);
   double force_sign = 1.0;
   double moment_sign = 1.0;
-  space_assembly_common::lie_group::Vector6d wrench_deadzone =
-      space_assembly_common::lie_group::Vector6d::Zero();
-  space_assembly_common::lie_group::Vector6d wrench_limit =
-      (space_assembly_common::lie_group::Vector6d() << 5.0, 5.0, 0.0, 1.0, 1.0,
-       1.0)
-          .finished();
   Eigen::Vector2d max_lateral_speed = Eigen::Vector2d::Constant(0.001);
   Eigen::Vector3d max_angular_speed =
       Eigen::Vector3d::Constant(0.008726646259971648);
@@ -51,14 +45,17 @@ struct WrenchReferenceSample {
   space_assembly_common::lie_group::Vector6d residual_wrench_reference_male =
       space_assembly_common::lie_group::Vector6d::Zero();
   bool motion_finished = false;
-  // Research diagnostics are explicit; legacy WGRA remains the default.
-  std::string correction_backend = "wgra";
+  // "axial_only" for direct insert; "registration_shaped_admittance" for RAC.
+  std::string correction_backend = "axial_only";
   std::string registration_anchor_id;
   bool has_anchor_diagnostics = false;
   double anchor_step_dt = 0.0;
   capture_research::Result anchor_diagnostics;
 };
 
+// Capture reference shared by all roles. Every role runs the axial force loop.
+// Lateral and rotational correction runs only after a registration anchor is
+// bound (RAC); without it the generator follows the nominal approach.
 class WrenchReferenceGenerator {
 public:
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
@@ -83,9 +80,6 @@ public:
   bool initialized() const noexcept { return initialized_; }
 
 private:
-  space_assembly_common::lie_group::Vector6d
-  processWrench(const space_assembly_common::lie_group::Vector6d &wrench) const;
-
   WrenchReferenceConfig config_;
   std::unique_ptr<capture_research::AnchoredStep> research_anchor_;
   std::string research_anchor_id_;

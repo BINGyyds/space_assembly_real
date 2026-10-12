@@ -1,18 +1,18 @@
-# 接触流形任务状态与配准诊断；NR-CMR+WGC还连续发布attachment参考。
+# 接触流形任务状态与配准诊断；捕获阶段（直接插入或RAC）连续发布attachment参考。
 # header.frame_id 是机器人 base frame；active时reference_pose表示 ^B_A_r T。
 std_msgs/Header header
 
 # 兼容旧记录器的字段名；其值为正式实验变体。
 string method
-# 每次由探索切换到WGC时递增。控制器据此只清零一次导纳状态。
+# 每次进入捕获参考时递增。控制器据此只清零一次导纳状态。
 uint32 generation
 bool active
 
 geometry_msgs/Pose reference_pose
 # reference_body_twist 表达在参考 attachment frame。
 geometry_msgs/Twist reference_body_twist
-# 仅用于记录，表达在参考 male frame。WGRA 为限幅、死区后的残余力；
-# registration_anchor 为该算法使用的完整带符号滤波力（旧死区/限幅之前）。
+# 仅用于记录，表达在参考 male frame。直接插入时只有轴向分量（轴向力误差）；
+# RAC（registration_anchor）为该算法使用的完整带符号滤波力。
 geometry_msgs/Wrench residual_wrench_reference_male
 uint64 source_frame_number
 

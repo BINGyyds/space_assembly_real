@@ -50,11 +50,8 @@ add_library(${PROJECT_NAME}
   src/capture_anchor_binding.cpp
 )
 add_executable(contact_manifold_task src/nodes/contact_manifold_task.cpp)
-add_executable(registration_offline_smoke
-  src/tools/registration_offline_smoke.cpp
-)
 
-foreach(target ${PROJECT_NAME} contact_manifold_task registration_offline_smoke)
+foreach(target ${PROJECT_NAME} contact_manifold_task)
   target_compile_features(${target} PRIVATE cxx_std_17)
   add_dependencies(${target} ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
 endforeach()
@@ -66,12 +63,8 @@ target_link_libraries(contact_manifold_task
   ${PROJECT_NAME}
   ${catkin_LIBRARIES}
 )
-target_link_libraries(registration_offline_smoke
-  ${PROJECT_NAME}
-  ${catkin_LIBRARIES}
-)
 
-install(TARGETS ${PROJECT_NAME} contact_manifold_task registration_offline_smoke
+install(TARGETS ${PROJECT_NAME} contact_manifold_task
   ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}

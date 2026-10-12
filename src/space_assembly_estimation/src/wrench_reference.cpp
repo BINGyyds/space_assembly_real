@@ -31,8 +31,6 @@ WrenchReferenceGenerator::WrenchReferenceGenerator(WrenchReferenceConfig config)
       !finiteNonnegative(config_.moment_velocity_gain) ||
       !std::isfinite(config_.force_sign) || config_.force_sign == 0.0 ||
       !std::isfinite(config_.moment_sign) || config_.moment_sign == 0.0 ||
-      !finiteNonnegative(config_.wrench_deadzone) ||
-      !finiteNonnegative(config_.wrench_limit) ||
       !finiteNonnegative(config_.max_lateral_speed) ||
       !finiteNonnegative(config_.max_angular_speed) ||
       !finiteNonnegative(config_.max_lateral_offset) ||
@@ -122,7 +120,7 @@ WrenchReferenceSample WrenchReferenceGenerator::update(
     WrenchReferenceSample held;
     held.transform_base_reference_male = transform_base_female_ * transform_female_reference_male_;
     held.motion_finished = true;
-    held.correction_backend = research_anchor_ ? "registration_shaped_admittance" : "wgra";
+    held.correction_backend = research_anchor_ ? "registration_shaped_admittance" : "axial_only";
     held.registration_anchor_id = research_anchor_id_;
     return held;
   }
@@ -146,9 +144,9 @@ WrenchReferenceSample WrenchReferenceGenerator::update(
     wrench_axial_offset_female_ = 0.0;
   }
 
-  lie::Vector6d residual = wrench_valid ? processWrench(wrench_reference_male)
-                                        : lie::Vector6d::Zero();
-  residual.z() = 0.0;
+  // Only the axial channel is a residual here; lateral and rotational
+  // correction uses the full signed wrench through the registration anchor.
+  lie::Vector6d residual = lie::Vector6d::Zero();
   if (wrench_valid && axial_contact_established_) {
     const double force_blend = quinticBlend(
         axial_contact_elapsed / config_.axial_force_activation_duration);
@@ -163,18 +161,6 @@ WrenchReferenceSample WrenchReferenceGenerator::update(
     residual.z() = std::clamp(deadzoned_axial_error, -config_.axial_force_limit,
                               config_.axial_force_limit);
   }
-  Eigen::Vector2d lateral_velocity_body =
-      config_.force_sign *
-      config_.force_velocity_gain.cwiseProduct(residual.head<2>());
-  lateral_velocity_body =
-      lateral_velocity_body.cwiseMax(-config_.max_lateral_speed)
-          .cwiseMin(config_.max_lateral_speed);
-  Eigen::Vector3d angular_velocity_body =
-      config_.moment_sign *
-      config_.moment_velocity_gain.cwiseProduct(residual.tail<3>());
-  angular_velocity_body =
-      angular_velocity_body.cwiseMax(-config_.max_angular_speed)
-          .cwiseMin(config_.max_angular_speed);
   const double axial_velocity_female =
       std::clamp(-config_.axial_force_velocity_gain * residual.z(),
                  -config_.max_axial_speed, config_.max_axial_speed);
@@ -183,9 +169,6 @@ WrenchReferenceSample WrenchReferenceGenerator::update(
       transform_female_reference_male_;
   const Eigen::Matrix3d previous_rotation =
       transform_female_reference_male_.block<3, 3>(0, 0);
-  const Eigen::Vector3d lateral_velocity_female =
-      previous_rotation * Eigen::Vector3d(lateral_velocity_body.x(),
-                                          lateral_velocity_body.y(), 0.0);
   capture_research::Result anchor_result;
   if (research_anchor_) {
     if (!wrench_valid && wrench_integration_dt > 0.0)
@@ -199,28 +182,12 @@ WrenchReferenceSample WrenchReferenceGenerator::update(
     if (!anchor_result.solver_success)
       throw std::runtime_error("registration-anchored numerical update failed: " + anchor_result.status);
     wrench_lateral_offset_female_ = anchor_result.q_new.head<2>();
-  } else {
-  wrench_lateral_offset_female_ +=
-      wrench_integration_dt * lateral_velocity_female.head<2>();
-  wrench_lateral_offset_female_ =
-      wrench_lateral_offset_female_.cwiseMax(-config_.max_lateral_offset)
-          .cwiseMin(config_.max_lateral_offset);
+    wrench_rotation_offset_ = capture_research::exp_so3(anchor_result.q_new.tail<3>());
   }
   wrench_axial_offset_female_ =
       std::clamp(wrench_axial_offset_female_ +
                      wrench_integration_dt * axial_velocity_female,
                  -config_.max_axial_offset, config_.max_axial_offset);
-
-  if (research_anchor_) {
-    wrench_rotation_offset_ = capture_research::exp_so3(anchor_result.q_new.tail<3>());
-  } else {
-  wrench_rotation_offset_ *=
-      lie::expRotation(wrench_integration_dt * angular_velocity_body);
-  Eigen::Vector3d angular_offset = lie::logRotation(wrench_rotation_offset_);
-  angular_offset = angular_offset.cwiseMax(-config_.max_angular_offset)
-                       .cwiseMin(config_.max_angular_offset);
-  wrench_rotation_offset_ = lie::expRotation(angular_offset);
-  }
 
   const double previous_motion_elapsed = motion_elapsed_;
   motion_elapsed_ = std::clamp(capture_elapsed_, 0.0, config_.motion_duration);
@@ -249,7 +216,7 @@ WrenchReferenceSample WrenchReferenceGenerator::update(
                           transform_female_reference_male_) /
         reference_dt;
   }
-  sample.correction_backend = research_anchor_ ? "registration_shaped_admittance" : "wgra";
+  sample.correction_backend = research_anchor_ ? "registration_shaped_admittance" : "axial_only";
   sample.registration_anchor_id = research_anchor_id_;
   sample.has_anchor_diagnostics = static_cast<bool>(research_anchor_);
   if (research_anchor_) {
@@ -264,16 +231,6 @@ WrenchReferenceSample WrenchReferenceGenerator::update(
   }
   sample.motion_finished = capture_elapsed_ >= config_.capture_duration;
   return sample;
-}
-
-lie::Vector6d
-WrenchReferenceGenerator::processWrench(const lie::Vector6d &wrench) const {
-  lie::Vector6d residual =
-      wrench.array().sign() *
-      (wrench.array().abs() - config_.wrench_deadzone.array()).max(0.0);
-  residual =
-      residual.cwiseMax(-config_.wrench_limit).cwiseMin(config_.wrench_limit);
-  return residual;
 }
 
 } // namespace space_assembly_estimation

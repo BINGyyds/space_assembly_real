@@ -348,6 +348,11 @@ online_contact_manifold:
     capture_execution_duration: 18.0
     correction_alpha: 1.0
     # 窗口结束时所有方法都必须同时满足唯一点数和SE(3)覆盖范围。
+    # 力门控后的原始点按相邻已接收样本的位姿变化去重，随后全部参与配准；
+    # 配准求解参数由冻结的contact-field worker固定，不在此配置。
+    minimum_registration_observations: 100
+    dedup_translation: 0.0001
+    dedup_rotation_deg: 0.02
     minimum_translation_coverage: 0.005
     minimum_rotation_coverage_deg: 2.0
     # 完整采用六维配准目标，不截断平移或旋转；RAC捕获限幅独立保留。
@@ -369,42 +374,6 @@ online_contact_manifold:
     max_axial_offset: 0.005
     abort_force_norm: 20.0
 
-  # 保留Symmetric CMR离线回放配置和公共观测门控；正式PCF数值配置由运行包固定。
-  # local_normal下其余旧求解器参数不控制PCF，不作为正式对比系统。
-  registration_backends:
-    symmetric_cmr:
-      # 论文对比方法采用单初值；最多100次，达到共同阈值后提前停止。
-      iterations: 100
-
-    local_normal:
-      # 力门控后的原始点按相邻已接收样本的位姿变化去重，随后全部参与配准。
-      minimum_registration_observations: 100
-      dedup_translation: 0.0001
-      dedup_rotation_deg: 0.02
-      knn_neighbors: 60
-      trim_fraction: 0.10
-      huber_delta: 0.10
-      damping: 0.005
-      # 20是最大迭代数；无改善或满足收敛阈值时提前停止。
-      iterations: 20
-      translation_fd_step_m: 0.00001
-      rotation_fd_step_rad: 0.0001
-      max_translation_step_m: 0.003
-      max_rotation_step_deg: 1.0
-      # 在2 mm / 1 deg无量纲参数中求解，避免米与弧度直接混合。
-      translation_parameter_scale_m: 0.002
-      rotation_parameter_scale_deg: 1.0
-      max_eigenvalue_ratio: 0.50
-      max_knn_distance: 1.50
-      min_quality_observations: 20
-      max_lm_trials: 6
-      damping_increase_factor: 10.0
-      damping_decrease_factor: 0.3
-      svd_relative_cutoff: 0.000001
-      relative_loss_tolerance: 0.00001
-      translation_tolerance_m: 0.000001
-      rotation_tolerance_deg: 0.01
-
   wrench_guided:
     # 两个RAC分支共用约束阻尼导纳：零广义接触力时保留累计修正，无内部弹簧/移动锚。
     # D=G^-1+shape_time*K；K仅提供配准灵敏度的方向形状，不产生恢复力。
@@ -416,9 +385,7 @@ online_contact_manifold:
     # contact_wrench 是环境作用在机器人上的外部wrench；同向更新参考以释放接触载荷。
     force_sign: 1.0
     moment_sign: 1.0
-    # 旧WGRA死区/限幅不进入RAC；RAC使用完整滤波wrench。
-    wrench_deadzone: [0.05, 0.05, 0.0, 0.005, 0.005, 0.005]
-    wrench_limit: [5.0, 5.0, 0.0, 1.0, 1.0, 1.0]
+    # RAC使用完整带符号滤波wrench（无死区/限幅），速度和累计修正由下列上限约束。
     max_lateral_speed: [0.001, 0.001]
     max_angular_speed: [0.00872664625997165,
                         0.00872664625997165,

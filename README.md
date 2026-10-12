@@ -223,8 +223,8 @@ tools/reset_home.sh
 
 | 配置 / 代码中的名称 | 论文中的名称 |
 | --- | --- |
-| `registration_backends/local_normal` | PCF 配准求解参数 |
-| `registration_backends/symmetric_cmr` | Symmetric CMR 基线 |
+| `contact_field_k60`（`scripts/contact_field_worker.py`） | PCF 配准与 CMR 基线；求解参数随冻结模型固定 |
+| `online_contact_manifold/common` 中 `minimum_registration_observations`、`dedup_*` | 配准观测门控（点数、位姿变化去重） |
 | `online_contact_manifold/wrench_guided` | RAC（有界参考修正）参数 |
 | `pig` / `hole` | male / female 接口坐标系 |
 | `bias_sets/target_matrix`（B01–B12） | Table I 目标偏差；B00 仅用于零偏差调试 |

@@ -58,21 +58,16 @@ constexpr double kMaxFreshStateAge = 0.1;
 
 enum class ExperimentVariant {
   kCompliance,
-  kSymmetricCmr,
   kPcfCompliance,
   kRacOnly,
   kCmrRac,
   kPcfRac
 };
 enum class PostRegistrationPolicy { kDirectInsert, kWrenchGuided };
-enum class RegistrationBackend { kSymmetricCmr, kLocalNormal, kContactFieldK60 };
 
 ExperimentVariant parseExperimentVariant(const std::string &name) {
   if (name == "compliance") {
     return ExperimentVariant::kCompliance;
-  }
-  if (name == "symmetric_cmr") {
-    throw std::runtime_error("Symmetric CMR is an offline replay baseline; use pcf_compliance observations");
   }
   if (name == "pcf_compliance") {
     return ExperimentVariant::kPcfCompliance;
@@ -93,8 +88,6 @@ std::string experimentVariantName(ExperimentVariant variant) {
   switch (variant) {
   case ExperimentVariant::kCompliance:
     return "compliance";
-  case ExperimentVariant::kSymmetricCmr:
-    return "symmetric_cmr";
   case ExperimentVariant::kPcfCompliance:
     return "pcf_compliance";
   case ExperimentVariant::kRacOnly:
@@ -105,13 +98,6 @@ std::string experimentVariantName(ExperimentVariant variant) {
     return "cmr_rac";
   }
   throw std::runtime_error("unknown contact manifold experiment variant");
-}
-
-RegistrationBackend registrationBackendFor(ExperimentVariant variant) {
-  if (variant == ExperimentVariant::kSymmetricCmr) {
-    return RegistrationBackend::kSymmetricCmr;
-  }
-  return RegistrationBackend::kLocalNormal;
 }
 
 constexpr PostRegistrationPolicy
@@ -156,34 +142,28 @@ bool usesWrenchGuidance(PostRegistrationPolicy policy) {
   return policy == PostRegistrationPolicy::kWrenchGuided;
 }
 
-std::string registrationBackendName(RegistrationBackend backend) {
-  switch (backend) {
-  case RegistrationBackend::kSymmetricCmr:
-    return "symmetric_cmr_single_start";
-  case RegistrationBackend::kLocalNormal:
-    return "local_normal";
-  case RegistrationBackend::kContactFieldK60:
+// Every role except Compliance is served by the frozen contact-field worker.
+// These labels are written to metadata and task_events.csv and are checked by
+// tools/run_target_matrix.py; keep them unchanged.
+std::string registrationBackendLabel(ExperimentVariant variant) {
+  switch (variant) {
+  case ExperimentVariant::kCompliance:
+    return "none";
+  case ExperimentVariant::kRacOnly:
+    return "none_prior_information_k60";
+  case ExperimentVariant::kCmrRac:
+    return "symmetric_cmr_nearest_group6_single60";
+  case ExperimentVariant::kPcfCompliance:
+  case ExperimentVariant::kPcfRac:
     return "contact_field_k60";
   }
-  throw std::runtime_error("unknown registration backend");
-}
-
-std::string registrationBackendLabel(ExperimentVariant variant,
-                                     RegistrationBackend backend) {
-  return variant == ExperimentVariant::kRacOnly ? "none_prior_information_k60" :
-      (variant == ExperimentVariant::kCmrRac ? "symmetric_cmr_nearest_group6_single60" :
-       bypassesExplorationAndRegistration(variant) ? "none" : registrationBackendName(backend));
-}
-
-bool isLocalNormalBackend(RegistrationBackend backend) {
-  return backend == RegistrationBackend::kLocalNormal;
+  throw std::runtime_error("unknown contact manifold experiment variant");
 }
 
 struct TaskConfig {
   ExperimentVariant experiment_variant = ExperimentVariant::kPcfRac;
   PostRegistrationPolicy post_registration_policy =
       PostRegistrationPolicy::kWrenchGuided;
-  RegistrationBackend registration_backend = RegistrationBackend::kContactFieldK60;
   bool contact_field_k60 = true;
   std::string shared_probe_mode, shared_probe_path, shared_block_id;
   std::string capture_controller = "registration_anchor";
@@ -227,8 +207,6 @@ struct TaskConfig {
   double dedup_rotation = 0.02 * kDegreesToRadians;
   double minimum_translation_coverage = 0.005;
   double minimum_rotation_coverage = 2.0 * kDegreesToRadians;
-  std::size_t symmetric_registration_iterations = 100U;
-  estimation::LocalNormalRegistrationOptions local_normal_registration;
   estimation::CorrectionOptions correction;
   double insertion_z = -0.03;
   estimation::WrenchReferenceConfig wrench_reference;
@@ -245,12 +223,6 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   const ros::NodeHandle common_node(node, "common");
   const ros::NodeHandle final_contact_node(node, "final_contact");
   const ros::NodeHandle wrench_guided_node(node, "wrench_guided");
-  const ros::NodeHandle registration_backends_node(node,
-                                                   "registration_backends");
-  const ros::NodeHandle symmetric_registration_node(registration_backends_node,
-                                                    "symmetric_cmr");
-  const ros::NodeHandle local_normal_node(registration_backends_node,
-                                          "local_normal");
   TaskConfig config;
   std::string experiment_variant_name;
   if (!private_node.getParam("experiment_variant", experiment_variant_name)) {
@@ -270,8 +242,6 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
   }
   if (config.experiment_variant == ExperimentVariant::kCmrRac && config.shared_probe_mode != "reuse")
     throw std::runtime_error("CMR+RAC requires a frozen shared matrix probe");
-  config.registration_backend =
-      registrationBackendFor(config.experiment_variant);
   config.post_registration_policy =
       postRegistrationPolicyFor(config.experiment_variant);
   // Algorithm identity is determined by the experiment role, never independent switches.
@@ -298,7 +268,6 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
         config.contact_field_timeout_s > 60.0) {
       throw std::runtime_error("explicit frozen contact field model/run and bounded timeout required");
     }
-    config.registration_backend = RegistrationBackend::kContactFieldK60;
   }
   if (!private_node.getParam("manifold_path", config.manifold_path) &&
       !common_node.getParam("manifold_path", config.manifold_path)) {
@@ -424,108 +393,28 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
                      config.min_observation_force_norm);
   offline_node.param("max_sample_force_norm", config.max_observation_force_norm,
                      config.max_observation_force_norm);
+  // Observation gate shared by every registration role. The solver settings
+  // themselves are fixed inside the frozen contact-field worker.
   int minimum_registration_observations =
       static_cast<int>(config.minimum_registration_observations);
-  local_normal_node.param("minimum_registration_observations",
-                          minimum_registration_observations,
-                          minimum_registration_observations);
-  local_normal_node.param("dedup_translation", config.dedup_translation,
-                          config.dedup_translation);
+  common_node.param("minimum_registration_observations",
+                    minimum_registration_observations,
+                    minimum_registration_observations);
+  common_node.param("dedup_translation", config.dedup_translation,
+                    config.dedup_translation);
   double dedup_rotation_degrees = config.dedup_rotation / kDegreesToRadians;
-  local_normal_node.param("dedup_rotation_deg", dedup_rotation_degrees,
-                          dedup_rotation_degrees);
-  int symmetric_registration_iterations =
-      static_cast<int>(config.symmetric_registration_iterations);
-  symmetric_registration_node.param("iterations",
-                                    symmetric_registration_iterations,
-                                    symmetric_registration_iterations);
-  int knn_neighbors =
-      static_cast<int>(config.local_normal_registration.knn_neighbors);
-  int local_normal_iterations =
-      static_cast<int>(config.local_normal_registration.iterations);
-  int min_quality_observations = static_cast<int>(
-      config.local_normal_registration.min_quality_observations);
-  int max_lm_trials =
-      static_cast<int>(config.local_normal_registration.max_lm_trials);
-  local_normal_node.param("knn_neighbors", knn_neighbors, knn_neighbors);
+  common_node.param("dedup_rotation_deg", dedup_rotation_degrees,
+                    dedup_rotation_degrees);
+  // The worker fixes K=60; the launch argument is only checked for consistency.
   int registration_knn_override = 0;
   private_node.param("registration_knn_neighbors", registration_knn_override, 0);
   if (registration_knn_override != 0 && registration_knn_override != 60) {
     throw std::runtime_error("registration_knn_neighbors must be 0 (configured default) or 60 (matched research comparison)");
   }
-  if (registration_knn_override != 0) {
-    if (bypassesExplorationAndRegistration(config.experiment_variant)) {
-      throw std::runtime_error("registration K override does not apply to direct capture roles");
-    }
-    knn_neighbors = registration_knn_override;
+  if (registration_knn_override != 0 &&
+      bypassesExplorationAndRegistration(config.experiment_variant)) {
+    throw std::runtime_error("registration K override does not apply to direct capture roles");
   }
-  local_normal_node.param("trim_fraction",
-                          config.local_normal_registration.trim_fraction,
-                          config.local_normal_registration.trim_fraction);
-  local_normal_node.param("huber_delta",
-                          config.local_normal_registration.huber_delta,
-                          config.local_normal_registration.huber_delta);
-  local_normal_node.param("damping", config.local_normal_registration.damping,
-                          config.local_normal_registration.damping);
-  local_normal_node.param("iterations", local_normal_iterations,
-                          local_normal_iterations);
-  local_normal_node.param("translation_fd_step_m",
-                          config.local_normal_registration.translation_fd_step,
-                          config.local_normal_registration.translation_fd_step);
-  local_normal_node.param("rotation_fd_step_rad",
-                          config.local_normal_registration.rotation_fd_step,
-                          config.local_normal_registration.rotation_fd_step);
-  local_normal_node.param(
-      "max_translation_step_m",
-      config.local_normal_registration.max_translation_step,
-      config.local_normal_registration.max_translation_step);
-  double max_rotation_step_degrees =
-      config.local_normal_registration.max_rotation_step / kDegreesToRadians;
-  local_normal_node.param("max_rotation_step_deg", max_rotation_step_degrees,
-                          max_rotation_step_degrees);
-  local_normal_node.param(
-      "translation_parameter_scale_m",
-      config.local_normal_registration.translation_parameter_scale,
-      config.local_normal_registration.translation_parameter_scale);
-  double rotation_parameter_scale_degrees =
-      config.local_normal_registration.rotation_parameter_scale /
-      kDegreesToRadians;
-  local_normal_node.param("rotation_parameter_scale_deg",
-                          rotation_parameter_scale_degrees,
-                          rotation_parameter_scale_degrees);
-  local_normal_node.param(
-      "max_eigenvalue_ratio",
-      config.local_normal_registration.max_eigenvalue_ratio,
-      config.local_normal_registration.max_eigenvalue_ratio);
-  local_normal_node.param("max_knn_distance",
-                          config.local_normal_registration.max_knn_distance,
-                          config.local_normal_registration.max_knn_distance);
-  local_normal_node.param("min_quality_observations", min_quality_observations,
-                          min_quality_observations);
-  local_normal_node.param("max_lm_trials", max_lm_trials, max_lm_trials);
-  local_normal_node.param(
-      "damping_increase_factor",
-      config.local_normal_registration.damping_increase_factor,
-      config.local_normal_registration.damping_increase_factor);
-  local_normal_node.param(
-      "damping_decrease_factor",
-      config.local_normal_registration.damping_decrease_factor,
-      config.local_normal_registration.damping_decrease_factor);
-  local_normal_node.param("svd_relative_cutoff",
-                          config.local_normal_registration.svd_relative_cutoff,
-                          config.local_normal_registration.svd_relative_cutoff);
-  local_normal_node.param(
-      "relative_loss_tolerance",
-      config.local_normal_registration.relative_loss_tolerance,
-      config.local_normal_registration.relative_loss_tolerance);
-  local_normal_node.param(
-      "translation_tolerance_m",
-      config.local_normal_registration.translation_tolerance,
-      config.local_normal_registration.translation_tolerance);
-  double rotation_tolerance_degrees =
-      config.local_normal_registration.rotation_tolerance / kDegreesToRadians;
-  local_normal_node.param("rotation_tolerance_deg", rotation_tolerance_degrees,
-                          rotation_tolerance_degrees);
   common_node.param("minimum_translation_coverage",
                     config.minimum_translation_coverage,
                     config.minimum_translation_coverage);
@@ -582,12 +471,6 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
         config.wrench_reference.moment_velocity_gain.x(),
         config.wrench_reference.moment_velocity_gain.y(),
         config.wrench_reference.moment_velocity_gain.z()};
-    std::vector<double> wrench_deadzone(
-        config.wrench_reference.wrench_deadzone.data(),
-        config.wrench_reference.wrench_deadzone.data() + lie::kTaskDof);
-    std::vector<double> wrench_limit(
-        config.wrench_reference.wrench_limit.data(),
-        config.wrench_reference.wrench_limit.data() + lie::kTaskDof);
     std::vector<double> max_lateral_speed{
         config.wrench_reference.max_lateral_speed.x(),
         config.wrench_reference.max_lateral_speed.y()};
@@ -609,11 +492,6 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
             wrench_guided_node, "moment_velocity_gain", moment_velocity_gain,
             &moment_velocity_gain) ||
         !space_assembly_common::ros_params::readVectorParam(
-            wrench_guided_node, "wrench_deadzone", wrench_deadzone,
-            &wrench_deadzone) ||
-        !space_assembly_common::ros_params::readVectorParam(
-            wrench_guided_node, "wrench_limit", wrench_limit, &wrench_limit) ||
-        !space_assembly_common::ros_params::readVectorParam(
             wrench_guided_node, "max_lateral_speed", max_lateral_speed,
             &max_lateral_speed) ||
         !space_assembly_common::ros_params::readVectorParam(
@@ -632,10 +510,6 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
         Eigen::Map<const Eigen::Vector2d>(force_velocity_gain.data());
     config.wrench_reference.moment_velocity_gain =
         Eigen::Map<const Eigen::Vector3d>(moment_velocity_gain.data());
-    config.wrench_reference.wrench_deadzone =
-        Eigen::Map<const lie::Vector6d>(wrench_deadzone.data());
-    config.wrench_reference.wrench_limit =
-        Eigen::Map<const lie::Vector6d>(wrench_limit.data());
     config.wrench_reference.max_lateral_speed =
         Eigen::Map<const Eigen::Vector2d>(max_lateral_speed.data());
     config.wrench_reference.max_angular_speed =
@@ -655,31 +529,12 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node,
 
   }
 
-  if (symmetric_registration_iterations <= 0 ||
-      minimum_registration_observations <= 0 || knn_neighbors <= 0 ||
-      local_normal_iterations <= 0 || min_quality_observations <= 0 ||
-      max_lm_trials <= 0) {
+  if (minimum_registration_observations <= 0) {
     throw std::runtime_error("online contact manifold counts must be positive");
   }
-  config.symmetric_registration_iterations =
-      static_cast<std::size_t>(symmetric_registration_iterations);
   config.minimum_registration_observations =
       static_cast<std::size_t>(minimum_registration_observations);
-  config.local_normal_registration.knn_neighbors =
-      static_cast<std::size_t>(knn_neighbors);
-  config.local_normal_registration.iterations =
-      static_cast<std::size_t>(local_normal_iterations);
-  config.local_normal_registration.min_quality_observations =
-      static_cast<std::size_t>(min_quality_observations);
-  config.local_normal_registration.max_lm_trials =
-      static_cast<std::size_t>(max_lm_trials);
   config.dedup_rotation = dedup_rotation_degrees * kDegreesToRadians;
-  config.local_normal_registration.max_rotation_step =
-      max_rotation_step_degrees * kDegreesToRadians;
-  config.local_normal_registration.rotation_parameter_scale =
-      rotation_parameter_scale_degrees * kDegreesToRadians;
-  config.local_normal_registration.rotation_tolerance =
-      rotation_tolerance_degrees * kDegreesToRadians;
   config.minimum_rotation_coverage =
       minimum_rotation_coverage_degrees * kDegreesToRadians;
   config.approach_rotation_tolerance =
@@ -1107,8 +962,7 @@ private:
         << ", post_registration_policy="
         << postRegistrationPolicyName(config_.post_registration_policy)
         << ", registration_backend="
-        << registrationBackendLabel(config_.experiment_variant,
-                                    config_.registration_backend)
+        << registrationBackendLabel(config_.experiment_variant)
         << ", benchmark bias=" << bias_set_ << "/" << bias_id_
         << ", initial_female_error=" << initial_female_error.transpose()
         << ", final_contact_fz_attachment=" << config_.target_force_z_attachment
@@ -1451,7 +1305,7 @@ private:
     ROS_INFO_STREAM_THROTTLE(
         1.0, "contact_manifold_task: raw observations="
                  << observations_.size() << ", backend="
-                 << registrationBackendName(config_.registration_backend));
+                 << registrationBackendLabel(config_.experiment_variant));
   }
 
   void resetRunData() {
@@ -1594,7 +1448,7 @@ private:
     ROS_INFO_STREAM(
         "contact_manifold_task: experiment_variant="
         << experimentVariantName(config_.experiment_variant)
-        << ", backend=" << registrationBackendName(config_.registration_backend)
+        << ", backend=" << registrationBackendLabel(config_.experiment_variant)
         << " uses `" << config_.exploration_profile << "` for "
         << config_.observation_duration << " s, probe_origin="
         << (config_.exploration_starts_from_current_pose
@@ -1676,7 +1530,7 @@ private:
           << experimentVariantName(config_.experiment_variant)
           << " probe produced " << observations_.size() << " raw / "
           << unique_observation_count_ << " processed observations; backend="
-          << registrationBackendName(config_.registration_backend) << ", "
+          << registrationBackendLabel(config_.experiment_variant) << ", "
           << required_count << " are required, translation coverage="
           << 1000.0 * registration_metrics_.translation_coverage << "/"
           << 1000.0 * config_.minimum_translation_coverage
@@ -1695,13 +1549,6 @@ private:
         selected_observations_;
     const Eigen::Matrix4d initial_transform_base_female =
         transform_base_female_;
-    const estimation::ContactManifold *const manifold = manifold_.get();
-    const RegistrationBackend backend = config_.registration_backend;
-    const estimation::LocalNormalRegistrationOptions local_normal_options =
-        config_.local_normal_registration;
-    estimation::LocalNormalRegistrationOptions symmetric_options =
-        local_normal_options;
-    symmetric_options.iterations = config_.symmetric_registration_iterations;
     const estimation::CorrectionOptions correction_options = config_.correction;
     registration_prior_base_target_ = initial_transform_base_female;
     try {
@@ -1788,27 +1635,9 @@ private:
         registration_future_ = task.get_future();
         std::thread(std::move(task)).detach();
       } else {
-      registration_future_ = std::async(
-          std::launch::async,
-          [selected_observations, initial_transform_base_female, manifold,
-           backend, symmetric_options, local_normal_options,
-           correction_options]() -> TimedCorrectionResult {
-            const auto start = std::chrono::steady_clock::now();
-            TimedCorrectionResult timed_result;
-            timed_result.correction =
-                isLocalNormalBackend(backend)
-                    ? estimation::correctFemalePoseLocalNormal(
-                          selected_observations, initial_transform_base_female,
-                          *manifold, local_normal_options, correction_options)
-                    : estimation::correctFemalePoseSymmetricCmr(
-                          selected_observations, initial_transform_base_female,
-                          *manifold, symmetric_options, correction_options);
-            timed_result.compute_time =
-                std::chrono::duration<double>(std::chrono::steady_clock::now() -
-                                              start)
-                    .count();
-            return timed_result;
-          });
+        // Unreachable by role validation: only Compliance disables the field,
+        // and Compliance never explores or registers.
+        throw std::runtime_error("registration requires the frozen contact-field worker");
       }
     } catch (const std::exception &error) {
       ROS_ERROR_STREAM(
@@ -2504,12 +2333,9 @@ private:
            << postRegistrationPolicyName(config_.post_registration_policy)
            << '\n';
     stream << "registration_backend: "
-           << ((config_.experiment_variant == ExperimentVariant::kCmrRac) ? "symmetric_cmr_nearest_group6_single60" :
-               registrationBackendLabel(config_.experiment_variant, config_.registration_backend))
-           << '\n';
+           << registrationBackendLabel(config_.experiment_variant) << '\n';
     stream << "registration_effective_knn_neighbors: "
-           << (bypassesExplorationAndRegistration(config_.experiment_variant) ? 0U :
-               config_.contact_field_k60 ? 60U : config_.local_normal_registration.knn_neighbors)
+           << (bypassesExplorationAndRegistration(config_.experiment_variant) ? 0U : 60U)
            << '\n';
     if (config_.contact_field_k60) {
       stream << "registration_method: " << ((config_.experiment_variant == ExperimentVariant::kCmrRac)
@@ -2783,8 +2609,7 @@ private:
     message->registration_backend =
         registration_result_ready_
             ? registration_result_.registration.backend
-            : registrationBackendLabel(config_.experiment_variant,
-                                       config_.registration_backend);
+            : registrationBackendLabel(config_.experiment_variant);
     message->raw_observation_count =
         static_cast<std::uint32_t>(observations_.size());
     message->unique_observation_count =
@@ -2829,8 +2654,7 @@ private:
     message.experiment_variant = message.method;
     message.registration_completed = registration_completed_;
     message.task_phase = phaseName(phase_);
-    message.registration_backend = registrationBackendLabel(
-        config_.experiment_variant, config_.registration_backend);
+    message.registration_backend = registrationBackendLabel(config_.experiment_variant);
     message.generation = reference_generation_;
     message.active = false;
     if (include_registration) {
@@ -2854,8 +2678,7 @@ private:
     message.experiment_variant = message.method;
     message.registration_completed = registration_completed_;
     message.task_phase = phaseName(phase_);
-    message.registration_backend = registrationBackendLabel(
-        config_.experiment_variant, config_.registration_backend);
+    message.registration_backend = registrationBackendLabel(config_.experiment_variant);
     message.generation = reference_generation_;
     message.active = true;
     message.reference_pose =

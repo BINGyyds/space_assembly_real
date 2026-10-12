@@ -131,16 +131,38 @@ void late_contact_and_timeout() {
     }
   }
   // A delayed timer must not integrate past 10 seconds, or twice at one time.
+  // Checked on the axial force loop, which every role runs.
   est::WrenchReferenceGenerator g(cfg);g.reset(I,I,I);
-  V6 w=V6::Zero();w.x()=.001;
-  auto before=g.update(.005,9.999,w,true,false,0.);
-  auto duplicate=g.update(.005,9.999,w,true,false,0.);
+  V6 w=V6::Zero();w.z()=-.2;
+  auto before=g.update(.005,9.999,w,true,true,5.);
+  auto duplicate=g.update(.005,9.999,w,true,true,5.);
   require((before.transform_base_reference_male-duplicate.transform_base_reference_male).norm()==0.,
           "duplicate timestamp integrated twice");
-  auto end=g.update(.005,10.004,w,true,false,0.);
+  auto end=g.update(.005,10.004,w,true,true,5.);
   require(end.motion_finished,"late timer missed deadline");
-  require(std::abs(end.transform_base_reference_male(0,3)-before.transform_base_reference_male(0,3)-
-                   .001*cfg.force_velocity_gain.x()*w.x())<1e-12,"deadline integration overshot");
+  const double axial_velocity=-cfg.axial_force_velocity_gain*(std::abs(w.z())-cfg.axial_force_deadzone);
+  require(std::abs(before.transform_base_reference_male(2,3)-.005*axial_velocity)<1e-15,
+          "axial loop did not integrate");
+  require(std::abs(end.transform_base_reference_male(2,3)-before.transform_base_reference_male(2,3)-
+                   .001*axial_velocity)<1e-15,"deadline integration overshot");
+}
+void direct_insert_is_axial_only() {
+  // Without a registration anchor the lateral and rotational reference follow
+  // the nominal approach exactly, whatever the lateral force and moments are.
+  est::WrenchReferenceConfig cfg;cfg.target_axial_force=-2.;
+  Eigen::Matrix4d start=Eigen::Matrix4d::Identity();start(0,3)=.002;start(1,3)=-.001;start(2,3)=.004;
+  start.topLeftCorner<3,3>()=exp_so3(Eigen::Vector3d(.01,-.02,.015));
+  const Eigen::Matrix4d I=Eigen::Matrix4d::Identity();
+  est::WrenchReferenceGenerator g(cfg),nominal(cfg);g.reset(I,start,I);nominal.reset(I,start,I);
+  for(int i=0;i<=2400;++i) {
+    const double t=i*.005;V6 w;w<<3.*std::sin(t),-2.*std::cos(t),-1.,.4*std::sin(2*t),.3,-.2;
+    const auto r=g.update(i?.005:0.,t,w,true,false,0.);
+    const auto n=nominal.update(i?.005:0.,t,V6::Zero(),true,false,0.);
+    require(r.correction_backend=="axial_only" && !r.has_anchor_diagnostics,"direct insert mislabeled");
+    require((r.transform_base_reference_male-n.transform_base_reference_male).norm()==0.,
+            "direct insert reacted to lateral force or moment");
+    require(r.residual_wrench_reference_male.norm()==0.,"direct insert reported a lateral residual");
+  }
 }
 
-int main(){try{zero_input_and_free_response();constrained_dissipation();deadline_roundoff_at_correction_bound();generator_reset_and_deadline();late_contact_and_timeout();std::cout<<"Constrained damping: zero force, bounds, certificate, generator and 10+2 hold passed\n";}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main(){try{zero_input_and_free_response();constrained_dissipation();deadline_roundoff_at_correction_bound();generator_reset_and_deadline();late_contact_and_timeout();direct_insert_is_axial_only();std::cout<<"Constrained damping: zero force, bounds, certificate, generator, axial-only direct insert and 10+2 hold passed\n";}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
