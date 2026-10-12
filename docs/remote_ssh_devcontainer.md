@@ -148,7 +148,7 @@ catkin config --cmake-args \
   -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 catkin clean -y
 catkin build
-python3 src/tools/merge_compile_commands.py
+python3 tools/dev/merge_compile_commands.py
 source devel/setup.bash
 ```
 
@@ -157,7 +157,7 @@ source devel/setup.bash
 ```bash
 cd /home/developer/catkin_ws
 catkin build
-python3 src/tools/merge_compile_commands.py
+python3 tools/dev/merge_compile_commands.py
 source devel/setup.bash
 ```
 
@@ -245,7 +245,7 @@ sudo usermod -aG docker "$USER"
 ```bash
 cd /home/developer/catkin_ws
 catkin build
-python3 src/tools/merge_compile_commands.py
+python3 tools/dev/merge_compile_commands.py
 ```
 
 必要时在 VS Code 中执行：

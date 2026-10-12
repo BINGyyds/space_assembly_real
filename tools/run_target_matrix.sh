@@ -11,5 +11,5 @@ if [[ -f /home/developer/catkin_ws/devel/setup.bash ]]; then
   source /home/developer/catkin_ws/devel/setup.bash
 fi
 
-# 只负责编排实验，不改变任一控制、配准或WGC参数。
+# 只负责编排实验，不改变任一控制、配准或 RAC 参数。
 exec python3 /home/developer/catkin_ws/tools/run_target_matrix.py "$@"

@@ -203,6 +203,45 @@ python tools/plot_benchmark_results.py --show
 tools/reset_home.sh
 ```
 
+## Tools
+
+日常入口是 `tools/` 下的 shell 脚本；Python 脚本由它们调用，或在宿主机上做离线分析。
+
+| 类别 | 文件 | 用途 |
+| --- | --- | --- |
+| 硬件与控制栈 | `start_hardware.sh`、`start_ft_contact_publisher.sh`、`start_control_stack.sh`、`start_foxglove.sh`、`reset_home.sh`、`calibrate_ft_joint_poses.sh` | 启动 franka_control、FT 补偿、导纳控制器与可视化；回位；FT 标定 |
+| 轨迹测试 | `send_trajectory_command.sh`、`record_trajectory_tracking.sh`、`analyze_trajectory_tracking.py`、`plot_benchmark_results.py` | 发布测试轨迹、记录并分析跟踪误差 |
+| 离线采集 | `run_offline_collection.sh` → `run_offline_collection.py`；`summarize_contact_collection.py` | 采集离线接触流形并检查采集质量 |
+| 论文实验 | `run_test.sh` → `run_target_matrix.py` → `run_shared_matrix.py`；`run_experiment.sh`、`run_target_matrix.sh`、`record_experiment.sh` | 目标矩阵、相机先验与倍率实验的编排、续跑和单次调试 |
+| 离线回放与指标 | `replay_registration.py`、`interface_metrics.py` | 用保存的真机观测回放 PCF/CMR 配准；接口原点误差（`interface_metrics.py` 也被实验编排调用） |
+| 运行环境检查 | `check_contact_field_runtime.py` | 只读检查 PCF 运行环境与冻结模型 |
+| 开发 | `dev/merge_compile_commands.py` | 合并各 package 的 `compile_commands.json` |
+
+## Configuration Names
+
+部分配置键和 frame id 沿用早期命名，与论文术语的对应关系如下：
+
+| 配置 / 代码中的名称 | 论文中的名称 |
+| --- | --- |
+| `registration_backends/local_normal` | PCF 配准求解参数 |
+| `registration_backends/symmetric_cmr` | Symmetric CMR 基线 |
+| `online_contact_manifold/wrench_guided` | RAC（有界参考修正）参数 |
+| `pig` / `hole` | male / female 接口坐标系 |
+| `bias_sets/target_matrix`（B01–B12） | Table I 目标偏差；B00 仅用于零偏差调试 |
+| `bias_sets/camera_conjugated` | 相机系先验误差（Fig. 7） |
+| `test:=camera_scale` | 先验误差倍率实验（Table VI） |
+
+## Tests
+
+不需要 ROS 或机器人的单元测试（ROS 相关用例会自动跳过）：
+
+```bash
+python3 -m unittest discover -s tools/tests -t tools/tests
+python3 -m unittest src/space_assembly_estimation/tests/contact_field_runtime/test_sixdof.py
+```
+
+C++ 测试随 `catkin build` / `catkin test` 运行。
+
 ## Documentation
 
 - [架构总览](docs/architecture.md)
@@ -210,9 +249,12 @@ tools/reset_home.sh
 - [末端六维力传感器标定](docs/ft_sensor_calibration.md)
 - [Remote SSH 与 Dev Container](docs/remote_ssh_devcontainer.md)
 - [坐标系与符号约定](docs/notation.md)
+- [2026-09 真机问题记录（历史）](docs/archive/2026-09_hardware_issue_log.md)
 
-## 当前论文数据范围
+## Paper Data
 
-论文真机主表采用原始 19,843 点离线模型的五个实际采集轮次，统一统计 B01–B12，五种方法每种 60 次。PCF+RAC 为 55/60，CMR+RAC 为 51/60；B07 的 1/5 与 5/5 均保留。Data 仓库保存唯一论文统计与来源，B00 原始记录和已完成的 20,000 点捕获补跑仍保留在原输出目录。后者不进入当前论文主表。
+论文真机结果采用 19,843 点离线模型（`src/space_assembly_estimation/lib/`）和五个采集轮次：
+目标矩阵 B01–B12 × 5 轮 × 5 种方法（300 次）、相机系先验误差 4 种方法 × 5 次，以及先验误差倍率实验。
+论文统计、图表与来源统一保存在 Data 仓库（PCF-Compliant-Docking-Data），本仓库 `output/` 下的原始记录不直接进入论文。
 
-新目标矩阵默认从 B01 开始。需要零偏差调试时可显式给出 `start_bias:=B00`；已有共享批次通过保存的计划续跑，不修改其原始工况。当前改动只调整默认工况和论文统计，不启动硬件。
+目标矩阵默认从 B01 开始；零偏差调试需显式给出 `start_bias:=B00`。已有共享批次按保存的计划续跑，不修改原始工况。

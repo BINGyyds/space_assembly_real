@@ -640,8 +640,9 @@ $T_c$；真机 SE(3) admittance 则以 $T_r$ 为输入并生成 $T_c$。同一 w
 在 $T_n\rightarrow T_r$ 和 $T_r\rightarrow T_c$ 的同一自由度中被重复消费，除非
 论文显式建模并分析双环耦合。
 
-真机最终阶段采用互补通道：三个CMR变体的外层均消费 $F_z$ 并生成受限轴向参考，
-`nr_cmr_wgc`的外层再消费 $x,y,\mathrm{rpy}$ wrench；在线参考激活时，内层
+真机最终阶段采用互补通道：五个实验系统的外层均消费 $F_z$ 并生成受限轴向参考，
+三个 RAC 分支（`rac_only`、`cmr_rac`、`pcf_rac`）的外层再消费 $x,y,\mathrm{rpy}$
+wrench；在线参考激活时，内层
 admittance关闭全部wrench注入。接近与probe期间仍使用原六轴内层导纳，轴向目标力
 不会泄漏到这些阶段。
 

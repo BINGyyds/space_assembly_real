@@ -216,8 +216,8 @@ trajectory:
         amplitude_jitter_ratio: 0.0
         center_jitter_ratio: 0.0
 
-    # WGRA-only只沿female轴向下降建立接触。任务节点收到去抖后的接触状态后
-    # 立即切换到WGRA；这里的0.1 s零幅值段只满足统一轨迹格式，不执行探索。
+    # 接触探针只沿female轴向下降建立接触。任务节点收到去抖后的接触状态后
+    # 立即进入捕获阶段；这里的0.1 s零幅值段只满足统一轨迹格式，不执行探索。
     # 若未建立接触，轨迹会自行退出并回中，任务随后按timeout安全失败。
     online_contact_capture:
       mode: spiral_exploration
