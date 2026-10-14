@@ -7,7 +7,6 @@ find_package(catkin REQUIRED COMPONENTS
   franka_msgs
   geometry_msgs
   message_generation
-  rospy
   roscpp
   space_assembly_common
   space_assembly_msgs
@@ -31,7 +30,6 @@ catkin_package(
     franka_msgs
     geometry_msgs
     message_runtime
-    rospy
     roscpp
     space_assembly_common
     space_assembly_msgs
@@ -109,14 +107,9 @@ install(DIRECTORY include/${PROJECT_NAME}/
   FILES_MATCHING PATTERN "*.h"
 )
 
-catkin_install_python(PROGRAMS scripts/contact_field_worker.py
-  DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
-)
-
-# Frozen pose-only numerical runtime, installed with the estimator.
-install(DIRECTORY lib/contact_field_runtime/
-  DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/lib/contact_field_runtime
-  PATTERN "__pycache__" EXCLUDE
+# Frozen hardware contact-field model read by contact_field_node.
+install(DIRECTORY lib/contact_field_model/
+  DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/lib/contact_field_model
 )
 
 if(CATKIN_ENABLE_TESTING)
@@ -136,5 +129,5 @@ if(CATKIN_ENABLE_TESTING)
   add_dependencies(test_contact_field_worker ${${PROJECT_NAME}_EXPORTED_TARGETS})
   target_link_libraries(test_contact_field_worker space_assembly_contact_field_worker)
   add_test(NAME contact_field_worker COMMAND $<TARGET_FILE:test_contact_field_worker>
-    ${CMAKE_CURRENT_SOURCE_DIR}/lib/contact_field_runtime ${CMAKE_CURRENT_SOURCE_DIR}/lib/offline_data.csv)
+    ${CMAKE_CURRENT_SOURCE_DIR}/lib/contact_field_model ${CMAKE_CURRENT_SOURCE_DIR}/lib/offline_data.csv)
 endif()

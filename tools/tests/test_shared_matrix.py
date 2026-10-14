@@ -1,122 +1,16 @@
 """Shared matrix contract, cache, and resume tests; never starts ROS or robot motion."""
 import copy
-import importlib.util
 import json
 from pathlib import Path
 import sys
 import tempfile
 import threading
-from types import SimpleNamespace
 import unittest
-from unittest.mock import patch, Mock
-import numpy as np
+from unittest.mock import patch
 
 TREE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(TREE/'tools'))
-sys.path.insert(0, str(TREE/'src/space_assembly_estimation/lib/contact_field_runtime'))
 import run_shared_matrix as suite
-from shared_probe import SharedProbe, ROLES
-import bridge
-spec = importlib.util.spec_from_file_location('shared_test_worker', TREE/'src/space_assembly_estimation/scripts/contact_field_worker.py')
-worker = importlib.util.module_from_spec(spec); spec.loader.exec_module(worker)
-
-
-class SharedWorkerTests(unittest.TestCase):
-    def setUp(self):
-        self.directory = tempfile.TemporaryDirectory(); self.addCleanup(self.directory.cleanup)
-        self.path = Path(self.directory.name)/'probe.json'
-        self.prior = np.eye(4)
-        self.obs = np.tile(np.eye(4), (100,1,1)); self.obs[:,0,3] = np.arange(100)*.0001
-        self.pcf = np.eye(4); self.pcf[0,3] = .002
-        self.cmr = np.eye(4); self.cmr[0,3] = .005
-        def process(req):
-            return dict(status='ok', request_id=req['request_id'], model_id=bridge.MODEL_ID, method='single60',
-                estimate_base_target=self.pcf, solver_seconds=.1, request_processing_seconds=.1,
-                diagnostics=dict(solver_version=bridge.SOLVER_VERSION, registration_dof=6, initial_guesses=1,
-                    observations=len(req['observations_base_male']), iterations=2, numeric_result_valid=True,
-                    input_gate_passed=True, correction_limits_applied=False, final_loss=.01, final_rank=6,
-                    condition_is_finite=True, final_condition=2.))
-        self.solver = SimpleNamespace(process=Mock(side_effect=process), manifold=None, fields={'single60':None})
-        self.cmr_solver = Mock(return_value=(self.cmr, [dict(iteration=0)]))
-        def information(obs, target, *a, **kw):
-            return dict(estimate_B_F=target, information_target6=np.eye(6)*(1+target[0,3]*1000),
-                support=dict(observations=len(obs), all_observations_retained=True, runtime_query_K=60),
-                diagnostic_scaled_rank6=6, diagnostic_scaled_singular_values=np.ones(6),
-                coordinate='right', residual_unit='height', matrix_units='physical', frozen=True)
-        self.info = Mock(side_effect=information)
-
-    def context(self, mode, **kwargs):
-        args = dict(path=self.path, mode=mode, block_id='r01_B07', bias_id='B07', base_frame='base', configuration={'gain':4}, model={'model':'test'})
-        args.update(kwargs); return SharedProbe(**args)
-
-    def worker(self, mode, variant):
-        return worker.Worker(bridge, self.solver, SimpleNamespace, 'base', SimpleNamespace, self.info,
-            cmr_solver=self.cmr_solver, shared_probe=self.context(mode), shared_variant=variant)
-
-    def request(self, variant, operation=None):
-        return SimpleNamespace(**bridge.CONTRACT, run_id=variant, request_id=variant+'/run1', base_frame_id='base',
-            operation=operation or ('cache_prior' if variant=='rac_only' else 'register_cmr' if variant=='cmr_rac' else 'register_pose'),
-            observation_count=100, observations_row_major=self.obs.reshape(-1).tolist(), prior_row_major=self.prior.reshape(-1).tolist())
-
-    def prepare(self):
-        w = self.worker('collect', 'pcf_compliance'); req = self.request('pcf_compliance')
-        response = w.handle(req); self.assertTrue(response.success, response.error)
-        return response
-
-    def test_solve_once_reuse_all_four_exact_targets_and_information(self):
-        self.prepare(); saved = self.path.read_bytes()
-        estimates = {}
-        for variant, role in ROLES.items():
-            w = self.worker('reuse', variant); req = self.request(variant); reply = w.handle(req)
-            self.assertTrue(reply.success, reply.error); estimates[variant] = reply.estimate_row_major
-            expected = {'pcf':self.pcf, 'cmr':self.cmr, 'prior':self.prior}[role]
-            np.testing.assert_array_equal(reply.estimate_row_major, expected.reshape(-1))
-            self.assertFalse(json.loads(reply.diagnostics_json)['registration_recomputed'])
-            if variant != 'pcf_compliance':
-                anchor = SimpleNamespace(**bridge.CONTRACT, request_id=req.request_id+'/anchor',
-                    registration_request_id=req.request_id, observation_token=reply.observation_token,
-                    run_id=req.run_id, base_frame_id='base', applied_target_row_major=reply.estimate_row_major)
-                ar = w.handle_anchor(anchor); self.assertTrue(ar.success, ar.error)
-                np.testing.assert_array_equal(ar.information_target6_row_major,
-                    (np.eye(6)*(1+expected[0,3]*1000)).reshape(-1))
-                self.assertEqual(ar.information_source,'applied_target')
-                self.assertFalse(w.handle_anchor(anchor).success)
-        self.assertEqual(estimates['pcf_compliance'], estimates['pcf_rac'])
-        self.assertEqual(self.solver.process.call_count, 1)
-        self.assertEqual(self.cmr_solver.call_count, 1)
-        self.assertEqual(self.info.call_count, 3)
-        self.assertEqual(saved, self.path.read_bytes())
-
-    def test_identity_model_frame_configuration_and_content_must_match(self):
-        self.prepare()
-        for override in [dict(block_id='r02_B07'),dict(bias_id='B08'),dict(base_frame='other'),
-                         dict(configuration={'gain':5}),dict(model={'model':'other'})]:
-            with self.assertRaises(ValueError): self.context('reuse', **override)
-        with self.assertRaises(ValueError): self.context('collect')
-        record = json.loads(self.path.read_text()); record['content']['observations_row_major'][0][3]=99
-        self.path.write_text(json.dumps(record))
-        with self.assertRaises(ValueError): self.context('reuse')
-
-    def test_changed_inputs_roles_and_target_do_not_execute(self):
-        self.prepare()
-        for field in ('prior_row_major','observations_row_major'):
-            w = self.worker('reuse','pcf_rac'); req = self.request('pcf_rac')
-            getattr(req,field)[3] += .001
-            self.assertFalse(w.handle(req).success)
-        w = self.worker('reuse','rac_only')
-        self.assertFalse(w.handle(self.request('rac_only','register_pose')).success)
-        w = self.worker('reuse','pcf_rac'); req=self.request('pcf_rac'); reply=w.handle(req)
-        ar=SimpleNamespace(**bridge.CONTRACT, request_id=req.request_id+'/anchor', registration_request_id=req.request_id,
-            observation_token=reply.observation_token, run_id=req.run_id, base_frame_id='base',
-            applied_target_row_major=self.prior.reshape(-1).tolist())
-        self.assertFalse(w.handle_anchor(ar).success)
-        self.assertEqual(self.solver.process.call_count, 1)
-        self.assertEqual(self.info.call_count, 3)
-
-    def test_invalid_information_does_not_publish_bundle(self):
-        self.info.side_effect = lambda *a,**kw: dict(estimate_B_F=np.eye(4), information_target6=np.eye(6))
-        reply=self.worker('collect','pcf_compliance').handle(self.request('pcf_compliance'))
-        self.assertFalse(reply.success); self.assertFalse(self.path.exists())
 
 
 class SchedulerTests(unittest.TestCase):

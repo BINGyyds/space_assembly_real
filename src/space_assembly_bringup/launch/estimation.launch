@@ -8,12 +8,7 @@
   <arg name="contact_field_k60" value="$(eval arg('experiment_variant') != 'compliance')" />
   <arg name="capture_controller" value="$(eval 'registration_anchor' if arg('experiment_variant') in ['rac_only', 'cmr_rac', 'pcf_rac'] else 'none')" />
   <arg name="registration_knn_neighbors" value="$(eval 0 if arg('experiment_variant') == 'compliance' else 60)" />
-  <!-- cpp: C++ contact_field_node; python: the former Python worker, kept as a fallback. -->
-  <arg name="contact_field_backend" default="$(optenv CONTACT_FIELD_BACKEND cpp)" />
-  <arg name="validated_contact_field_backend"
-       value="$(eval arg('contact_field_backend') if arg('contact_field_backend') in ['cpp', 'python'] else 1 / 0)" />
-  <arg name="contact_field_backend_root" default="$(find space_assembly_estimation)/lib/contact_field_runtime" />
-  <arg name="contact_field_python" default="$(optenv CONTACT_FIELD_PYTHON /opt/contact_field_env/bin/python)" />
+  <arg name="contact_field_model_root" default="$(find space_assembly_estimation)/lib/contact_field_model" />
   <arg name="contact_field_model_id" value="hardware_20260909_wrench_single60_frozen" />
   <arg name="contact_field_base_frame" default="panda_link0" />
   <arg name="contact_field_service" default="/space_assembly/registration/contact_field_k60" />
@@ -67,31 +62,12 @@
            value="/space_assembly/config/experiment" />
   </node>
 
-  <node if="$(eval arg('experiment_variant') != 'compliance' and arg('validated_contact_field_backend') == 'cpp')"
-        pkg="space_assembly_estimation"
+  <node if="$(arg contact_field_k60)" pkg="space_assembly_estimation"
         type="contact_field_node" name="contact_field_k60_worker"
         clear_params="true" output="screen" required="true">
     <param name="experiment_variant" value="$(arg validated_experiment_variant)" />
     <param name="bias_id" value="$(arg resolved_bias_id)" />
-    <param name="model_root" value="$(arg contact_field_backend_root)" />
-    <param name="model_id" value="$(arg contact_field_model_id)" />
-    <param name="base_frame_id" value="$(arg contact_field_base_frame)" />
-    <param name="service_name" value="$(arg contact_field_service)" />
-    <param name="request_timeout_s" type="double" value="$(arg contact_field_timeout_s)" />
-    <param name="runtime_manifold_path" value="$(arg manifold_path)" />
-    <param name="shared_probe_mode" value="$(arg shared_probe_mode)" />
-    <param name="shared_probe_path" value="$(arg shared_probe_path)" />
-    <param name="shared_block_id" value="$(arg shared_block_id)" />
-  </node>
-
-  <node if="$(eval arg('experiment_variant') != 'compliance' and arg('validated_contact_field_backend') == 'python')"
-        pkg="space_assembly_estimation"
-        type="contact_field_worker.py" name="contact_field_k60_worker"
-        clear_params="true" output="screen" required="true"
-        launch-prefix="$(arg contact_field_python)">
-    <param name="experiment_variant" value="$(arg validated_experiment_variant)" />
-    <param name="bias_id" value="$(arg resolved_bias_id)" />
-    <param name="backend_root" value="$(arg contact_field_backend_root)" />
+    <param name="model_root" value="$(arg contact_field_model_root)" />
     <param name="model_id" value="$(arg contact_field_model_id)" />
     <param name="base_frame_id" value="$(arg contact_field_base_frame)" />
     <param name="service_name" value="$(arg contact_field_service)" />

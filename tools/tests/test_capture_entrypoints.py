@@ -5,14 +5,13 @@ from pathlib import Path
 TREE=Path(__file__).resolve().parents[2]
 spec=importlib.util.spec_from_file_location('matrix_entry',TREE/'tools/run_target_matrix.py');matrix=importlib.util.module_from_spec(spec);spec.loader.exec_module(matrix)
 class EntryTests(unittest.TestCase):
-    def setUp(self):
-        self.env_patch=patch.dict(os.environ,{"CONTACT_FIELD_PYTHON":"/opt/contact_field_env/bin/python"})
-        self.env_patch.start();self.addCleanup(self.env_patch.stop)
     def test_retired_options_rejected_before_launch(self):
         for arg in ['paired_target_source:=cmr', 'pair_cache:=/tmp/unused.json',
                     'pair_cache_mode:=create', 'pair_id:=unused',
                     'precomputed_capture_path:=/tmp/retired.json',
-                    'precomputed_capture_block:=r01_B07']:
+                    'precomputed_capture_block:=r01_B07',
+                    'contact_field_python:=/opt/contact_field_env/bin/python',
+                    'contact_field_backend:=python']:
             with self.subTest(arg=arg):
                 result = subprocess.run(['bash', str(TREE/'tools/run_experiment.sh'),
                     'experiment_variant:=pcf_rac', 'bias_set:=target_matrix',
@@ -40,16 +39,18 @@ class EntryTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):matrix.validate_active_protocol(old,expected)
         with self.assertRaises(RuntimeError):matrix.validate_active_protocol(None,expected)
 
-    def test_container_defaults_and_explicit_override(self):
+    def test_packaged_model_by_default_and_explicit_model_root(self):
         args=['experiment_variant:=rac_only','bias_set:=target_matrix','bias_id:=B00']
         result=self.invoke(*args)
         self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn('contact_field_python:=/opt/contact_field_env/bin/python',result.stdout)
-        override=self.invoke(*args,'contact_field_python:=/custom/python')
-        self.assertEqual(override.stdout.count('contact_field_python:='),1)
-        self.assertIn('contact_field_python:=/custom/python',override.stdout)
+        self.assertNotIn('contact_field_model_root:=',result.stdout)
+        override=self.invoke(*args,'contact_field_model_root:=/custom/model')
+        self.assertEqual(override.returncode,0,override.stderr)
+        self.assertIn('contact_field_model_root:=/custom/model',override.stdout)
         opts=matrix.parse_arguments(['experiment_variant:=rac_only','dry_run:=true'])
-        self.assertIn('contact_field_python:=/opt/contact_field_env/bin/python',opts['research_arguments'])
+        self.assertEqual(opts['research_arguments'],[])
+        opts=matrix.parse_arguments(['experiment_variant:=rac_only','dry_run:=true','contact_field_model_root:=/custom/model'])
+        self.assertEqual(opts['research_arguments'],['contact_field_model_root:=/custom/model'])
     def invoke(self,*args):
         with tempfile.TemporaryDirectory() as td:
             fake=Path(td)/'roslaunch';fake.write_text('#!/bin/sh\nprintf "%s\n" "$@"\n');fake.chmod(0o755)

@@ -1,7 +1,0 @@
-# Numerical versions match the frozen hardware registration runtime.
-numpy==2.2.6
-scipy==1.15.2
-# ROS pure-Python helpers for the private Python 3.10 interpreter.
-PyYAML==6.0.2
-rospkg==1.6.0
-catkin-pkg==1.0.0

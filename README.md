@@ -48,24 +48,7 @@ docker exec -it space_assembly_real_dev bash
 catkin config --cmake-args -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 catkin build
 source devel/setup.bash
-(cd build/space_assembly_estimation && ctest --output-on-failure)
 ```
-
-## PCF/CMR Backend
-
-配准服务 `contact_field_k60` 默认由 C++ 节点 `contact_field_node` 提供：PCF 配准（`register_pose`）、RAC-only 的先验缓存（`cache_prior`）、共享矩阵中的对称 CMR（`register_cmr`）和施加目标处的信息矩阵（`EvaluateCaptureAnchor`）。服务接口、请求校验、共享探测文件和冻结模型（`lib/contact_field_runtime/`，启动时校验 sha256 并与 `lib/offline_data.csv` 逐点比对）与原 Python worker 相同。
-
-原 Python worker 暂时保留作备用：`contact_field_backend:=python`，或在容器中设置 `CONTACT_FIELD_BACKEND=python`；此时还需 `"$CONTACT_FIELD_PYTHON" tools/check_contact_field_runtime.py` 检查其运行环境。
-
-`contact_field_replay` 不依赖 ROS，用 Data 仓库格式的冻结输入回放 PCF、CMR 和 PCF 估计处的信息矩阵：
-
-```bash
-devel/lib/space_assembly_estimation/contact_field_replay \
-  src/space_assembly_estimation/lib/contact_field_runtime \
-  /path/to/PCF-Compliant-Docking-Data/registration/data/hardware/inputs.npz output/replay.json
-```
-
-在论文 60 组真机冻结输入上，C++ 与 Python 实现的 PCF、CMR 估计相差不超过 1.5e-11 mm / 1.3e-11°，信息矩阵相对差不超过 1e-11，迭代次数全部相同；单次 PCF 求解约 0.25 s（Python 约 2.4 s）。
 
 ## FT Sensor Calibration
 
@@ -229,8 +212,7 @@ tools/reset_home.sh
 | 轨迹测试 | `send_trajectory_command.sh`、`record_trajectory_tracking.sh`、`analyze_trajectory_tracking.py`、`plot_benchmark_results.py` | 发布测试轨迹、记录并分析跟踪误差 |
 | 离线采集 | `run_offline_collection.sh` → `run_offline_collection.py`；`summarize_contact_collection.py` | 采集离线接触流形并检查采集质量 |
 | 论文实验 | `run_test.sh` → `run_target_matrix.py` → `run_shared_matrix.py`；`run_experiment.sh`、`run_target_matrix.sh`、`record_experiment.sh` | 目标矩阵、相机先验与倍率实验的编排、续跑和单次调试 |
-| 离线回放与指标 | `replay_registration.py`、`interface_metrics.py` | 用保存的真机观测回放 PCF/CMR 配准；接口原点误差（`interface_metrics.py` 也被实验编排调用） |
-| 运行环境检查 | `check_contact_field_runtime.py` | 只读检查 PCF 运行环境与冻结模型 |
+| 指标 | `interface_metrics.py` | 接口原点误差（也被实验编排调用） |
 | 开发 | `dev/merge_compile_commands.py` | 合并各 package 的 `compile_commands.json` |
 
 ## Configuration Names
@@ -239,7 +221,7 @@ tools/reset_home.sh
 
 | 配置 / 代码中的名称 | 论文中的名称 |
 | --- | --- |
-| `contact_field_k60`（`contact_field_node`；备用 `scripts/contact_field_worker.py`） | PCF 配准与 CMR 基线；求解参数随冻结模型固定 |
+| `contact_field_k60`（`contact_field_node`） | PCF 配准与 CMR 基线；求解参数随冻结模型固定 |
 | `online_contact_manifold/common` 中 `minimum_registration_observations`、`dedup_*` | 配准观测门控（点数、位姿变化去重） |
 | `online_contact_manifold/wrench_guided` | RAC（有界参考修正）参数 |
 | `pig` / `hole` | male / female 接口坐标系 |
@@ -253,10 +235,9 @@ tools/reset_home.sh
 
 ```bash
 python3 -m unittest discover -s tools/tests -t tools/tests
-python3 -m unittest src/space_assembly_estimation/tests/contact_field_runtime/test_sixdof.py
 ```
 
-C++ 测试用 CTest 注册，`catkin build` 后在 `build/space_assembly_estimation` 中运行 `ctest --output-on-failure`（`catkin test` 不统计这些用例）。
+C++ 测试在 `catkin build` 后于 `build/space_assembly_estimation` 中运行 `ctest`。
 
 ## Documentation
 

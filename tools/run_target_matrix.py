@@ -80,8 +80,7 @@ def parse_arguments(arguments):
         "batch_output_root": str(DEFAULT_OUTPUT_ROOT),
         "confirm": "true",
         "dry_run": "false",
-        "contact_field_python": os.environ.get("CONTACT_FIELD_PYTHON", "/opt/contact_field_env/bin/python"),
-        "contact_field_backend_root": "",
+        "contact_field_model_root": "",
 
     }
     allowed = set(values)
@@ -134,10 +133,8 @@ def parse_arguments(arguments):
     field = variant != "compliance"
     controller = "registration_anchor" if variant in {"rac_only","cmr_rac","pcf_rac"} else "none"
     research_arguments = []
-    if field:
-        research_arguments += ["contact_field_python:=" + values["contact_field_python"]]
-        if values["contact_field_backend_root"]:
-            research_arguments.append("contact_field_backend_root:=" + values["contact_field_backend_root"])
+    if field and values["contact_field_model_root"]:
+        research_arguments.append("contact_field_model_root:=" + values["contact_field_model_root"])
     run_suffix = ""
     trial_timeout = float(values["trial_timeout"])
     post_terminal_duration = float(values["post_terminal_duration"])

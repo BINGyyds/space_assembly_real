@@ -14,8 +14,7 @@ for arg in "$@"; do
     bias_id) case "$value" in B0[0-9]|B1[0-2]) ni=1;;*) exit 2;;esac;;
     shared_probe_mode) case "$value" in collect|reuse|direct) ;; *) echo "共享探索阶段无效" >&2;exit 2;;esac;shared_mode="$value";;
     shared_probe_path|shared_block_id|camera_bias_scale) ;;
-    contact_field_backend) case "$value" in cpp|python) ;; *) echo "contact_field_backend 仅支持 cpp / python" >&2;exit 2;;esac;;
-    contact_field_python|contact_field_backend_root|contact_field_timeout_s|manifold_path|recording_output_root|franka_state_topic|start_contact_detector) ;;
+    contact_field_model_root|contact_field_timeout_s|manifold_path|recording_output_root|franka_state_topic|start_contact_detector) ;;
     *) echo "不支持或由正式变体自动确定的参数：$key" >&2;exit 2;;
   esac
 done
@@ -39,12 +38,6 @@ if [[ -n "${seen[shared_probe_mode]:-}" ]]; then
   fi
 else
   [[ "$variant" != cmr_rac && -z "${seen[shared_probe_path]:-}" && -z "${seen[shared_block_id]:-}" ]] || { echo "CMR+RAC/共享数据须通过矩阵计划运行" >&2;exit 2; }
-fi
-# Explicit command arguments override the one-time container configuration.
-if [[ "$variant" != compliance ]]; then
-  if [[ -z "${seen[contact_field_python]:-}" ]]; then
-    set -- "$@" "contact_field_python:=${CONTACT_FIELD_PYTHON:-/opt/contact_field_env/bin/python}"
-  fi
 fi
 if [[ -f /opt/ros/noetic/setup.bash ]]; then source /opt/ros/noetic/setup.bash;fi
 if [[ -f /home/developer/catkin_ws/devel/setup.bash ]]; then source /home/developer/catkin_ws/devel/setup.bash;fi
