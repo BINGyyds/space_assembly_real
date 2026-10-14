@@ -125,8 +125,8 @@ RUN set -eux; \
       tree \
       valgrind \
       vim \
-      wget \
-    && rm -rf /var/lib/apt/lists/*; \
+      wget; \
+    rm -rf /var/lib/apt/lists/*; \
     if ! getent group "${GROUP_ID}" >/dev/null; then \
       groupadd -g "${GROUP_ID}" developer; \
     fi; \
