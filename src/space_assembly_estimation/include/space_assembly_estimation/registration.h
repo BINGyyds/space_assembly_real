@@ -12,8 +12,8 @@
 namespace space_assembly_estimation {
 
 // Registration itself runs in the frozen contact-field worker
-// (scripts/contact_field_worker.py); this module holds the observation filter
-// and the C++ side of applying its result.
+// (contact_field_node); this module holds the observation filter and the
+// task side of applying its result.
 inline constexpr const char* kPcfSolverVersion = "pcf_se3_single60_v1";
 
 using TransformVector =

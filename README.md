@@ -48,8 +48,24 @@ docker exec -it space_assembly_real_dev bash
 catkin config --cmake-args -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 catkin build
 source devel/setup.bash
-"$CONTACT_FIELD_PYTHON" tools/check_contact_field_runtime.py
+(cd build/space_assembly_estimation && ctest --output-on-failure)
 ```
+
+## PCF/CMR Backend
+
+配准服务 `contact_field_k60` 默认由 C++ 节点 `contact_field_node` 提供：PCF 配准（`register_pose`）、RAC-only 的先验缓存（`cache_prior`）、共享矩阵中的对称 CMR（`register_cmr`）和施加目标处的信息矩阵（`EvaluateCaptureAnchor`）。服务接口、请求校验、共享探测文件和冻结模型（`lib/contact_field_runtime/`，启动时校验 sha256 并与 `lib/offline_data.csv` 逐点比对）与原 Python worker 相同。
+
+原 Python worker 暂时保留作备用：`contact_field_backend:=python`，或在容器中设置 `CONTACT_FIELD_BACKEND=python`；此时还需 `"$CONTACT_FIELD_PYTHON" tools/check_contact_field_runtime.py` 检查其运行环境。
+
+`contact_field_replay` 不依赖 ROS，用 Data 仓库格式的冻结输入回放 PCF、CMR 和 PCF 估计处的信息矩阵：
+
+```bash
+devel/lib/space_assembly_estimation/contact_field_replay \
+  src/space_assembly_estimation/lib/contact_field_runtime \
+  /path/to/PCF-Compliant-Docking-Data/registration/data/hardware/inputs.npz output/replay.json
+```
+
+在论文 60 组真机冻结输入上，C++ 与 Python 实现的 PCF、CMR 估计相差不超过 1.5e-11 mm / 1.3e-11°，信息矩阵相对差不超过 1e-11，迭代次数全部相同；单次 PCF 求解约 0.25 s（Python 约 2.4 s）。
 
 ## FT Sensor Calibration
 
@@ -223,7 +239,7 @@ tools/reset_home.sh
 
 | 配置 / 代码中的名称 | 论文中的名称 |
 | --- | --- |
-| `contact_field_k60`（`scripts/contact_field_worker.py`） | PCF 配准与 CMR 基线；求解参数随冻结模型固定 |
+| `contact_field_k60`（`contact_field_node`；备用 `scripts/contact_field_worker.py`） | PCF 配准与 CMR 基线；求解参数随冻结模型固定 |
 | `online_contact_manifold/common` 中 `minimum_registration_observations`、`dedup_*` | 配准观测门控（点数、位姿变化去重） |
 | `online_contact_manifold/wrench_guided` | RAC（有界参考修正）参数 |
 | `pig` / `hole` | male / female 接口坐标系 |
@@ -240,7 +256,7 @@ python3 -m unittest discover -s tools/tests -t tools/tests
 python3 -m unittest src/space_assembly_estimation/tests/contact_field_runtime/test_sixdof.py
 ```
 
-C++ 测试随 `catkin build` / `catkin test` 运行。
+C++ 测试用 CTest 注册，`catkin build` 后在 `build/space_assembly_estimation` 中运行 `ctest --output-on-failure`（`catkin test` 不统计这些用例）。
 
 ## Documentation
 

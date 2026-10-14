@@ -16,6 +16,10 @@ find_package(catkin REQUIRED COMPONENTS
 )
 find_package(Eigen3 REQUIRED)
 set(Eigen3_INCLUDE_DIRS ${EIGEN3_INCLUDE_DIRS})
+find_package(ZLIB REQUIRED)
+find_package(OpenSSL REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(JSONCPP REQUIRED jsoncpp)
 
 add_service_files(FILES RegisterContactField.srv EvaluateCaptureAnchor.srv)
 generate_messages(DEPENDENCIES std_msgs)
@@ -40,7 +44,37 @@ include_directories(
   include
   ${catkin_INCLUDE_DIRS}
   ${EIGEN3_INCLUDE_DIRS}
+  ${JSONCPP_INCLUDE_DIRS}
 )
+
+# Frozen PCF/CMR backend: NumPy model files, K60 field, registration and
+# information. No ROS dependency, so the offline replay can run it directly.
+add_library(space_assembly_contact_field
+  src/npz_reader.cpp
+  src/contact_field_model.cpp
+  src/contact_field_registration.cpp
+  src/symmetric_cmr.cpp
+)
+target_compile_features(space_assembly_contact_field PRIVATE cxx_std_17)
+target_link_libraries(space_assembly_contact_field
+  ${catkin_LIBRARIES}
+  ZLIB::ZLIB
+  OpenSSL::Crypto
+  ${JSONCPP_LIBRARIES}
+)
+add_executable(contact_field_replay src/tools/contact_field_replay.cpp)
+target_compile_features(contact_field_replay PRIVATE cxx_std_17)
+target_link_libraries(contact_field_replay space_assembly_contact_field ${JSONCPP_LIBRARIES})
+
+# Service boundary of the frozen backend (request checks, cache, shared probes).
+add_library(space_assembly_contact_field_worker src/contact_field_worker.cpp)
+target_compile_features(space_assembly_contact_field_worker PRIVATE cxx_std_17)
+add_dependencies(space_assembly_contact_field_worker ${${PROJECT_NAME}_EXPORTED_TARGETS})
+target_link_libraries(space_assembly_contact_field_worker space_assembly_contact_field)
+add_executable(contact_field_node src/nodes/contact_field_node.cpp)
+target_compile_features(contact_field_node PRIVATE cxx_std_17)
+add_dependencies(contact_field_node ${${PROJECT_NAME}_EXPORTED_TARGETS})
+target_link_libraries(contact_field_node space_assembly_contact_field_worker ${catkin_LIBRARIES})
 
 add_library(${PROJECT_NAME}
   src/contact_manifold.cpp
@@ -64,7 +98,8 @@ target_link_libraries(contact_manifold_task
   ${catkin_LIBRARIES}
 )
 
-install(TARGETS ${PROJECT_NAME} contact_manifold_task
+install(TARGETS ${PROJECT_NAME} contact_manifold_task space_assembly_contact_field
+  space_assembly_contact_field_worker contact_field_node contact_field_replay
   ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
@@ -96,4 +131,10 @@ if(CATKIN_ENABLE_TESTING)
   target_compile_features(test_moving_anchor PRIVATE cxx_std_17)
   target_link_libraries(test_moving_anchor ${PROJECT_NAME} ${catkin_LIBRARIES})
   add_test(NAME moving_anchor COMMAND $<TARGET_FILE:test_moving_anchor>)
+  add_executable(test_contact_field_worker tests/test_contact_field_worker.cpp)
+  target_compile_features(test_contact_field_worker PRIVATE cxx_std_17)
+  add_dependencies(test_contact_field_worker ${${PROJECT_NAME}_EXPORTED_TARGETS})
+  target_link_libraries(test_contact_field_worker space_assembly_contact_field_worker)
+  add_test(NAME contact_field_worker COMMAND $<TARGET_FILE:test_contact_field_worker>
+    ${CMAKE_CURRENT_SOURCE_DIR}/lib/contact_field_runtime ${CMAKE_CURRENT_SOURCE_DIR}/lib/offline_data.csv)
 endif()

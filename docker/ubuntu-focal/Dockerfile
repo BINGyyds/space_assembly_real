@@ -89,7 +89,9 @@ RUN set -eux; \
       iputils-ping \
       libeigen3-dev \
       libfmt-dev \
+      libjsoncpp-dev \
       libpoco-dev \
+      libssl-dev \
       libyaml-cpp-dev \
       lsb-release \
       nano \
@@ -125,7 +127,8 @@ RUN set -eux; \
       tree \
       valgrind \
       vim \
-      wget; \
+      wget \
+      zlib1g-dev; \
     rm -rf /var/lib/apt/lists/*; \
     if ! getent group "${GROUP_ID}" >/dev/null; then \
       groupadd -g "${GROUP_ID}" developer; \

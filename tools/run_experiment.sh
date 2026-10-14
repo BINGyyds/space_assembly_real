@@ -14,6 +14,7 @@ for arg in "$@"; do
     bias_id) case "$value" in B0[0-9]|B1[0-2]) ni=1;;*) exit 2;;esac;;
     shared_probe_mode) case "$value" in collect|reuse|direct) ;; *) echo "共享探索阶段无效" >&2;exit 2;;esac;shared_mode="$value";;
     shared_probe_path|shared_block_id|camera_bias_scale) ;;
+    contact_field_backend) case "$value" in cpp|python) ;; *) echo "contact_field_backend 仅支持 cpp / python" >&2;exit 2;;esac;;
     contact_field_python|contact_field_backend_root|contact_field_timeout_s|manifold_path|recording_output_root|franka_state_topic|start_contact_detector) ;;
     *) echo "不支持或由正式变体自动确定的参数：$key" >&2;exit 2;;
   esac
