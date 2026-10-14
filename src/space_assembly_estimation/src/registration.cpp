@@ -1,12 +1,40 @@
 #include "space_assembly_estimation/registration.h"
 
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace space_assembly_estimation {
 namespace {
 
 namespace lie = space_assembly_common::lie_group;
+
+constexpr double kCoordinateResolution = 1.0e-9;
+
+using CoordinateKey = std::array<std::int64_t, lie::kTaskDof>;
+
+struct CoordinateKeyHash {
+  std::size_t operator()(const CoordinateKey &key) const noexcept {
+    std::size_t seed = 0U;
+    for (const std::int64_t value : key) {
+      seed ^= std::hash<std::int64_t>{}(value) + 0x9e3779b9U + (seed << 6U) +
+              (seed >> 2U);
+    }
+    return seed;
+  }
+};
+
+CoordinateKey coordinateKey(const Eigen::Matrix4d &transform) {
+  const lie::Vector6d coordinates = lie::logTransform(transform);
+  CoordinateKey key{};
+  for (Eigen::Index axis = 0; axis < coordinates.size(); ++axis) {
+    key[static_cast<std::size_t>(axis)] = static_cast<std::int64_t>(
+        std::llround(coordinates[axis] / kCoordinateResolution));
+  }
+  return key;
+}
 
 void validateCorrectionOptions(const CorrectionOptions &options) {
   if (!std::isfinite(options.alpha) || options.alpha <= 0.0 ||
@@ -38,6 +66,18 @@ correctionFromRegistration(const Eigen::Matrix4d &current_transform_base_female,
 }
 
 } // namespace
+
+TransformVector deduplicateObservations(const TransformVector &observations) {
+  TransformVector unique;
+  unique.reserve(observations.size());
+  std::unordered_set<CoordinateKey, CoordinateKeyHash> seen;
+  for (const Eigen::Matrix4d &observation : observations) {
+    if (seen.insert(coordinateKey(observation)).second) {
+      unique.push_back(observation);
+    }
+  }
+  return unique;
+}
 
 TransformVector
 filterObservationsByPoseChange(const TransformVector &observations,

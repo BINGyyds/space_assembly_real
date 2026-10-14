@@ -19,6 +19,8 @@ inline constexpr const char* kPcfSolverVersion = "pcf_se3_single60_v1";
 using TransformVector =
     std::vector<Eigen::Matrix4d, Eigen::aligned_allocator<Eigen::Matrix4d>>;
 
+TransformVector deduplicateObservations(const TransformVector &observations);
+
 // 按相邻“已接收样本”的位姿变化去重；任一平移或姿态阈值达到即保留。
 TransformVector
 filterObservationsByPoseChange(const TransformVector &observations,
