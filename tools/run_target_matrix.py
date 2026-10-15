@@ -2,6 +2,7 @@
 """默认顺序运行论文的 B01--B12（显式 B00 调试及旧批次续跑仍支持），并把每轮结果归档到同一个批次目录。"""
 
 import ast
+import copy
 import csv
 import datetime as dt
 import fcntl
@@ -51,6 +52,29 @@ TERMINAL_PHASES = {"hold", "failed", "prepared"}
 DEFAULT_OUTPUT_ROOT = Path("/home/developer/catkin_ws/output/test")
 WORKSPACE = Path("/home/developer/catkin_ws")
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
+
+
+def active_interface():
+    """Interface of the running control stack (set by preflight), else the container's .env choice."""
+    return os.environ.get("SPACE_ASSEMBLY_INTERFACE", "lotus")
+
+
+def repository_experiment_config(interface=None):
+    """experiment.yaml merged with interfaces/<name>/experiment.yaml, key by key as roslaunch loads them."""
+    import yaml
+    root = SCRIPT_DIRECTORY.parent / "src/space_assembly_bringup/config"
+    config = yaml.safe_load((root / "experiment.yaml").read_text(encoding="utf-8"))
+    overlay = root / "interfaces" / (interface or active_interface()) / "experiment.yaml"
+
+    def merge(base, update):
+        for key, value in update.items():
+            if isinstance(value, dict) and isinstance(base.get(key), dict):
+                merge(base[key], value)
+            else:
+                base[key] = copy.deepcopy(value)
+
+    merge(config, yaml.safe_load(overlay.read_text(encoding="utf-8")))
+    return config
 
 
 def parse_bool(value):
@@ -205,10 +229,14 @@ def create_batch_directory(options):
     for source in config_paths:
         if source.is_file():
             shutil.copy2(str(source), str(snapshot / source.name))
+    interface = active_interface()
+    shutil.copytree(str(WORKSPACE / "src/space_assembly_bringup/config/interfaces" / interface),
+                    str(snapshot / "interfaces" / interface))
 
     metadata = [
         "schema_version: 1",
         f"created_at: {json.dumps(iso_now())}",
+        f"interface: {interface}",
         f"experiment_variant: {options['variant']}",
         "research_arguments: " + json.dumps(options["research_arguments"]),
         "capture_protocol: " + options["capture_protocol"],
@@ -306,11 +334,14 @@ def validate_active_protocol(active, expected):
 
 
 def print_active_protocol(config):
-    camera = config['benchmark']['bias_sets']['camera_conjugated']
     online = config['online_contact_manifold']
     gains = online['wrench_guided']
-    print(f"  相机基准：距离 {camera['camera']['distance_m']:g} m，平移(m) {camera['bias']['translation_camera']}，XYZ RPY(°) {camera['bias']['rpy_camera_deg']}")
-    print(f"  RAC增益：{gains['force_velocity_gain'] + gains['moment_velocity_gain']}；探索 {online['common']['observation_duration']:g} s（Compliance除外）")
+    exploration = config['trajectory']['profiles'][online['common']['exploration_profile']]['spiral']
+    print(f"  接口：{config.get('interface')}")
+    camera = config['benchmark']['bias_sets'].get('camera_conjugated')
+    if camera:
+        print(f"  相机基准：距离 {camera['camera']['distance_m']:g} m，平移(m) {camera['bias']['translation_camera']}，XYZ RPY(°) {camera['bias']['rpy_camera_deg']}")
+    print(f"  RAC增益：{gains['force_velocity_gain'] + gains['moment_velocity_gain']}；探索 {exploration['exploration_duration']:g} s（Compliance除外）")
     execute = online["common"]["capture_execution_duration"]
     print(f"  捕获：共同先验上方30 mm出发计时；5 s名义运动，接触即调整、最晚5 s启动；{execute:g} s冻结＋2 s保持；RMS窗口{execute:g}–{execute + 2:g} s")
 
@@ -323,9 +354,11 @@ def preflight():
     from space_assembly_msgs.msg import FtWrenchStamped, PlannerStatus
     from space_assembly_msgs.srv import HardwareSafetyStatus
 
-    import yaml
-    expected = yaml.safe_load((WORKSPACE / 'src/space_assembly_bringup/config/experiment.yaml').read_text())
-    validate_active_protocol(rospy.get_param('/space_assembly/config/experiment', None), expected)
+    active = rospy.get_param('/space_assembly/config/experiment', None)
+    # Trials launched from here follow the interface of the running control stack.
+    if active is not None and active.get('interface'):
+        os.environ['SPACE_ASSEMBLY_INTERFACE'] = active['interface']
+    validate_active_protocol(active, repository_experiment_config())
 
     active_nodes = set(rosnode.get_node_names())
     forbidden = {
@@ -921,7 +954,7 @@ def estimated_duration(batches, config):
             seconds += start_delay
             if not spiral.get('start_from_current_pose', False):
                 seconds += spiral['transfer_min_duration'] + spiral['approach_duration']
-            seconds += spiral['contact_establish_duration'] + common['observation_duration']
+            seconds += spiral['contact_establish_duration'] + spiral['exploration_duration']
             # Lift to the original preapproach plane before lateral/attitude
             # alignment; use the same quintic peak-speed duration as the task.
             nominal_lift = spiral['preapproach_z'] - min(spiral['stage1']['z'], spiral['stage2']['z'])
@@ -951,9 +984,7 @@ def estimated_duration(batches, config):
 def print_estimated_duration(batches, config=None):
     try:
         if config is None:
-            import yaml
-            path = SCRIPT_DIRECTORY.parent / 'src/space_assembly_bringup/config/experiment.yaml'
-            config = yaml.safe_load(path.read_text(encoding='utf-8'))
+            config = repository_experiment_config()
         print_active_protocol(config)
         seconds, per_method = estimated_duration(batches, config)
         minutes = math.ceil(seconds / 60)

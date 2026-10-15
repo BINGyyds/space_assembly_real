@@ -1,4 +1,5 @@
 <launch>
+  <arg name="interface" default="$(optenv SPACE_ASSEMBLY_INTERFACE lotus)" />
   <arg name="control_mode" default="admittance" />
   <arg name="admittance_algorithm" default="decoupled" />
   <arg name="admittance_joint_hold_only" default="false" />
@@ -19,6 +20,8 @@
   <group ns="/space_assembly/config/experiment" clear_params="true">
     <rosparam command="load"
               file="$(find space_assembly_bringup)/config/experiment.yaml" />
+    <rosparam command="load"
+              file="$(find space_assembly_bringup)/config/interfaces/$(arg interface)/experiment.yaml" />
   </group>
 
   <group ns="/space_assembly_controller" clear_params="true" />

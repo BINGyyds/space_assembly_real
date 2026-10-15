@@ -68,6 +68,6 @@ install(DIRECTORY include/${PROJECT_NAME}/
   DESTINATION ${CATKIN_PACKAGE_INCLUDE_DESTINATION}
   FILES_MATCHING PATTERN "*.h"
 )
-install(DIRECTORY lib/contact_field_model/
-  DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/lib/contact_field_model
+install(DIRECTORY lib/contact_field_models/
+  DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/lib/contact_field_models
 )

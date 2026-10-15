@@ -1,4 +1,5 @@
 <launch>
+  <arg name="interface" default="$(optenv SPACE_ASSEMBLY_INTERFACE lotus)" />
   <!-- compliance / pcf_compliance / rac_only / cmr_rac / pcf_rac -->
   <arg name="experiment_variant" />
   <arg name="bias_set" default="target_matrix" />
@@ -8,7 +9,7 @@
   <arg name="shared_probe_mode" default="" />
   <arg name="shared_probe_path" default="" />
   <arg name="shared_block_id" default="" />
-  <arg name="contact_field_model_root" default="$(find space_assembly_estimation)/lib/contact_field_model" />
+  <arg name="contact_field_model_root" default="$(find space_assembly_estimation)/lib/contact_field_models/$(arg interface)" />
   <arg name="start_contact_detector" default="true" />
   <arg name="recording_output_root" default="" />
   <arg name="franka_state_topic"
@@ -20,6 +21,7 @@
 
   <!-- 接近、在线探索和后续插入阶段写入同一记录目录。 -->
   <include file="$(find space_assembly_bringup)/launch/experiment.launch">
+    <arg name="interface" value="$(arg interface)" />
     <arg name="recording" value="trajectory" />
     <arg name="run_id" value="$(arg recording_run_id)" />
     <arg name="experiment_variant" value="$(arg experiment_variant)" />

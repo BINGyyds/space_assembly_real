@@ -18,20 +18,23 @@ Franka Panda 真机实验仓库，基于 ROS1 Noetic，包含关节位置导纳�
 | `space_assembly_estimation` | PCF/CMR 配准、RAC 参考修正和在线任务调度 |
 | `space_assembly_sensor` | HPS74B 驱动、FT 标定和接触力补偿 |
 | `space_assembly_runtime` | 规划、命令、记录和 libfranka 独立工具 |
-| `space_assembly_bringup` | 4 个 YAML 和 7 个 launch 入口 |
+| `space_assembly_bringup` | 4 个 YAML、各接口配置和 7 个 launch 入口 |
 
 实时控制只位于 `space_assembly_control`。规划、记录、传感器处理和维护工具均在非实时进程中；正常控制时只有官方 `franka_control` 占用 FCI。
 
 ## Configuration
 
-日常实验维护以下 4 个文件：
+日常实验维护以下配置：
 
 | 文件 | 需要修改的场景 |
 | --- | --- |
-| `config/robot.yaml` | 机器人、TCP、负载或传感器安装发生变化 |
+| `config/robot.yaml` | 机器人、TCP 或传感器安装发生变化 |
 | `config/control.yaml` | 调整导纳或直接力矩阻抗参数 |
 | `config/experiment.yaml` | 修改轨迹、接触判定、滤波或记录参数 |
 | `config/maintenance.yaml` | 修改回位或 FT 标定流程 |
+| `config/interfaces/<接口>/` | 换接口：公件安装外参、末端负载、示教目标、偏差工况和探索形状 |
+
+当前接口由 `.env` 中的 `SPACE_ASSEMBLY_INTERFACE` 选择（默认 `lotus`），各 launch 先加载基础 YAML，再叠加该接口目录下的同名文件。换零件后修改 `.env`，执行 `docker compose up -d --force-recreate`，并重新做 FT 标定。
 
 ## Build
 

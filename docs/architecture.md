@@ -104,7 +104,7 @@ transform_female_male(t)
   = inverse(transform_base_female) * transform_base_male(t)
 ```
 
-`benchmark.aligned_attachment_pose` 是对准状态下的
+`benchmark.aligned_attachment_pose`（`interfaces/<接口>/experiment.yaml`）是对准状态下的
 $^{\mathrm B}_{\mathrm A}T^\star$，不是 female interface 位姿。真机把示教对准
 状态定义为 $^{\mathrm F}_{\mathrm M}T^\star=I$。benchmark profile 的
 `command_offset_base` 只修改控制目标，不修改这个真实位姿或绘图基准，因此系统通过
@@ -166,7 +166,7 @@ raw publisher 是唯一访问厂商 SDK 的进程。两路输出共享相同源�
 
 ## 硬件就绪
 
-正常控制时 `franka_control` 是唯一 FCI 客户端。`set_franka_load` 在启动阶段严格校验 `robot.yaml/franka_load`，只调用 Franka load 服务，并在成功后发布包含机器人身份的 ready 状态。控制器必须观察到同一机器人身份和 `ready=true` 才能加载。
+正常控制时 `franka_control` 是唯一 FCI 客户端。`set_franka_load` 在启动阶段严格校验当前接口 `interfaces/<接口>/robot.yaml` 中的 `franka_load`，只调用 Franka load 服务，并在成功后发布包含机器人身份的 ready 状态。控制器必须观察到同一机器人身份和 `ready=true` 才能加载。
 
 `reset_home` 和 FT 关节姿态标定会直连 libfranka，只能在 `franka_control` 停止后运行。
 

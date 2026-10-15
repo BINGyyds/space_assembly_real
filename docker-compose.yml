@@ -37,6 +37,8 @@ services:
       # Franka Control FCI IP。
       ROBOT_IP: ${ROBOT_IP:-172.16.1.2}
       FRANKA_ROBOT_IP: ${FRANKA_ROBOT_IP:-172.16.1.2}
+      # 当前装在机器人上的对接接口：lotus / hexagonal / reference。
+      SPACE_ASSEMBLY_INTERFACE: ${SPACE_ASSEMBLY_INTERFACE:-lotus}
 
       # 预留 ROS1 网络变量。当前 libfranka 只读/运动示例不依赖 roscore。
       ROS_MASTER_URI: ${ROS_MASTER_URI:-http://127.0.0.1:11311}

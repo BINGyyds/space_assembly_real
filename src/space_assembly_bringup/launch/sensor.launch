@@ -1,4 +1,5 @@
 <launch>
+  <arg name="interface" default="$(optenv SPACE_ASSEMBLY_INTERFACE lotus)" />
   <arg name="mode" default="contact" />
   <arg name="serial_port" default="/dev/ttyUSB0" />
   <arg name="device_index" default="0" />
@@ -15,11 +16,15 @@
   <!-- 传感器入口拥有独立只读快照，不依赖 hardware/control 是否加载过全局参数。 -->
   <group ns="/space_assembly/sensor_config/robot" clear_params="true">
     <rosparam command="load" file="$(arg robot_config_file)" />
+    <rosparam command="load"
+              file="$(find space_assembly_bringup)/config/interfaces/$(arg interface)/robot.yaml" />
   </group>
   <group if="$(eval arg('validated_mode') == 'contact')"
          ns="/space_assembly/sensor_config/experiment"
          clear_params="true">
     <rosparam command="load" file="$(arg experiment_config_file)" />
+    <rosparam command="load"
+              file="$(find space_assembly_bringup)/config/interfaces/$(arg interface)/experiment.yaml" />
   </group>
   <!-- raw publisher 始终保持独立硬件进程。 -->
   <node pkg="space_assembly_sensor"

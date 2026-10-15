@@ -1,4 +1,5 @@
 <launch>
+  <arg name="interface" default="$(optenv SPACE_ASSEMBLY_INTERFACE lotus)" />
   <arg name="trajectory" default="" />
   <arg name="bias_set" default="" />
   <arg name="bias_id" default="" />
@@ -19,6 +20,8 @@
   <!-- 命令入口自行加载 experiment 快照；运行时仍等待 controller/planner ready。 -->
   <group ns="/space_assembly/command_config/experiment" clear_params="true">
     <rosparam command="load" file="$(arg experiment_config_file)" />
+    <rosparam command="load"
+              file="$(find space_assembly_bringup)/config/interfaces/$(arg interface)/experiment.yaml" />
   </group>
 
   <node pkg="space_assembly_runtime"

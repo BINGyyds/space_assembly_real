@@ -87,6 +87,7 @@ const System &parseSystem(const std::string &name) {
 struct TaskConfig {
   const System *system = &kSystems[4];
   std::string shared_probe_mode, shared_probe_path, shared_block_id;
+  std::string interface;  // interfaces/<name>/experiment.yaml
   std::string model_root;
   std::string capture_protocol;
   std::string approach_profile = "contact_manifold_preapproach";
@@ -153,6 +154,7 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node, const ros::NodeHa
   private_node.param<std::string>("shared_probe_path", c.shared_probe_path, "");
   private_node.param<std::string>("shared_block_id", c.shared_block_id, "");
   private_node.param<std::string>("model_root", c.model_root, "");
+  experiment_root.param<std::string>("interface", c.interface, "");
 
   common.param<std::string>("approach_profile", c.approach_profile, c.approach_profile);
   common.param<std::string>("exploration_profile", c.exploration_profile, c.exploration_profile);
@@ -164,7 +166,6 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node, const ros::NodeHa
   c.approach_rotation_tolerance = degrees * kDegreesToRadians;
   common.param("approach_settle_duration", c.approach_settle_duration, c.approach_settle_duration);
   common.param("approach_timeout_margin", c.approach_timeout_margin, c.approach_timeout_margin);
-  common.param("observation_duration", c.observation_duration, c.observation_duration);
   common.param("insertion_duration", c.capture.motion_duration, c.capture.motion_duration);
   common.param("capture_execution_duration", c.capture.capture_duration, c.capture.capture_duration);
   common.param("dedup_translation", c.dedup_translation, c.dedup_translation);
@@ -179,6 +180,8 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node, const ros::NodeHa
       .param("approach_duration", c.final_descent_duration, 5.0);
 
   const ros::NodeHandle spiral(experiment_root, "trajectory/profiles/" + c.exploration_profile + "/spiral");
+  // The observation window is the exploration itself.
+  spiral.param("exploration_duration", c.observation_duration, c.observation_duration);
   spiral.param("retract_duration", c.recovery_retract_duration, 3.0);
   spiral.param("recenter_duration", c.recovery_recenter_duration, 3.0);
   spiral.param("settle_duration", c.recovery_settle_duration, 1.0);
@@ -1328,6 +1331,7 @@ private:
     const estimation::CaptureConfig &capture = config_.capture;
     stream << std::setprecision(17);
     stream << "schema_version: 3\n";
+    stream << "interface: " << config_.interface << '\n';
     stream << "experiment_variant: " << system().name << '\n';
     stream << "registration_backend: " << system().backend << '\n';
     stream << "capture_controller: " << (system().rac ? "rac" : "none") << '\n';

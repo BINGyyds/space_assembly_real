@@ -3,51 +3,8 @@ schema_version: 2
 # =============================================================================
 # 1. Benchmark基准与共享观测偏差
 # =============================================================================
-benchmark:
-  # 论文 benchmark 的真实装配目标，位姿均表达在 Franka base link 下。
-  aligned_attachment_pose:
-    approved: true
-    frame_id: panda_link0
-    tcp_frame_id: attachment
-    position: [0.561789635, -0.131338483, 0.188952801]
-    orientation_rotation_vector: [0.313557237, 3.101943075, -0.014543741]
-
-  # target_matrix 使用 bias_id；camera_conjugated 仅使用一个固定 bias，无编号。
-  default_bias_set: target_matrix
-  bias_sets:
-    # 主定量矩阵：偏差直接定义在示教female目标坐标系中，包含单轴平移与多轴耦合旋转。
-    # ^B T_Fhat = ^B T_F ^F T_delta。平移单位m；旋转为旋转向量、单位deg。
-    target_matrix:
-      representation: target_rotation_vector
-      default_bias_id: B00
-      bias_profiles:
-        B00: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
-        B01: {translation_target: [0.01, 0, 0], rotation_vector_target_deg: [0, 0, 0]}
-        B02: {translation_target: [-0.01, 0, 0], rotation_vector_target_deg: [0, 0, 0]}
-        B03: {translation_target: [0, 0.01, 0], rotation_vector_target_deg: [0, 0, 0]}
-        B04: {translation_target: [0, -0.01, 0], rotation_vector_target_deg: [0, 0, 0]}
-        B05: {translation_target: [0, 0, 0], rotation_vector_target_deg: [2, 2, 0]}
-        B06: {translation_target: [0, 0, 0], rotation_vector_target_deg: [-2, -2, 0]}
-        B07: {translation_target: [0, 0, 0], rotation_vector_target_deg: [2, 0, 2]}
-        B08: {translation_target: [0, 0, 0], rotation_vector_target_deg: [-2, 0, -2]}
-        B09: {translation_target: [0, 0, 0], rotation_vector_target_deg: [0, 2, 2]}
-        B10: {translation_target: [0, 0, 0], rotation_vector_target_deg: [0, -2, -2]}
-        B11: {translation_target: [0.006, -0.006, 0.003], rotation_vector_target_deg: [2, -2, 2]}
-        B12: {translation_target: [-0.006, 0.006, -0.003], rotation_vector_target_deg: [-2, 2, -2]}
-
-    # 真实感知验证：在固定观测相机系中左乘误差，随后换算为female目标偏差。
-    # 该集合允许因相机视距产生平移--旋转耦合，不与主矩阵合并统计。
-    camera_conjugated:
-      representation: camera_left_rpy
-      camera:
-        # Camera pose relative to the aligned interface target, independent of attachment.
-        reference_frame: target
-        distance_m: 0.5
-        direction_target: [-0.0218083917619565, 0.0060994399156254755, 0.9997435625606563]
-        rotation_target: [-0.9794906048969427, -0.1999796510202766, 0.024623039951021046, -0.2002017485850804, 0.9797304904516152, -0.006886649614543677, -0.022746753221008196, -0.011674984250337389, -0.9996730865441247]
-      bias:
-        translation_camera: [0.002, -0.002, 0.0]
-        rpy_camera_deg: [1.0, -1.0, 1.5]
+# 示教对准目标 aligned_attachment_pose 与偏差工况 bias_sets 随接口更换，
+# 在 interfaces/<接口>/experiment.yaml 中，与本文件合并加载。
 
 # =============================================================================
 # 2. 轨迹规划、命令与运动profile
@@ -141,25 +98,7 @@ trajectory:
         episode_seed: 0
         episode_phase_step: 0.0
         contact_establish_duration: 2.0
-        exploration_duration: 20.0
-        stage1:
-          duration: 8.0
-          z: -0.003
-          radius: 0.015
-          rotation_amplitude: [0.0523598775598299,
-                               0.0523598775598299,
-                               0.0523598775598299]
-        stage2:
-          duration: 12.0
-          z: -0.005
-          radius: 0.010
-          rotation_amplitude: [0.0261799387799149,
-                               0.0261799387799149,
-                               0.0349065850398866]
-        spiral_frequency: 0.2
-        rotation_frequency: [0.1666666666666667,
-                             0.1666666666666667,
-                             0.30]
+        # 探索时长、两阶段 z/半径/姿态幅值和频率随接口更换，见 interfaces/<接口>/experiment.yaml。
         retract_duration: 3.0
         recenter_duration: 3.0
         settle_duration: 1.0
@@ -168,7 +107,7 @@ trajectory:
         center_jitter_ratio: 0.0
     # 正式采集：20轮确定性分层覆盖螺旋与三个姿态相位。
     # 不再随机改变中心和幅值，避免固定种子恰好留下覆盖空洞。
-    # 初始预算20轮、每轮先用2 s居中建立浅接触，再执行20 s两阶段探索；
+    # 初始预算20轮、每轮先用2 s居中建立浅接触，再执行两阶段探索；
     # 每轮结束仍执行退出、回中和稳定段。
     spiral_collection_experiment:
       mode: spiral_exploration
@@ -190,25 +129,7 @@ trajectory:
         episode_seed: 0
         episode_phase_step: 0.0
         contact_establish_duration: 2.0
-        exploration_duration: 20.0
-        stage1:
-          duration: 8.0
-          z: -0.003
-          radius: 0.015
-          rotation_amplitude: [0.0523598775598299,
-                               0.0523598775598299,
-                               0.0523598775598299]
-        stage2:
-          duration: 12.0
-          z: -0.005
-          radius: 0.010
-          rotation_amplitude: [0.0261799387799149,
-                               0.0261799387799149,
-                               0.0349065850398866]
-        spiral_frequency: 0.2
-        rotation_frequency: [0.1666666666666667,
-                             0.1666666666666667,
-                             0.30]
+        # 探索时长、两阶段 z/半径/姿态幅值和频率随接口更换，见 interfaces/<接口>/experiment.yaml。
         retract_duration: 3.0
         recenter_duration: 3.0
         settle_duration: 1.0
@@ -259,7 +180,7 @@ trajectory:
     # 在线单次配准探测：以当前有偏female位姿估计为probe原点，
     # 使在线探索与离线流形共享同一female坐标系定义。为避免接触状态下参考跳变，
     # 轨迹会先从当前位姿平滑转移到估计female上方，再下降建立浅接触。
-    # PCF+Compliance、RAC-only、PCF+RAC共用20 s两阶段轨迹，断触期间暂停取样，
+    # PCF+Compliance、RAC-only、PCF+RAC共用同一两阶段轨迹，断触期间暂停取样，
     # 恢复接触后继续累计有效观测；Compliance不使用该profile。
     online_contact_probe:
       mode: spiral_exploration
@@ -279,25 +200,7 @@ trajectory:
         episode_seed: 0
         episode_phase_step: 0.0
         contact_establish_duration: 2.0
-        exploration_duration: 20.0
-        stage1:
-          duration: 8.0
-          z: -0.003
-          radius: 0.015
-          rotation_amplitude: [0.0523598775598299,
-                               0.0523598775598299,
-                               0.0523598775598299]
-        stage2:
-          duration: 12.0
-          z: -0.005
-          radius: 0.010
-          rotation_amplitude: [0.0261799387799149,
-                               0.0261799387799149,
-                               0.0349065850398866]
-        spiral_frequency: 0.2
-        rotation_frequency: [0.1666666666666667,
-                             0.1666666666666667,
-                             0.30]
+        # 探索时长、两阶段 z/半径/姿态幅值和频率随接口更换，见 interfaces/<接口>/experiment.yaml。
         retract_duration: 3.0
         recenter_duration: 3.0
         settle_duration: 1.0
@@ -329,7 +232,8 @@ offline_contact_manifold:
 # Compliance、PCF+Compliance、RAC-only、CMR+RAC或PCF+RAC。
 online_contact_manifold:
   common:
-    # 除Compliance外共用离线模型、探索和观测窗；RAC-only仅在视觉先验处计算信息。
+    # 除Compliance外共用离线模型、探索和观测窗（长度即探索profile的exploration_duration）；
+    # RAC-only仅在视觉先验处计算信息。
     # 所有系统共用contact_probe_profile的下降时长/行程和轴向接触判据。
     approach_profile: contact_manifold_preapproach
     exploration_profile: online_contact_probe
@@ -339,7 +243,6 @@ online_contact_manifold:
     approach_rotation_tolerance_deg: 0.5
     approach_settle_duration: 0.25
     approach_timeout_margin: 10.0
-    observation_duration: 20.0
     # 探索后回到共同视觉先验预对接位姿（30 mm），配准只修正后续运动目标。
     capture_protocol: preapproach_fixed_18s_execute_2s_hold_v6
     insertion_duration: 5.0

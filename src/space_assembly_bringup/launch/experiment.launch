@@ -1,4 +1,5 @@
 <launch>
+  <arg name="interface" default="$(optenv SPACE_ASSEMBLY_INTERFACE lotus)" />
   <arg name="recording" default="experiment" />
   <arg name="run_id" default="experiment" />
   <arg name="experiment_variant" default="unknown" />
@@ -24,9 +25,13 @@
   <!-- 记录进程拥有独立只读快照，可先于 hardware/control 启动并等待数据。 -->
   <group ns="/space_assembly/recording_config/robot" clear_params="true">
     <rosparam command="load" file="$(arg robot_config_file)" />
+    <rosparam command="load"
+              file="$(find space_assembly_bringup)/config/interfaces/$(arg interface)/robot.yaml" />
   </group>
   <group ns="/space_assembly/recording_config/experiment" clear_params="true">
     <rosparam command="load" file="$(arg experiment_config_file)" />
+    <rosparam command="load"
+              file="$(find space_assembly_bringup)/config/interfaces/$(arg interface)/experiment.yaml" />
   </group>
 
   <node if="$(eval arg('validated_recording') == 'experiment')"

@@ -18,7 +18,7 @@ rosservice call /controller_manager/list_controllers
 rosservice call /space_assembly/hardware/safety_status "{}"
 ```
 
-hardware-ready service 不存在或 `ready=false` 时，检查 `robot.yaml/franka_load`、Franka load service 日志，以及返回的 `robot_profile_id` 是否与 `robot.yaml/profile_name` 一致。仓库不会覆盖 Franka 当前的原生 collision/reflex 设置。
+hardware-ready service 不存在或 `ready=false` 时，检查当前接口 `interfaces/<接口>/robot.yaml` 的 `franka_load`、Franka load service 日志，以及返回的 `robot_profile_id` 是否与 `robot.yaml/profile_name` 一致。仓库不会覆盖 Franka 当前的原生 collision/reflex 设置。
 
 ## 2. 配置快照
 
@@ -136,7 +136,7 @@ tools/record_experiment.sh run_id:=experiment_001
 
 轨迹记录生成 `aligned_attachment_pose.csv`、`contact_wrench.csv`、`actual_trajectory.csv` 和 `desired_trajectory.csv`。可由期望/实际轨迹重算误差，因此不再重复写入 `tracking_error.csv`；当前配准与 RAC 调试也不逐次保存关节力矩。`task_events.csv` 只在任务阶段、配准状态或观测计数改变时记录一行，取代了100 Hz重复写入的 `contact_manifold_reference.csv`。在线流形任务保留仅螺旋观测窗口的 `online_spiral_contact_data.csv`、包含后续插入/引导/保持阶段的 `online_spiral_plus_followup_contact_data.csv`，以及优化器实际使用的 `registration_used_observations.csv`；RAC 分支另存逐步修正量、驱动力、功与耗散的 `rac_steps.csv`。它们与离线 `offline_data.csv` 使用相同的 `index,xi_x,...,xi_rz` 列和 `lambda_fm` 坐标定义，点数与门控信息写在 `online_contact_points_metadata.yaml`。进入wrench引导后，`desired_trajectory.csv` 记录在线参考而不是已被接管的probe轨迹。绘图工具仍可读取旧实验的 `ground_truth_target.csv`。输出目录由 `experiment.yaml/recording` 管理。错坐标系、超时或未收到的 contact wrench 会写成 `valid=0`，绘图时不会沿用旧样本。
 
-离线接触流形采集在测得 `robot.yaml/docking_interface/position_attachment_male`
+离线接触流形采集在测得 `interfaces/<接口>/robot.yaml` 的 `docking_interface/position_attachment_male`
 后显式开启：
 
 ```bash

@@ -1,0 +1,78 @@
+# 莲花瓣接口（论文主实验）：示教目标、偏差工况和螺旋探索形状。
+# 与 config/experiment.yaml 合并加载，同名键以本文件为准。
+interface: lotus
+
+benchmark:
+  # 论文 benchmark 的真实装配目标，位姿均表达在 Franka base link 下。
+  aligned_attachment_pose:
+    approved: true
+    frame_id: panda_link0
+    tcp_frame_id: attachment
+    position: [0.561789635, -0.131338483, 0.188952801]
+    orientation_rotation_vector: [0.313557237, 3.101943075, -0.014543741]
+
+  # target_matrix 使用 bias_id；camera_conjugated 仅使用一个固定 bias，无编号。
+  default_bias_set: target_matrix
+  bias_sets:
+    # 主定量矩阵：偏差直接定义在示教female目标坐标系中，包含单轴平移与多轴耦合旋转。
+    # ^B T_Fhat = ^B T_F ^F T_delta。平移单位m；旋转为旋转向量、单位deg。
+    target_matrix:
+      representation: target_rotation_vector
+      default_bias_id: B00
+      bias_profiles:
+        B00: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
+        B01: {translation_target: [0.01, 0, 0], rotation_vector_target_deg: [0, 0, 0]}
+        B02: {translation_target: [-0.01, 0, 0], rotation_vector_target_deg: [0, 0, 0]}
+        B03: {translation_target: [0, 0.01, 0], rotation_vector_target_deg: [0, 0, 0]}
+        B04: {translation_target: [0, -0.01, 0], rotation_vector_target_deg: [0, 0, 0]}
+        B05: {translation_target: [0, 0, 0], rotation_vector_target_deg: [2, 2, 0]}
+        B06: {translation_target: [0, 0, 0], rotation_vector_target_deg: [-2, -2, 0]}
+        B07: {translation_target: [0, 0, 0], rotation_vector_target_deg: [2, 0, 2]}
+        B08: {translation_target: [0, 0, 0], rotation_vector_target_deg: [-2, 0, -2]}
+        B09: {translation_target: [0, 0, 0], rotation_vector_target_deg: [0, 2, 2]}
+        B10: {translation_target: [0, 0, 0], rotation_vector_target_deg: [0, -2, -2]}
+        B11: {translation_target: [0.006, -0.006, 0.003], rotation_vector_target_deg: [2, -2, 2]}
+        B12: {translation_target: [-0.006, 0.006, -0.003], rotation_vector_target_deg: [-2, 2, -2]}
+
+    # 真实感知验证：在固定观测相机系中左乘误差，随后换算为female目标偏差。
+    # 该集合允许因相机视距产生平移--旋转耦合，不与主矩阵合并统计。
+    camera_conjugated:
+      representation: camera_left_rpy
+      camera:
+        # Camera pose relative to the aligned interface target, independent of attachment.
+        reference_frame: target
+        distance_m: 0.5
+        direction_target: [-0.0218083917619565, 0.0060994399156254755, 0.9997435625606563]
+        rotation_target: [-0.9794906048969427, -0.1999796510202766, 0.024623039951021046, -0.2002017485850804, 0.9797304904516152, -0.006886649614543677, -0.022746753221008196, -0.011674984250337389, -0.9996730865441247]
+      bias:
+        translation_camera: [0.002, -0.002, 0.0]
+        rpy_camera_deg: [1.0, -1.0, 1.5]
+
+trajectory:
+  profiles:
+    # 在线探索与离线采集使用同一形状：20 s，8 s + 12 s 两阶段。
+    online_contact_probe:
+      spiral: &exploration
+        exploration_duration: 20.0
+        stage1:
+          duration: 8.0
+          z: -0.003
+          radius: 0.015
+          rotation_amplitude: [0.0523598775598299,
+                               0.0523598775598299,
+                               0.0523598775598299]
+        stage2:
+          duration: 12.0
+          z: -0.005
+          radius: 0.010
+          rotation_amplitude: [0.0261799387799149,
+                               0.0261799387799149,
+                               0.0349065850398866]
+        spiral_frequency: 0.2
+        rotation_frequency: [0.1666666666666667,
+                             0.1666666666666667,
+                             0.30]
+    spiral_collection_debug:
+      spiral: *exploration
+    spiral_collection_experiment:
+      spiral: *exploration

@@ -1,4 +1,5 @@
 <launch>
+  <arg name="interface" default="$(optenv SPACE_ASSEMBLY_INTERFACE lotus)" />
   <arg name="action" default="reset_home" />
   <arg name="robot_ip" default="$(optenv FRANKA_ROBOT_IP 172.16.1.2)" />
   <arg name="serial_port" default="/dev/ttyUSB0" />
@@ -10,6 +11,8 @@
   <group ns="/space_assembly/config/robot" clear_params="true">
     <rosparam command="load"
               file="$(find space_assembly_bringup)/config/robot.yaml" />
+    <rosparam command="load"
+              file="$(find space_assembly_bringup)/config/interfaces/$(arg interface)/robot.yaml" />
   </group>
   <group ns="/space_assembly/config/maintenance" clear_params="true">
     <rosparam command="load"
