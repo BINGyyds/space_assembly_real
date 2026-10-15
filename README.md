@@ -141,7 +141,7 @@ tools/run_offline_collection.sh --run-id offline_collection_001
 | --- | --- | --- | --- |
 | `compliance` | 无 | 无 | 公共轴向柔顺捕获，保持视觉先验 |
 | `pcf_compliance` | 有 | 六维 PCF，单初值、K60 | 公共轴向柔顺捕获，采用 PCF 修正目标 |
-| `rac_only` | 有，与完整方法同轨迹 | **不调用配准求解器** | 约束阻尼 RAC，从原始视觉先验开始 |
+| `rac_only` | 有 | **不调用配准求解器** | 约束阻尼 RAC，从原始视觉先验开始 |
 | `pcf_rac` | 有 | 六维 PCF，单初值、K60 | 约束阻尼 RAC，从 PCF 修正目标开始 |
 | `cmr_rac` | 有 | 六维 Symmetric CMR，单初值、K60 | 同一 RAC 规则，从 CMR 修正目标开始 |
 
@@ -202,33 +202,6 @@ python tools/plot_benchmark_results.py --show
 tools/reset_home.sh
 ```
 
-## Tools
-
-日常入口是 `tools/` 下的 shell 脚本；Python 脚本由它们调用，或在宿主机上做离线分析。
-
-| 类别 | 文件 | 用途 |
-| --- | --- | --- |
-| 硬件与控制栈 | `start_hardware.sh`、`start_ft_contact_publisher.sh`、`start_control_stack.sh`、`start_foxglove.sh`、`reset_home.sh`、`calibrate_ft_joint_poses.sh` | 启动 franka_control、FT 补偿、导纳控制器与可视化；回位；FT 标定 |
-| 轨迹测试 | `send_trajectory_command.sh`、`record_trajectory_tracking.sh`、`analyze_trajectory_tracking.py`、`plot_benchmark_results.py` | 发布测试轨迹、记录并分析跟踪误差 |
-| 离线采集 | `run_offline_collection.sh` → `run_offline_collection.py`；`summarize_contact_collection.py` | 采集离线接触流形并检查采集质量 |
-| 论文实验 | `run_test.sh` → `run_target_matrix.py` → `run_shared_matrix.py`；`run_experiment.sh`、`run_target_matrix.sh`、`record_experiment.sh` | 目标矩阵、相机先验与倍率实验的编排、续跑和单次调试 |
-| 指标 | `interface_metrics.py` | 接口原点误差（也被实验编排调用） |
-| 开发 | `dev/merge_compile_commands.py` | 合并各 package 的 `compile_commands.json` |
-
-## Configuration Names
-
-部分配置键和 frame id 沿用早期命名，与论文术语的对应关系如下：
-
-| 配置 / 代码中的名称 | 论文中的名称 |
-| --- | --- |
-| `contact_field_k60`（`registration_backend`） | PCF 配准；离线模型在 `lib/contact_field_model`，求解参数固定在配准库中 |
-| `online_contact_manifold/common` 中 `dedup_*` | 配准观测的位姿变化去重 |
-| `online_contact_manifold/wrench_guided` | RAC（有界参考修正）参数 |
-| `pig` / `hole` | male / female 接口坐标系 |
-| `bias_sets/target_matrix`（B01–B12） | Table I 目标偏差；B00 仅用于零偏差调试 |
-| `bias_sets/camera_conjugated` | 相机系先验误差（Fig. 7） |
-| `test:=camera_scale` | 先验误差倍率实验（Table VI） |
-
 ## Documentation
 
 - [架构总览](docs/architecture.md)
@@ -236,12 +209,3 @@ tools/reset_home.sh
 - [末端六维力传感器标定](docs/ft_sensor_calibration.md)
 - [Remote SSH 与 Dev Container](docs/remote_ssh_devcontainer.md)
 - [坐标系与符号约定](docs/notation.md)
-- [2026-09 真机问题记录（历史）](docs/archive/2026-09_hardware_issue_log.md)
-
-## Paper Data
-
-论文真机结果采用 19,843 点离线模型（`src/space_assembly_estimation/lib/contact_field_model/`）和五个采集轮次：
-目标矩阵 B01–B12 × 5 轮 × 5 种方法（300 次）、相机系先验误差 4 种方法 × 5 次，以及先验误差倍率实验。
-论文统计、图表与来源统一保存在 Data 仓库（PCF-Compliant-Docking-Data），本仓库 `output/` 下的原始记录不直接进入论文。
-
-目标矩阵默认从 B01 开始；零偏差调试需显式给出 `start_bias:=B00`。已有共享批次按保存的计划续跑，不修改原始工况。
