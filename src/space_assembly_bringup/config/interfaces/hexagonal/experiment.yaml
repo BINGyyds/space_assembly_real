@@ -1,0 +1,90 @@
+# 六边形锥面接口：只比较 PCF 与 CMR 配准（experiment_variant:=registration）。
+# 从示教目标沿轴退出 8 mm 的部分插入状态开始探索，探索以示教目标为中心，
+# 先验偏差只进入求解器。协议与参数继承仿真 configs/hexagonal_interface_collection.json 和
+# configs/hexagonal_registration_cases.json。与 config/experiment.yaml 合并加载。
+interface: hexagonal
+
+benchmark:
+  # 零件装好后由 tools/record_aligned_pose.sh 写入示教对准位姿；approved 为
+  # false 时规划器拒绝运行。
+  aligned_attachment_pose:
+    approved: false
+    frame_id: panda_link0
+    tcp_frame_id: attachment
+    position: [0.0, 0.0, 0.0]
+    orientation_rotation_vector: [0.0, 0.0, 0.0]
+
+  # 仿真同名工况的先验偏差，^B T_Fhat = ^B T_F ^F T_delta。平移单位 m；仿真
+  # 的 XYZ RPY 已换算为旋转向量（deg）。H00 为零偏差。
+  default_bias_set: registration_cases
+  bias_sets:
+    registration_cases:
+      representation: target_rotation_vector
+      default_bias_id: H00
+      bias_profiles:
+        H00: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
+        H01: {translation_target: [0.001, 0.0, 0.001], rotation_vector_target_deg: [1.0, 0.0, 0.0]}
+        H02: {translation_target: [-0.001, 0.0, -0.001], rotation_vector_target_deg: [-1.0, 0.0, 0.0]}
+        H03: {translation_target: [0.0, 0.001, -0.001], rotation_vector_target_deg: [0.0, 1.0, 0.0]}
+        H04: {translation_target: [0.0, -0.001, 0.001], rotation_vector_target_deg: [0.0, -1.0, 0.0]}
+        H05: {translation_target: [0.001, -0.001, 0.002], rotation_vector_target_deg: [0.0, 0.0, 2.0]}
+        H06: {translation_target: [-0.001, 0.001, -0.002], rotation_vector_target_deg: [0.0, 0.0, -2.0]}
+        H07: {translation_target: [0.002, 0.002, -0.002], rotation_vector_target_deg: [2.01719944825, -1.98229637695, 1.03470353733]}
+        H08: {translation_target: [-0.002, -0.002, 0.002], rotation_vector_target_deg: [-1.98229286379, 2.01719587322, -0.964890367973]}
+        H09: {translation_target: [0.003, -0.003, 0.003], rotation_vector_target_deg: [3.05136998834, 1.92056195229, -3.05136998834]}
+        H10: {translation_target: [-0.003, 0.003, -0.003], rotation_vector_target_deg: [-2.94665024367, -2.0776096845, 2.94665024367]}
+        H11: {translation_target: [0.005, 0.005, -0.003], rotation_vector_target_deg: [5.21182455243, -4.7757573109, 5.21182455243]}
+        H12: {translation_target: [-0.005, -0.005, 0.003], rotation_vector_target_deg: [-4.77549273139, 5.21153581456, -4.77549273139]}
+
+online_contact_manifold:
+  common:
+    # 与仿真一致，不设覆盖门槛；只配准，结果不驱动后续运动。
+    minimum_coverage: [0.0, 0.0]
+
+trajectory:
+  profiles:
+    # 在线：沿示教轴下到 z=8 mm，探索 10 s（4 s + 6 s）时轴向再进入
+    # 2 mm；半径 4→2 mm，姿态幅值 3/3/4→2/2/3 deg。仿真为纯位姿
+    # 指令，这里同样不用轴向接触支持，也不加中心抖动。
+    online_contact_probe:
+      spiral:
+        axial_contact_support: false
+        center_jitter_ratio: 0.0
+        sample_start_z: 0.008
+        exploration_duration: 10.0
+        stage1:
+          duration: 4.0
+          z: 0.007
+          radius: 0.004
+          rotation_amplitude: [0.05235987755982989, 0.05235987755982989, 0.06981317007977318]
+        stage2:
+          duration: 6.0
+          z: 0.006
+          radius: 0.002
+          rotation_amplitude: [0.03490658503988659, 0.03490658503988659, 0.05235987755982989]
+        spiral_frequency: 0.12
+        rotation_frequency: [0.105, 0.135, 0.095]
+    # 离线：深度 0/4/8/12/16/20 mm 按轮次轮换，每轮从深度 +2 mm 开始、
+    # 轴向再进入 2 mm；探索形状与在线相同。
+    spiral_collection_debug:
+      spiral: &offline
+        axial_contact_support: false
+        sample_start_z: 0.002
+        episode_depths: [0.0, 0.004, 0.008, 0.012, 0.016, 0.02]
+        exploration_duration: 10.0
+        stage1:
+          duration: 4.0
+          z: 0.001
+          radius: 0.004
+          rotation_amplitude: [0.05235987755982989, 0.05235987755982989, 0.06981317007977318]
+        stage2:
+          duration: 6.0
+          z: 0.0
+          radius: 0.002
+          rotation_amplitude: [0.03490658503988659, 0.03490658503988659, 0.05235987755982989]
+        spiral_frequency: 0.12
+        rotation_frequency: [0.105, 0.135, 0.095]
+    spiral_collection_experiment:
+      spiral:
+        <<: *offline
+        episodes: 60

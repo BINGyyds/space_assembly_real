@@ -17,13 +17,15 @@ inline constexpr std::size_t kMaxObservations = 10000U;
 inline constexpr int kPcfIterations = 20;
 
 // Observation gate of every registration system: 100--10000 poses, at least
-// 100 distinct, covering 5 mm and 2 degrees. The samples are not changed.
+// 100 distinct, and the interface's minimum coverage (m, rad) relative to the
+// first pose. The samples are not changed.
 struct ObservationGate {
   std::size_t distinct = 0U;
   double translation_coverage = 0.0;  // max |Log(T_0^-1 T_i)| translation part, m
   double rotation_coverage = 0.0;     // max rotation part, rad
 };
-ObservationGate validateObservations(const TransformVector &observations_base_male);
+ObservationGate validateObservations(const TransformVector &observations_base_male, double minimum_translation,
+                                     double minimum_rotation);
 
 struct PcfIteration {
   int iteration = 0;

@@ -13,7 +13,7 @@
   <arg name="validated_bias_id"
        value="$(eval arg('bias_id') if not arg('bias_id') or arg('bias_id').isascii() and arg('bias_id')[0].isalpha() and arg('bias_id').replace('_', '').isalnum() else 1 / 0)" />
   <arg name="validated_bias_set"
-       value="$(eval arg('bias_set') if not arg('bias_set') or arg('bias_set') in ['target_matrix', 'camera_conjugated'] else 1 / 0)" />
+       value="$(eval arg('bias_set') if not arg('bias_set') or arg('bias_set').isascii() and arg('bias_set')[0].isalpha() and arg('bias_set').replace('_', '').isalnum() else 1 / 0)" />
   <arg name="validated_mode"
        value="$(eval arg('mode') if arg('mode') in ['profile', 'single_cartesian', 'multi_cartesian'] else 1 / 0)" />
 

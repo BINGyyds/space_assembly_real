@@ -147,7 +147,8 @@ double median(std::vector<double> values) {
 
 } // namespace
 
-ObservationGate validateObservations(const TransformVector &observations) {
+ObservationGate validateObservations(const TransformVector &observations, double minimum_translation,
+                                     double minimum_rotation) {
   if (observations.size() < kMinObservations || observations.size() > kMaxObservations) {
     throw std::runtime_error("Need 100--10000 selected observations");
   }
@@ -170,8 +171,10 @@ ObservationGate validateObservations(const TransformVector &observations) {
     gate.translation_coverage = std::max(gate.translation_coverage, delta.head<3>().norm());
     gate.rotation_coverage = std::max(gate.rotation_coverage, delta.tail<3>().norm());
   }
-  if (gate.translation_coverage < 0.005 || gate.rotation_coverage < degrees(2.0)) {
-    throw std::runtime_error("Input coverage below the current hardware 5 mm / 2 degree gate");
+  if (gate.translation_coverage < minimum_translation || gate.rotation_coverage < minimum_rotation) {
+    throw std::runtime_error("Input coverage " + std::to_string(1000.0 * gate.translation_coverage) + " mm / " +
+                             std::to_string(gate.rotation_coverage / degrees(1.0)) +
+                             " deg is below the interface minimum");
   }
   return gate;
 }

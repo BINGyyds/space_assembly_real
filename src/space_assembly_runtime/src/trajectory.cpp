@@ -928,6 +928,10 @@ struct SpiralOptions {
   std::size_t episodes = 1U;
   std::size_t episode_schedule_size = 1U;
   std::size_t episode_start_index = 0U;
+  // Optional axial offsets cycled over the episode index and added to the
+  // sample-start and stage z values, e.g. offline depths of a partially
+  // inserted interface.
+  std::vector<double> episode_depths;
   bool include_entry = true;
   double dt = 0.005;
 };
@@ -1068,6 +1072,12 @@ SpiralOptions parseOptions(const CartesianTrajectoryBuilderConfig &config,
     throw std::runtime_error(
         "spiral episode range exceeds episode_schedule_size");
   }
+  if (spiral["episode_depths"]) {
+    output.episode_depths = spiral["episode_depths"].as<std::vector<double>>();
+    if (output.episode_depths.empty()) {
+      throw std::runtime_error("spiral.episode_depths must not be empty");
+    }
+  }
   output.include_entry =
       yamlBoolOrDefault(spiral, "include_entry", output.include_entry);
   output.dt = resolveTrajectoryDt(config, profile, spiral);
@@ -1101,9 +1111,14 @@ SpiralOptions parseOptions(const CartesianTrajectoryBuilderConfig &config,
       !std::isfinite(output.settle_duration) || output.settle_duration < 0.0) {
     throw std::runtime_error("spiral durations are invalid");
   }
+  double deepest_offset = 0.0;
+  for (const double depth : output.episode_depths) {
+    if (!std::isfinite(depth)) throw std::runtime_error("spiral.episode_depths must be finite");
+    deepest_offset = std::max(deepest_offset, depth);
+  }
   if (!std::isfinite(output.preapproach_z) ||
       !std::isfinite(output.sample_start_z) ||
-      output.preapproach_z < output.sample_start_z ||
+      output.preapproach_z < output.sample_start_z + deepest_offset ||
       !std::isfinite(output.stage1.z) || !std::isfinite(output.stage2.z) ||
       output.sample_start_z < output.stage1.z ||
       output.stage1.z < output.stage2.z) {
@@ -1230,12 +1245,22 @@ void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
     return (transform_base_probe * relative * transform_male_attachment).eval();
   };
 
+  // Options of an episode by its index in this command, depth offset applied.
+  const auto episodeOptions = [&](std::size_t episode) {
+    SpiralOptions shifted = options;
+    if (!options.episode_depths.empty()) {
+      const double depth =
+          options.episode_depths[(options.episode_start_index + episode) %
+                                 options.episode_depths.size()];
+      shifted.sample_start_z += depth;
+      shifted.stage1.z += depth;
+      shifted.stage2.z += depth;
+    }
+    return shifted;
+  };
+
   const Eigen::Matrix4d preapproach_transform =
       centeredAttachmentTransform(options.preapproach_z);
-  const Eigen::Matrix4d sample_start_transform =
-      centeredAttachmentTransform(options.sample_start_z);
-  const Eigen::Matrix4d contact_transform =
-      centeredAttachmentTransform(options.stage1.z);
   double trajectory_time = 0.0;
   if (!options.start_from_current_pose && options.include_entry) {
     const double transfer_duration = adaptiveQuinticDuration(
@@ -1243,7 +1268,8 @@ void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
         options.transfer_max_duration, options.transfer_max_translation_speed,
         options.transfer_max_rotation_speed);
     const DecoupledTrajectory entry_trajectory(
-        {start_transform, preapproach_transform, sample_start_transform},
+        {start_transform, preapproach_transform,
+         centeredAttachmentTransform(episodeOptions(0U).sample_start_z)},
         {transfer_duration, options.approach_duration});
     const double entry_duration = entry_trajectory.duration();
     const std::size_t entry_steps =
@@ -1259,6 +1285,11 @@ void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
   const std::size_t exploration_steps =
       static_cast<std::size_t>(std::ceil(exploration_duration / options.dt));
   for (std::size_t episode = 0; episode < options.episodes; ++episode) {
+    const SpiralOptions episode_options = episodeOptions(episode);
+    const Eigen::Matrix4d sample_start_transform =
+        centeredAttachmentTransform(episode_options.sample_start_z);
+    const Eigen::Matrix4d contact_transform =
+        centeredAttachmentTransform(episode_options.stage1.z);
     const Eigen::Matrix4d establish_start =
         episode == 0U && options.start_from_current_pose
             ? start_transform
@@ -1297,7 +1328,7 @@ void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
                          static_cast<double>(index) * options.dt);
       times.push_back(time);
       const Eigen::Matrix4d transform_base_male = sampleTransform(
-          transform_base_probe, options, time, episode_parameter);
+          transform_base_probe, episode_options, time, episode_parameter);
       transforms.push_back(transform_base_male * transform_male_attachment);
     }
 
@@ -1345,14 +1376,23 @@ void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
       continue;
     }
     const Eigen::Matrix4d terminal_male = sampleTransform(
-        transform_base_probe, options, exploration_duration, episode_parameter);
+        transform_base_probe, episode_options, exploration_duration,
+        episode_parameter);
     Eigen::Matrix4d retracted_relative =
         transform_base_probe.inverse() * terminal_male;
-    retracted_relative(2, 3) = options.sample_start_z;
+    retracted_relative(2, 3) = episode_options.sample_start_z;
     const Eigen::Matrix4d retracted_transform =
         transform_base_probe * retracted_relative * transform_male_attachment;
+    // Recenter at the next episode's start depth so that the following
+    // episode, also when sent as its own command, starts where this one ends.
+    const bool next_scheduled =
+        options.episode_start_index + episode + 1U < options.episode_schedule_size;
+    const Eigen::Matrix4d recenter_transform =
+        next_scheduled ? centeredAttachmentTransform(
+                             episodeOptions(episode + 1U).sample_start_z)
+                       : sample_start_transform;
     const DecoupledTrajectory recovery_trajectory(
-        {transforms.back(), retracted_transform, sample_start_transform},
+        {transforms.back(), retracted_transform, recenter_transform},
         {options.retract_duration, options.recenter_duration});
     const double recovery_duration = recovery_trajectory.duration();
     const std::size_t recovery_steps =
@@ -1377,7 +1417,7 @@ void appendSpiral(const CartesianTrajectoryBuilderConfig &config,
               : std::min(options.settle_duration,
                          static_cast<double>(index) * options.dt);
       DecoupledTrajectorySample sample;
-      sample.transform = sample_start_transform;
+      sample.transform = recenter_transform;
       trajectory->points.push_back(
           makeTrajectoryPoint(trajectory_time + time, sample));
     }

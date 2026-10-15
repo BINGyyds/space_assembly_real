@@ -998,6 +998,9 @@ def print_estimated_duration(batches, config=None):
 
 def main():
     supplied = dict(a.split(':=',1) for a in sys.argv[1:] if ':=' in a)
+    if supplied.get('test') == 'registration':
+        import run_registration
+        return run_registration.main(sys.argv[1:])
     if supplied.get('test','matrix') == 'matrix' and (supplied.get('experiment_variant','all') == 'all' or 'resume_dir' in supplied):
         import run_shared_matrix
         return run_shared_matrix.main(sys.argv[1:])

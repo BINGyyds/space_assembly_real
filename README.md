@@ -147,6 +147,7 @@ tools/run_offline_collection.sh --run-id offline_collection_001
 | `rac_only` | 有 | **不调用配准求解器** | 约束阻尼 RAC，从原始视觉先验开始 |
 | `pcf_rac` | 有 | 六维 PCF，单初值、K60 | 约束阻尼 RAC，从 PCF 修正目标开始 |
 | `cmr_rac` | 有 | 六维 Symmetric CMR，单初值、K60 | 同一 RAC 规则，从 CMR 修正目标开始 |
+| `registration` | 有，以示教目标为中心 | 同一组观测分别求解 PCF 与 CMR | 无捕获，退回预接近点（用于六边形、参考接口） |
 
 ```bash
 # 终端 1：启动 franka_control、设置末端负载并发布硬件 ready
@@ -196,6 +197,22 @@ tools/run_experiment.sh experiment_variant:=pcf_rac bias_set:=camera_conjugated
 ```bash
 conda activate sim_env
 python tools/plot_benchmark_results.py --show
+```
+
+### 六边形与参考接口的配准对比
+
+两种接口只比较 PCF 与 CMR 配准：从示教目标沿轴退到部分插入深度（六边形 8 mm、参考 18 mm）开始探索，先验偏差只进入求解器，协议与参数继承仿真（`config/interfaces/{hexagonal,reference}/`）。
+
+```bash
+# 1. 装上零件：.env 中设置 SPACE_ASSEMBLY_INTERFACE 并重建容器；在 interfaces/<接口>/robot.yaml
+#    填入实测安装外参和负载（未填时硬件层拒绝启动），然后重新做 FT 标定。
+# 2. 零件对准后示教目标（硬件层已启动）：
+tools/record_aligned_pose.sh --write
+# 3. 离线采集，按 episode_depths 轮换深度；建模后放入 lib/contact_field_models/<接口>/：
+tools/run_offline_collection.sh --run-id hexagonal_offline_001
+# 4. 配准对比：每轮按顺序跑完该接口全部工况；结果汇总在批次目录的 registration_summary.csv
+tools/run_test.sh test:=registration rounds:=5
+tools/run_test.sh test:=registration resume_dir:=/home/developer/catkin_ws/output/test/本次_registration_hexagonal
 ```
 
 ## Reset Home

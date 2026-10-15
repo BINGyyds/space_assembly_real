@@ -73,7 +73,8 @@ int main(int argc, char **argv) {
           priors.data() + 16U * run);
       Json::Value record;
       record["index"] = static_cast<Json::UInt64>(run);
-      const cf::ObservationGate gate = cf::validateObservations(samples);
+      // Replay reports the coverage; the minimum is applied online per interface.
+      const cf::ObservationGate gate = cf::validateObservations(samples, 0.0, 0.0);
       record["distinct"] = static_cast<Json::UInt64>(gate.distinct);
       record["coverage"].append(gate.translation_coverage);
       record["coverage"].append(gate.rotation_coverage);

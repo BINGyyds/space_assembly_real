@@ -48,6 +48,11 @@ benchmark:
         translation_camera: [0.002, -0.002, 0.0]
         rpy_camera_deg: [1.0, -1.0, 1.5]
 
+online_contact_manifold:
+  common:
+    # 配准观测相对首个位姿的最小覆盖 [平移 m, 转角 deg]；不足时不配准、不捕获。
+    minimum_coverage: [0.005, 2.0]
+
 trajectory:
   profiles:
     # 在线探索与离线采集使用同一形状：20 s，8 s + 12 s 两阶段。

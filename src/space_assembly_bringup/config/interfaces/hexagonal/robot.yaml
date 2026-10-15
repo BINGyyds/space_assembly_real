@@ -1,0 +1,19 @@
+# 六边形锥面接口：公件安装外参与 Franka 末端负载，与 config/robot.yaml 合并加载。
+# 打印件装上后实测填写：position_attachment_male 为空时规划器拒绝探索轨迹，
+# mass 为 0 时 set_franka_load 拒绝启动。
+
+docking_interface:
+  attachment_frame_id: attachment
+  male_frame_id: pig
+  # 按莲花瓣的安装方向（绕 attachment X 轴 180 deg）预填，以实际转接件为准。
+  rotation_attachment_male: [1.0, 0.0, 0.0,
+                             0.0, -1.0, 0.0,
+                             0.0, 0.0, -1.0]
+  position_attachment_male: []
+
+franka_load:
+  mass: 0.0
+  center_of_mass_ee: [0.0, 0.0, 0.0]
+  inertia_com_ee: [0.0, 0.0, 0.0,
+                   0.0, 0.0, 0.0,
+                   0.0, 0.0, 0.0]

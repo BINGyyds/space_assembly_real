@@ -249,7 +249,7 @@ online_contact_manifold:
     # 离开共同预对接位姿计时；5 s名义运动，提前接触即调整，最晚5 s切换，18 s冻结并保持2 s。
     capture_execution_duration: 18.0
     # 力门控后的原始点按相邻已接收样本的位姿变化去重，随后全部参与配准。
-    # 配准门槛（至少100个不同位姿、覆盖5 mm/2°）和求解参数固定在配准库中。
+    # 至少100个不同位姿和求解参数固定在配准库中；覆盖门槛 minimum_coverage 随接口。
     dedup_translation: 0.0001
     dedup_rotation_deg: 0.02
     # 完整采用六维配准目标，不截断平移或旋转；RAC捕获限幅独立保留。

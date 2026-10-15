@@ -1,0 +1,102 @@
+# 参考直壁接口：只比较 PCF 与 CMR 配准（experiment_variant:=registration）。
+# 从示教目标沿轴退出 18 mm 的部分插入状态开始探索，探索以示教目标为中心，
+# 先验偏差只进入求解器。协议与参数继承仿真 configs/reference_interface_collection.json 和
+# configs/reference_interface_cases.json。与 config/experiment.yaml 合并加载。
+interface: reference
+
+benchmark:
+  # 零件装好后由 tools/record_aligned_pose.sh 写入示教对准位姿；approved 为
+  # false 时规划器拒绝运行。
+  aligned_attachment_pose:
+    approved: false
+    frame_id: panda_link0
+    tcp_frame_id: attachment
+    position: [0.0, 0.0, 0.0]
+    orientation_rotation_vector: [0.0, 0.0, 0.0]
+
+  # 仿真同名工况的先验偏差，^B T_Fhat = ^B T_F ^F T_delta。平移单位 m；仿真
+  # 的 XYZ RPY 已换算为旋转向量（deg）。B00 为零偏差。
+  default_bias_set: registration_cases
+  bias_sets:
+    registration_cases:
+      representation: target_rotation_vector
+      default_bias_id: B00
+      bias_profiles:
+        B00: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
+        B01: {translation_target: [0.005, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
+        B02: {translation_target: [-0.005, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
+        B03: {translation_target: [0.0, 0.005, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
+        B04: {translation_target: [0.0, -0.005, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
+        B05: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [5.0, 0.0, 0.0]}
+        B06: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [-5.0, 0.0, 0.0]}
+        B07: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, 5.0, 0.0]}
+        B08: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, -5.0, 0.0]}
+        B09: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, 5.0]}
+        B10: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, -5.0]}
+        B11: {translation_target: [0.0035, 0.0035, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
+        B12: {translation_target: [-0.0035, -0.0035, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
+        B13: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [3.49891142428, 3.49891142428, -0.106901412549]}
+        B14: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [-3.49891142428, -3.49891142428, -0.106901412549]}
+        B15: {translation_target: [0.003, 0.0, 0.0], rotation_vector_target_deg: [0.0, 3.0, 0.0]}
+        B16: {translation_target: [-0.003, 0.0, 0.0], rotation_vector_target_deg: [0.0, -3.0, 0.0]}
+        B17: {translation_target: [0.0, 0.003, 0.0], rotation_vector_target_deg: [3.0, 0.0, 0.0]}
+        B18: {translation_target: [0.0, -0.003, 0.0], rotation_vector_target_deg: [-3.0, 0.0, 0.0]}
+        B19: {translation_target: [0.003, -0.003, 0.0], rotation_vector_target_deg: [2.03450047697, -1.96469427295, 2.03450047697]}
+        B20: {translation_target: [-0.003, 0.003, 0.0], rotation_vector_target_deg: [-1.96468730891, 2.03449326549, -1.96468730891]}
+        B21: {translation_target: [0.005, 0.0, 0.0], rotation_vector_target_deg: [-0.0545415385756, 2.49960332498, 2.49960332498]}
+        B22: {translation_target: [-0.005, 0.0, 0.0], rotation_vector_target_deg: [-0.0545415385756, -2.49960332498, -2.49960332498]}
+        B23: {translation_target: [0.0, 0.005, 0.0], rotation_vector_target_deg: [2.49960332498, -0.0545415385756, -2.49960332498]}
+        B24: {translation_target: [0.0, -0.005, 0.0], rotation_vector_target_deg: [-2.49960332498, -0.0545415385756, 2.49960332498]}
+
+online_contact_manifold:
+  common:
+    # 与仿真一致，不设覆盖门槛；只配准，结果不驱动后续运动。
+    minimum_coverage: [0.0, 0.0]
+
+trajectory:
+  profiles:
+    # 在线：沿示教轴下到 z=18 mm，探索 10 s（4 s + 6 s）时轴向再进入
+    # 1.5 mm；半径 0.8→0.3 mm，姿态幅值 0.7/0.7/1.5→1/1/2 deg。仿真为纯位姿
+    # 指令，这里同样不用轴向接触支持，也不加中心抖动。
+    online_contact_probe:
+      spiral:
+        axial_contact_support: false
+        center_jitter_ratio: 0.0
+        sample_start_z: 0.018
+        exploration_duration: 10.0
+        stage1:
+          duration: 4.0
+          z: 0.01725
+          radius: 0.0008
+          rotation_amplitude: [0.012217304763960306, 0.012217304763960306, 0.026179938779914945]
+        stage2:
+          duration: 6.0
+          z: 0.0165
+          radius: 0.0003
+          rotation_amplitude: [0.017453292519943295, 0.017453292519943295, 0.03490658503988659]
+        spiral_frequency: 0.12
+        rotation_frequency: [0.105, 0.135, 0.095]
+    # 离线：深度 22/18/14/10/6/2 mm 按轮次轮换，每轮从深度 +2 mm 开始、
+    # 轴向再进入 1.5 mm；探索形状与在线相同。
+    spiral_collection_debug:
+      spiral: &offline
+        axial_contact_support: false
+        sample_start_z: 0.002
+        episode_depths: [0.022, 0.018, 0.014, 0.01, 0.006, 0.002]
+        exploration_duration: 10.0
+        stage1:
+          duration: 4.0
+          z: 0.00125
+          radius: 0.0008
+          rotation_amplitude: [0.012217304763960306, 0.012217304763960306, 0.026179938779914945]
+        stage2:
+          duration: 6.0
+          z: 0.0005
+          radius: 0.0003
+          rotation_amplitude: [0.017453292519943295, 0.017453292519943295, 0.03490658503988659]
+        spiral_frequency: 0.12
+        rotation_frequency: [0.105, 0.135, 0.095]
+    spiral_collection_experiment:
+      spiral:
+        <<: *offline
+        episodes: 60

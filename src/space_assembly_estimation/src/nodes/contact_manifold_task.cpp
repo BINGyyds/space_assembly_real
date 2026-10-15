@@ -1,6 +1,8 @@
 // Online docking task shared by the five systems: preapproach, exploration,
 // registration, return to the common preapproach, final descent, capture
-// (axial-only or RAC) and the frozen hold.
+// (axial-only or RAC) and the frozen hold. The registration-only variant
+// explores around the taught target, solves PCF and CMR on the same
+// observations and retracts without a capture.
 
 #include <algorithm>
 #include <chrono>
@@ -57,31 +59,35 @@ constexpr double kMaxFreshStateAge = 0.1;
 constexpr double kRegistrationTimeout = 30.0;
 constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
 
-enum class Solver { kNone, kPcf, kCmr };
+enum class Solver { kNone, kPcf, kCmr, kPcfAndCmr };
 
-// The five docking systems. The backend labels are written to the metadata
-// and task_events.csv and are read by tools/run_target_matrix.py.
+// The five docking systems and the registration-only comparison. The backend
+// labels are written to the metadata and task_events.csv and are read by
+// tools/run_target_matrix.py.
 struct System {
   const char *name;
   const char *backend;
   bool explores;  // explore and register before capture
   Solver solver;  // kNone keeps the visual prior
   bool rac;       // RAC correction during capture
+  bool capture;   // false: explore around the taught target, register and retract
 };
 
 constexpr System kSystems[] = {
-    {"compliance", "none", false, Solver::kNone, false},
-    {"pcf_compliance", "contact_field_k60", true, Solver::kPcf, false},
-    {"rac_only", "none_prior_information_k60", true, Solver::kNone, true},
-    {"cmr_rac", "symmetric_cmr_nearest_group6_single60", true, Solver::kCmr, true},
-    {"pcf_rac", "contact_field_k60", true, Solver::kPcf, true},
+    {"compliance", "none", false, Solver::kNone, false, true},
+    {"pcf_compliance", "contact_field_k60", true, Solver::kPcf, false, true},
+    {"rac_only", "none_prior_information_k60", true, Solver::kNone, true, true},
+    {"cmr_rac", "symmetric_cmr_nearest_group6_single60", true, Solver::kCmr, true, true},
+    {"pcf_rac", "contact_field_k60", true, Solver::kPcf, true, true},
+    {"registration", "contact_field_k60_and_symmetric_cmr", true, Solver::kPcfAndCmr, false, false},
 };
 
 const System &parseSystem(const std::string &name) {
   for (const System &system : kSystems) {
     if (name == system.name) return system;
   }
-  throw std::runtime_error("experiment_variant must be compliance, pcf_compliance, rac_only, cmr_rac or pcf_rac");
+  throw std::runtime_error(
+      "experiment_variant must be compliance, pcf_compliance, rac_only, cmr_rac, pcf_rac or registration");
 }
 
 struct TaskConfig {
@@ -121,6 +127,8 @@ struct TaskConfig {
   double max_observation_force_norm = 3.0;
   double dedup_translation = 0.0001;
   double dedup_rotation = 0.02 * kDegreesToRadians;
+  double minimum_coverage_translation = 0.005;
+  double minimum_coverage_rotation = 2.0 * kDegreesToRadians;
   double insertion_z = -0.03;
   estimation::CaptureConfig capture;
   double target_force_z_attachment = -2.0;
@@ -172,6 +180,10 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node, const ros::NodeHa
   degrees = 0.02;
   common.param("dedup_rotation_deg", degrees, degrees);
   c.dedup_rotation = degrees * kDegreesToRadians;
+  Eigen::Vector2d coverage(c.minimum_coverage_translation, c.minimum_coverage_rotation / kDegreesToRadians);
+  readVector<2>(common, "minimum_coverage", &coverage);
+  c.minimum_coverage_translation = coverage[0];
+  c.minimum_coverage_rotation = coverage[1] * kDegreesToRadians;
   common.param("insertion_z", c.insertion_z, c.insertion_z);
 
   ros::NodeHandle(experiment_root, "trajectory/planner")
@@ -305,6 +317,11 @@ struct RegistrationOutcome {
   bool has_damping = false;
   Eigen::Matrix<double, 6, 6> information = Eigen::Matrix<double, 6, 6>::Zero();
   estimation::Matrix5d damping = estimation::Matrix5d::Zero();
+  // Registration-only: CMR on the same observations and prior.
+  bool has_cmr = false;
+  Eigen::Matrix4d cmr_estimate = Eigen::Matrix4d::Identity();
+  std::size_t cmr_iterations = 0U;
+  double cmr_seconds = 0.0;
 };
 
 double secondsSince(const std::chrono::steady_clock::time_point &start) {
@@ -319,7 +336,7 @@ RegistrationOutcome registerAndShape(const cf::ContactFieldModel *model, const c
   const auto started = std::chrono::steady_clock::now();
   RegistrationOutcome outcome;
   outcome.estimate = prior;
-  if (system.solver == Solver::kPcf) {
+  if (system.solver == Solver::kPcf || system.solver == Solver::kPcfAndCmr) {
     const cf::PcfResult pcf = cf::estimatePcf(*model, observations, prior);
     outcome.estimate = pcf.estimate_base_target;
     outcome.iterations = pcf.history.size();
@@ -332,6 +349,15 @@ RegistrationOutcome registerAndShape(const cf::ContactFieldModel *model, const c
     outcome.iterations = result.history.size();
   }
   outcome.solver_seconds = secondsSince(started);
+  if (system.solver == Solver::kPcfAndCmr) {
+    const auto cmr_started = std::chrono::steady_clock::now();
+    const cf::CmrResult result = cmr->solve(observations, prior);
+    outcome.cmr_estimate = result.estimate_base_target;
+    outcome.cmr_iterations = result.history.size();
+    outcome.cmr_seconds = secondsSince(cmr_started);
+    outcome.has_cmr = true;
+    if (!outcome.cmr_estimate.allFinite()) throw std::runtime_error("CMR returned a nonfinite target");
+  }
   if (system.rac) {
     const auto information_started = std::chrono::steady_clock::now();
     outcome.information = cf::extractInformation(*model, observations, outcome.estimate).information;
@@ -365,7 +391,9 @@ public:
     if (config_.shared_probe_mode == "reuse") loadSharedProbe();
     if (system().explores) {
       model_ = std::make_unique<cf::ContactFieldModel>(cf::ContactFieldModel::load(config_.model_root));
-      if (system().solver == Solver::kCmr) cmr_ = std::make_unique<cf::SymmetricCmr>(*model_);
+      if (system().solver == Solver::kCmr || system().solver == Solver::kPcfAndCmr) {
+        cmr_ = std::make_unique<cf::SymmetricCmr>(*model_);
+      }
     }
 
     ros::NodeHandle public_node(interface_namespace_);
@@ -555,7 +583,7 @@ private:
       return;
     case Phase::kPreCaptureAlign:
       if (preCapturePoseReady()) {
-        if (config_.shared_probe_mode == "collect") {
+        if (config_.shared_probe_mode == "collect" || !system().capture) {
           setPhase(Phase::kPrepared);
           publishInactiveReference();
         } else {
@@ -582,9 +610,16 @@ private:
     }
   }
 
+  // Capture systems move around the visual prior. The registration-only
+  // variant moves around the taught target (the planner applies no bias), as
+  // the simulation does; its prior enters only the solvers.
+  const Eigen::Matrix4d &motionFrame() const {
+    return system().capture ? transform_base_female_ : transform_base_taught_female_;
+  }
+
   void startApproach() {
-    capture_approach_frame_ = transform_base_female_;
-    expected_preapproach_transform_ = attachmentTarget(transform_base_female_, malePose(0.0, 0.0, config_.preapproach_z));
+    capture_approach_frame_ = motionFrame();
+    expected_preapproach_transform_ = attachmentTarget(capture_approach_frame_, malePose(0.0, 0.0, config_.preapproach_z));
     const double duration =
         config_.initial_approach_adaptive
             ? space_assembly_runtime::adaptiveQuinticDuration(
@@ -602,14 +637,17 @@ private:
     command.command_id = "contact_manifold_approach";
     command.mode = space_assembly_msgs::TrajectoryCommand::MODE_PROFILE;
     command.profile_name = config_.approach_profile;
-    command.bias_set = bias_set_;
-    command.bias_id = bias_id_;
-    command.camera_bias_scale = camera_bias_scale_;
+    if (system().capture) {
+      command.bias_set = bias_set_;
+      command.bias_id = bias_id_;
+      command.camera_bias_scale = camera_bias_scale_;
+    }
     command.hold_last_point = true;
     command_publisher_.publish(command);
     setPhase(Phase::kApproach);
     publishInactiveReference();
-    ROS_INFO_STREAM("contact_manifold_task: moving to the estimated-female preapproach with `"
+    ROS_INFO_STREAM("contact_manifold_task: moving to the " << (system().capture ? "estimated" : "taught")
+                                                             << "-female preapproach with `"
                     << config_.approach_profile << "` for " << duration << " s");
   }
 
@@ -766,10 +804,12 @@ private:
   }
 
   void commandPreCapturePose(const Eigen::Matrix4d &pose, double minimum_duration, const std::string &command_id) {
-    const Eigen::Matrix4d attachment = pose * docking_interface_.transform_attachment_male.inverse();
-    const double duration = space_assembly_runtime::adaptiveQuinticDuration(
-        latest_transform_base_attachment_, attachment, minimum_duration, config_.transfer_max_duration,
-        config_.transfer_max_translation_speed, config_.transfer_max_rotation_speed);
+    commandPreCapturePath({pose}, minimum_duration, command_id);
+  }
+
+  // Male-pose waypoints; each segment uses the transfer speed limits.
+  void commandPreCapturePath(const estimation::TransformVector &poses, double minimum_duration,
+                             const std::string &command_id) {
     space_assembly_msgs::TrajectoryCommand command;
     command.header.stamp = ros::Time::now();
     command.header.frame_id = robot_profile_.base_frame_id;
@@ -777,11 +817,21 @@ private:
     command.mode = space_assembly_msgs::TrajectoryCommand::MODE_MULTI_CARTESIAN;
     command.target_type = space_assembly_msgs::TrajectoryCommand::TARGET_TYPE_ABSOLUTE;
     command.hold_last_point = true;
-    space_assembly_msgs::CartesianWaypoint waypoint;
-    waypoint.pose = transformations::poseFromTransform(attachment);
-    waypoint.duration_from_previous = ros::Duration(duration);
-    command.waypoints.push_back(waypoint);
-    recovery_base_male_ = pose;
+    Eigen::Matrix4d previous = latest_transform_base_attachment_;
+    double duration = 0.0;
+    for (const Eigen::Matrix4d &pose : poses) {
+      const Eigen::Matrix4d attachment = pose * docking_interface_.transform_attachment_male.inverse();
+      const double segment = space_assembly_runtime::adaptiveQuinticDuration(
+          previous, attachment, minimum_duration, config_.transfer_max_duration,
+          config_.transfer_max_translation_speed, config_.transfer_max_rotation_speed);
+      space_assembly_msgs::CartesianWaypoint waypoint;
+      waypoint.pose = transformations::poseFromTransform(attachment);
+      waypoint.duration_from_previous = ros::Duration(segment);
+      command.waypoints.push_back(waypoint);
+      previous = attachment;
+      duration += segment;
+    }
+    recovery_base_male_ = poses.back();
     recovery_transition_earliest_time_ =
         ros::WallTime::now() + ros::WallDuration(config_.trajectory_start_delay + duration);
     recovery_deadline_ = recovery_transition_earliest_time_ +
@@ -828,9 +878,11 @@ private:
     command.command_id = "contact_manifold_explore";
     command.mode = space_assembly_msgs::TrajectoryCommand::MODE_PROFILE;
     command.profile_name = config_.exploration_profile;
-    command.bias_set = bias_set_;
-    command.bias_id = bias_id_;
-    command.camera_bias_scale = camera_bias_scale_;
+    if (system().capture) {
+      command.bias_set = bias_set_;
+      command.bias_id = bias_id_;
+      command.camera_bias_scale = camera_bias_scale_;
+    }
     command.spiral_episode_count = 1U;
     command.hold_last_point = true;
     command_publisher_.publish(command);
@@ -838,7 +890,7 @@ private:
     double delay = config_.trajectory_start_delay + config_.contact_establish_duration;
     if (!config_.exploration_starts_from_current_pose) {
       const Eigen::Matrix4d preapproach =
-          attachmentTarget(transform_base_female_, malePose(0.0, 0.0, config_.preapproach_z));
+          attachmentTarget(capture_approach_frame_, malePose(0.0, 0.0, config_.preapproach_z));
       delay += space_assembly_runtime::adaptiveQuinticDuration(
                    latest_transform_base_attachment_, preapproach, config_.transfer_min_duration,
                    config_.transfer_max_duration, config_.transfer_max_translation_speed,
@@ -909,16 +961,25 @@ private:
     } else {
       Eigen::Matrix4d lift = capture_approach_frame_.inverse() * latest_transform_base_attachment_ *
                              docking_interface_.transform_attachment_male;
-      lift(2, 3) = std::max(config_.preapproach_z, lift(2, 3) + 0.005);
-      commandPreCapturePose(capture_approach_frame_ * lift, config_.recovery_retract_duration,
-                            "contact_manifold_retract");
+      if (!system().capture && lift(2, 3) > 0.0) {
+        // Partially inserted: recenter on the taught axis at the current
+        // depth, then withdraw along it.
+        commandPreCapturePath({capture_approach_frame_ * malePose(0.0, 0.0, lift(2, 3)),
+                               estimation::commonPreCapturePose(capture_approach_frame_, config_.preapproach_z)},
+                              config_.recovery_retract_duration, "contact_manifold_withdraw");
+      } else {
+        lift(2, 3) = std::max(config_.preapproach_z, lift(2, 3) + 0.005);
+        commandPreCapturePose(capture_approach_frame_ * lift, config_.recovery_retract_duration,
+                              "contact_manifold_retract");
+      }
     }
     // Every registration system uses the same force gate, pose-change filter and all kept poses.
     processed_observations_ =
         reuse ? shared_observations_
               : filterByPoseChange(observations_, config_.dedup_translation, config_.dedup_rotation);
     try {
-      const cf::ObservationGate gate = cf::validateObservations(processed_observations_);
+      const cf::ObservationGate gate = cf::validateObservations(
+          processed_observations_, config_.minimum_coverage_translation, config_.minimum_coverage_rotation);
       distinct_observation_count_ = gate.distinct;
       coverage_ << gate.translation_coverage, gate.rotation_coverage;
       if (config_.shared_probe_mode == "collect") writeSharedProbe();
@@ -968,7 +1029,8 @@ private:
     if (!retracted) return;
 
     registration_delta_ = lie::logTransform(registration_prior_.inverse() * registration_.estimate);
-    registration_correction_applied_ = config_.shared_probe_mode != "collect" && system().solver != Solver::kNone;
+    registration_correction_applied_ =
+        config_.shared_probe_mode != "collect" && system().capture && system().solver != Solver::kNone;
     if (registration_correction_applied_) transform_base_female_ = registration_.estimate;
     registration_completed_ = registration_correction_applied_;
     ROS_INFO_STREAM("contact_manifold_task: " << system().name << " registered " << processed_observations_.size()
@@ -1073,6 +1135,11 @@ private:
       final_axial_contact_established_time_ = ros::WallTime::now();
       final_contact_base_male_ = transformations::transformFromPose(message->paired_tcp_pose.pose) *
                                  docking_interface_.transform_attachment_male;
+    }
+    if (phase_ == Phase::kExplore && fresh && precontact_force_norm_ >= config_.final_contact_abort_force_norm) {
+      ROS_ERROR("contact_manifold_task: force limit exceeded during exploration");
+      fail();
+      return;
     }
     if (phase_ == Phase::kResetRetract || phase_ == Phase::kRegister || phase_ == Phase::kPreCaptureAlign ||
         phase_ == Phase::kContactProbe) {
@@ -1332,6 +1399,7 @@ private:
     stream << std::setprecision(17);
     stream << "schema_version: 3\n";
     stream << "interface: " << config_.interface << '\n';
+    writeList(stream, "taught_target_base_row_major", transform_base_taught_female_);
     stream << "experiment_variant: " << system().name << '\n';
     stream << "registration_backend: " << system().backend << '\n';
     stream << "capture_controller: " << (system().rac ? "rac" : "none") << '\n';
@@ -1353,10 +1421,14 @@ private:
     if (system().explores) {
       const bool solves = system().solver != Solver::kNone;
       stream << "registration_solver_version: "
-             << (system().solver == Solver::kPcf   ? cf::kPcfSolverVersion
-                 : system().solver == Solver::kCmr ? cf::kCmrSolverVersion
-                                                   : "none")
+             << (system().solver == Solver::kPcf   ? std::string(cf::kPcfSolverVersion)
+                 : system().solver == Solver::kCmr ? std::string(cf::kCmrSolverVersion)
+                 : system().solver == Solver::kPcfAndCmr
+                     ? std::string(cf::kPcfSolverVersion) + "+" + cf::kCmrSolverVersion
+                     : std::string("none"))
              << '\n';
+      writeList(stream, "registration_minimum_coverage_m_rad",
+                Eigen::Vector2d(config_.minimum_coverage_translation, config_.minimum_coverage_rotation).transpose());
       stream << "registration_dof: " << (solves ? 6 : 0) << '\n';
       stream << "registration_initial_guesses: " << (solves ? 1 : 0) << '\n';
       stream << "registration_status: " << registration_status_ << '\n';
@@ -1378,6 +1450,12 @@ private:
       writeList(stream, "registration_adopted_target_row_major",
                 system().solver != Solver::kNone ? registration_.estimate : registration_prior_);
       writeList(stream, "registration_delta", registration_delta_.transpose());
+      if (registration_.has_cmr) {
+        writeList(stream, "registration_pcf_target_row_major", registration_.estimate);
+        writeList(stream, "registration_cmr_target_row_major", registration_.cmr_estimate);
+        stream << "registration_cmr_iterations: " << registration_.cmr_iterations << '\n';
+        stream << "registration_cmr_seconds: " << registration_.cmr_seconds << '\n';
+      }
       if (registration_.has_damping) {
         writeList(stream, "rac_information_target6_row_major", registration_.information);
         writeList(stream, "capture_damping_row_major", registration_.damping);
