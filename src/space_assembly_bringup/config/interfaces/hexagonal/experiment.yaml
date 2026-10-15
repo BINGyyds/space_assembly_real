@@ -1,7 +1,7 @@
 # 六边形锥面接口：只比较 PCF 与 CMR 配准（experiment_variant:=registration）。
 # 从示教目标沿轴退出 8 mm 的部分插入状态开始探索，探索以示教目标为中心，
-# 先验偏差只进入求解器。协议与参数继承仿真 configs/hexagonal_interface_collection.json 和
-# configs/hexagonal_registration_cases.json。与 config/experiment.yaml 合并加载。
+# 先验偏差只进入求解器。协议与参数继承仿真 configs/interfaces/hexagonal/collection.json 和
+# configs/interfaces/hexagonal/cases.json。与 config/experiment.yaml 合并加载。
 interface: hexagonal
 
 benchmark:

@@ -201,7 +201,7 @@ python tools/plot_benchmark_results.py --show
 
 ### 六边形与参考接口的配准对比
 
-两种接口只比较 PCF 与 CMR 配准：从示教目标沿轴退到部分插入深度（六边形 8 mm、参考 18 mm）开始探索，先验偏差只进入求解器，协议与参数继承仿真（`config/interfaces/{hexagonal,reference}/`）。
+两种接口只比较 PCF 与 CMR 配准：从示教目标沿轴退到部分插入深度（六边形 8 mm、十字 18 mm）开始探索，先验偏差只进入求解器，协议与参数继承仿真（`config/interfaces/{hexagonal,cross}/`）。
 
 ```bash
 # 1. 装上零件：.env 中设置 SPACE_ASSEMBLY_INTERFACE 并重建容器；在 interfaces/<接口>/robot.yaml
