@@ -1,51 +1,34 @@
 <launch>
+  <!-- compliance / pcf_compliance / rac_only / cmr_rac / pcf_rac -->
   <arg name="experiment_variant" />
-  <arg name="shared_probe_mode" default="" />
-  <arg name="shared_probe_path" default="" />
-  <arg name="shared_block_id" default="" />
-  <arg name="manifold_path" default="" />
-  <!-- Fixed roles, including CMR+RAC in the shared target-matrix protocol. -->
-  <arg name="contact_field_k60" value="$(eval arg('experiment_variant') != 'compliance')" />
-  <arg name="capture_controller" value="$(eval 'registration_anchor' if arg('experiment_variant') in ['rac_only', 'cmr_rac', 'pcf_rac'] else 'none')" />
-  <arg name="registration_knn_neighbors" value="$(eval 0 if arg('experiment_variant') == 'compliance' else 60)" />
-  <arg name="contact_field_model_root" default="$(find space_assembly_estimation)/lib/contact_field_model" />
-  <arg name="contact_field_model_id" value="hardware_20260909_wrench_single60_frozen" />
-  <arg name="contact_field_base_frame" default="panda_link0" />
-  <arg name="contact_field_service" default="/space_assembly/registration/contact_field_k60" />
-  <arg name="contact_field_timeout_s" default="30.0" />
   <arg name="bias_set" default="target_matrix" />
   <arg name="bias_id" default="" />
   <arg name="camera_bias_scale" default="1.0" />
-  <arg name="validated_camera_scale" value="$(eval float(arg('camera_bias_scale')) if 0 &lt; float(arg('camera_bias_scale')) &lt;= 2 and (arg('bias_set') == 'camera_conjugated' or float(arg('camera_bias_scale')) == 1) else 1 / 0)" />
-  <!-- 正式实验变体由节点唯一映射到固定后端与后续策略。 -->
+  <!-- 共享矩阵：collect 保存本组探索观测，reuse 复用，direct 为 Compliance。 -->
+  <arg name="shared_probe_mode" default="" />
+  <arg name="shared_probe_path" default="" />
+  <arg name="shared_block_id" default="" />
+  <arg name="contact_field_model_root" default="$(find space_assembly_estimation)/lib/contact_field_model" />
   <arg name="start_contact_detector" default="true" />
   <arg name="recording_output_root" default="" />
   <arg name="franka_state_topic"
        default="/franka_state_controller/franka_states" />
-  <arg name="validated_bias_id"
-       value="$(eval arg('bias_id') if not arg('bias_id') or arg('bias_set') == 'target_matrix' and arg('bias_id') in ['B%02d' % i for i in range(13)] else 1 / 0)" />
   <arg name="resolved_bias_id"
-       value="$(eval arg('validated_bias_id') if arg('validated_bias_id') else ('' if arg('bias_set') == 'camera_conjugated' else 'B00'))" />
-  <arg name="validated_bias_set"
-       value="$(eval arg('bias_set') if arg('bias_set') in ['target_matrix', 'camera_conjugated'] else 1 / 0)" />
-  <arg name="validated_experiment_variant"
-       value="$(eval arg('experiment_variant') if arg('experiment_variant') in ['compliance', 'pcf_compliance', 'rac_only', 'cmr_rac', 'pcf_rac'] else 1 / 0)" />
+       value="$(eval arg('bias_id') or ('' if arg('bias_set') == 'camera_conjugated' else 'B00'))" />
   <arg name="recording_run_id"
-       value="$(eval arg('validated_experiment_variant') + '_' + arg('validated_bias_set') + ('_' + arg('resolved_bias_id') if arg('resolved_bias_id') else '') + ('_shared_' + arg('shared_probe_mode') if arg('shared_probe_mode') else ''))" />
+       value="$(eval arg('experiment_variant') + '_' + arg('bias_set') + ('_' + arg('resolved_bias_id') if arg('resolved_bias_id') else '') + ('_shared_' + arg('shared_probe_mode') if arg('shared_probe_mode') else ''))" />
 
   <!-- 接近、在线探索和后续插入阶段写入同一记录目录。 -->
   <include file="$(find space_assembly_bringup)/launch/experiment.launch">
     <arg name="recording" value="trajectory" />
     <arg name="run_id" value="$(arg recording_run_id)" />
-    <arg name="experiment_variant"
-         value="$(arg validated_experiment_variant)" />
-    <arg name="bias_set" value="$(arg validated_bias_set)" />
+    <arg name="experiment_variant" value="$(arg experiment_variant)" />
+    <arg name="bias_set" value="$(arg bias_set)" />
     <arg name="bias_id" value="$(arg resolved_bias_id)" />
-    <arg name="camera_bias_scale" value="$(arg validated_camera_scale)" />
+    <arg name="camera_bias_scale" value="$(arg camera_bias_scale)" />
     <arg name="group_trajectories" value="true" />
     <arg name="follow_task_completion" value="true" />
-    <arg name="recording_output_root"
-         value="$(arg recording_output_root)" />
+    <arg name="recording_output_root" value="$(arg recording_output_root)" />
     <arg name="trajectory_recorder_required" value="true" />
     <arg name="franka_state_topic" value="$(arg franka_state_topic)" />
   </include>
@@ -62,50 +45,25 @@
            value="/space_assembly/config/experiment" />
   </node>
 
-  <node if="$(arg contact_field_k60)" pkg="space_assembly_estimation"
-        type="contact_field_node" name="contact_field_k60_worker"
-        clear_params="true" output="screen" required="true">
-    <param name="experiment_variant" value="$(arg validated_experiment_variant)" />
-    <param name="bias_id" value="$(arg resolved_bias_id)" />
-    <param name="model_root" value="$(arg contact_field_model_root)" />
-    <param name="model_id" value="$(arg contact_field_model_id)" />
-    <param name="base_frame_id" value="$(arg contact_field_base_frame)" />
-    <param name="service_name" value="$(arg contact_field_service)" />
-    <param name="request_timeout_s" type="double" value="$(arg contact_field_timeout_s)" />
-    <param name="runtime_manifold_path" value="$(arg manifold_path)" />
-    <param name="shared_probe_mode" value="$(arg shared_probe_mode)" />
-    <param name="shared_probe_path" value="$(arg shared_probe_path)" />
-    <param name="shared_block_id" value="$(arg shared_block_id)" />
-  </node>
-
+  <!-- 配准（PCF/CMR）在任务节点内直接计算，不再有单独的 worker 节点。 -->
   <node pkg="space_assembly_estimation"
         type="contact_manifold_task"
         name="contact_manifold_task"
         clear_params="true"
         output="screen"
         required="true">
-    <param name="shared_probe_mode" value="$(arg shared_probe_mode)" />
-    <param name="shared_probe_path" value="$(arg shared_probe_path)" />
-    <param name="shared_block_id" value="$(arg shared_block_id)" />
     <param name="interface_namespace" value="/space_assembly" />
     <param name="robot_config_root" value="/space_assembly/config/robot" />
     <param name="experiment_config_root"
            value="/space_assembly/config/experiment" />
-    <param name="experiment_variant"
-           value="$(arg validated_experiment_variant)" />
-    <param if="$(eval arg('manifold_path') != '')"
-           name="manifold_path"
-           value="$(arg manifold_path)" />
-    <param name="bias_set" value="$(arg validated_bias_set)" />
+    <param name="experiment_variant" value="$(arg experiment_variant)" />
+    <param name="model_root" value="$(arg contact_field_model_root)" />
+    <param name="bias_set" value="$(arg bias_set)" />
     <param name="bias_id" value="$(arg resolved_bias_id)" />
-    <param name="camera_bias_scale" type="double" value="$(arg validated_camera_scale)" />
-    <param name="capture_controller" value="$(arg capture_controller)" />
-    <param name="contact_field_k60" type="bool" value="$(arg contact_field_k60)" />
-    <param name="registration_knn_neighbors" type="int" value="$(arg registration_knn_neighbors)" />
-    <param name="contact_field_model_id" value="$(arg contact_field_model_id)" />
-    <param name="contact_field_run_id" value="$(arg recording_run_id)" />
-    <param name="contact_field_service" value="$(arg contact_field_service)" />
-    <param name="contact_field_timeout_s" type="double" value="$(arg contact_field_timeout_s)" />
+    <param name="camera_bias_scale" type="double" value="$(arg camera_bias_scale)" />
+    <param name="shared_probe_mode" value="$(arg shared_probe_mode)" />
+    <param name="shared_probe_path" value="$(arg shared_probe_path)" />
+    <param name="shared_block_id" value="$(arg shared_block_id)" />
     <remap from="franka_states" to="$(arg franka_state_topic)" />
   </node>
 </launch>

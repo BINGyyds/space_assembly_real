@@ -11,14 +11,13 @@
 namespace space_assembly_estimation {
 namespace contact_field {
 
+inline constexpr const char *kPcfSolverVersion = "pcf_se3_single60_v1";
 inline constexpr std::size_t kMinObservations = 100U;
 inline constexpr std::size_t kMaxObservations = 10000U;
 inline constexpr int kPcfIterations = 20;
 
-// Rejects malformed poses without repairing them (tolerance 1e-8).
-void requireSe3(const Eigen::Matrix4d &transform, const std::string &label);
-
-// Input gate shared by PCF and RAC-only requests; the samples are not changed.
+// Observation gate of every registration system: 100--10000 poses, at least
+// 100 distinct, covering 5 mm and 2 degrees. The samples are not changed.
 struct ObservationGate {
   std::size_t distinct = 0U;
   double translation_coverage = 0.0;  // max |Log(T_0^-1 T_i)| translation part, m

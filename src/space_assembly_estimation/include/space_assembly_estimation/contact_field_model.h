@@ -9,16 +9,17 @@
 
 #include <space_assembly_common/geometry.h>
 #include <space_assembly_estimation/kd_tree.h>
-#include <space_assembly_estimation/registration.h>
 
 namespace space_assembly_estimation {
+
+using TransformVector = std::vector<Eigen::Matrix4d, Eigen::aligned_allocator<Eigen::Matrix4d>>;
+
 namespace contact_field {
 
 using Vector5d = Eigen::Matrix<double, 5, 1>;
 using Vector6d = space_assembly_common::lie_group::Vector6d;
 using FeatureMatrix = Eigen::Matrix<double, Eigen::Dynamic, 6, Eigen::RowMajor>;
 
-inline constexpr const char *kModelId = "hardware_20260909_wrench_single60_frozen";
 inline constexpr std::size_t kNeighbors = 60U;
 // Chart axes predicting contact height (axis 2): x, y, rx, ry, rz.
 inline constexpr std::array<int, 5> kPlaneAxes = {0, 1, 3, 4, 5};
@@ -32,19 +33,19 @@ struct FieldValue {
   std::size_t eligible = 0U;   // eligible normals among the K60 neighbours
 };
 
-// Frozen hardware PCF model: offline manifold, K60 local planes and smooth field.
+// Offline PCF model: contact manifold, K60 local planes and smooth field.
 class ContactFieldModel {
 public:
-  // root contains model_manifest.json and models/{manifold,local_field,smooth_field}.npz
-  // and models/calibration.json; every artifact digest is verified.
+  // root contains model_manifest.json (model_id) and
+  // models/{manifold,local_field,smooth_field}.npz and models/calibration.json.
   static ContactFieldModel load(const std::string &root);
 
+  const std::string &modelId() const { return model_id_; }
   std::size_t size() const { return transforms_.size(); }
   std::size_t usableCount() const { return usable_count_; }
   double blendWeight() const { return blend_weight_; }
   const Vector6d &featureScale() const { return feature_scale_; }
   const Eigen::Matrix4d &transform(std::size_t index) const { return transforms_[index]; }
-  const std::string &manifestText() const { return manifest_text_; }
 
   // Normalized local SE(3) chart coordinates of socket_T_tool, [x y z rx ry rz].
   Vector6d feature(const Eigen::Matrix4d &socket_t_tool) const;
@@ -89,11 +90,9 @@ private:
   double width_ = 1.0;
   std::string kernel_;
   double blend_weight_ = 0.0;
-  std::string manifest_text_;
+  double plane_alpha_ = 0.1;  // derivative weight of the local plane fit
+  std::string model_id_;
 };
-
-// SHA-256 of bytes as lowercase hex.
-std::string sha256Hex(const std::string &bytes);
 
 } // namespace contact_field
 } // namespace space_assembly_estimation

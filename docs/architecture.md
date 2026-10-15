@@ -22,7 +22,7 @@ space_assembly_bringup -> 集成以上全部包
 - `space_assembly_control`：位置导纳、直接力矩阻抗、参数校验、共享轨迹邮箱和 Franka 运动学。
 - `space_assembly_sensor`：FT 采样、标定和补偿后的 contact wrench。
 - `space_assembly_runtime`：Cartesian planner、命令发送、记录、回位和负载设置。
-- `space_assembly_estimation`：PCF/CMR 配准服务、RAC 参考修正和在线任务状态机。
+- `space_assembly_estimation`：PCF/CMR 配准、RAC 参考修正和在线任务状态机；配准在任务节点内直接计算。
 - `space_assembly_bringup`：4 个 YAML 和 7 个 launch 入口。
 
 `space_assembly_control` 不依赖 runtime。planner、CSV 记录和 libfranka 维护工具不会进入控制器依赖链。
@@ -120,7 +120,7 @@ $$
 
 在线目标来自同一个视觉先验：`target_matrix` 直接指定目标局部偏差，`camera_conjugated` 将唯一相机偏差经外参换算。两类结果分别统计。PCF 和 Symmetric CMR 使用六自由度、单初值、K60；完整采用原始估计，RAC 的累计修正限制独立生效。
 
-论文默认目标矩阵每轮按 B01–B12 分组（B00 保留供显式调试和原有批次续跑）：Compliance 直接捕获；之后采集一段 20 秒探索，计算 PCF 和 CMR 目标，再供 PCF+Compliance、RAC-only、CMR+RAC、PCF+RAC 复用。后四方法不重复探索。RAC-only 使用先验，两个 PCF 分支使用相同 PCF 目标；RAC 信息矩阵由同一观测分别在各自采用的目标处构建。共享文件绑定工况、模型和活动配置，不能跨组复用。
+论文默认目标矩阵每轮按 B01–B12 分组（B00 保留供显式调试和原有批次续跑）：Compliance 直接捕获；之后采集一段 20 秒探索并保存观测，再供 PCF+Compliance、RAC-only、CMR+RAC、PCF+RAC 复用。后四方法不重复探索，各自用同一组观测配准；PCF/CMR 求解是确定性的，两个 PCF 分支得到相同目标。RAC-only 使用先验；RAC 信息矩阵由同一观测分别在各自采用的目标处构建。共享文件只属于本组，复用时核对视觉先验一致。
 
 矩阵每次执行先抬升卸载，再返回共同先验上方 30 mm 的预对接位姿。捕获从最终下降开始计时：名义运动 5 秒，接触时提前进入调整，最晚 5 秒启动调整；18 秒冻结参考，再保持 2 秒。探索准备阶段不计入捕获评价。
 
@@ -134,7 +134,7 @@ $$
 ({}^{\mathrm A}_{\mathrm M}T)^{-1}.
 $$
 
-捕获阶段，轴向进给单独处理；RAC 接收统一坐标及作用原点的接触 wrench，生成受约束的横向/姿态参考修正。任务节点发布 `/space_assembly/estimation/contact_manifold_reference`，内层导纳不重复注入外层已经消费的 wrench。配准服务、任务调度和参考修正位于非实时路径，1 kHz 控制器负责跟踪。
+捕获阶段，轴向进给单独处理；RAC 接收统一坐标及作用原点的接触 wrench，生成受约束的横向/姿态参考修正。任务节点发布 `/space_assembly/estimation/contact_manifold_reference`，内层导纳不重复注入外层已经消费的 wrench。配准、任务调度和参考修正位于非实时路径，1 kHz 控制器负责跟踪。
 
 具体入口、续跑方法见 [README](../README.md#experiment)。各次实际参数以配置快照和任务记录为准。
 

@@ -325,13 +325,12 @@ offline_contact_manifold:
   max_contact_samples: 20000
 
 # 3.2 在线配准任务
-# 初始female位姿直接复用benchmark所选bias_set/Bxx的等价目标偏差。正式入口将实验变体唯一映射为：
-# Compliance、PCF+Compliance、RAC-only或PCF+RAC，禁止自由拼接算法和后续策略。
+# 初始female位姿直接复用benchmark所选bias_set/Bxx的等价目标偏差。实验变体唯一确定配准与捕获方法：
+# Compliance、PCF+Compliance、RAC-only、CMR+RAC或PCF+RAC。
 online_contact_manifold:
   common:
-    # 后三系统共用真机流形、探索和观测窗；RAC-only仅在视觉先验处计算信息。
-    # 四系统共用contact_probe_profile的下降时长/行程和轴向接触判据。
-    manifold_path: /home/developer/catkin_ws/src/space_assembly_estimation/lib/offline_data.csv
+    # 除Compliance外共用离线模型、探索和观测窗；RAC-only仅在视觉先验处计算信息。
+    # 所有系统共用contact_probe_profile的下降时长/行程和轴向接触判据。
     approach_profile: contact_manifold_preapproach
     exploration_profile: online_contact_probe
     contact_probe_profile: online_contact_capture
@@ -341,20 +340,15 @@ online_contact_manifold:
     approach_settle_duration: 0.25
     approach_timeout_margin: 10.0
     observation_duration: 20.0
-    # 探索后回到共同视觉先验预对接位姿（30 mm），PCF仅修正后续运动目标。
+    # 探索后回到共同视觉先验预对接位姿（30 mm），配准只修正后续运动目标。
     capture_protocol: preapproach_fixed_18s_execute_2s_hold_v6
     insertion_duration: 5.0
     # 离开共同预对接位姿计时；5 s名义运动，提前接触即调整，最晚5 s切换，18 s冻结并保持2 s。
     capture_execution_duration: 18.0
-    correction_alpha: 1.0
-    # 窗口结束时所有方法都必须同时满足唯一点数和SE(3)覆盖范围。
-    # 力门控后的原始点按相邻已接收样本的位姿变化去重，随后全部参与配准；
-    # 配准求解参数由冻结的contact-field worker固定，不在此配置。
-    minimum_registration_observations: 100
+    # 力门控后的原始点按相邻已接收样本的位姿变化去重，随后全部参与配准。
+    # 配准门槛（至少100个不同位姿、覆盖5 mm/2°）和求解参数固定在配准库中。
     dedup_translation: 0.0001
     dedup_rotation_deg: 0.02
-    minimum_translation_coverage: 0.005
-    minimum_rotation_coverage_deg: 2.0
     # 完整采用六维配准目标，不截断平移或旋转；RAC捕获限幅独立保留。
     insertion_z: 0.0
 

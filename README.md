@@ -15,7 +15,7 @@ Franka Panda 真机实验仓库，基于 ROS1 Noetic，包含关节位置导纳�
 | `space_assembly_msgs` | 轨迹、接触和硬件就绪接口 |
 | `space_assembly_common` | 几何、机器人固定配置、ROS 工具和轨迹采样 |
 | `space_assembly_control` | 1 kHz `ros_control` 关节位置导纳与直接力矩阻抗控制器 |
-| `space_assembly_estimation` | PCF/CMR 配准服务、RAC 参考修正和在线任务调度 |
+| `space_assembly_estimation` | PCF/CMR 配准、RAC 参考修正和在线任务调度 |
 | `space_assembly_sensor` | HPS74B 驱动、FT 标定和接触力补偿 |
 | `space_assembly_runtime` | 规划、命令、记录和 libfranka 独立工具 |
 | `space_assembly_bringup` | 4 个 YAML 和 7 个 launch 入口 |
@@ -143,7 +143,7 @@ tools/run_offline_collection.sh --run-id offline_collection_001
 | `pcf_compliance` | 有 | 六维 PCF，单初值、K60 | 公共轴向柔顺捕获，采用 PCF 修正目标 |
 | `rac_only` | 有，与完整方法同轨迹 | **不调用配准求解器** | 约束阻尼 RAC，从原始视觉先验开始 |
 | `pcf_rac` | 有 | 六维 PCF，单初值、K60 | 约束阻尼 RAC，从 PCF 修正目标开始 |
-| `cmr_rac`（共享矩阵） | 复用同组探索 | 六维 Symmetric CMR，单初值、K60 | 同一 RAC 规则，从 CMR 修正目标开始 |
+| `cmr_rac` | 有 | 六维 Symmetric CMR，单初值、K60 | 同一 RAC 规则，从 CMR 修正目标开始 |
 
 ```bash
 # 终端 1：启动 franka_control、设置末端负载并发布硬件 ready
@@ -221,23 +221,13 @@ tools/reset_home.sh
 
 | 配置 / 代码中的名称 | 论文中的名称 |
 | --- | --- |
-| `contact_field_k60`（`contact_field_node`） | PCF 配准与 CMR 基线；求解参数随冻结模型固定 |
-| `online_contact_manifold/common` 中 `minimum_registration_observations`、`dedup_*` | 配准观测门控（点数、位姿变化去重） |
+| `contact_field_k60`（`registration_backend`） | PCF 配准；离线模型在 `lib/contact_field_model`，求解参数固定在配准库中 |
+| `online_contact_manifold/common` 中 `dedup_*` | 配准观测的位姿变化去重 |
 | `online_contact_manifold/wrench_guided` | RAC（有界参考修正）参数 |
 | `pig` / `hole` | male / female 接口坐标系 |
 | `bias_sets/target_matrix`（B01–B12） | Table I 目标偏差；B00 仅用于零偏差调试 |
 | `bias_sets/camera_conjugated` | 相机系先验误差（Fig. 7） |
 | `test:=camera_scale` | 先验误差倍率实验（Table VI） |
-
-## Tests
-
-不需要 ROS 或机器人的单元测试（ROS 相关用例会自动跳过）：
-
-```bash
-python3 -m unittest discover -s tools/tests -t tools/tests
-```
-
-C++ 测试在 `catkin build` 后于 `build/space_assembly_estimation` 中运行 `ctest`。
 
 ## Documentation
 
@@ -250,7 +240,7 @@ C++ 测试在 `catkin build` 后于 `build/space_assembly_estimation` 中运行 
 
 ## Paper Data
 
-论文真机结果采用 19,843 点离线模型（`src/space_assembly_estimation/lib/`）和五个采集轮次：
+论文真机结果采用 19,843 点离线模型（`src/space_assembly_estimation/lib/contact_field_model/`）和五个采集轮次：
 目标矩阵 B01–B12 × 5 轮 × 5 种方法（300 次）、相机系先验误差 4 种方法 × 5 次，以及先验误差倍率实验。
 论文统计、图表与来源统一保存在 Data 仓库（PCF-Compliant-Docking-Data），本仓库 `output/` 下的原始记录不直接进入论文。
 

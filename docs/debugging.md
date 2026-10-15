@@ -92,11 +92,11 @@ tools/send_trajectory_command.sh trajectory:=circle_test \
 实验中止时先检查本次目录的任务事件、配置快照和 `online_contact_points_metadata.yaml`：
 
 - 探索数据不足或覆盖不足会停止本轮，不提前配准、不延长探索窗口。RAC-only 保留先验，但仍需要同一段有效观测来构建信息矩阵。
-- 共享探索以 `prepared` 结束，属于正常准备完成，不是捕获成功或失败。共享目标、观测和信息矩阵保存在 `probes/`。
-- 矩阵捕获复用已保存的观测，不重复探索。配置、标定或共享文件与原计划不一致时会拒绝继续；不要手改文件绕过检查。
+- 共享探索以 `prepared` 结束，属于正常准备完成，不是捕获成功或失败。共享观测保存在 `probes/`。
+- 矩阵捕获复用已保存的观测，不重复探索。本组共享观测缺失时拒绝继续，不会重新探索替换本组数据。
 - 捕获从共同预对接位姿开始下降时计时，18 秒冻结参考，保持 2 秒；提前接触会提前开始调整，不重置总时长。评价使用实际保持窗口。
 - `registration_completed` 不能代替任务完成判据。Compliance 和 RAC-only 不执行位姿配准；是否满足对接精度需根据保持阶段误差判断。
-- 更新服务定义后出现类型或字段不匹配时，重新 `catkin build`，加载 `devel/setup.bash` 并重启节点；不能混用新源码与旧生成服务。
+- 更新消息定义后出现类型或字段不匹配时，重新 `catkin build`，加载 `devel/setup.bash` 并重启节点；不能混用新源码与旧生成消息。
 
 矩阵中断后使用原目录续跑，已完成捕获不重复：
 
@@ -134,7 +134,7 @@ tools/record_trajectory_tracking.sh run_id:=tracking_001
 tools/record_experiment.sh run_id:=experiment_001
 ```
 
-轨迹记录生成 `aligned_attachment_pose.csv`、`contact_wrench.csv`、`actual_trajectory.csv` 和 `desired_trajectory.csv`。可由期望/实际轨迹重算误差，因此不再重复写入 `tracking_error.csv`；当前配准与 RAC 调试也不逐次保存关节力矩。`task_events.csv` 只在任务阶段、配准状态或观测计数改变时记录一行，取代了100 Hz重复写入的 `contact_manifold_reference.csv`。在线流形任务保留仅螺旋观测窗口的 `online_spiral_contact_data.csv`、包含后续插入/引导/保持阶段的 `online_spiral_plus_followup_contact_data.csv`，以及优化器实际使用的 `registration_used_observations.csv`。它们与离线 `offline_data.csv` 使用相同的 `index,xi_x,...,xi_rz` 列和 `lambda_fm` 坐标定义，点数与门控信息写在 `online_contact_points_metadata.yaml`。进入wrench引导后，`desired_trajectory.csv` 记录在线参考而不是已被接管的probe轨迹。绘图工具仍可读取旧实验的 `ground_truth_target.csv`。输出目录由 `experiment.yaml/recording` 管理。错坐标系、超时或未收到的 contact wrench 会写成 `valid=0`，绘图时不会沿用旧样本。
+轨迹记录生成 `aligned_attachment_pose.csv`、`contact_wrench.csv`、`actual_trajectory.csv` 和 `desired_trajectory.csv`。可由期望/实际轨迹重算误差，因此不再重复写入 `tracking_error.csv`；当前配准与 RAC 调试也不逐次保存关节力矩。`task_events.csv` 只在任务阶段、配准状态或观测计数改变时记录一行，取代了100 Hz重复写入的 `contact_manifold_reference.csv`。在线流形任务保留仅螺旋观测窗口的 `online_spiral_contact_data.csv`、包含后续插入/引导/保持阶段的 `online_spiral_plus_followup_contact_data.csv`，以及优化器实际使用的 `registration_used_observations.csv`；RAC 分支另存逐步修正量、驱动力、功与耗散的 `rac_steps.csv`。它们与离线 `offline_data.csv` 使用相同的 `index,xi_x,...,xi_rz` 列和 `lambda_fm` 坐标定义，点数与门控信息写在 `online_contact_points_metadata.yaml`。进入wrench引导后，`desired_trajectory.csv` 记录在线参考而不是已被接管的probe轨迹。绘图工具仍可读取旧实验的 `ground_truth_target.csv`。输出目录由 `experiment.yaml/recording` 管理。错坐标系、超时或未收到的 contact wrench 会写成 `valid=0`，绘图时不会沿用旧样本。
 
 离线接触流形采集在测得 `robot.yaml/docking_interface/position_attachment_male`
 后显式开启：

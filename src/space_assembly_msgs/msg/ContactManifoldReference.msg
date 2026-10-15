@@ -12,7 +12,7 @@ geometry_msgs/Pose reference_pose
 # reference_body_twist 表达在参考 attachment frame。
 geometry_msgs/Twist reference_body_twist
 # 仅用于记录，表达在参考 male frame。直接插入时只有轴向分量（轴向力误差）；
-# RAC（registration_anchor）为该算法使用的完整带符号滤波力。
+# RAC 为该算法使用的完整带符号滤波力。
 geometry_msgs/Wrench residual_wrench_reference_male
 uint64 source_frame_number
 
