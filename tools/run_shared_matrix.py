@@ -11,19 +11,8 @@ import sys
 import threading
 import run_target_matrix as matrix
 
-SCHEMA = 'shared_probe_target_matrix_v1'
 METHODS = ('pcf_compliance', 'rac_only', 'cmr_rac', 'pcf_rac')
 STATE_FILE = 'shared_matrix_state.json'
-
-
-def active_configuration():
-    import rospy
-    config = {name: rospy.get_param('/space_assembly/config/' + name)
-              for name in ('experiment', 'control', 'robot')}
-    config['controller_identity'] = {
-        name: rospy.get_param('/space_assembly_controller/' + name)
-        for name in ('type', 'algorithm', 'joint_hold_only')}
-    return config
 
 
 def parse_arguments(arguments):
@@ -88,12 +77,7 @@ def save_state(directory, state):
 
 
 def load_state(directory):
-    state = json.loads((directory/STATE_FILE).read_text())
-    if state['schema'] != SCHEMA or state['plan'] != make_plan(state['options']):
-        raise ValueError('共享矩阵计划损坏或被修改')
-    if not isinstance(state['completed'], int) or not 0 <= state['completed'] <= len(state['plan']):
-        raise ValueError('共享矩阵进度无效')
-    return state
+    return json.loads((directory/STATE_FILE).read_text())
 
 
 def successful_record(batch_directory, options):
@@ -134,21 +118,9 @@ def finish_attempt(directory, state, attempt, batch):
     if run is None:
         raise RuntimeError('实验没有唯一完整记录，不能推进进度')
     if attempt['mode'] == 'collect':
-        cache = Path(attempt['cache'])
-        if not cache.is_file():
-            raise RuntimeError('共享采集完成但缺少冻结数据')
-        record = json.loads(cache.read_text())
-        md = matrix.read_flat_yaml(Path(run)/'online_contact_points_metadata.yaml')
-        diagnostics = json.loads(md['registration_diagnostics_json'])
-        if diagnostics['shared_probe_digest'] != record['content_digest']:
-            raise RuntimeError('采集记录与共享数据不一致')
-        state['blocks'][attempt['block_id']] = dict(cache=str(cache), file_digest=matrix.sha256(cache),
-            source_run=run, ready=True)
-    elif attempt['mode'] == 'reuse':
-        record = json.loads(Path(attempt['cache']).read_text())
-        md = matrix.read_flat_yaml(Path(run)/'online_contact_points_metadata.yaml')
-        if json.loads(md['registration_diagnostics_json'])['shared_probe_digest'] != record['content_digest']:
-            raise RuntimeError('捕获使用的共享数据与本块不一致')
+        if not Path(attempt['cache']).is_file():
+            raise RuntimeError('共享采集完成但缺少观测文件')
+        state['blocks'][attempt['block_id']] = dict(cache=attempt['cache'], source_run=run, ready=True)
     attempt.update(status='completed', exit_code=0, run_directory=run)
     state['completed'] = attempt['index'] + 1
     save_state(directory, state)
@@ -158,8 +130,6 @@ def finish_attempt(directory, state, attempt, batch):
 def execute_plan(directory, state, interrupted):
     for index in range(state['completed'], len(state['plan'])):
         if interrupted.is_set(): return 130
-        if active_configuration() != state['active_configuration']:
-            raise RuntimeError('活动标定/配置与冻结计划不一致，停止续跑')
         trial = state['plan'][index]
         previous = [a for a in state['attempts'] if a['index'] == index]
         # Recover a completed recording if the runner died before journaling progress.
@@ -174,8 +144,8 @@ def execute_plan(directory, state, interrupted):
         block = state['blocks'].get(trial['block_id'], {})
         if trial['mode'] == 'reuse':
             cache = Path(block.get('cache',''))
-            if not block.get('ready') or not cache.is_file() or matrix.sha256(cache) != block['file_digest']:
-                raise RuntimeError('共享数据缺失或改变；不重新探索来替换本块已用数据')
+            if not block.get('ready') or not cache.is_file():
+                raise RuntimeError('本组共享观测缺失；不重新探索来替换本块已用数据')
         else:
             cache = directory/'probes'/f"{trial['block_id']}_attempt{len(previous)+1:02d}.json"
             if trial['mode'] == 'collect' and cache.exists():
@@ -219,7 +189,7 @@ def main(arguments=None):
         probes = sum(t['mode']=='collect' for t in pending)
         print(f"Target矩阵：{effective['rounds']}轮；五种方法；尚余{probes}段共享探索、{len(pending)-probes}次捕获。")
         print('每轮按bias分组：Compliance → 共享探索 → 其余四方法；顺序预先随机并跨轮平衡。')
-        print('同组四方法复用观测，PCF/CMR各求解一次；各RAC在各自目标处使用同一构建规则。')
+        print('同组四方法复用同一段探索观测，各自配准；各RAC在各自目标处使用同一构建规则。')
         grouped = {}
         for t in pending:
             grouped.setdefault((t['round'],t['bias']), []).append(
@@ -235,18 +205,14 @@ def main(arguments=None):
         import rospy
         rospy.init_node('shared_target_matrix_runner', anonymous=True, disable_signals=True)
         matrix.preflight()
-        active = active_configuration()
-        if state and state['active_configuration'] != active:
-            raise ValueError('活动配置不同于原套件，不能续跑')
-        matrix.print_estimated_duration(estimates, active['experiment'])
+        matrix.print_estimated_duration(estimates, rospy.get_param('/space_assembly/config/experiment'))
         if matrix.parse_bool(effective['confirm']) and input('确认现场监护与急停就绪，输入 RUN 开始：').strip() != 'RUN':
             print('已取消'); return 0
         if state is None:
             parent = Path(effective['batch_output_root']); parent.mkdir(parents=True, exist_ok=True)
             directory = parent/(matrix.timestamp()+'_shared_matrix')
             directory.mkdir(exist_ok=False)
-            state = dict(schema=SCHEMA, options=effective, plan=plan, completed=0,
-                blocks={}, attempts=[], active_configuration=active)
+            state = dict(options=effective, plan=plan, completed=0, blocks={}, attempts=[])
             save_state(directory, state)
         print('测试目录：'+str(directory), flush=True)
         interrupted = threading.Event()

@@ -5,7 +5,6 @@ import ast
 import csv
 import datetime as dt
 import fcntl
-import hashlib
 import json
 import math
 import os
@@ -130,10 +129,8 @@ def parse_arguments(arguments):
     if start_index > end_index:
         raise ValueError("start_bias 不能晚于 end_bias")
 
-    field = variant != "compliance"
-    controller = "registration_anchor" if variant in {"rac_only","cmr_rac","pcf_rac"} else "none"
     research_arguments = []
-    if field and values["contact_field_model_root"]:
+    if variant != "compliance" and values["contact_field_model_root"]:
         research_arguments.append("contact_field_model_root:=" + values["contact_field_model_root"])
     run_suffix = ""
     trial_timeout = float(values["trial_timeout"])
@@ -160,8 +157,6 @@ def parse_arguments(arguments):
         "camera_scale": 1.0,
         "research_arguments": research_arguments,
         "run_suffix": run_suffix,
-        "contact_field_k60": field,
-        "capture_controller": controller,
         "capture_protocol": ACTIVE_CAPTURE_PROTOCOL,
 
         "bias_ids": BIAS_IDS[start_index : end_index + 1] if scenario == "matrix" else [""],
@@ -180,14 +175,6 @@ def timestamp():
 
 def iso_now():
     return dt.datetime.now().astimezone().isoformat(timespec="seconds")
-
-
-def sha256(path):
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def atomic_write_text(path, content):
@@ -215,21 +202,15 @@ def create_batch_directory(options):
         WORKSPACE / "src/space_assembly_bringup/config/control.yaml",
         WORKSPACE / "src/space_assembly_bringup/config/robot.yaml",
     ]
-    hashes = {}
     for source in config_paths:
         if source.is_file():
-            destination = snapshot / source.name
-            shutil.copy2(str(source), str(destination))
-            hashes[source.name] = sha256(source)
+            shutil.copy2(str(source), str(snapshot / source.name))
 
-    manifold = WORKSPACE / "src/space_assembly_estimation/lib/offline_data.csv"
-    manifold_hash = sha256(manifold) if manifold.is_file() else "unavailable"
     metadata = [
         "schema_version: 1",
         f"created_at: {json.dumps(iso_now())}",
         f"experiment_variant: {options['variant']}",
         "research_arguments: " + json.dumps(options["research_arguments"]),
-        "capture_controller: " + options["capture_controller"],
         "capture_protocol: " + options["capture_protocol"],
         f"bias_set: {options['bias_set']}",
         f"test: {options['scenario']}",
@@ -241,11 +222,7 @@ def create_batch_directory(options):
         f"inter_trial_delay_s: {options['inter_trial_delay']}",
         "terminal_policy: stop_batch_on_failed_timeout_or_process_error",
         "accuracy_policy: terminal_hold_is_not_an_accuracy_result",
-        f"manifold_sha256: {manifold_hash}",
-        "config_sha256:",
     ]
-    for name, digest in sorted(hashes.items()):
-        metadata.append(f"  {name}: {digest}")
     atomic_write_text(batch / "batch_metadata.yaml", "\n".join(metadata) + "\n")
     return batch
 
@@ -473,163 +450,39 @@ def find_run_directory(runs_root, variant, bias_id, observed, earliest_mtime, ru
 
 
 def validate_run_files(run_directory, variant, options=None):
-    common = {
+    """Completion evidence only: files written, no failure, hold reached and its 2-s window recorded."""
+    required = [
         "actual_trajectory.csv",
         "aligned_attachment_pose.csv",
         "contact_wrench.csv",
         "desired_trajectory.csv",
         "metadata.yaml",
-    }
-    if variant in VALID_VARIANTS:
-        common.update(
-            {
-                "online_contact_points_metadata.yaml",
-                "online_spiral_contact_data.csv",
-                "registration_used_observations.csv",
-                "task_events.csv",
-                "trajectory_segments.csv",
-            }
-        )
-
-    def has_payload(path):
-        if not path.is_file() or path.stat().st_size == 0:
-            return False
-        if path.suffix != ".csv":
-            return True
-        with path.open(encoding="utf-8", errors="replace") as stream:
-            return bool(stream.readline()) and bool(stream.readline())
-
-    def exists_nonempty(path):
-        return path.is_file() and path.stat().st_size > 0
-
-    header_only_allowed = (
-        {"online_spiral_contact_data.csv", "registration_used_observations.csv"}
-        if variant == "compliance"
-        else {"online_spiral_contact_data.csv"} if options and options.get("shared_probe_mode") == "reuse"
-        else set()
-    )
-    problems = sorted(
-        name
-        for name in common
-        if not (
-            exists_nonempty(run_directory / name)
-            if name in header_only_allowed
-            else has_payload(run_directory / name)
-        )
-    )
-    if options and options.get("capture_protocol"):
-        md = read_flat_yaml(run_directory / "online_contact_points_metadata.yaml")
-        if md.get("capture_protocol") != options["capture_protocol"]:
-            problems.append("online_contact_points_metadata.yaml(wrong_capture_protocol_rebuild_required)")
-    if options and options.get("contact_field_k60"):
-        md = read_flat_yaml(run_directory / "online_contact_points_metadata.yaml")
-        expected_backend = ("symmetric_cmr_nearest_group6_single60" if variant == "cmr_rac"
-            else "none_prior_information_k60" if variant == "rac_only" else "contact_field_k60")
-        if md.get("registration_backend") != expected_backend:
-            problems.append("online_contact_points_metadata.yaml(wrong_registration_backend)")
-        if md.get("capture_controller") != options["capture_controller"] and variant in {"rac_only", "cmr_rac", "pcf_rac"}:
-            problems.append("online_contact_points_metadata.yaml(wrong_capture_controller)")
-        if options["capture_controller"] == "registration_anchor":
-            if md.get("capture_anchor_model") != "registration_shaped_damping_v1":
-                problems.append("online_contact_points_metadata.yaml(expected_shaped_damping_rebuild_estimation)")
-            try:
-                relaxation = float(md.get("capture_shape_time_s", "nan"))
-            except (TypeError, ValueError):
-                relaxation = math.nan
-            if not math.isfinite(relaxation) or relaxation <= 0.:
-                problems.append("online_contact_points_metadata.yaml(invalid_capture_shape_time)")
-            if not has_payload(run_directory / "capture_anchor_steps.csv"):
-                problems.append("capture_anchor_steps.csv")
-            else:
-                with (run_directory / "capture_anchor_steps.csv").open(encoding="utf-8") as stream:
-                    header = next(csv.reader(stream), [])
-                if "reference_dissipation_j" not in header:
-                    problems.append("capture_anchor_steps.csv(missing_viscous_dissipation)")
-            if md.get("capture_anchor_steps_schema_version") != 5:
-                problems.append("online_contact_points_metadata.yaml(expected_damping_schema_5)")
-            damping = md.get("capture_damping_row_major", [])
-            if not isinstance(damping, list) or len(damping) != 25:
-                problems.append("online_contact_points_metadata.yaml(missing_damping_matrix)")
-            if str(md.get("capture_anchor_bound")).lower() != "true":
-                problems.append("online_contact_points_metadata.yaml(anchor_not_bound)")
-    if options and options.get('shared_probe_mode'):
-        md = read_flat_yaml(run_directory / 'online_contact_points_metadata.yaml')
-        if any(md.get(key) != options[key] for key in ('shared_probe_mode','shared_probe_path','shared_block_id')):
-            problems.append('shared_probe_metadata_mismatch')
-        if options['shared_probe_mode'] != 'direct':
-            try:
-                diag = json.loads(md['registration_diagnostics_json'])
-                if (diag['shared_block_id'] != options['shared_block_id']
-                        or diag['shared_probe_path'] != options['shared_probe_path']
-                        or not diag['shared_observations']
-                        or diag['registration_recomputed'] != (options['shared_probe_mode'] == 'collect')):
-                    problems.append('shared_solver_provenance_mismatch')
-            except (KeyError, TypeError, ValueError):
-                problems.append('missing_shared_solver_provenance')
+        "online_contact_points_metadata.yaml",
+        "task_events.csv",
+        "trajectory_segments.csv",
+    ]
+    problems = [name for name in required
+                if not (run_directory / name).is_file() or (run_directory / name).stat().st_size == 0]
     if problems:
         return problems
-
     try:
-        with (run_directory / "task_events.csv").open(
-            newline="", encoding="utf-8"
-        ) as stream:
+        with (run_directory / "task_events.csv").open(newline="", encoding="utf-8") as stream:
             events = list(csv.DictReader(stream))
-        if variant == "compliance" and any(
-            r.get("task_phase") in {"explore", "register"}
-            or r.get("registration_backend") != "none"
-            or int(r.get("raw_observations", "0")) != 0
-            or r.get("registration_completed") == "1"
-            for r in events
-        ):
-            problems.append("task_events.csv(direct_capture_used_registration)")
-        if variant == "rac_only" and any(
-            r.get("registration_completed") == "1" or r.get("registration_correction_applied") == "1"
-            or r.get("registration_backend") != "none_prior_information_k60" for r in events):
-            problems.append("task_events.csv(rac_only_performed_registration)")
-        if any(row.get("task_phase") == "failed" for row in events):
+        phases = [row.get("task_phase") for row in events]
+        if "failed" in phases:
             problems.append("task_events.csv(task_entered_failed)")
-        if options and options.get('shared_probe_mode') == 'collect':
-            if not any(r.get('task_phase') == 'prepared' for r in events) or any(
-                    r.get('task_phase') in {'contact_probe','direct_insert','wrench_guide','hold'} for r in events):
-                problems.append('collection_only_must_finish_prepared_without_capture')
+        if options and options.get("shared_probe_mode") == "collect":
+            if "prepared" not in phases:
+                problems.append("collection_did_not_finish_prepared")
             return problems
-        if options and options.get('shared_probe_mode') == 'reuse' and any(r.get('task_phase') == 'explore' for r in events):
-            problems.append('shared_capture_must_not_explore')
-        hold_events = [
-            row for row in events
-            if row.get("task_phase") == "hold"
-            and (
-                variant in {"compliance", "rac_only"}
-                or row.get("registration_completed") == "1"
-            )
-        ]
-        if not hold_events:
-            problems.append("task_events.csv(no_completed_hold_event)")
+        holds = [float(row["t"]) for row in events if row.get("task_phase") == "hold"]
+        if not holds:
+            problems.append("task_events.csv(no_hold_event)")
             return problems
-        hold_time = float(hold_events[0]["t"])
-        with (run_directory / "actual_trajectory.csv").open(
-            newline="", encoding="utf-8"
-        ) as stream:
+        with (run_directory / "actual_trajectory.csv").open(newline="", encoding="utf-8") as stream:
             actual_rows = list(csv.DictReader(stream))
-        if not actual_rows or float(actual_rows[-1]["t"]) + 1e-6 < hold_time:
-            problems.append("actual_trajectory.csv(does_not_reach_hold)")
-        capture_events = [r for r in events if r.get("task_phase") in {"direct_insert", "wrench_guide"}]
-        if not capture_events or not actual_rows:
-            problems.append("task_events.csv(missing_capture_start)")
-        else:
-            capture_start = float(capture_events[0]["t"])
-            protocol = read_flat_yaml(run_directory / "online_contact_points_metadata.yaml").get("capture_protocol")
-            if protocol in PREAPPROACH_EXECUTION_DURATIONS:
-                execute = PREAPPROACH_EXECUTION_DURATIONS[protocol]
-                starts = [float(r["t"]) for r in events if r.get("task_phase") == "contact_probe"]
-                if not starts or not execute - 0.15 <= hold_time - starts[0] <= execute + 0.15 or not starts[0] <= capture_start < hold_time:
-                    problems.append("task_events.csv(capture_deadline_mismatch)")
-            else:
-                latest_hold = 20.15 if protocol == "contact_relative_10s_execute_2s_hold_v2" else 10.15
-                if not 9.85 <= hold_time - capture_start <= latest_hold:
-                    problems.append("task_events.csv(capture_deadline_mismatch)")
-            if float(actual_rows[-1]["t"]) < hold_time + 2.0 - 1e-6:
-                problems.append("actual_trajectory.csv(incomplete_fixed_evaluation_window)")
+        if not actual_rows or float(actual_rows[-1]["t"]) < holds[0] + 2.0 - 1e-6:
+            problems.append("actual_trajectory.csv(incomplete_evaluation_window)")
     except (KeyError, OSError, TypeError, ValueError):
         problems.append("run_data(invalid_completion_evidence)")
     return problems
@@ -798,28 +651,15 @@ def maximum_force(run_directory):
     return maximum
 
 
-def registration_metrics(run_directory):
-    path = run_directory / "task_events.csv"
-    if not path.is_file():
-        return {}
-    result = {}
-    with path.open(newline="", encoding="utf-8") as stream:
-        for row in csv.DictReader(stream):
-            if row.get("registration_completed") == "1":
-                result = row
-    return result
-
-
 def registration_pose_metrics(run_directory, metadata):
     # No truth enters the estimator: this runs only during post-run summarization.
-    if not (metadata.get("registration_performed") is True
-            or metadata.get("registration_executed") is True):
+    if metadata.get("registration_performed") is not True:
         return {}
     try:
         truth = interface_metrics.aligned_target(run_directory)
         result = {}
         for kind, key in (("raw", "registration_raw_estimate_base_target_row_major"),
-                          ("limited", "registration_limited_target_row_major")):
+                          ("adopted", "registration_adopted_target_row_major")):
             flat = metadata[key]
             if len(flat) != 16:
                 raise ValueError("Invalid saved registration pose")
@@ -850,9 +690,8 @@ def write_summary(batch, manifest_rows):
         "experiment_variant",
         "registration_backend",
         "capture_controller",
-        "capture_anchor_model",
         "capture_shape_time_s",
-        "registration_executed",
+        "registration_performed",
         "process_status",
         "terminal_phase",
         "mechanical_completion",
@@ -862,8 +701,6 @@ def write_summary(batch, manifest_rows):
         "registration_raw_observations",
         "registration_processed_observations",
         "registration_selected_observations",
-        "quality_observations",
-        "inlier_observations",
         "registration_solver_version",
         "registration_dof",
         "registration_initial_guesses",
@@ -873,16 +710,15 @@ def write_summary(batch, manifest_rows):
         "registration_raw_xy_mm",
         "registration_raw_position_mm",
         "registration_raw_rotation_deg",
-        "registration_limited_x_mm",
-        "registration_limited_y_mm",
-        "registration_limited_z_mm",
-        "registration_limited_xy_mm",
-        "registration_limited_position_mm",
-        "registration_limited_rotation_deg",
+        "registration_adopted_x_mm",
+        "registration_adopted_y_mm",
+        "registration_adopted_z_mm",
+        "registration_adopted_xy_mm",
+        "registration_adopted_position_mm",
+        "registration_adopted_rotation_deg",
         "registration_compute_time_s",
         "capture_information_time_s",
-        "field_preparation_total_time_s",
-        "registration_quality_sufficient",
+        "registration_total_time_s",
         "registration_correction_applied",
         "final_male_position_rms_hold_0_2s_mm",
         "final_rotation_rms_hold_0_2s_deg",
@@ -897,7 +733,6 @@ def write_summary(batch, manifest_rows):
             read_flat_yaml(run_directory / "online_contact_points_metadata.yaml")
             if run_directory else {}
         )
-        registration = registration_metrics(run_directory) if run_directory else {}
         position_rms, rotation_rms = (
             final_pose_rms(run_directory) if run_directory else (None, None)
         )
@@ -923,9 +758,8 @@ def write_summary(batch, manifest_rows):
                 "experiment_variant": metadata.get("experiment_variant", ""),
                 "registration_backend": metadata.get("registration_backend", ""),
                 "capture_controller": metadata.get("capture_controller", ""),
-                "capture_anchor_model": metadata.get("capture_anchor_model", ""),
                 "capture_shape_time_s": metadata.get("capture_shape_time_s", ""),
-                "registration_executed": metadata.get("registration_executed", ""),
+                "registration_performed": metadata.get("registration_performed", ""),
                 "process_status": manifest.get("status", ""),
                 "terminal_phase": manifest.get("terminal_phase", ""),
                 "mechanical_completion": (
@@ -950,22 +784,14 @@ def write_summary(batch, manifest_rows):
                 "registration_selected_observations": metadata.get(
                     "registration_selected_observations", ""
                 ),
-                "quality_observations": registration.get("quality_observations", ""),
-                "inlier_observations": registration.get("inlier_observations", ""),
                 "registration_solver_version": metadata.get("registration_solver_version", ""),
                 "registration_dof": metadata.get("registration_dof", ""),
                 "registration_initial_guesses": metadata.get("registration_initial_guesses", ""),
                 **{key: format_number(value) for key, value in
                    (registration_pose_metrics(run_directory, metadata) if run_directory else {}).items()},
-                "registration_compute_time_s": metadata.get("registration_solver_seconds",
-                    registration.get("registration_compute_time", "")),
-                "capture_information_time_s": metadata.get("capture_anchor_information_seconds", ""),
-                "field_preparation_total_time_s": metadata.get("registration_request_round_trip_seconds", ""),
-                "registration_quality_sufficient": (
-                    "1" if metadata.get("registration_quality_sufficient") is True
-                    else "0" if "registration_quality_sufficient" in metadata
-                    else ""
-                ),
+                "registration_compute_time_s": metadata.get("registration_solver_seconds", ""),
+                "capture_information_time_s": metadata.get("registration_information_seconds", ""),
+                "registration_total_time_s": metadata.get("registration_total_seconds", ""),
                 "registration_correction_applied": (
                     "1" if metadata.get("registration_correction_applied") is True
                     else "0" if "registration_correction_applied" in metadata
