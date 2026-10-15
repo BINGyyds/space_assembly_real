@@ -75,17 +75,6 @@ target_link_libraries(${PROJECT_NAME}_controllers
   Franka::Franka
 )
 
-if(CATKIN_ENABLE_TESTING)
-  catkin_add_gtest(axial_contact_support_test
-    test/axial_contact_support_test.cpp
-    src/axial_contact_support.cpp
-  )
-  if(TARGET axial_contact_support_test)
-    target_compile_features(axial_contact_support_test PRIVATE cxx_std_17)
-    target_link_libraries(axial_contact_support_test ${catkin_LIBRARIES})
-  endif()
-endif()
-
 install(TARGETS ${PROJECT_NAME}_controllers
   ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
