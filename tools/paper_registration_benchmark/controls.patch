@@ -1,0 +1,133 @@
+diff --git a/source/src/space_assembly_estimation/include/space_assembly_estimation/contact_field_model.h b/benchmark_source/src/space_assembly_estimation/include/space_assembly_estimation/contact_field_model.h
+index 191d22b..8b5bf33 100644
+--- a/source/src/space_assembly_estimation/include/space_assembly_estimation/contact_field_model.h
++++ b/benchmark_source/src/space_assembly_estimation/include/space_assembly_estimation/contact_field_model.h
+@@ -92,6 +92,8 @@ private:
+   double blend_weight_ = 0.0;
+   double plane_alpha_ = 0.1;  // derivative weight of the local plane fit
+   std::string model_id_;
++  // Offline benchmark controls; empty uses the production physical field.
++  std::string ablation_;
+ };
+ 
+ } // namespace contact_field
+diff --git a/source/src/space_assembly_estimation/include/space_assembly_estimation/symmetric_cmr.h b/benchmark_source/src/space_assembly_estimation/include/space_assembly_estimation/symmetric_cmr.h
+index 80abf99..4247850 100644
+--- a/source/src/space_assembly_estimation/include/space_assembly_estimation/symmetric_cmr.h
++++ b/benchmark_source/src/space_assembly_estimation/include/space_assembly_estimation/symmetric_cmr.h
+@@ -35,6 +35,9 @@ public:
+   CmrResult solve(const TransformVector &observations_base_male,
+                   const Eigen::Matrix4d &prior_base_target) const;
+ 
++  // Final symmetric residual for the paper's eight-start selection control.
++  double cost(const TransformVector &observations, const Eigen::Matrix4d &target) const;
++
+ private:
+   const ContactFieldModel &model_;
+   std::vector<double> offline_normals_;  // N x 6
+@@ -43,6 +46,7 @@ private:
+ // SE(3) exponential/logarithm of the CMR reproduction ([v, w] order).
+ Eigen::Matrix4d cmrExp(const Vector6d &tangent);
+ Vector6d cmrLog(const Eigen::Matrix4d &transform);
++Eigen::Matrix4d cmrGroupMean(const TransformVector &transforms);
+ 
+ } // namespace contact_field
+ } // namespace space_assembly_estimation
+diff --git a/source/src/space_assembly_estimation/src/contact_field_model.cpp b/benchmark_source/src/space_assembly_estimation/src/contact_field_model.cpp
+index 545d90f..4e02f2a 100644
+--- a/source/src/space_assembly_estimation/src/contact_field_model.cpp
++++ b/benchmark_source/src/space_assembly_estimation/src/contact_field_model.cpp
+@@ -4,9 +4,11 @@
+ #include <cmath>
+ #include <fstream>
+ #include <iterator>
++#include <limits>
+ #include <stdexcept>
+ 
+ #include <Eigen/LU>
++#include <Eigen/SVD>
+ #include <json/json.h>
+ 
+ #include "space_assembly_estimation/npz_reader.h"
+@@ -32,6 +34,10 @@ Json::Value readJson(const std::string &path) {
+ ContactFieldModel ContactFieldModel::load(const std::string &root) {
+   ContactFieldModel model;
+   model.model_id_ = readJson(root + "/model_manifest.json")["model_id"].asString();
++  model.ablation_ = readJson(root + "/model_manifest.json").get("ablation", "").asString();
++  if (!model.ablation_.empty() && model.ablation_ != "poses_only" &&
++      model.ablation_ != "pca_matched" && model.ablation_ != "zero_gradient")
++    throw std::runtime_error("Unknown benchmark ablation");
+   const std::string models = root + "/models/";
+ 
+   // Offline contact manifold and its local SE(3) chart (identity reference).
+@@ -73,6 +79,8 @@ ContactFieldModel ContactFieldModel::load(const std::string &root) {
+     if (model.usable_[i]) {
+       ++model.usable_count_;
+       for (std::size_t j = 0; j < 5U; ++j) model.gradient_[5U * i + j] = -n[kPlaneAxes[j]] / n[2];
++      if (model.ablation_ == "zero_gradient")
++        for (std::size_t j = 0; j < 5U; ++j) model.gradient_[5U * i + j] = 0.0;
+     }
+     // Canonical neighbour order keys, as NumPy lexsort over nan_to_num(normal), x, height, usable.
+     double *key = model.canonical_keys_.data() + 13U * i;
+@@ -123,8 +131,29 @@ ContactFieldModel::LocalPlane ContactFieldModel::localPlane(const Vector5d &x) c
+                    [this](const KdTree<5>::Neighbor &a, const KdTree<5>::Neighbor &b) {
+                      const double *ka = canonical_keys_.data() + 13U * a.index;
+                      const double *kb = canonical_keys_.data() + 13U * b.index;
++                     if (ablation_ == "poses_only")
++                       return std::lexicographical_compare(ka + 6, ka + 12, kb + 6, kb + 12);
+                      return std::lexicographical_compare(ka, ka + 13, kb, kb + 13);
+                    });
++  if (ablation_ == "poses_only") {
++    // No direction equations or normal-based sorting; rank-deficient fits use H.
++    Eigen::MatrixXd design(neighbors.size(), 6);
++    Eigen::VectorXd heights(neighbors.size());
++    for (std::size_t row = 0; row < neighbors.size(); ++row) {
++      const std::size_t i = neighbors[row].index;
++      design(row, 0) = 1.0;
++      for (int j = 0; j < 5; ++j) design(row, j + 1) = local_x_[5U * i + j] - x[j];
++      heights[row] = local_height_[i];
++    }
++    Eigen::JacobiSVD<Eigen::MatrixXd> svd(design, Eigen::ComputeThinU | Eigen::ComputeThinV);
++    svd.setThreshold(std::numeric_limits<double>::epsilon() * neighbors.size());
++    if (svd.rank() != 6) return plane;
++    const Eigen::VectorXd coefficients = svd.solve(heights);
++    plane.valid = true;
++    plane.offset = coefficients[0];
++    plane.slope = coefficients.tail<5>();
++    return plane;
++  }
+   Eigen::Matrix<double, 6, 6> normal_matrix = Eigen::Matrix<double, 6, 6>::Zero();
+   Eigen::Matrix<double, 6, 1> right_side = Eigen::Matrix<double, 6, 1>::Zero();
+   Vector5d gradient_sum = Vector5d::Zero();
+diff --git a/source/src/space_assembly_estimation/src/symmetric_cmr.cpp b/benchmark_source/src/space_assembly_estimation/src/symmetric_cmr.cpp
+index c5df8f0..33a8a09 100644
+--- a/source/src/space_assembly_estimation/src/symmetric_cmr.cpp
++++ b/benchmark_source/src/space_assembly_estimation/src/symmetric_cmr.cpp
+@@ -135,6 +135,27 @@ Vector6d cmrLog(const Eigen::Matrix4d &transform) {
+   return tangent;
+ }
+ 
++Eigen::Matrix4d cmrGroupMean(const TransformVector &transforms) { return groupMean(transforms); }
++
++double SymmetricCmr::cost(const TransformVector &observations, const Eigen::Matrix4d &target) const {
++  const FeatureMatrix q = model_.features(target, observations);
++  const KdTree<6> online(std::vector<double>(q.data(), q.data() + q.size()));
++  std::vector<KdTree<6>::Neighbor> neighbors;
++  double sum = 0.0;
++  for (Eigen::Index i = 0; i < q.rows(); ++i) {
++    const Vector6d qi = q.row(i).transpose();
++    model_.manifoldTree().nearest(qi.data(), 1U, &neighbors);
++    const std::size_t nearest = neighbors.front().index;
++    const Eigen::Map<const Vector6d> stored(model_.manifoldFeatures().data() + 6U * nearest);
++    const Eigen::Map<const Vector6d> offline_normal(offline_normals_.data() + 6U * nearest);
++    const Vector6d online_normal = pcaNormal(online, qi.data(), &neighbors);
++    const Vector6d difference = qi - stored;
++    const double a = difference.dot(offline_normal), b = difference.dot(online_normal);
++    sum += .5 * (a*a + b*b);
++  }
++  return sum / static_cast<double>(q.rows());
++}
++
+ SymmetricCmr::SymmetricCmr(const ContactFieldModel &model) : model_(model) {
+   const std::vector<double> &reference = model_.manifoldFeatures();
+   const std::size_t count = reference.size() / 6U;
