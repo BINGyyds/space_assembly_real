@@ -27,13 +27,13 @@ docker exec space_assembly_real_dev bash -lc '
   cd /home/developer/catkin_ws/output/paper_registration_run
   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/opt/ros/noetic -DPYTHON_EXECUTABLE=/usr/bin/python3
   cmake --build build -j2
-  build/benchmark_registration source/src/space_assembly_estimation/lib/contact_field_models/lotus data/registration/data/hardware/inputs.npz accuracy_plan.json accuracy.json
+  build/benchmark_registration source/src/space_assembly_estimation/lib/contact_field_models/lotus data/hardware/registration/lotus/inputs.npz accuracy_plan.json accuracy.json
 '
 conda run -n space-assembly-sim python output/paper_registration_run/summarize_results.py
 docker exec space_assembly_real_dev bash -lc '
   source /opt/ros/noetic/setup.bash
   cd /home/developer/catkin_ws/output/paper_registration_run
-  build/benchmark_registration source/src/space_assembly_estimation/lib/contact_field_models/lotus data/registration/data/hardware/inputs.npz timing_plan.json timing.json
+  build/benchmark_registration source/src/space_assembly_estimation/lib/contact_field_models/lotus data/hardware/registration/lotus/inputs.npz timing_plan.json timing.json
 '
 conda run -n space-assembly-sim python output/paper_registration_run/summarize_results.py
 ```
@@ -64,6 +64,6 @@ lower cohort mean position error; both alternatives remain in the evidence.
 
 The October 16, 2026 run uses production revision
 `d14acf627e91b6b0037c5d92d77521a05666f9e7`, GCC 9.4.0, Eigen 3.3.7 and Release
-`-O3 -DNDEBUG`, with no fast-math or OpenMP flags. Its raw inputs and original
-historical data remain separate from the new `hardware/registration/current_cpp`
-results in the Data repository. This benchmark does not rerun docking trials.
+`-O3 -DNDEBUG`, with no fast-math or OpenMP flags. `summarize_results.py` writes
+`package/` with `per_input.csv`, `per_start.csv` and `timing.csv` in the layout
+of Data's `hardware/registration/lotus/`. This benchmark does not rerun docking trials.

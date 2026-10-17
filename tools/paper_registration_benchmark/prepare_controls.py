@@ -116,7 +116,7 @@ def main():
         manifest.update(model_id=f'hardware_current_cpp_{name}', ablation=name)
         (directory/'model_manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
         report['methods'][name] = dict(relative_equation_residual=float(np.linalg.norm(matrix@coef-right)/np.linalg.norm(right)))
-    with np.load(ROOT/'data/registration/data/hardware/inputs.npz',allow_pickle=False) as inputs:
+    with np.load(ROOT/'data/hardware/registration/lotus/inputs.npz',allow_pickle=False) as inputs:
         assert [str(x) for x in inputs['id']] == [f'round{r:02}/B{c:02}' for r in range(1,6) for c in range(1,13)]
         initial = np.stack([starts(prior,8,3.,1.,[20261011,2,i]) for i,prior in enumerate(inputs['prior'])])
         assert np.array_equal(initial[:,0],inputs['prior'])

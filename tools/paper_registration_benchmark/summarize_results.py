@@ -1,12 +1,10 @@
-"""Score the current C++ replay after solving, and package the paper evidence."""
+"""Score the current C++ replay after solving and write its Table IV records in the Data layout (package/)."""
 from pathlib import Path
 import csv
-import hashlib
 import json
 import os
 import statistics as stats
 from collections import defaultdict
-from datetime import datetime, timezone
 for key in ['OPENBLAS_NUM_THREADS','OMP_NUM_THREADS','MKL_NUM_THREADS','BLIS_NUM_THREADS']:
     os.environ[key]='1'
 import numpy as np
@@ -48,9 +46,8 @@ def main():
     accuracy=json.loads((ROOT/'accuracy.json').read_text())
     assert accuracy['status']=='completed'
     assert len(accuracy['records'])==60*7
-    with np.load(ROOT/'data/registration/data/hardware/evaluation.npz',allow_pickle=False) as archive:
+    with np.load(ROOT/'data/hardware/registration/lotus/evaluation.npz',allow_pickle=False) as archive:
         truth=archive['truth']
-        old={k:archive[k] for k in ['pcf','cmr']}
     rows=[];per_start=[]
     for source in accuracy['records']:
         row=score(source,truth)
@@ -78,7 +75,6 @@ def main():
     package.mkdir(exist_ok=True)
     write_csv(package/'per_input.csv',rows)
     write_csv(package/'per_start.csv',per_start)
-    write_csv(package/'summary.csv',summary)
     # This selection follows the original paper's table rule; within-input
     # PCF/CMR candidate selection above never uses truth.
     dump(ROOT/'accuracy_summary.json',dict(selected_cmr_aggregation=selected,summary=summary))
@@ -109,14 +105,12 @@ def main():
         diagnostics.append({k:source[k] for k in ['index','method','repeat','process_cpu_seconds','cpu_to_wall_ratio',
                                                  'other_busy_cores','sibling_busy_fraction','process_threads']})
     assert all(len(v)==3 for v in grouped.values()) and len(grouped)==36*7
-    spreads=[(max(v)-min(v))/stats.median(v) for v in grouped.values()]
     assert all(row['process_threads']==1 for row in diagnostics)
     windows=timed['load_windows']
     assert sum(w['calls'] for w in windows)==len(times)
     assert abs(sum(w['measured_seconds'] for w in windows)-sum(r['solver_seconds'] for r in times))<1e-8
     assert windows and all(w['cpu_to_wall_ratio']>=.95 and w['other_busy_cores']<1
                            for w in windows if w['enforced'])
-    write_csv(package/'timing_load_windows.csv',windows)
     time_summary=[]
     for method in plan['methods']:
         values=[stats.median(v) for (name,_),v in grouped.items() if name==method]
@@ -124,25 +118,6 @@ def main():
         time_summary.append(dict(method=method,inputs=36,repeats=3,mean_seconds=stats.mean(values),
                                  median_seconds=stats.median(values),p95_seconds=float(np.percentile(values,95))))
     write_csv(package/'timing.csv',times)
-    write_csv(package/'timing_summary.csv',time_summary)
-    write_csv(package/'timing_diagnostics.csv',diagnostics)
-    previous_differences={method:max(float(np.max(abs(np.array(json.loads(row['estimate_row_major'])).reshape(4,4)-
-                          old[key][row['index']]))) for row in groups[method])
-                          for method,key in [('pcf','pcf'),('symmetric_cmr_nearest_group','cmr')]}
-    dump(package/'verification.json',dict(status='passed',accuracy_rows=480,timing_rows=756,
-         primitive_accuracy_solver_calls=60*21,primitive_timing_solver_calls=36*3*21,
-         per_start_accuracy_records=960,max_repeat_matrix_difference=maximum,
-         comparison_with_historical_main_estimates_diagnostic_only=previous_differences,
-         sustained_load_windows=len(windows),
-         maximum_sustained_other_busy_cores=max(w['other_busy_cores'] for w in windows if w['enforced']),
-         minimum_sustained_cpu_to_wall_ratio=min(w['cpu_to_wall_ratio'] for w in windows if w['enforced']),
-         maximum_other_busy_cores=max(d['other_busy_cores'] for d in diagnostics),
-         maximum_sibling_busy_fraction=max(d['sibling_busy_fraction'] for d in diagnostics),
-         minimum_cpu_to_wall_ratio=min(d['cpu_to_wall_ratio'] for d in diagnostics),
-         repeat_relative_spread_median=stats.median(spreads),
-         repeat_relative_spread_p95=float(np.percentile(spreads,95)),
-         repeat_relative_spread_max=max(spreads),
-         control_validation=(json.loads((ROOT/'validation.json').read_text()) if (ROOT/'validation.json').exists() else None)))
     print(json.dumps(time_summary,indent=2))
 
 

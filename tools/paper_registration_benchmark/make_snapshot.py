@@ -1,6 +1,5 @@
 """Freeze the production sources and archived inputs before a paper benchmark."""
 import argparse
-import hashlib
 import io
 import json
 import shutil
@@ -23,8 +22,7 @@ def archive(repository, revision, paths, destination):
             if path.is_absolute() or '..' in path.parts or member.issym() or member.islnk():
                 raise ValueError(f'Unsafe archive member: {member.name}')
         stream.extractall(destination)
-    return dict(commit=commit,sha256={str(p.relative_to(destination)):hashlib.sha256(p.read_bytes()).hexdigest()
-                for p in sorted(destination.rglob('*')) if p.is_file()})
+    return dict(commit=commit)
 
 
 def main():
@@ -41,7 +39,7 @@ def main():
     output.mkdir(parents=True,exist_ok=False)
     source=archive(REPO,args.source_revision,['src/space_assembly_estimation','src/space_assembly_common'],output/'source')
     data=archive(args.data_root.resolve(),args.data_revision,
-                 ['registration/data/hardware','registration/models/hardware'],output/'data')
+                 ['hardware/registration/lotus/inputs.npz','hardware/registration/lotus/evaluation.npz'],output/'data')
     shutil.copytree(output/'source',output/'benchmark_source')
     for name in ['CMakeLists.txt','benchmark_registration.cpp','prepare_controls.py','summarize_results.py','controls.patch']:
         shutil.copy2(HERE/name,output/name)
