@@ -1,8 +1,8 @@
 // Online docking task shared by the five systems: preapproach, exploration,
 // registration, return to the common preapproach, final descent, capture
-// (axial-only or RAC) and the frozen hold. The registration-only variant
-// explores around the taught target, solves PCF and CMR on the same
-// observations and retracts without a capture.
+// (axial-only or RAC) and the frozen hold. The registration variant of the
+// auxiliary interfaces only explores around the taught target, records the
+// observations and retracts; PCF and CMR are compared offline as in simulation.
 
 #include <algorithm>
 #include <chrono>
@@ -59,9 +59,9 @@ constexpr double kMaxFreshStateAge = 0.1;
 constexpr double kRegistrationTimeout = 30.0;
 constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
 
-enum class Solver { kNone, kPcf, kCmr, kPcfAndCmr };
+enum class Solver { kNone, kPcf, kCmr };
 
-// The five docking systems and the registration-only comparison. The backend
+// The five docking systems and the auxiliary-interface exploration. The backend
 // labels are written to the metadata and task_events.csv and are read by
 // tools/run_target_matrix.py.
 struct System {
@@ -70,7 +70,7 @@ struct System {
   bool explores;  // explore and register before capture
   Solver solver;  // kNone keeps the visual prior
   bool rac;       // RAC correction during capture
-  bool capture;   // false: explore around the taught target, register and retract
+  bool capture;   // false: explore around the taught target, record and retract
 };
 
 constexpr System kSystems[] = {
@@ -79,7 +79,7 @@ constexpr System kSystems[] = {
     {"rac_only", "none_prior_information_k60", true, Solver::kNone, true, true},
     {"cmr_rac", "symmetric_cmr_nearest_group6_single60", true, Solver::kCmr, true, true},
     {"pcf_rac", "contact_field_k60", true, Solver::kPcf, true, true},
-    {"registration", "contact_field_k60_and_symmetric_cmr", true, Solver::kPcfAndCmr, false, false},
+    {"registration", "none_exploration_only", true, Solver::kNone, false, false},
 };
 
 const System &parseSystem(const std::string &name) {
@@ -90,6 +90,9 @@ const System &parseSystem(const std::string &name) {
       "experiment_variant must be compliance, pcf_compliance, rac_only, cmr_rac, pcf_rac or registration");
 }
 
+// PCF, CMR and the RAC damping read the contact-field model.
+bool usesModel(const System &system) { return system.solver != Solver::kNone || system.rac; }
+
 struct TaskConfig {
   const System *system = &kSystems[4];
   std::string shared_probe_mode, shared_probe_path, shared_block_id;
@@ -99,6 +102,8 @@ struct TaskConfig {
   std::string approach_profile = "contact_manifold_preapproach";
   std::string exploration_profile = "online_contact_probe";
   std::string contact_probe_profile = "online_contact_capture";
+  // Explicit exploration of one trial: [spiral phase, three rotation phases, radius scale].
+  std::vector<double> exploration_parameters;
   bool exploration_starts_from_current_pose = false;
   double observation_duration = 20.0;
   double final_descent_duration = 5.0;
@@ -162,6 +167,10 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node, const ros::NodeHa
   private_node.param<std::string>("shared_probe_path", c.shared_probe_path, "");
   private_node.param<std::string>("shared_block_id", c.shared_block_id, "");
   private_node.param<std::string>("model_root", c.model_root, "");
+  if (private_node.getParam("exploration_parameters", c.exploration_parameters) &&
+      c.exploration_parameters.size() != 5U) {
+    throw std::runtime_error("exploration_parameters needs the spiral phase, three rotation phases and the radius scale");
+  }
   experiment_root.param<std::string>("interface", c.interface, "");
 
   common.param<std::string>("approach_profile", c.approach_profile, c.approach_profile);
@@ -247,7 +256,7 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node, const ros::NodeHa
   rac.param("moment_sign", c.capture.moment_sign, c.capture.moment_sign);
   rac.param("capture_shape_time_s", c.capture.capture_shape_time_s, c.capture.capture_shape_time_s);
 
-  if (c.system->explores && c.model_root.empty()) throw std::runtime_error("~model_root is required");
+  if (usesModel(*c.system) && c.model_root.empty()) throw std::runtime_error("~model_root is required");
   if (!c.shared_probe_mode.empty() && c.shared_probe_mode != "direct" && c.shared_probe_path.empty()) {
     throw std::runtime_error("shared_probe_path is required for collect/reuse");
   }
@@ -317,11 +326,6 @@ struct RegistrationOutcome {
   bool has_damping = false;
   Eigen::Matrix<double, 6, 6> information = Eigen::Matrix<double, 6, 6>::Zero();
   estimation::Matrix5d damping = estimation::Matrix5d::Zero();
-  // Registration-only: CMR on the same observations and prior.
-  bool has_cmr = false;
-  Eigen::Matrix4d cmr_estimate = Eigen::Matrix4d::Identity();
-  std::size_t cmr_iterations = 0U;
-  double cmr_seconds = 0.0;
 };
 
 double secondsSince(const std::chrono::steady_clock::time_point &start) {
@@ -336,7 +340,7 @@ RegistrationOutcome registerAndShape(const cf::ContactFieldModel *model, const c
   const auto started = std::chrono::steady_clock::now();
   RegistrationOutcome outcome;
   outcome.estimate = prior;
-  if (system.solver == Solver::kPcf || system.solver == Solver::kPcfAndCmr) {
+  if (system.solver == Solver::kPcf) {
     const cf::PcfResult pcf = cf::estimatePcf(*model, observations, prior);
     outcome.estimate = pcf.estimate_base_target;
     outcome.iterations = pcf.history.size();
@@ -349,15 +353,6 @@ RegistrationOutcome registerAndShape(const cf::ContactFieldModel *model, const c
     outcome.iterations = result.history.size();
   }
   outcome.solver_seconds = secondsSince(started);
-  if (system.solver == Solver::kPcfAndCmr) {
-    const auto cmr_started = std::chrono::steady_clock::now();
-    const cf::CmrResult result = cmr->solve(observations, prior);
-    outcome.cmr_estimate = result.estimate_base_target;
-    outcome.cmr_iterations = result.history.size();
-    outcome.cmr_seconds = secondsSince(cmr_started);
-    outcome.has_cmr = true;
-    if (!outcome.cmr_estimate.allFinite()) throw std::runtime_error("CMR returned a nonfinite target");
-  }
   if (system.rac) {
     const auto information_started = std::chrono::steady_clock::now();
     outcome.information = cf::extractInformation(*model, observations, outcome.estimate).information;
@@ -389,11 +384,9 @@ public:
       throw std::runtime_error("shared exploration is only defined for target_matrix");
     }
     if (config_.shared_probe_mode == "reuse") loadSharedProbe();
-    if (system().explores) {
+    if (usesModel(system())) {
       model_ = std::make_unique<cf::ContactFieldModel>(cf::ContactFieldModel::load(config_.model_root));
-      if (system().solver == Solver::kCmr || system().solver == Solver::kPcfAndCmr) {
-        cmr_ = std::make_unique<cf::SymmetricCmr>(*model_);
-      }
+      if (system().solver == Solver::kCmr) cmr_ = std::make_unique<cf::SymmetricCmr>(*model_);
     }
 
     ros::NodeHandle public_node(interface_namespace_);
@@ -420,7 +413,7 @@ public:
       ROS_INFO_STREAM("contact_manifold_task: loaded model " << model_->modelId() << " with " << model_->size()
                                                              << " offline poses from " << config_.model_root);
     } else {
-      ROS_INFO("contact_manifold_task: Compliance skips the model, exploration and registration");
+      ROS_INFO_STREAM("contact_manifold_task: " << system().name << " runs without the contact-field model");
     }
   }
 
@@ -610,9 +603,9 @@ private:
     }
   }
 
-  // Capture systems move around the visual prior. The registration-only
-  // variant moves around the taught target (the planner applies no bias), as
-  // the simulation does; its prior enters only the solvers.
+  // Capture systems move around the visual prior. The registration variant
+  // moves around the taught target (the planner applies no bias), as the
+  // simulation does.
   const Eigen::Matrix4d &motionFrame() const {
     return system().capture ? transform_base_female_ : transform_base_taught_female_;
   }
@@ -884,6 +877,14 @@ private:
       command.camera_bias_scale = camera_bias_scale_;
     }
     command.spiral_episode_count = 1U;
+    if (!config_.exploration_parameters.empty()) {
+      const std::vector<double> &values = config_.exploration_parameters;
+      command.spiral_explicit = true;
+      command.spiral_sequence_size = 1U;
+      command.spiral_phase = values[0];
+      for (std::size_t axis = 0U; axis < 3U; ++axis) command.spiral_rotation_phase[axis] = values[axis + 1U];
+      command.spiral_radius_scale = values[4];
+    }
     command.hold_last_point = true;
     command_publisher_.publish(command);
 
@@ -1421,11 +1422,9 @@ private:
     if (system().explores) {
       const bool solves = system().solver != Solver::kNone;
       stream << "registration_solver_version: "
-             << (system().solver == Solver::kPcf   ? std::string(cf::kPcfSolverVersion)
-                 : system().solver == Solver::kCmr ? std::string(cf::kCmrSolverVersion)
-                 : system().solver == Solver::kPcfAndCmr
-                     ? std::string(cf::kPcfSolverVersion) + "+" + cf::kCmrSolverVersion
-                     : std::string("none"))
+             << (system().solver == Solver::kPcf   ? cf::kPcfSolverVersion
+                 : system().solver == Solver::kCmr ? cf::kCmrSolverVersion
+                                                   : "none")
              << '\n';
       writeList(stream, "registration_minimum_coverage_m_rad",
                 Eigen::Vector2d(config_.minimum_coverage_translation, config_.minimum_coverage_rotation).transpose());
@@ -1450,12 +1449,6 @@ private:
       writeList(stream, "registration_adopted_target_row_major",
                 system().solver != Solver::kNone ? registration_.estimate : registration_prior_);
       writeList(stream, "registration_delta", registration_delta_.transpose());
-      if (registration_.has_cmr) {
-        writeList(stream, "registration_pcf_target_row_major", registration_.estimate);
-        writeList(stream, "registration_cmr_target_row_major", registration_.cmr_estimate);
-        stream << "registration_cmr_iterations: " << registration_.cmr_iterations << '\n';
-        stream << "registration_cmr_seconds: " << registration_.cmr_seconds << '\n';
-      }
       if (registration_.has_damping) {
         writeList(stream, "rac_information_target6_row_major", registration_.information);
         writeList(stream, "capture_damping_row_major", registration_.damping);
@@ -1474,6 +1467,10 @@ private:
     writeList(stream, "bias_translation_target_m", initial_bias_translation_target_.transpose());
     writeList(stream, "bias_rotation_vector_target_rad", initial_bias_rotation_vector_target_.transpose());
     stream << "exploration_profile: " << config_.exploration_profile << '\n';
+    if (!config_.exploration_parameters.empty()) {
+      writeList(stream, "exploration_parameters",
+                Eigen::Map<const Eigen::Matrix<double, 1, 5>>(config_.exploration_parameters.data()));
+    }
     stream << "contact_probe_profile: " << config_.contact_probe_profile << '\n';
     stream << "observation_duration: " << (system().explores ? config_.observation_duration : 0.0) << '\n';
     writeList(stream, "capture_approach_frame_base_row_major", capture_approach_frame_);

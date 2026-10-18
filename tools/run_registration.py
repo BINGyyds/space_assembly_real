@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""Registration-only comparison of PCF and CMR on the current interface.
+"""Exploration trials of an auxiliary interface, aligned with the simulation registration inputs.
 
-Each trial explores once around the taught target from the partially inserted
-start, solves PCF and CMR on the same observations and retracts. Rounds run
-all cases of the interface's bias set in order; a failed, timed-out or
+Each trial starts from the partially inserted state on the taught axis, explores
+once with the spiral phase, three rotation phases and radius scale that the
+simulation collector draws from the trial's seed, records the observations and
+retracts. Trial ids and seeds are those of the simulation manifest
+(registration_trials in the interface overlay). A failed, timed-out or
 interrupted trial stops the batch, and resume_dir:= continues the same plan.
+PCF and CMR are compared offline in the simulation repository
+(scripts/interfaces/import_hardware.py online, scripts/replay_interface_local.py).
 
-  tools/run_test.sh test:=registration rounds:=5 [cases:=H01,H07] [dry_run:=true]
+  tools/run_test.sh test:=registration [trials:=H01_r1,H02_r3] [dry_run:=true]
   tools/run_test.sh test:=registration resume_dir:=<suite>
 """
 
 import csv
 import json
-import math
-import os
 from pathlib import Path
 import shutil
 import signal
@@ -22,15 +24,14 @@ import sys
 import threading
 import time
 
-import numpy as np
-
+from run_offline_collection import episode_parameters
 import run_target_matrix as matrix
 
 VARIANT = "registration"
-DEFAULTS = dict(test="registration", rounds="5", cases="", dry_run="false", confirm="true",
+DEFAULTS = dict(test="registration", trials="", dry_run="false", confirm="true",
                 output_root=str(matrix.DEFAULT_OUTPUT_ROOT), trial_timeout="180", inter_trial_delay="3",
                 resume_dir="")
-FIELDS = ["round", "case", "status", "terminal_phase", "run_directory", "detail"]
+FIELDS = ["id", "seed", "status", "terminal_phase", "observations", "run_directory", "detail"]
 
 
 def parse(arguments):
@@ -44,70 +45,40 @@ def parse(arguments):
 
 
 def plan_for(options, config):
-    benchmark = config["benchmark"]
-    bias_set = benchmark["default_bias_set"]
-    profiles = benchmark["bias_sets"][bias_set]["bias_profiles"]
-    zero = benchmark["bias_sets"][bias_set]["default_bias_id"]
-    cases = [c for c in options["cases"].split(",") if c] or [c for c in profiles if c != zero]
-    unknown = [c for c in cases if c not in profiles]
+    section = config.get("registration_trials")
+    if section is None:
+        raise ValueError(f"接口 {config['interface']} 没有 registration_trials，配准探索只用于六边形和十字接口")
+    seeds = {trial: section["seed_base"] + index for index, trial in enumerate(section["ids"])}
+    chosen = [t for t in options["trials"].split(",") if t] or list(seeds)
+    unknown = [t for t in chosen if t not in seeds]
     if unknown:
-        raise ValueError(f"{bias_set} 中没有工况 {', '.join(unknown)}")
-    rounds = int(options["rounds"])
-    if rounds < 1:
-        raise ValueError("rounds 至少为 1")
-    return dict(interface=config["interface"], bias_set=bias_set,
-                trials=[[r, c] for r in range(1, rounds + 1) for c in cases])
-
-
-def pose_error(truth, estimate):
-    rotation = truth[:3, :3].T @ estimate[:3, :3]
-    angle = math.acos(max(-1.0, min(1.0, 0.5 * (np.trace(rotation) - 1.0))))
-    return 1000.0 * float(np.linalg.norm(estimate[:3, 3] - truth[:3, 3])), math.degrees(angle)
+        raise ValueError(f"registration_trials 中没有试验 {', '.join(unknown)}")
+    return dict(interface=config["interface"], bias_set=config["benchmark"]["default_bias_set"],
+                trials=[dict(id=t, seed=seeds[t], exploration=episode_parameters(seeds[t])) for t in chosen])
 
 
 def write_summary(suite, rows):
-    """Errors of the prior, PCF and CMR targets against the taught target."""
-    records = []
-    for row in rows:
-        if row["status"] != "completed":
-            continue
-        metadata = matrix.read_flat_yaml(Path(row["run_directory"]) / "online_contact_points_metadata.yaml")
-        matrices = {}
-        for name, key in (("taught", "taught_target_base_row_major"),
-                          ("prior", "registration_prior_base_target_row_major"),
-                          ("pcf", "registration_pcf_target_row_major"),
-                          ("cmr", "registration_cmr_target_row_major")):
-            matrices[name] = np.array(metadata[key], float).reshape(4, 4)
-        record = dict(round=row["round"], case=row["case"],
-                      observations=metadata.get("registration_processed_observations"),
-                      run_directory=row["run_directory"])
-        for name in ("prior", "pcf", "cmr"):
-            record[f"{name}_position_mm"], record[f"{name}_angle_deg"] = pose_error(matrices["taught"], matrices[name])
-        records.append(record)
-    if not records:
+    completed = [r for r in rows if r["status"] == "completed"]
+    if not completed:
         return
-    with (suite / "registration_summary.csv").open("w", newline="", encoding="utf-8") as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(records[0]))
-        writer.writeheader()
-        writer.writerows(records)
-    print(f"汇总 {len(records)} 次（{suite / 'registration_summary.csv'}）：")
-    for name in ("prior", "pcf", "cmr"):
-        position = np.array([r[f"{name}_position_mm"] for r in records])
-        angle = np.array([r[f"{name}_angle_deg"] for r in records])
-        print(f"  {name:5s} 位置 均值 {position.mean():.3f} / 中位 {np.median(position):.3f} mm；"
-              f"姿态 均值 {angle.mean():.3f} / 中位 {np.median(angle):.3f} deg")
+    counts = [int(r["observations"]) for r in completed]
+    print(f"完成 {len(completed)} 次，观测数 最少 {min(counts)} / 中位 {sorted(counts)[len(counts) // 2]} / 最多 {max(counts)}。")
+    print("全部完成后在仿真仓库打包并回放：\n"
+          f"  python scripts/interfaces/import_hardware.py online --suite {suite} --output <inputs>\n"
+          "  python scripts/replay_interface_local.py --model <模型> --data <inputs> --output <结果>")
 
 
-def run_trial(suite, interface, bias_set, case, monitor, interrupted, timeout):
+def run_trial(suite, plan, trial, monitor, interrupted, timeout):
     """Returns (status, terminal_phase, run_directory, detail)."""
-    log_path = suite / "logs" / f"{case}_{int(time.time())}.log"
+    log_path = suite / "logs" / f"{trial['id'].replace('/', '_')}_{int(time.time())}.log"
     status, terminal, detail = "process_error", "", ""
     monitor.begin()
     started = time.monotonic()
     with log_path.open("w", encoding="utf-8") as log:
         process = subprocess.Popen(
-            [str(matrix.SCRIPT_DIRECTORY / "run_experiment.sh"), f"interface:={interface}",
-             f"experiment_variant:={VARIANT}", f"bias_set:={bias_set}", f"bias_id:={case}",
+            [str(matrix.SCRIPT_DIRECTORY / "run_experiment.sh"), f"interface:={plan['interface']}",
+             f"experiment_variant:={VARIANT}", f"bias_set:={plan['bias_set']}",
+             "exploration_parameters:=[" + ",".join(repr(v) for v in trial["exploration"]) + "]",
              f"recording_output_root:={suite / 'runs'}"],
             cwd=str(matrix.WORKSPACE), stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         try:
@@ -163,11 +134,11 @@ def main(arguments):
     except (OSError, ValueError, KeyError) as error:
         print(f"错误：{error}", file=sys.stderr)
         return 2
-    done = {(int(r["round"]), r["case"]) for r in rows if r["status"] == "completed"}
-    pending = [t for t in plan["trials"] if tuple(t) not in done]
-    print(f"配准对比：接口 {plan['interface']}，{plan['bias_set']}，待执行 {len(pending)}/{len(plan['trials'])} 次")
+    done = {r["id"] for r in rows if r["status"] == "completed"}
+    pending = [t for t in plan["trials"] if t["id"] not in done]
+    print(f"配准探索：接口 {plan['interface']}，待执行 {len(pending)}/{len(plan['trials'])} 次")
     if pending:
-        print("  " + "，".join(f"轮{r} {c}" for r, c in pending[:12]) + (" …" if len(pending) > 12 else ""))
+        print("  " + "，".join(t["id"] for t in pending[:12]) + (" …" if len(pending) > 12 else ""))
     if matrix.parse_bool(options["dry_run"]) or not pending:
         return 0
 
@@ -199,15 +170,19 @@ def main(arguments):
     signal.signal(signal.SIGTERM, lambda *_: interrupted.set())
     monitor = matrix.RunMonitor(suite / "runs")
     exit_code = 0
-    for index, (round_index, case) in enumerate(pending):
+    for index, trial in enumerate(pending):
         if index:
             time.sleep(float(options["inter_trial_delay"]))
         matrix.preflight()
-        print(f"[{index + 1}/{len(pending)}] 轮{round_index} {case}", flush=True)
-        status, terminal, directory, detail = run_trial(suite, plan["interface"], plan["bias_set"], case, monitor,
-                                                        interrupted, float(options["trial_timeout"]))
-        rows.append(dict(round=round_index, case=case, status=status, terminal_phase=terminal,
-                         run_directory=directory, detail=detail))
+        print(f"[{index + 1}/{len(pending)}] {trial['id']}（种子 {trial['seed']}）", flush=True)
+        status, terminal, directory, detail = run_trial(suite, plan, trial, monitor, interrupted,
+                                                        float(options["trial_timeout"]))
+        observations = ""
+        if status == "completed":
+            metadata = matrix.read_flat_yaml(Path(directory) / "online_contact_points_metadata.yaml")
+            observations = metadata.get("registration_processed_observations", "")
+        rows.append(dict(id=trial["id"], seed=trial["seed"], status=status, terminal_phase=terminal,
+                         observations=observations, run_directory=directory, detail=detail))
         with (suite / "trials.csv").open("w", newline="", encoding="utf-8") as stream:
             writer = csv.DictWriter(stream, fieldnames=FIELDS)
             writer.writeheader()

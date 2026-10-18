@@ -147,7 +147,7 @@ tools/run_offline_collection.sh --run-id offline_collection_001
 | `rac_only` | 有 | **不调用配准求解器** | 约束阻尼 RAC，从原始视觉先验开始 |
 | `pcf_rac` | 有 | 六维 PCF，单初值、K60 | 约束阻尼 RAC，从 PCF 修正目标开始 |
 | `cmr_rac` | 有 | 六维 Symmetric CMR，单初值、K60 | 同一 RAC 规则，从 CMR 修正目标开始 |
-| `registration` | 有，以示教目标为中心 | 同一组观测分别求解 PCF 与 CMR | 无捕获，退回预接近点（用于六边形、十字接口） |
+| `registration` | 有，从示教目标的部分插入深度开始 | 不求解，只记录观测；PCF 与 CMR 在仿真仓库离线回放 | 无捕获，退回预接近点（用于六边形、十字接口） |
 
 ```bash
 # 终端 1：启动 franka_control、设置末端负载并发布硬件 ready
@@ -199,21 +199,30 @@ conda activate sim_env
 python tools/plot_benchmark_results.py --show
 ```
 
-### 六边形与十字接口的配准对比
+### 六边形与十字接口
 
-两种接口只比较 PCF 与 CMR 配准：从示教目标沿轴退到部分插入深度（六边形 8 mm、十字 18 mm）开始探索，先验偏差只进入求解器，协议与参数继承仿真（`config/interfaces/{hexagonal,cross}/`）。
+与仿真同流程：离线采集建模，在线从部分插入（六边形 8 mm、十字 18 mm）探索并记录观测，PCF 与 CMR 的配准在仿真仓库按论文 Table II 的协议离线回放。离线的分组、深度轮换和逐段随机量，在线试验的编号、种子和探索参数，都与仿真相同，见 `config/interfaces/{hexagonal,cross}/experiment.yaml` 的 `offline_collection` 和 `registration_trials`。
 
 ```bash
-# 1. 装上零件：.env 中设置 SPACE_ASSEMBLY_INTERFACE 并重建容器；在 interfaces/<接口>/robot.yaml
-#    填入实测安装外参和负载（未填时硬件层拒绝启动），然后重新做 FT 标定。
-# 2. 零件对准后示教目标（硬件层已启动）：
+# 1. 装件：.env 设 SPACE_ASSEMBLY_INTERFACE 并重建容器；在 interfaces/<接口>/robot.yaml 填实测的
+#    position_attachment_male（公件坐标系与仿真 male_frame 一致：插接端面中心，+z 指向退出方向），再做 FT 标定。
+# 2. 公母件插合到位后示教目标（硬件层已启动）：
 tools/record_aligned_pose.sh --write
-# 3. 离线采集，按 episode_depths 轮换深度；建模后放入 lib/contact_field_models/<接口>/：
-tools/run_offline_collection.sh --run-id hexagonal_offline_001
-# 4. 配准对比：每轮按顺序跑完该接口全部工况；结果汇总在批次目录的 registration_summary.csv
-tools/run_test.sh test:=registration rounds:=5
-tools/run_test.sh test:=registration resume_dir:=/home/developer/catkin_ws/output/test/本次_registration_hexagonal
+# 3. 启动硬件、FT 和控制栈三个终端后先跑 pilot（12/6/6 段），按每段样本数确定正式段数：
+tools/run_offline_collection.sh --stage pilot --group train
+tools/run_offline_collection.sh --stage pilot --group calibration
+tools/run_offline_collection.sh --stage pilot --group validation
+python3 tools/summarize_contact_collection.py output/runs/<记录目录>
+# 4. 正式离线采集，段数默认取仿真（--episodes 可改）；中断后从 --start 续采（6 的倍数，即深度轮换周期）：
+tools/run_offline_collection.sh --group train
+tools/run_offline_collection.sh --group calibration
+tools/run_offline_collection.sh --group validation
+# 5. 在线探索：按仿真清单逐次探索并记录观测，失败即停；续跑用 resume_dir：
+tools/run_test.sh test:=registration
+tools/run_test.sh test:=registration resume_dir:=/home/developer/catkin_ws/output/test/<批次>
 ```
+
+离线记录在宿主机 `output/runs/`，在线批次在 `output/test/`。建模与回放见仿真仓库 README 的“真机数据”一节。采集时间较长，组与组之间宜重新做一次 FT 标定。
 
 ## Reset Home
 

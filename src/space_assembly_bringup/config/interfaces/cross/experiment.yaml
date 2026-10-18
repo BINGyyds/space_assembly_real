@@ -1,7 +1,6 @@
-# 十字直壁接口：只比较 PCF 与 CMR 配准（experiment_variant:=registration）。
-# 从示教目标沿轴退出 18 mm 的部分插入状态开始探索，探索以示教目标为中心，
-# 先验偏差只进入求解器。协议与参数继承仿真 configs/interfaces/cross/collection.json 和
-# configs/interfaces/cross/cases.json。与 config/experiment.yaml 合并加载。
+# 十字直壁接口：与仿真同流程。离线采集建模、在线从部分插入（18 mm）探索并记录观测，
+# PCF 与 CMR 的配准在仿真仓库离线回放（scripts/interfaces/import_hardware.py、
+# scripts/replay_interface_local.py）。与 config/experiment.yaml 合并加载。
 interface: cross
 
 benchmark:
@@ -14,43 +13,42 @@ benchmark:
     position: [0.0, 0.0, 0.0]
     orientation_rotation_vector: [0.0, 0.0, 0.0]
 
-  # 仿真同名工况的先验偏差，^B T_Fhat = ^B T_F ^F T_delta。平移单位 m；仿真
-  # 的 XYZ RPY 已换算为旋转向量（deg）。B00 为零偏差。
-  default_bias_set: registration_cases
+  # 配准试验不加先验偏差，任务节点和规划器只用一个零偏差集合。
+  default_bias_set: aligned
   bias_sets:
-    registration_cases:
+    aligned:
       representation: target_rotation_vector
       default_bias_id: B00
       bias_profiles:
         B00: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
-        B01: {translation_target: [0.005, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
-        B02: {translation_target: [-0.005, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
-        B03: {translation_target: [0.0, 0.005, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
-        B04: {translation_target: [0.0, -0.005, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
-        B05: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [5.0, 0.0, 0.0]}
-        B06: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [-5.0, 0.0, 0.0]}
-        B07: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, 5.0, 0.0]}
-        B08: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, -5.0, 0.0]}
-        B09: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, 5.0]}
-        B10: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, -5.0]}
-        B11: {translation_target: [0.0035, 0.0035, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
-        B12: {translation_target: [-0.0035, -0.0035, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
-        B13: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [3.49891142428, 3.49891142428, -0.106901412549]}
-        B14: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [-3.49891142428, -3.49891142428, -0.106901412549]}
-        B15: {translation_target: [0.003, 0.0, 0.0], rotation_vector_target_deg: [0.0, 3.0, 0.0]}
-        B16: {translation_target: [-0.003, 0.0, 0.0], rotation_vector_target_deg: [0.0, -3.0, 0.0]}
-        B17: {translation_target: [0.0, 0.003, 0.0], rotation_vector_target_deg: [3.0, 0.0, 0.0]}
-        B18: {translation_target: [0.0, -0.003, 0.0], rotation_vector_target_deg: [-3.0, 0.0, 0.0]}
-        B19: {translation_target: [0.003, -0.003, 0.0], rotation_vector_target_deg: [2.03450047697, -1.96469427295, 2.03450047697]}
-        B20: {translation_target: [-0.003, 0.003, 0.0], rotation_vector_target_deg: [-1.96468730891, 2.03449326549, -1.96468730891]}
-        B21: {translation_target: [0.005, 0.0, 0.0], rotation_vector_target_deg: [-0.0545415385756, 2.49960332498, 2.49960332498]}
-        B22: {translation_target: [-0.005, 0.0, 0.0], rotation_vector_target_deg: [-0.0545415385756, -2.49960332498, -2.49960332498]}
-        B23: {translation_target: [0.0, 0.005, 0.0], rotation_vector_target_deg: [2.49960332498, -0.0545415385756, -2.49960332498]}
-        B24: {translation_target: [0.0, -0.005, 0.0], rotation_vector_target_deg: [-2.49960332498, -0.0545415385756, 2.49960332498]}
+
+# 在线配准试验（tools/run_registration.py）：沿用仿真在线清单 configs/interfaces/cross/registration_cases.json
+# 的编号与种子（自 seed_base 起连续），探索参数按仿真 collector 由种子抽取。
+registration_trials:
+  seed_base: 2026131000
+  ids: [B00/seed_00, B00/seed_01, B01/seed_00, B01/seed_01, B02/seed_00, B02/seed_01, B03/seed_00, B03/seed_01, B04/seed_00, B04/seed_01,
+        B05/seed_00, B05/seed_01, B06/seed_00, B06/seed_01, B07/seed_00, B07/seed_01, B08/seed_00, B08/seed_01, B09/seed_00, B09/seed_01,
+        B10/seed_00, B10/seed_01, B11/seed_00, B11/seed_01, B12/seed_00, B12/seed_01, B13/seed_00, B13/seed_01, B14/seed_00, B14/seed_01,
+        B15/seed_00, B15/seed_01, B16/seed_00, B16/seed_01, B17/seed_00, B17/seed_01, B18/seed_00, B18/seed_01, B19/seed_00, B19/seed_01,
+        B20/seed_00, B20/seed_01, B21/seed_00, B21/seed_01, B22/seed_00, B22/seed_01, B23/seed_00, B23/seed_01, B24/seed_00, B24/seed_01]
+
+# 离线采集（tools/run_offline_collection.py）：与仿真 collect_cross.py 相同的分组、深度轮换和
+# 逐段随机量，种子 = 种子基数 + 分组偏移（训练/标定/验证 0/100000/200000）+ 段号；
+# pilot 用另一组种子（仿真无 pilot，种子基数另取）。正式段数在 pilot 之后确定，下面为仿真的段数。
+offline_collection:
+  seed_base: 2026091300
+  pilot_seed_base: 3200000
+  episodes:
+    pilot: {train: 12, calibration: 6, validation: 6}
+    offline: {train: 360, calibration: 60, validation: 60}
+
+offline_contact_manifold:
+  # 采集段数由 offline_collection 决定，不按点数提前停止。
+  max_contact_samples: 100000000
 
 online_contact_manifold:
   common:
-    # 与仿真一致，不设覆盖门槛；只配准，结果不驱动后续运动。
+    # 与仿真一致，不设覆盖门槛；只探索并记录观测，不驱动后续运动。
     minimum_coverage: [0.0, 0.0]
 
 trajectory:
@@ -96,7 +94,6 @@ trajectory:
           rotation_amplitude: [0.017453292519943295, 0.017453292519943295, 0.03490658503988659]
         spiral_frequency: 0.12
         rotation_frequency: [0.105, 0.135, 0.095]
+    # 段数和逐段随机量由 tools/run_offline_collection.py 按 offline_collection 下发。
     spiral_collection_experiment:
-      spiral:
-        <<: *offline
-        episodes: 60
+      spiral: *offline

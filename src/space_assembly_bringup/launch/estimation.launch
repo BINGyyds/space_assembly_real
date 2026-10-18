@@ -1,6 +1,6 @@
 <launch>
   <arg name="interface" default="$(optenv SPACE_ASSEMBLY_INTERFACE lotus)" />
-  <!-- compliance / pcf_compliance / rac_only / cmr_rac / pcf_rac -->
+  <!-- compliance / pcf_compliance / rac_only / cmr_rac / pcf_rac / registration -->
   <arg name="experiment_variant" />
   <arg name="bias_set" default="target_matrix" />
   <arg name="bias_id" default="" />
@@ -9,6 +9,8 @@
   <arg name="shared_probe_mode" default="" />
   <arg name="shared_probe_path" default="" />
   <arg name="shared_block_id" default="" />
+  <!-- registration：本次试验的探索参数 [螺旋相位, 三轴转角相位, 半径缩放]，由 tools/run_registration.py 给出。 -->
+  <arg name="exploration_parameters" default="" />
   <arg name="contact_field_model_root" default="$(find space_assembly_estimation)/lib/contact_field_models/$(arg interface)" />
   <arg name="start_contact_detector" default="true" />
   <arg name="recording_output_root" default="" />
@@ -66,6 +68,8 @@
     <param name="shared_probe_mode" value="$(arg shared_probe_mode)" />
     <param name="shared_probe_path" value="$(arg shared_probe_path)" />
     <param name="shared_block_id" value="$(arg shared_block_id)" />
+    <rosparam if="$(eval arg('exploration_parameters') != '')" param="exploration_parameters"
+              subst_value="true">$(arg exploration_parameters)</rosparam>
     <remap from="franka_states" to="$(arg franka_state_topic)" />
   </node>
 </launch>

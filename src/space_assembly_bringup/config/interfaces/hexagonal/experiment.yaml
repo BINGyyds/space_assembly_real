@@ -1,7 +1,6 @@
-# 六边形锥面接口：只比较 PCF 与 CMR 配准（experiment_variant:=registration）。
-# 从示教目标沿轴退出 8 mm 的部分插入状态开始探索，探索以示教目标为中心，
-# 先验偏差只进入求解器。协议与参数继承仿真 configs/interfaces/hexagonal/collection.json 和
-# configs/interfaces/hexagonal/cases.json。与 config/experiment.yaml 合并加载。
+# 六边形锥面接口：与仿真同流程。离线采集建模、在线从部分插入（8 mm）探索并记录观测，
+# PCF 与 CMR 的配准在仿真仓库离线回放（scripts/interfaces/import_hardware.py、
+# scripts/replay_interface_local.py）。与 config/experiment.yaml 合并加载。
 interface: hexagonal
 
 benchmark:
@@ -14,31 +13,42 @@ benchmark:
     position: [0.0, 0.0, 0.0]
     orientation_rotation_vector: [0.0, 0.0, 0.0]
 
-  # 仿真同名工况的先验偏差，^B T_Fhat = ^B T_F ^F T_delta。平移单位 m；仿真
-  # 的 XYZ RPY 已换算为旋转向量（deg）。H00 为零偏差。
-  default_bias_set: registration_cases
+  # 配准试验不加先验偏差，任务节点和规划器只用一个零偏差集合。
+  default_bias_set: aligned
   bias_sets:
-    registration_cases:
+    aligned:
       representation: target_rotation_vector
-      default_bias_id: H00
+      default_bias_id: B00
       bias_profiles:
-        H00: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
-        H01: {translation_target: [0.001, 0.0, 0.001], rotation_vector_target_deg: [1.0, 0.0, 0.0]}
-        H02: {translation_target: [-0.001, 0.0, -0.001], rotation_vector_target_deg: [-1.0, 0.0, 0.0]}
-        H03: {translation_target: [0.0, 0.001, -0.001], rotation_vector_target_deg: [0.0, 1.0, 0.0]}
-        H04: {translation_target: [0.0, -0.001, 0.001], rotation_vector_target_deg: [0.0, -1.0, 0.0]}
-        H05: {translation_target: [0.001, -0.001, 0.002], rotation_vector_target_deg: [0.0, 0.0, 2.0]}
-        H06: {translation_target: [-0.001, 0.001, -0.002], rotation_vector_target_deg: [0.0, 0.0, -2.0]}
-        H07: {translation_target: [0.002, 0.002, -0.002], rotation_vector_target_deg: [2.01719944825, -1.98229637695, 1.03470353733]}
-        H08: {translation_target: [-0.002, -0.002, 0.002], rotation_vector_target_deg: [-1.98229286379, 2.01719587322, -0.964890367973]}
-        H09: {translation_target: [0.003, -0.003, 0.003], rotation_vector_target_deg: [3.05136998834, 1.92056195229, -3.05136998834]}
-        H10: {translation_target: [-0.003, 0.003, -0.003], rotation_vector_target_deg: [-2.94665024367, -2.0776096845, 2.94665024367]}
-        H11: {translation_target: [0.005, 0.005, -0.003], rotation_vector_target_deg: [5.21182455243, -4.7757573109, 5.21182455243]}
-        H12: {translation_target: [-0.005, -0.005, 0.003], rotation_vector_target_deg: [-4.77549273139, 5.21153581456, -4.77549273139]}
+        B00: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
+
+# 在线配准试验（tools/run_registration.py）：沿用仿真在线清单 configs/interfaces/hexagonal/cases.json
+# 的编号与种子（自 seed_base 起连续），探索参数按仿真 collector 由种子抽取。
+registration_trials:
+  seed_base: 2026101200
+  ids: [H01_r1, H01_r2, H01_r3, H01_r4, H01_r5, H02_r1, H02_r2, H02_r3, H02_r4, H02_r5, H03_r1, H03_r2,
+        H03_r3, H03_r4, H03_r5, H04_r1, H04_r2, H04_r3, H04_r4, H04_r5, H05_r1, H05_r2, H05_r3, H05_r4,
+        H05_r5, H06_r1, H06_r2, H06_r3, H06_r4, H06_r5, H07_r1, H07_r2, H07_r3, H07_r4, H07_r5, H08_r1,
+        H08_r2, H08_r3, H08_r4, H08_r5, H09_r1, H09_r2, H09_r3, H09_r4, H09_r5, H10_r1, H10_r2, H10_r3,
+        H10_r4, H10_r5, H11_r1, H11_r2, H11_r3, H11_r4, H11_r5, H12_r1, H12_r2, H12_r3, H12_r4, H12_r5]
+
+# 离线采集（tools/run_offline_collection.py）：与仿真 collect_hexagonal.py 相同的分组、深度轮换和
+# 逐段随机量，种子 = 种子基数 + 分组偏移（训练/标定/验证 0/100000/200000）+ 段号；
+# pilot 用另一组种子。正式段数在 pilot 之后确定，下面为仿真的段数。
+offline_collection:
+  seed_base: 4100000
+  pilot_seed_base: 3100000
+  episodes:
+    pilot: {train: 12, calibration: 6, validation: 6}
+    offline: {train: 240, calibration: 24, validation: 24}
+
+offline_contact_manifold:
+  # 采集段数由 offline_collection 决定，不按点数提前停止。
+  max_contact_samples: 100000000
 
 online_contact_manifold:
   common:
-    # 与仿真一致，不设覆盖门槛；只配准，结果不驱动后续运动。
+    # 与仿真一致，不设覆盖门槛；只探索并记录观测，不驱动后续运动。
     minimum_coverage: [0.0, 0.0]
 
 trajectory:
@@ -84,7 +94,6 @@ trajectory:
           rotation_amplitude: [0.03490658503988659, 0.03490658503988659, 0.05235987755982989]
         spiral_frequency: 0.12
         rotation_frequency: [0.105, 0.135, 0.095]
+    # 段数和逐段随机量由 tools/run_offline_collection.py 按 offline_collection 下发。
     spiral_collection_experiment:
-      spiral:
-        <<: *offline
-        episodes: 60
+      spiral: *offline
