@@ -1,6 +1,5 @@
 # 十字直壁接口：公件安装外参与 Franka 末端负载，与 config/robot.yaml 合并加载。
-# 打印件装上后实测填写：position_attachment_male 为空时规划器拒绝探索轨迹，
-# mass 为 0 时 set_franka_load 拒绝启动。
+# 打印件装上后实测填写 position_attachment_male，为空时规划器拒绝探索轨迹。
 
 docking_interface:
   attachment_frame_id: attachment
@@ -11,9 +10,11 @@ docking_interface:
                              0.0, 0.0, -1.0]
   position_attachment_male: []
 
+# 沿用莲花瓣的负载：导纳控制的接触力取自 FT 标定，此值只进入 Franka 内部的
+# 重力补偿与碰撞估计，几百克的差别不影响实验。
 franka_load:
-  mass: 0.0
-  center_of_mass_ee: [0.0, 0.0, 0.0]
-  inertia_com_ee: [0.0, 0.0, 0.0,
-                   0.0, 0.0, 0.0,
-                   0.0, 0.0, 0.0]
+  mass: 0.609
+  center_of_mass_ee: [0.0, 0.0, 0.132]
+  inertia_com_ee: [0.0003, 0.0, 0.0,
+                   0.0, 0.0003, 0.0,
+                   0.0, 0.0, 0.0002]
