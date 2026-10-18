@@ -32,11 +32,12 @@ registration_trials:
         H08_r2, H08_r3, H08_r4, H08_r5, H09_r1, H09_r2, H09_r3, H09_r4, H09_r5, H10_r1, H10_r2, H10_r3,
         H10_r4, H10_r5, H11_r1, H11_r2, H11_r3, H11_r4, H11_r5, H12_r1, H12_r2, H12_r3, H12_r4, H12_r5]
 
-# 离线采集（tools/run_offline_collection.py）：一次按训练、标定、验证顺序采完，与仿真 collect_hexagonal.py 相同的
-# 段数、深度轮换和逐段随机量，种子 = 种子基数 + 分组偏移（训练/标定/验证 0/100000/200000）+ 组内段号。
+# 离线采集（tools/run_offline_collection.py）：一次按训练、标定顺序采完，各段的种子、深度轮换和逐段随机量与仿真
+# collect_hexagonal.py 同组同号的段相同，种子 = 种子基数 + 分组偏移（训练/标定 0/100000）+ 组内段号。
+# 标定组只拟合 PCF 的融合系数；验证组只用于留出误差自检，略去。
 offline_collection:
   seed_base: 4100000
-  episodes: {train: 240, calibration: 24, validation: 24}
+  episodes: {train: 240, calibration: 24}
 
 offline_contact_manifold:
   # 采集段数由 offline_collection 决定，不按点数提前停止。

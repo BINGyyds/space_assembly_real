@@ -2,13 +2,15 @@
 """Own the recorder and collection sender for one offline acquisition.
 
 Interfaces with an offline_collection section (hexagonal, cross) follow the
-simulation collector and take all groups in one run: train, calibration and
-validation in turn. Episode i of a group uses seed = seed base + group offset + i,
-cycles the episode depths and draws the spiral phase, three rotation phases and
-radius scale from that seed exactly as the simulation does. The episodes and the
-attachment-male mount are written to collection.json in the recording directory.
---resume continues an interrupted run from the depth block of its last episode
-with samples; the simulation import keeps the later copy of a repeated episode.
+simulation collector and take all configured groups in one run: train, then
+calibration (fits the PCF blend weight on separate episodes); validation only
+checks a held-out error and may be left out. Episode i of a group uses seed =
+seed base + group offset + i, cycles the episode depths and draws the spiral
+phase, three rotation phases and radius scale from that seed exactly as the
+simulation does. The episodes and the attachment-male mount are written to
+collection.json in the recording directory. --resume continues an interrupted
+run from the depth block of its last episode with samples; the simulation import
+keeps the later copy of a repeated episode.
 
   tools/run_offline_collection.sh
   tools/run_offline_collection.sh --resume <recording directory>
@@ -74,7 +76,9 @@ def collection_plan(args):
         return None
     depths=config['trajectory']['profiles']['spiral_collection_experiment']['spiral']['episode_depths']
     # Group sizes are whole depth blocks, so a position in the run cycles the depths like the index in its group.
-    groups={group:int(section['episodes'][group]) for group in OFFSETS}
+    episodes=section['episodes']
+    if set(episodes)-set(OFFSETS) or not {'train','calibration'}<=set(episodes):raise ValueError('offline_collection.episodes 须含 train 和 calibration，可选 validation')
+    groups={group:int(episodes[group]) for group in OFFSETS if group in episodes}
     if any(count<=0 or count%len(depths) for count in groups.values()):raise ValueError(f'各组段数须为 {len(depths)} 的正整数倍')
     import yaml
     robot=yaml.safe_load((matrix.SCRIPT_DIRECTORY.parent/'src/space_assembly_bringup/config/interfaces'/interface/'robot.yaml').read_text(encoding='utf-8'))['docking_interface']
@@ -107,7 +111,7 @@ def main():
     if not math.isfinite(timeout) or timeout<=0:parser.error('timeout must be positive')
     if plan:
         first=plan['episodes'][0];total=sum(plan['groups'].values())
-        print(f"{plan['interface']}：训练/标定/验证 {'/'.join(map(str,plan['groups'].values()))} 段，本次自计划第 {first['plan_position']} 段"
+        print(f"{plan['interface']}：{'，'.join(f'{g} {n} 段' for g,n in plan['groups'].items())}；本次自计划第 {first['plan_position']} 段"
               f"（{first['group']} 第 {first['index']} 段）起共 {len(plan['episodes'])}/{total} 段，记录 {run_id}",flush=True)
     import rospy
     from std_msgs.msg import Empty
