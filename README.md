@@ -147,7 +147,7 @@ tools/run_offline_collection.sh --run-id offline_collection_001
 | `rac_only` | 有 | **不调用配准求解器** | 约束阻尼 RAC，从原始视觉先验开始 |
 | `pcf_rac` | 有 | 六维 PCF，单初值、K60 | 约束阻尼 RAC，从 PCF 修正目标开始 |
 | `cmr_rac` | 有 | 六维 Symmetric CMR，单初值、K60 | 同一 RAC 规则，从 CMR 修正目标开始 |
-| `registration` | 有，以示教目标为中心 | 同一组观测分别求解 PCF 与 CMR | 无捕获，退回预接近点（用于六边形、参考接口） |
+| `registration` | 有，以示教目标为中心 | 同一组观测分别求解 PCF 与 CMR | 无捕获，退回预接近点（用于六边形、十字接口） |
 
 ```bash
 # 终端 1：启动 franka_control、设置末端负载并发布硬件 ready
@@ -199,7 +199,7 @@ conda activate sim_env
 python tools/plot_benchmark_results.py --show
 ```
 
-### 六边形与参考接口的配准对比
+### 六边形与十字接口的配准对比
 
 两种接口只比较 PCF 与 CMR 配准：从示教目标沿轴退到部分插入深度（六边形 8 mm、十字 18 mm）开始探索，先验偏差只进入求解器，协议与参数继承仿真（`config/interfaces/{hexagonal,cross}/`）。
 
