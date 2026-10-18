@@ -7,11 +7,11 @@ benchmark:
   # 零件装好后由 tools/record_aligned_pose.sh 写入示教对准位姿；approved 为
   # false 时规划器拒绝运行。
   aligned_attachment_pose:
-    approved: false
+    approved: true
     frame_id: panda_link0
     tcp_frame_id: attachment
-    position: [0.0, 0.0, 0.0]
-    orientation_rotation_vector: [0.0, 0.0, 0.0]
+    position: [0.560611468, -0.130684842, 0.209341367]
+    orientation_rotation_vector: [0.271646759, 3.106152855, -0.017118689]
 
   # 配准试验不加先验偏差，任务节点和规划器只用一个零偏差集合。
   default_bias_set: aligned

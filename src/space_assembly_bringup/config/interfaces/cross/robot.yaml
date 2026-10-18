@@ -1,5 +1,5 @@
 # 十字直壁接口：公件安装外参与 Franka 末端负载，与 config/robot.yaml 合并加载。
-# 打印件装上后实测填写 position_attachment_male，为空时规划器拒绝探索轨迹。
+# 实测 Z 安装偏移比莲花瓣小 10.75 mm：64.55 - 10.75 = 53.80 mm。
 
 docking_interface:
   attachment_frame_id: attachment
@@ -8,7 +8,7 @@ docking_interface:
   rotation_attachment_male: [1.0, 0.0, 0.0,
                              0.0, -1.0, 0.0,
                              0.0, 0.0, -1.0]
-  position_attachment_male: []
+  position_attachment_male: [0.0, 0.0, 0.05380]
 
 # 沿用莲花瓣的负载：导纳控制的接触力取自 FT 标定，此值只进入 Franka 内部的
 # 重力补偿与碰撞估计，几百克的差别不影响实验。
