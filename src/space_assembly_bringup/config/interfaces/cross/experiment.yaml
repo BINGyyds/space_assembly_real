@@ -1,6 +1,6 @@
 # 十字直壁接口：与仿真同流程。离线采集建模、在线从部分插入（18 mm）探索并记录观测，
-# PCF 与 CMR 的配准在仿真仓库离线回放（scripts/interfaces/import_hardware.py、
-# scripts/replay_interface_local.py）。与 config/experiment.yaml 合并加载。
+# PCF 与 CMR 的配准由仿真仓库 scripts/interfaces/hardware_results.py 导入、建模并离线回放。
+# 与 config/experiment.yaml 合并加载。
 interface: cross
 
 benchmark:
@@ -32,15 +32,11 @@ registration_trials:
         B15/seed_00, B15/seed_01, B16/seed_00, B16/seed_01, B17/seed_00, B17/seed_01, B18/seed_00, B18/seed_01, B19/seed_00, B19/seed_01,
         B20/seed_00, B20/seed_01, B21/seed_00, B21/seed_01, B22/seed_00, B22/seed_01, B23/seed_00, B23/seed_01, B24/seed_00, B24/seed_01]
 
-# 离线采集（tools/run_offline_collection.py）：与仿真 collect_cross.py 相同的分组、深度轮换和
-# 逐段随机量，种子 = 种子基数 + 分组偏移（训练/标定/验证 0/100000/200000）+ 段号；
-# pilot 用另一组种子（仿真无 pilot，种子基数另取）。正式段数在 pilot 之后确定，下面为仿真的段数。
+# 离线采集（tools/run_offline_collection.py）：一次按训练、标定、验证顺序采完，与仿真 collect_cross.py 相同的
+# 段数、深度轮换和逐段随机量，种子 = 种子基数 + 分组偏移（训练/标定/验证 0/100000/200000）+ 组内段号。
 offline_collection:
   seed_base: 2026091300
-  pilot_seed_base: 3200000
-  episodes:
-    pilot: {train: 12, calibration: 6, validation: 6}
-    offline: {train: 360, calibration: 60, validation: 60}
+  episodes: {train: 360, calibration: 60, validation: 60}
 
 offline_contact_manifold:
   # 采集段数由 offline_collection 决定，不按点数提前停止。

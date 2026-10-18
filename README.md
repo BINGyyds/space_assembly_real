@@ -205,24 +205,19 @@ python tools/plot_benchmark_results.py --show
 
 ```bash
 # 1. 装件：.env 设 SPACE_ASSEMBLY_INTERFACE 并重建容器；在 interfaces/<接口>/robot.yaml 填实测的
-#    position_attachment_male（公件坐标系与仿真 male_frame 一致：插接端面中心，+z 指向退出方向），再做 FT 标定。
-# 2. 公母件插合到位后示教目标（硬件层已启动）：
+#    position_attachment_male（公件坐标系与仿真 male_frame 一致：插接端面中心，+z 指向退出方向），做 FT 标定，
+#    公母件插合到位后示教目标：
 tools/record_aligned_pose.sh --write
-# 3. 启动硬件、FT 和控制栈三个终端后先跑 pilot（12/6/6 段），按每段样本数确定正式段数：
-tools/run_offline_collection.sh --stage pilot --group train
-tools/run_offline_collection.sh --stage pilot --group calibration
-tools/run_offline_collection.sh --stage pilot --group validation
-python3 tools/summarize_contact_collection.py output/runs/<记录目录>
-# 4. 正式离线采集，段数默认取仿真（--episodes 可改）；中断后从 --start 续采（6 的倍数，即深度轮换周期）：
-tools/run_offline_collection.sh --group train
-tools/run_offline_collection.sh --group calibration
-tools/run_offline_collection.sh --group validation
-# 5. 在线探索：按仿真清单逐次探索并记录观测，失败即停；续跑用 resume_dir：
+# 2. 启动硬件、FT 和控制栈三个终端后离线采集，一次按训练、标定、验证采完（十字 480 段约 2.5 h，六边形 288 段约 1.5 h）；
+#    中断后用 --resume 续采：
+tools/run_offline_collection.sh
+tools/run_offline_collection.sh --resume <output/runs 下的记录目录名>
+# 3. 在线探索：按仿真清单逐次探索并记录观测，失败即停；续跑用 resume_dir：
 tools/run_test.sh test:=registration
 tools/run_test.sh test:=registration resume_dir:=/home/developer/catkin_ws/output/test/<批次>
 ```
 
-离线记录在宿主机 `output/runs/`，在线批次在 `output/test/`。建模与回放见仿真仓库 README 的“真机数据”一节。采集时间较长，组与组之间宜重新做一次 FT 标定。
+离线记录在宿主机 `output/runs/`，在线批次在 `output/test/`。把 `output` 同步到仿真机器后，用仿真仓库的 `scripts/interfaces/hardware_results.py` 一条命令导入、建模并输出 PCF 与 CMR 的配准对比。
 
 ## Reset Home
 

@@ -2,14 +2,16 @@
 """Own the recorder and collection sender for one offline acquisition.
 
 Interfaces with an offline_collection section (hexagonal, cross) follow the
-simulation collector: one run is one group (train, calibration or validation)
-of a stage (pilot or offline); episode i uses seed = seed base + group offset + i,
+simulation collector and take all groups in one run: train, calibration and
+validation in turn. Episode i of a group uses seed = seed base + group offset + i,
 cycles the episode depths and draws the spiral phase, three rotation phases and
 radius scale from that seed exactly as the simulation does. The episodes and the
 attachment-male mount are written to collection.json in the recording directory.
+--resume continues an interrupted run from the depth block of its last episode
+with samples; the simulation import keeps the later copy of a repeated episode.
 
-  tools/run_offline_collection.sh --stage pilot --group train
-  tools/run_offline_collection.sh --group calibration [--episodes 24] [--start 0]
+  tools/run_offline_collection.sh
+  tools/run_offline_collection.sh --resume <recording directory>
 """
 import argparse
 import json
@@ -48,51 +50,65 @@ def episode_parameters(seed):
     return [float(rng.uniform(0,2*math.pi)),*map(float,rng.uniform(0,2*math.pi,3)),float(rng.uniform(.9,1.1))]
 
 
+def resume_position(directory,interface,seed_base,groups,block):
+    """Plan position to continue from: the start of the depth block of the last episode with samples."""
+    import csv
+    directory=Path(directory) if Path(directory).is_dir() else OUTPUT_ROOT/directory
+    previous=json.loads((directory/'collection.json').read_text(encoding='utf-8'))
+    if (previous['interface'],previous['seed_base'],previous.get('groups'))!=(interface,seed_base,groups):
+        raise ValueError(f'{directory} 不是本接口当前计划的采集记录')
+    samples=directory/'offline_contact_samples.csv'
+    positions=[]
+    if samples.is_file():
+        with samples.open(newline='',encoding='utf-8') as stream:positions=[int(row['episode']) for row in csv.DictReader(stream)]
+    episodes=previous['episodes']
+    return episodes[min(max(positions),len(episodes)-1) if positions else 0]['plan_position']//block*block
+
+
 def collection_plan(args):
     """Episodes of this run for an interface with an offline_collection section, else None."""
     config=matrix.repository_experiment_config();interface=config['interface']
     section=config.get('offline_collection')
     if section is None:
-        if args.group:raise ValueError(f'接口 {interface} 没有 offline_collection，不能指定 --group')
+        if args.resume:raise ValueError(f'接口 {interface} 没有 offline_collection，不能续采')
         return None
-    if not args.group:raise ValueError('请用 --group 指定 train、calibration 或 validation')
     depths=config['trajectory']['profiles']['spiral_collection_experiment']['spiral']['episode_depths']
-    count=args.episodes or section['episodes'][args.stage][args.group]
-    if count<=0 or args.start<0 or args.start%len(depths):raise ValueError(f'段数须为正，--start 须为 {len(depths)} 的倍数')
-    seed_base=section['pilot_seed_base' if args.stage=='pilot' else 'seed_base']
+    # Group sizes are whole depth blocks, so a position in the run cycles the depths like the index in its group.
+    groups={group:int(section['episodes'][group]) for group in OFFSETS}
+    if any(count<=0 or count%len(depths) for count in groups.values()):raise ValueError(f'各组段数须为 {len(depths)} 的正整数倍')
     import yaml
     robot=yaml.safe_load((matrix.SCRIPT_DIRECTORY.parent/'src/space_assembly_bringup/config/interfaces'/interface/'robot.yaml').read_text(encoding='utf-8'))['docking_interface']
     rotation,position=robot['rotation_attachment_male'],robot['position_attachment_male']
     if len(position)!=3:raise ValueError(f'interfaces/{interface}/robot.yaml 尚未填写 position_attachment_male')
     mount=[[*rotation[3*r:3*r+3],position[r]] for r in range(3)]+[[0.0,0.0,0.0,1.0]]
-    episodes=[]
-    for position_in_run in range(count):
-        index=args.start+position_in_run;seed=seed_base+OFFSETS[args.group]+index
-        phase,rx,ry,rz,scale=episode_parameters(seed)
-        episodes.append(dict(position=position_in_run,index=index,episode_id=OFFSETS[args.group]+index,seed=seed,depth_m=depths[index%len(depths)],
-                             spiral_phase=phase,rotation_phase=[rx,ry,rz],radius_scale=scale))
-    return dict(interface=interface,stage=args.stage,group=args.group,seed_base=seed_base,episode_id_offset=OFFSETS[args.group],
-                transform_attachment_male=mount,episodes=episodes)
+    plan=[]
+    for group,count in groups.items():
+        for index in range(count):
+            seed=section['seed_base']+OFFSETS[group]+index;phase,rx,ry,rz,scale=episode_parameters(seed)
+            plan.append(dict(plan_position=len(plan),group=group,index=index,episode_id=OFFSETS[group]+index,seed=seed,
+                             depth_m=depths[index%len(depths)],spiral_phase=phase,rotation_phase=[rx,ry,rz],radius_scale=scale))
+    start=resume_position(args.resume,interface,section['seed_base'],groups,len(depths)) if args.resume else 0
+    return dict(interface=interface,seed_base=section['seed_base'],groups=groups,resumed_from=args.resume or '',
+                transform_attachment_male=mount,episodes=[dict(position=p,**e) for p,e in enumerate(plan[start:])])
 
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--run-id',help='默认 <接口>_<stage>_<group>，无 offline_collection 的接口为 offline_collection')
-    parser.add_argument('--stage',choices=['pilot','offline'],default='offline')
-    parser.add_argument('--group',choices=list(OFFSETS))
-    parser.add_argument('--episodes',type=int,help='默认取 offline_collection.episodes 中该 stage/group 的段数')
-    parser.add_argument('--start',type=int,default=0,help='续采的起始段号（深度轮换周期的倍数）')
+    parser.add_argument('--run-id',help='默认 <接口>_offline（续采为 <接口>_offline_resume），无 offline_collection 的接口为 offline_collection')
+    parser.add_argument('--resume',help='中断的采集记录目录（或 output/runs 下的目录名），从其最后一个有样本的深度轮次续采')
     parser.add_argument('--timeout',type=float,help='默认按段数估计')
     args=parser.parse_args()
     try:
         plan=collection_plan(args)
     except (OSError,KeyError,ValueError) as error:
         parser.error(str(error))
-    run_id=args.run_id or (f"{plan['interface']}_{args.stage}_{args.group}" if plan else 'offline_collection')
+    run_id=args.run_id or (f"{plan['interface']}_offline"+('_resume' if args.resume else '') if plan else 'offline_collection')
     timeout=args.timeout or (600+60*len(plan['episodes']) if plan else 3600)
     if not math.isfinite(timeout) or timeout<=0:parser.error('timeout must be positive')
-    if plan:print(f"{plan['interface']} {args.stage}/{args.group}：段 {plan['episodes'][0]['index']}–{plan['episodes'][-1]['index']}，"
-                  f"种子 {plan['episodes'][0]['seed']} 起，记录 {run_id}",flush=True)
+    if plan:
+        first=plan['episodes'][0];total=sum(plan['groups'].values())
+        print(f"{plan['interface']}：训练/标定/验证 {'/'.join(map(str,plan['groups'].values()))} 段，本次自计划第 {first['plan_position']} 段"
+              f"（{first['group']} 第 {first['index']} 段）起共 {len(plan['episodes'])}/{total} 段，记录 {run_id}",flush=True)
     import rospy
     from std_msgs.msg import Empty
     rospy.init_node('offline_collection_runner',anonymous=True,disable_signals=True)

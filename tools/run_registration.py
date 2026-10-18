@@ -8,7 +8,7 @@ retracts. Trial ids and seeds are those of the simulation manifest
 (registration_trials in the interface overlay). A failed, timed-out or
 interrupted trial stops the batch, and resume_dir:= continues the same plan.
 PCF and CMR are compared offline in the simulation repository
-(scripts/interfaces/import_hardware.py online, scripts/replay_interface_local.py).
+(scripts/interfaces/hardware_results.py).
 
   tools/run_test.sh test:=registration [trials:=H01_r1,H02_r3] [dry_run:=true]
   tools/run_test.sh test:=registration resume_dir:=<suite>
@@ -63,9 +63,8 @@ def write_summary(suite, rows):
         return
     counts = [int(r["observations"]) for r in completed]
     print(f"完成 {len(completed)} 次，观测数 最少 {min(counts)} / 中位 {sorted(counts)[len(counts) // 2]} / 最多 {max(counts)}。")
-    print("全部完成后在仿真仓库打包并回放：\n"
-          f"  python scripts/interfaces/import_hardware.py online --suite {suite} --output <inputs>\n"
-          "  python scripts/replay_interface_local.py --model <模型> --data <inputs> --output <结果>")
+    print("离线采集与本批次都完成后，把 output 同步到仿真机器，在仿真仓库得到配准结果：\n"
+          f"  python scripts/interfaces/hardware_results.py --interface {suite.name.rsplit('_', 1)[-1]} --hardware <真机 output> --output <结果>")
 
 
 def run_trial(suite, plan, trial, monitor, interrupted, timeout):
