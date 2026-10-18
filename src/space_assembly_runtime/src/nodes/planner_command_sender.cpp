@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <iomanip>
@@ -6,6 +7,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <controller_manager_msgs/ListControllers.h>
 #include <ros/names.h>
@@ -133,6 +135,34 @@ private:
     if (parseMode(mode_name_) !=
             space_assembly_msgs::TrajectoryCommand::MODE_PROFILE ||
         trajectory_profile_.empty()) {
+      return;
+    }
+    // Explicit episodes, one per command: rows of [spiral phase, three
+    // rotation phases, radius scale] drawn by tools/run_offline_collection.py.
+    XmlRpc::XmlRpcValue rows;
+    if (private_node_handle_.getParam("episode_parameters", rows)) {
+      if (rows.getType() != XmlRpc::XmlRpcValue::TypeArray || rows.size() == 0) {
+        throw std::invalid_argument(
+            "planner_command_sender episode_parameters must be a nonempty list");
+      }
+      for (int row = 0; row < rows.size(); ++row) {
+        std::array<double, 5> values{};
+        if (rows[row].getType() != XmlRpc::XmlRpcValue::TypeArray ||
+            rows[row].size() != 5) {
+          throw std::invalid_argument(
+              "planner_command_sender episode_parameters rows need 5 values");
+        }
+        for (int column = 0; column < 5; ++column) {
+          XmlRpc::XmlRpcValue &value = rows[row][column];
+          values[column] = value.getType() == XmlRpc::XmlRpcValue::TypeInt
+                               ? static_cast<double>(static_cast<int>(value))
+                               : static_cast<double>(value);
+        }
+        explicit_episodes_.push_back(values);
+      }
+      spiral_episode_total_ =
+          static_cast<std::uint32_t>(explicit_episodes_.size());
+      spiral_episodes_per_trajectory_ = 1U;
       return;
     }
     ros::NodeHandle spiral_node(trajectory_node,
@@ -386,6 +416,16 @@ private:
       auto command = makeCommand(suffix.str());
       command.spiral_episode_start_index = start;
       command.spiral_episode_count = count;
+      if (!explicit_episodes_.empty()) {
+        const std::array<double, 5> &values = explicit_episodes_[start];
+        command.spiral_explicit = true;
+        command.spiral_sequence_size = spiral_episode_total_;
+        command.spiral_phase = values[0];
+        for (int axis = 0; axis < 3; ++axis) {
+          command.spiral_rotation_phase[axis] = values[axis + 1];
+        }
+        command.spiral_radius_scale = values[4];
+      }
 
       expected_sequence_index_ = start;
       waiting_for_sequence_trajectory_ = true;
@@ -454,6 +494,7 @@ private:
   bool has_status_ = false;
   std::uint32_t spiral_episode_total_ = 0U;
   std::uint32_t spiral_episodes_per_trajectory_ = 0U;
+  std::vector<std::array<double, 5>> explicit_episodes_;
   std::uint32_t expected_sequence_index_ = 0U;
   bool waiting_for_sequence_trajectory_ = false;
   bool sequence_trajectory_received_ = false;

@@ -41,6 +41,41 @@ struct BenchmarkTrajectoryPlan {
   double approach_duration = 0.0;
   bool adaptive_approach_duration = false;
 };
+
+// One explicit episode of an auxiliary-interface collection or probe: the
+// spiral phase, the three rotation phases and the radius scale (the random
+// quantities of the simulation collector) replace the profile randomization.
+void applyExplicitSpiral(const space_assembly_msgs::TrajectoryCommand &command,
+                         bool spiral_profile, YAML::Node *profile) {
+  const auto &rotation_phase = command.spiral_rotation_phase;
+  if (!spiral_profile || command.spiral_episode_count != 1U ||
+      command.spiral_episode_start_index >= command.spiral_sequence_size ||
+      !std::isfinite(command.spiral_phase) ||
+      !std::isfinite(command.spiral_radius_scale) ||
+      command.spiral_radius_scale <= 0.0 ||
+      !std::all_of(rotation_phase.begin(), rotation_phase.end(),
+                   [](double value) { return std::isfinite(value); })) {
+    throw std::runtime_error(
+        "explicit spiral requires one episode of a spiral_exploration "
+        "profile, finite phases and a positive radius scale");
+  }
+  YAML::Node spiral = (*profile)["spiral"];
+  for (const char *stage : {"stage1", "stage2"}) {
+    if (!spiral[stage] || !spiral[stage]["radius"]) {
+      throw std::runtime_error("explicit spiral requires stage radii");
+    }
+    spiral[stage]["radius"] =
+        spiral[stage]["radius"].as<double>() * command.spiral_radius_scale;
+  }
+  spiral["episode_sampling"] = "legacy_random";
+  spiral["random_phase"] = false;
+  spiral["amplitude_jitter_ratio"] = 0.0;
+  spiral["center_jitter_ratio"] = 0.0;
+  spiral["episode_phase_step"] = 0.0;
+  spiral["spiral_phase"] = command.spiral_phase;
+  spiral["rotation_phase"] =
+      std::vector<double>(rotation_phase.begin(), rotation_phase.end());
+}
 } // namespace
 
 class CartesianPlannerNode {
@@ -371,13 +406,19 @@ private:
             configured_profile["mode"] &&
             configured_profile["mode"].as<std::string>() == "benchmark";
         request.profile = YAML::Clone(configured_profile);
+        if (message->spiral_explicit) {
+          applyExplicitSpiral(*message, spiral_collection_profile,
+                              &request.profile);
+        }
         if (message->spiral_episode_count > 0U) {
           if (!spiral_collection_profile) {
             throw std::runtime_error(
                 "spiral_episode_count requires a spiral_exploration profile");
           }
           const int configured_episodes =
-              request.profile["spiral"]["episodes"].as<int>();
+              message->spiral_explicit
+                  ? static_cast<int>(message->spiral_sequence_size)
+                  : request.profile["spiral"]["episodes"].as<int>();
           if (configured_episodes <= 0 ||
               message->spiral_episode_start_index >=
                   static_cast<std::uint32_t>(configured_episodes) ||

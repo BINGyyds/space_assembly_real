@@ -18,6 +18,14 @@ float64 camera_bias_scale
 uint32 spiral_episode_count
 # 分段发送时的全局 episode 起始索引；仅在 spiral_episode_count > 0 时使用。
 uint32 spiral_episode_start_index
+# 显式探索参数（辅助接口，与仿真 collector 的三项随机量相同）：为 true 时本命令只含
+# spiral_episode_start_index 这一段，螺旋相位、三轴转角相位和半径缩放取下列值，
+# spiral_sequence_size 代替 profile 的 episodes 作为整段序列长度。
+bool spiral_explicit
+uint32 spiral_sequence_size
+float64 spiral_phase
+float64[3] spiral_rotation_phase
+float64 spiral_radius_scale
 
 uint8 TARGET_TYPE_ABSOLUTE=0
 uint8 TARGET_TYPE_RELATIVE_TO_CURRENT_TCP=1
