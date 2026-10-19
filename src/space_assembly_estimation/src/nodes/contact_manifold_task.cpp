@@ -764,6 +764,7 @@ private:
     seen_online_robot_pose_identities_.clear();
     distinct_observation_count_ = 0U;
     registration_ = RegistrationOutcome{};
+    observation_quality_warning_.clear();
     registration_delta_.setZero();
     has_last_contact_source_frame_ = false;
     registration_started_ = false;
@@ -776,11 +777,13 @@ private:
     const ros::WallTime now = ros::WallTime::now();
     if (now < recovery_transition_earliest_time_) return false;
     const Eigen::Matrix4d actual = latest_transform_base_attachment_ * docking_interface_.transform_attachment_male;
+    // Exploration-only collection tolerates 1 mm on retraction; capture stays at 0.5 mm.
+    const double position_tolerance = system().capture ? 0.0005 : 0.001;
     const bool ready =
         stateFresh(now) && !precontact_wrench_time_.isZero() &&
         (now - precontact_wrench_time_).toSec() <= kMaxFreshStateAge &&
         precontact_force_norm_ < config_.final_contact_capture_force_z &&
-        (actual.block<3, 1>(0, 3) - recovery_base_male_.block<3, 1>(0, 3)).norm() <= 0.0005 &&
+        (actual.block<3, 1>(0, 3) - recovery_base_male_.block<3, 1>(0, 3)).norm() <= position_tolerance &&
         lie::logRotation(recovery_base_male_.block<3, 3>(0, 0).transpose() * actual.block<3, 3>(0, 0)).norm() <=
             0.5 * kDegreesToRadians;
     if (!ready) {
@@ -985,11 +988,23 @@ private:
       coverage_ << gate.translation_coverage, gate.rotation_coverage;
       if (config_.shared_probe_mode == "collect") writeSharedProbe();
     } catch (const std::exception &error) {
-      ROS_ERROR_STREAM("contact_manifold_task: " << observations_.size() << " raw / "
-                                                 << processed_observations_.size()
-                                                 << " processed observations rejected: " << error.what());
-      fail();
-      return;
+      const std::string reason = error.what();
+      const bool quality_gate = reason == "Need 100--10000 selected observations" ||
+                                reason == "Fewer than 100 distinct observation matrices" ||
+                                reason.rfind("Input coverage ", 0) == 0;
+      if (!system().capture && quality_gate) {
+        observation_quality_warning_ = reason;
+        ROS_WARN_STREAM("contact_manifold_task: collection-only input quality warning: "
+                        << observations_.size() << " raw / " << processed_observations_.size()
+                        << " processed observations: " << reason
+                        << "; saving data and continuing checked retraction, not approving solver input");
+      } else {
+        ROS_ERROR_STREAM("contact_manifold_task: " << observations_.size() << " raw / "
+                                                   << processed_observations_.size()
+                                                   << " processed observations rejected: " << reason);
+        fail();
+        return;
+      }
     }
     setPhase(Phase::kRegister);
     publishInactiveReference();
@@ -1432,6 +1447,7 @@ private:
       stream << "registration_initial_guesses: " << (solves ? 1 : 0) << '\n';
       stream << "registration_status: " << registration_status_ << '\n';
       stream << "registration_error: " << std::quoted(registration_error_) << '\n';
+      stream << "observation_quality_warning: " << std::quoted(observation_quality_warning_) << '\n';
       writeList(stream, "registration_prior_base_target_row_major", registration_prior_);
       if (has_first_contact_pose_) {
         writeList(stream, "first_contact_base_male_row_major", first_contact_base_male_);
@@ -1634,6 +1650,7 @@ private:
   RegistrationOutcome registration_;
   std::string registration_status_ = "not_run";
   std::string registration_error_;
+  std::string observation_quality_warning_;
   ros::WallTime registration_deadline_;
   Eigen::Matrix4d registration_prior_ = Eigen::Matrix4d::Identity();
   lie::Vector6d registration_delta_ = lie::Vector6d::Zero();
