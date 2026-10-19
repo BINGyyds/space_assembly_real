@@ -208,7 +208,7 @@ python tools/plot_benchmark_results.py --show
 #    position_attachment_male（公件坐标系与仿真 male_frame 一致：插接端面中心，+z 指向退出方向），做 FT 标定，
 #    公母件插合到位后示教目标：
 tools/record_aligned_pose.sh --write
-# 2. 启动硬件、FT 和控制栈三个终端后离线采集，一次按训练、标定采完（十字 174 段约 1 h，六边形 264 段约 1.4 h）；
+# 2. 启动硬件、FT 和控制栈三个终端后离线采集，一次按训练、标定采完（两个接口各 174 段，约 1 h）；
 #    中断后用 --resume 续采：
 tools/run_offline_collection.sh
 tools/run_offline_collection.sh --resume <output/runs 下的记录目录名>

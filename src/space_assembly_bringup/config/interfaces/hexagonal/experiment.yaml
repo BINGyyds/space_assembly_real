@@ -34,10 +34,10 @@ registration_trials:
 
 # 离线采集（tools/run_offline_collection.py）：一次按训练、标定顺序采完，各段的种子、深度轮换和逐段随机量与仿真
 # collect_hexagonal.py 同组同号的段相同，种子 = 种子基数 + 分组偏移（训练/标定 0/100000）+ 组内段号。
-# 标定组只拟合 PCF 的融合系数；验证组只用于留出误差自检，略去。
+# 真机每段接触点约为仿真的 3 倍，训练 150 段约 8.5 万点，超过建模所需的 5 万点（仿真为 264 段）；标定组只拟合 PCF 的融合系数；验证组只用于留出误差自检，略去。
 offline_collection:
   seed_base: 4100000
-  episodes: {train: 240, calibration: 24}
+  episodes: {train: 150, calibration: 24}
 
 offline_contact_manifold:
   # 采集段数由 offline_collection 决定，不按点数提前停止。
