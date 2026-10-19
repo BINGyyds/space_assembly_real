@@ -147,7 +147,7 @@ tools/run_offline_collection.sh --run-id offline_collection_001
 | `rac_only` | 有 | **不调用配准求解器** | 约束阻尼 RAC，从原始视觉先验开始 |
 | `pcf_rac` | 有 | 六维 PCF，单初值、K60 | 约束阻尼 RAC，从 PCF 修正目标开始 |
 | `cmr_rac` | 有 | 六维 Symmetric CMR，单初值、K60 | 同一 RAC 规则，从 CMR 修正目标开始 |
-| `registration` | 有，以示教目标为中心 | 同一组观测分别求解 PCF 与 CMR | 无捕获，退回预接近点（用于六边形、参考接口） |
+| `registration` | 有，从示教目标的部分插入深度开始 | 不求解，只记录观测；PCF 与 CMR 在仿真仓库离线回放 | 无捕获，退回预接近点（用于六边形、十字接口） |
 
 ```bash
 # 终端 1：启动 franka_control、设置末端负载并发布硬件 ready
@@ -204,16 +204,20 @@ python tools/plot_benchmark_results.py --show
 两种接口只比较 PCF 与 CMR 配准：从示教目标沿轴退到部分插入深度（六边形 8 mm、十字 18 mm）开始探索，先验偏差只进入求解器，协议与参数继承仿真（`config/interfaces/{hexagonal,cross}/`）。
 
 ```bash
-# 1. 装上零件：.env 中设置 SPACE_ASSEMBLY_INTERFACE 并重建容器；在 interfaces/<接口>/robot.yaml
-#    填入实测安装外参和负载（未填时硬件层拒绝启动），然后重新做 FT 标定。
-# 2. 零件对准后示教目标（硬件层已启动）：
+# 1. 装件：.env 设 SPACE_ASSEMBLY_INTERFACE 并重建容器；在 interfaces/<接口>/robot.yaml 填实测的
+#    position_attachment_male（公件坐标系与仿真 male_frame 一致：插接端面中心，+z 指向退出方向），做 FT 标定，
+#    公母件插合到位后示教目标：
 tools/record_aligned_pose.sh --write
-# 3. 离线采集，按 episode_depths 轮换深度；建模后放入 lib/contact_field_models/<接口>/：
-tools/run_offline_collection.sh --run-id cross_offline_001
-# 4. 配准对比：每轮按顺序跑完该接口全部工况；结果汇总在批次目录的 registration_summary.csv
-tools/run_test.sh test:=registration rounds:=5
-tools/run_test.sh test:=registration resume_dir:=/home/developer/catkin_ws/output/test/本次_registration_cross
+# 2. 启动硬件、FT 和控制栈三个终端后离线采集，一次按训练、标定采完（十字 174 段约 1 h，六边形 264 段约 1.4 h）；
+#    中断后用 --resume 续采：
+tools/run_offline_collection.sh
+tools/run_offline_collection.sh --resume <output/runs 下的记录目录名>
+# 3. 在线探索：按仿真清单逐次探索并记录观测，失败即停；续跑用 resume_dir：
+tools/run_test.sh test:=registration
+tools/run_test.sh test:=registration resume_dir:=/home/developer/catkin_ws/output/test/<批次>
 ```
+
+离线记录在宿主机 `output/runs/`，在线批次在 `output/test/`。把 `output` 同步到仿真机器后，用仿真仓库的 `scripts/interfaces/hardware_results.py` 一条命令导入、建模并输出 PCF 与 CMR 的配准对比。
 
 ## Reset Home
 
