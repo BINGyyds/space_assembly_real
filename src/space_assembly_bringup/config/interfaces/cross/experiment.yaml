@@ -15,38 +15,26 @@ benchmark:
     orientation_rotation_vector: [0.0, 0.0, 0.0]
 
   # 仿真同名工况的先验偏差，^B T_Fhat = ^B T_F ^F T_delta。平移单位 m；仿真
-  # 的 XYZ RPY 已换算为旋转向量（deg）。B00 为零偏差。
+  # 的 XYZ RPY 已换算为旋转向量（deg）。C00 为零偏差；C01–C12 与六边形 H01–H12 相同，轴向分量为零（十字固定目标高度）。
   default_bias_set: registration_cases
   bias_sets:
     registration_cases:
       representation: target_rotation_vector
-      default_bias_id: B00
+      default_bias_id: C00
       bias_profiles:
-        B00: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
-        B01: {translation_target: [0.005, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
-        B02: {translation_target: [-0.005, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
-        B03: {translation_target: [0.0, 0.005, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
-        B04: {translation_target: [0.0, -0.005, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
-        B05: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [5.0, 0.0, 0.0]}
-        B06: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [-5.0, 0.0, 0.0]}
-        B07: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, 5.0, 0.0]}
-        B08: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, -5.0, 0.0]}
-        B09: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, 5.0]}
-        B10: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, -5.0]}
-        B11: {translation_target: [0.0035, 0.0035, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
-        B12: {translation_target: [-0.0035, -0.0035, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
-        B13: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [3.49891142428, 3.49891142428, -0.106901412549]}
-        B14: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [-3.49891142428, -3.49891142428, -0.106901412549]}
-        B15: {translation_target: [0.003, 0.0, 0.0], rotation_vector_target_deg: [0.0, 3.0, 0.0]}
-        B16: {translation_target: [-0.003, 0.0, 0.0], rotation_vector_target_deg: [0.0, -3.0, 0.0]}
-        B17: {translation_target: [0.0, 0.003, 0.0], rotation_vector_target_deg: [3.0, 0.0, 0.0]}
-        B18: {translation_target: [0.0, -0.003, 0.0], rotation_vector_target_deg: [-3.0, 0.0, 0.0]}
-        B19: {translation_target: [0.003, -0.003, 0.0], rotation_vector_target_deg: [2.03450047697, -1.96469427295, 2.03450047697]}
-        B20: {translation_target: [-0.003, 0.003, 0.0], rotation_vector_target_deg: [-1.96468730891, 2.03449326549, -1.96468730891]}
-        B21: {translation_target: [0.005, 0.0, 0.0], rotation_vector_target_deg: [-0.0545415385756, 2.49960332498, 2.49960332498]}
-        B22: {translation_target: [-0.005, 0.0, 0.0], rotation_vector_target_deg: [-0.0545415385756, -2.49960332498, -2.49960332498]}
-        B23: {translation_target: [0.0, 0.005, 0.0], rotation_vector_target_deg: [2.49960332498, -0.0545415385756, -2.49960332498]}
-        B24: {translation_target: [0.0, -0.005, 0.0], rotation_vector_target_deg: [-2.49960332498, -0.0545415385756, 2.49960332498]}
+        C00: {translation_target: [0.0, 0.0, 0.0], rotation_vector_target_deg: [0.0, 0.0, 0.0]}
+        C01: {translation_target: [0.001, 0.0, 0.0], rotation_vector_target_deg: [1.0, 0.0, 0.0]}
+        C02: {translation_target: [-0.001, 0.0, 0.0], rotation_vector_target_deg: [-1.0, 0.0, 0.0]}
+        C03: {translation_target: [0.0, 0.001, 0.0], rotation_vector_target_deg: [0.0, 1.0, 0.0]}
+        C04: {translation_target: [0.0, -0.001, 0.0], rotation_vector_target_deg: [0.0, -1.0, 0.0]}
+        C05: {translation_target: [0.001, -0.001, 0.0], rotation_vector_target_deg: [0.0, 0.0, 2.0]}
+        C06: {translation_target: [-0.001, 0.001, 0.0], rotation_vector_target_deg: [0.0, 0.0, -2.0]}
+        C07: {translation_target: [0.002, 0.002, 0.0], rotation_vector_target_deg: [2.01719944825, -1.98229637695, 1.03470353733]}
+        C08: {translation_target: [-0.002, -0.002, 0.0], rotation_vector_target_deg: [-1.98229286379, 2.01719587322, -0.964890367973]}
+        C09: {translation_target: [0.003, -0.003, 0.0], rotation_vector_target_deg: [3.05136998834, 1.92056195229, -3.05136998834]}
+        C10: {translation_target: [-0.003, 0.003, 0.0], rotation_vector_target_deg: [-2.94665024367, -2.0776096845, 2.94665024367]}
+        C11: {translation_target: [0.005, 0.005, 0.0], rotation_vector_target_deg: [5.21182455243, -4.7757573109, 5.21182455243]}
+        C12: {translation_target: [-0.005, -0.005, 0.0], rotation_vector_target_deg: [-4.77549273139, 5.21153581456, -4.77549273139]}
 
 online_contact_manifold:
   common:
