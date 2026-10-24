@@ -210,7 +210,8 @@ python tools/plot_benchmark_results.py --show
 tools/record_aligned_pose.sh --write
 # 3. 离线采集，按 episode_depths 轮换深度；建模后放入 lib/contact_field_models/<接口>/：
 tools/run_offline_collection.sh --run-id hexagonal_offline_001
-# 4. 配准对比：每轮按顺序跑完该接口全部工况；结果汇总在批次目录的 registration_summary.csv
+# 4. 在线纯采集：无需配准模型，每轮探索并回撤，不执行 PCF/CMR 或捕获对接。
+#    观测供后续离线配准；点数和质量警告汇总在 registration_summary.csv。
 tools/run_test.sh test:=registration rounds:=5
 tools/run_test.sh test:=registration resume_dir:=/home/developer/catkin_ws/output/test/本次_registration_hexagonal
 ```

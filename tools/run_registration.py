@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Registration-only comparison of PCF and CMR on the current interface.
+"""Collect online observations for offline registration comparisons.
 
 Each trial explores once around the taught target from the partially inserted
-start, solves PCF and CMR on the same observations and retracts. Rounds run
+start, saves observations without loading a model or solving, and retracts. Rounds run
 all cases of the interface's bias set in order; a failed, timed-out or
 interrupted trial stops the batch, and resume_dir:= continues the same plan.
 
@@ -72,6 +72,12 @@ def write_summary(suite, rows):
         if row["status"] != "completed":
             continue
         metadata = matrix.read_flat_yaml(Path(row["run_directory"]) / "online_contact_points_metadata.yaml")
+        if not metadata.get("registration_performed", False):
+            records.append(dict(round=row["round"], case=row["case"],
+                                observations=metadata.get("registration_processed_observations"),
+                                quality_warning=metadata.get("registration_error", ""),
+                                run_directory=row["run_directory"]))
+            continue
         matrices = {}
         for name, key in (("taught", "taught_target_base_row_major"),
                           ("prior", "registration_prior_base_target_row_major"),
@@ -86,14 +92,18 @@ def write_summary(suite, rows):
         records.append(record)
     if not records:
         return
+    fields = list(dict.fromkeys(key for record in records for key in record))
     with (suite / "registration_summary.csv").open("w", newline="", encoding="utf-8") as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(records[0]))
+        writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
         writer.writerows(records)
     print(f"汇总 {len(records)} 次（{suite / 'registration_summary.csv'}）：")
     for name in ("prior", "pcf", "cmr"):
-        position = np.array([r[f"{name}_position_mm"] for r in records])
-        angle = np.array([r[f"{name}_angle_deg"] for r in records])
+        solved = [r for r in records if f"{name}_position_mm" in r]
+        if not solved:
+            continue
+        position = np.array([r[f"{name}_position_mm"] for r in solved])
+        angle = np.array([r[f"{name}_angle_deg"] for r in solved])
         print(f"  {name:5s} 位置 均值 {position.mean():.3f} / 中位 {np.median(position):.3f} mm；"
               f"姿态 均值 {angle.mean():.3f} / 中位 {np.median(angle):.3f} deg")
 
@@ -165,7 +175,7 @@ def main(arguments):
         return 2
     done = {(int(r["round"]), r["case"]) for r in rows if r["status"] == "completed"}
     pending = [t for t in plan["trials"] if tuple(t) not in done]
-    print(f"配准对比：接口 {plan['interface']}，{plan['bias_set']}，待执行 {len(pending)}/{len(plan['trials'])} 次")
+    print(f"纯采集（不执行配准）：接口 {plan['interface']}，{plan['bias_set']}，待执行 {len(pending)}/{len(plan['trials'])} 次")
     if pending:
         print("  " + "，".join(f"轮{r} {c}" for r, c in pending[:12]) + (" …" if len(pending) > 12 else ""))
     if matrix.parse_bool(options["dry_run"]) or not pending:

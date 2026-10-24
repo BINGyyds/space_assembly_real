@@ -79,7 +79,7 @@ constexpr System kSystems[] = {
     {"rac_only", "none_prior_information_k60", true, Solver::kNone, true, true},
     {"cmr_rac", "symmetric_cmr_nearest_group6_single60", true, Solver::kCmr, true, true},
     {"pcf_rac", "contact_field_k60", true, Solver::kPcf, true, true},
-    {"registration", "contact_field_k60_and_symmetric_cmr", true, Solver::kPcfAndCmr, false, false},
+    {"registration", "none_exploration_only", true, Solver::kNone, false, false},
 };
 
 const System &parseSystem(const std::string &name) {
@@ -247,7 +247,8 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node, const ros::NodeHa
   rac.param("moment_sign", c.capture.moment_sign, c.capture.moment_sign);
   rac.param("capture_shape_time_s", c.capture.capture_shape_time_s, c.capture.capture_shape_time_s);
 
-  if (c.system->explores && c.model_root.empty()) throw std::runtime_error("~model_root is required");
+  if ((c.system->solver != Solver::kNone || c.system->rac) && c.model_root.empty())
+    throw std::runtime_error("~model_root is required");
   if (!c.shared_probe_mode.empty() && c.shared_probe_mode != "direct" && c.shared_probe_path.empty()) {
     throw std::runtime_error("shared_probe_path is required for collect/reuse");
   }
@@ -389,7 +390,7 @@ public:
       throw std::runtime_error("shared exploration is only defined for target_matrix");
     }
     if (config_.shared_probe_mode == "reuse") loadSharedProbe();
-    if (system().explores) {
+    if (system().solver != Solver::kNone || system().rac) {
       model_ = std::make_unique<cf::ContactFieldModel>(cf::ContactFieldModel::load(config_.model_root));
       if (system().solver == Solver::kCmr || system().solver == Solver::kPcfAndCmr) {
         cmr_ = std::make_unique<cf::SymmetricCmr>(*model_);
@@ -419,6 +420,8 @@ public:
     if (model_) {
       ROS_INFO_STREAM("contact_manifold_task: loaded model " << model_->modelId() << " with " << model_->size()
                                                              << " offline poses from " << config_.model_root);
+    } else if (system().explores) {
+      ROS_INFO("contact_manifold_task: collection only; no model or registration solver");
     } else {
       ROS_INFO("contact_manifold_task: Compliance skips the model, exploration and registration");
     }
@@ -771,6 +774,8 @@ private:
     seen_online_robot_pose_identities_.clear();
     distinct_observation_count_ = 0U;
     registration_ = RegistrationOutcome{};
+    registration_error_.clear();
+    coverage_.setZero();
     registration_delta_.setZero();
     has_last_contact_source_frame_ = false;
     registration_started_ = false;
@@ -984,11 +989,22 @@ private:
       coverage_ << gate.translation_coverage, gate.rotation_coverage;
       if (config_.shared_probe_mode == "collect") writeSharedProbe();
     } catch (const std::exception &error) {
-      ROS_ERROR_STREAM("contact_manifold_task: " << observations_.size() << " raw / "
-                                                 << processed_observations_.size()
-                                                 << " processed observations rejected: " << error.what());
-      fail();
-      return;
+      const std::string reason = error.what();
+      const bool quality_warning = !system().capture &&
+          (reason == "Need 100--10000 selected observations" ||
+           reason == "Fewer than 100 distinct observation matrices" ||
+           reason.rfind("Input coverage ", 0) == 0);
+      if (quality_warning) {
+        registration_error_ = reason;
+        ROS_WARN_STREAM("contact_manifold_task: collection quality warning: " << reason
+                        << "; retaining observations and completing retraction");
+      } else {
+        ROS_ERROR_STREAM("contact_manifold_task: " << observations_.size() << " raw / "
+                                                   << processed_observations_.size()
+                                                   << " processed observations rejected: " << error.what());
+        fail();
+        return;
+      }
     }
     setPhase(Phase::kRegister);
     publishInactiveReference();
@@ -998,7 +1014,8 @@ private:
     registration_future_ = std::async(std::launch::async, registerAndShape, model_.get(), cmr_.get(), system(),
                                       processed_observations_, registration_prior_, config_.capture,
                                       malePose(0.0, 0.0, config_.insertion_z));
-    ROS_INFO_STREAM("contact_manifold_task: registering " << processed_observations_.size()
+    ROS_INFO_STREAM("contact_manifold_task: " << (system().capture ? "registering " : "retaining ")
+                                                          << processed_observations_.size()
                                                           << " observations during the retraction");
   }
 
@@ -1016,7 +1033,7 @@ private:
       }
       try {
         registration_ = registration_future_.get();
-        registration_status_ = "ok";
+        registration_status_ = !system().capture ? "skipped_collection_only" : "ok";
         registration_result_ready_ = true;
       } catch (const std::exception &error) {
         registration_status_ = "error";
@@ -1033,7 +1050,9 @@ private:
         config_.shared_probe_mode != "collect" && system().capture && system().solver != Solver::kNone;
     if (registration_correction_applied_) transform_base_female_ = registration_.estimate;
     registration_completed_ = registration_correction_applied_;
-    ROS_INFO_STREAM("contact_manifold_task: " << system().name << " registered " << processed_observations_.size()
+    ROS_INFO_STREAM("contact_manifold_task: " << system().name
+                                              << (system().capture ? " registered " : " collected ")
+                                              << processed_observations_.size()
                                               << " observations (" << observations_.size() << " raw) in "
                                               << registration_.total_seconds << " s, iterations="
                                               << registration_.iterations << ", delta="

@@ -8,11 +8,11 @@ benchmark:
   # 零件装好后由 tools/record_aligned_pose.sh 写入示教对准位姿；approved 为
   # false 时规划器拒绝运行。
   aligned_attachment_pose:
-    approved: false
+    approved: true
     frame_id: panda_link0
     tcp_frame_id: attachment
-    position: [0.0, 0.0, 0.0]
-    orientation_rotation_vector: [0.0, 0.0, 0.0]
+    position: [0.560645851, -0.130453143, 0.209491936]
+    orientation_rotation_vector: [0.324420357, 3.078122515, -0.003049824]
 
   # 仿真同名工况的先验偏差，^B T_Fhat = ^B T_F ^F T_delta。平移单位 m；仿真
   # 的 XYZ RPY 已换算为旋转向量（deg）。C00 为零偏差；C01–C12 与六边形 H01–H12 相同，轴向分量为零（十字固定目标高度）。
