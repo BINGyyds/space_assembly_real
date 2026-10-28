@@ -20,7 +20,7 @@ def parse_arguments(arguments):
         start_bias='B01', end_bias='B12', resume_dir='', dry_run='false', confirm='true',
         trial_timeout='150', post_terminal_duration='2.2', inter_trial_delay='2',
         batch_output_root=str(matrix.DEFAULT_OUTPUT_ROOT),
-        contact_field_model_root='')
+        contact_field_model_root='', short_preparation='false')
     seen = set()
     for argument in arguments:
         if ':=' not in argument:
@@ -63,8 +63,9 @@ def make_plan(options):
 
 
 def batch_options(options, trial):
+    # Suites saved before short_preparation existed resume with the original preparation.
     args = [f'{key}:={options[key]}' for key in ('trial_timeout','post_terminal_duration','inter_trial_delay',
-        'batch_output_root','contact_field_model_root')]
+        'batch_output_root','contact_field_model_root','short_preparation') if key in options]
     args += ['experiment_variant:='+trial['method'], 'start_bias:='+trial['bias'], 'end_bias:='+trial['bias']]
     batch = matrix.parse_arguments(args)
     batch.update(round=trial['round'], shared_probe_mode=trial['mode'], shared_block_id=trial['block_id'],

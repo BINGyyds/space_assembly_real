@@ -255,6 +255,15 @@ online_contact_manifold:
     # 完整采用六维配准目标，不截断平移或旋转；RAC捕获限幅独立保留。
     insertion_z: 0.0
 
+  # short_preparation:=true 时（共享矩阵续跑）：回撤卸载和到先验预对接位姿的接近各为一段五次多项式，
+  # 最短 min_duration，按限速延长；回到预对接位姿后稳定 settle_duration。复用观测的方法配准后
+  # 直接从同一预对接位姿开始最终下降。探索和捕获的轨迹与计时不变。
+  short_preparation:
+    min_duration: 1.0
+    max_translation_speed: 0.05
+    max_rotation_speed: 0.30
+    settle_duration: 0.25
+
   # 四种系统共享的最终轴向接触控制。目标力表达在attachment坐标系中，
   # 最终阶段先按位置缓慢捕获接触；轴向压缩力连续达到阈值后冻结名义z，
   # 再从捕获瞬间的实测力平滑升到目标力。不影响approach、探索或离线流形。

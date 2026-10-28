@@ -90,6 +90,14 @@ const System &parseSystem(const std::string &name) {
       "experiment_variant must be compliance, pcf_compliance, rac_only, cmr_rac, pcf_rac or registration");
 }
 
+// Duration bounds and speed caps of one quintic Cartesian segment.
+struct MotionLimits {
+  double min_duration;
+  double max_duration;
+  double max_translation_speed;
+  double max_rotation_speed;
+};
+
 struct TaskConfig {
   const System *system = &kSystems[4];
   std::string shared_probe_mode, shared_probe_path, shared_block_id;
@@ -105,6 +113,15 @@ struct TaskConfig {
   double recovery_retract_duration = 3.0;
   double recovery_recenter_duration = 3.0;
   double recovery_settle_duration = 1.0;
+  // short_preparation: the reset retract and the preapproach move use these
+  // limits, the pre-capture gate settles for short_settle_duration, and reuse
+  // starts the capture right after registration. Exploration and capture keep
+  // their own timing.
+  bool short_preparation = false;
+  double short_min_duration = 1.0;
+  double short_max_translation_speed = 0.05;
+  double short_max_rotation_speed = 0.30;
+  double short_settle_duration = 0.25;
   double trajectory_start_delay = 0.1;
   bool initial_approach_adaptive = false;
   double initial_approach_duration = 30.0;
@@ -161,6 +178,7 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node, const ros::NodeHa
   private_node.param<std::string>("shared_probe_mode", c.shared_probe_mode, "");
   private_node.param<std::string>("shared_probe_path", c.shared_probe_path, "");
   private_node.param<std::string>("shared_block_id", c.shared_block_id, "");
+  private_node.param("short_preparation", c.short_preparation, false);
   private_node.param<std::string>("model_root", c.model_root, "");
   experiment_root.param<std::string>("interface", c.interface, "");
 
@@ -218,6 +236,12 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node, const ros::NodeHa
   approach.param("approach_max_rotation_speed", c.initial_approach_max_rotation_speed,
                  c.initial_approach_max_rotation_speed);
 
+  const ros::NodeHandle short_preparation(experiment_root, "online_contact_manifold/short_preparation");
+  short_preparation.param("min_duration", c.short_min_duration, c.short_min_duration);
+  short_preparation.param("max_translation_speed", c.short_max_translation_speed, c.short_max_translation_speed);
+  short_preparation.param("max_rotation_speed", c.short_max_rotation_speed, c.short_max_rotation_speed);
+  short_preparation.param("settle_duration", c.short_settle_duration, c.short_settle_duration);
+
   const ros::NodeHandle offline(experiment_root, "offline_contact_manifold");
   offline.param("min_sample_force_norm", c.min_observation_force_norm, c.min_observation_force_norm);
   offline.param("max_sample_force_norm", c.max_observation_force_norm, c.max_observation_force_norm);
@@ -254,6 +278,14 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node, const ros::NodeHa
   }
   if (c.final_descent_duration <= c.trajectory_start_delay) {
     throw std::runtime_error("the final descent must be longer than the planner start delay");
+  }
+  if (c.short_preparation) {
+    if (!(c.short_min_duration > 0.0 && c.short_min_duration <= c.transfer_max_duration &&
+          c.short_max_translation_speed > 0.0 && c.short_max_rotation_speed > 0.0 &&
+          c.short_settle_duration >= 0.0 && std::isfinite(c.short_settle_duration))) {
+      throw std::runtime_error("online_contact_manifold/short_preparation limits are invalid");
+    }
+    c.recovery_settle_duration = c.short_settle_duration;
   }
   return c;
 }
@@ -506,6 +538,12 @@ private:
                                                      << lie::logTransform(transform_target_bias).transpose()
                                                      << ", final_contact_fz_attachment="
                                                      << config_.target_force_z_attachment << " N");
+    if (config_.short_preparation) {
+      ROS_INFO_STREAM("contact_manifold_task: short preparation: reset and preapproach moves take at least "
+                      << config_.short_min_duration << " s at up to " << config_.short_max_translation_speed
+                      << " m/s and " << config_.short_max_rotation_speed << " rad/s, settle "
+                      << config_.short_settle_duration << " s; capture timing unchanged");
+    }
   }
 
   void stateCallback(const franka_msgs::FrankaStateConstPtr &message) {
@@ -557,7 +595,9 @@ private:
         Eigen::Matrix4d local = capture_approach_frame_.inverse() * latest_transform_base_attachment_ *
                                 docking_interface_.transform_attachment_male;
         local(2, 3) = std::max(local(2, 3), config_.preapproach_z);
-        commandPreCapturePose(capture_approach_frame_ * local, config_.recovery_retract_duration,
+        commandPreCapturePath({capture_approach_frame_ * local},
+                              config_.short_preparation ? shortPreparationLimits(config_.transfer_max_duration)
+                                                        : transferLimits(config_.recovery_retract_duration),
                               "shared_matrix_reset_retract");
         setPhase(Phase::kResetRetract);
         publishInactiveReference();
@@ -623,35 +663,43 @@ private:
   void startApproach() {
     capture_approach_frame_ = motionFrame();
     expected_preapproach_transform_ = attachmentTarget(capture_approach_frame_, malePose(0.0, 0.0, config_.preapproach_z));
-    const double duration =
-        config_.initial_approach_adaptive
-            ? space_assembly_runtime::adaptiveQuinticDuration(
-                  latest_transform_base_attachment_, expected_preapproach_transform_,
-                  config_.initial_approach_min_duration, config_.initial_approach_max_duration,
-                  config_.initial_approach_max_translation_speed, config_.initial_approach_max_rotation_speed)
-            : config_.initial_approach_duration;
     const ros::WallTime now = ros::WallTime::now();
+    double duration = 0.0;
+    if (config_.short_preparation) {
+      // The same preapproach target as the profile, as one segment under the short-preparation limits.
+      duration = commandPreCapturePath({capture_approach_frame_ * malePose(0.0, 0.0, config_.preapproach_z)},
+                                       shortPreparationLimits(config_.initial_approach_max_duration),
+                                       "contact_manifold_approach");
+    } else {
+      duration = config_.initial_approach_adaptive
+                     ? space_assembly_runtime::adaptiveQuinticDuration(
+                           latest_transform_base_attachment_, expected_preapproach_transform_,
+                           config_.initial_approach_min_duration, config_.initial_approach_max_duration,
+                           config_.initial_approach_max_translation_speed, config_.initial_approach_max_rotation_speed)
+                     : config_.initial_approach_duration;
+      space_assembly_msgs::TrajectoryCommand command;
+      command.header.stamp = ros::Time::now();
+      command.header.frame_id = robot_profile_.base_frame_id;
+      command.command_id = "contact_manifold_approach";
+      command.mode = space_assembly_msgs::TrajectoryCommand::MODE_PROFILE;
+      command.profile_name = config_.approach_profile;
+      if (system().capture) {
+        command.bias_set = bias_set_;
+        command.bias_id = bias_id_;
+        command.camera_bias_scale = camera_bias_scale_;
+      }
+      command.hold_last_point = true;
+      command_publisher_.publish(command);
+    }
     approach_transition_earliest_time_ = now + ros::WallDuration(config_.trajectory_start_delay + duration);
     approach_deadline_ = approach_transition_earliest_time_ + ros::WallDuration(config_.approach_timeout_margin);
     approach_pose_reached_since_ = ros::WallTime();
-    space_assembly_msgs::TrajectoryCommand command;
-    command.header.stamp = ros::Time::now();
-    command.header.frame_id = robot_profile_.base_frame_id;
-    command.command_id = "contact_manifold_approach";
-    command.mode = space_assembly_msgs::TrajectoryCommand::MODE_PROFILE;
-    command.profile_name = config_.approach_profile;
-    if (system().capture) {
-      command.bias_set = bias_set_;
-      command.bias_id = bias_id_;
-      command.camera_bias_scale = camera_bias_scale_;
-    }
-    command.hold_last_point = true;
-    command_publisher_.publish(command);
     setPhase(Phase::kApproach);
     publishInactiveReference();
     ROS_INFO_STREAM("contact_manifold_task: moving to the " << (system().capture ? "estimated" : "taught")
                                                              << "-female preapproach with `"
-                    << config_.approach_profile << "` for " << duration << " s");
+                    << (config_.short_preparation ? std::string("short_preparation") : config_.approach_profile)
+                    << "` for " << duration << " s");
   }
 
   void updateApproach() {
@@ -808,13 +856,24 @@ private:
     return false;
   }
 
-  void commandPreCapturePose(const Eigen::Matrix4d &pose, double minimum_duration, const std::string &command_id) {
-    commandPreCapturePath({pose}, minimum_duration, command_id);
+  MotionLimits transferLimits(double minimum_duration) const {
+    return {minimum_duration, config_.transfer_max_duration, config_.transfer_max_translation_speed,
+            config_.transfer_max_rotation_speed};
   }
 
-  // Male-pose waypoints; each segment uses the transfer speed limits.
-  void commandPreCapturePath(const estimation::TransformVector &poses, double minimum_duration,
-                             const std::string &command_id) {
+  MotionLimits shortPreparationLimits(double maximum_duration) const {
+    return {config_.short_min_duration, maximum_duration, config_.short_max_translation_speed,
+            config_.short_max_rotation_speed};
+  }
+
+  void commandPreCapturePose(const Eigen::Matrix4d &pose, double minimum_duration, const std::string &command_id) {
+    commandPreCapturePath({pose}, transferLimits(minimum_duration), command_id);
+  }
+
+  // Male-pose waypoints; each segment is a quintic within the given limits.
+  // Returns the planned duration.
+  double commandPreCapturePath(const estimation::TransformVector &poses, const MotionLimits &limits,
+                               const std::string &command_id) {
     space_assembly_msgs::TrajectoryCommand command;
     command.header.stamp = ros::Time::now();
     command.header.frame_id = robot_profile_.base_frame_id;
@@ -827,8 +886,8 @@ private:
     for (const Eigen::Matrix4d &pose : poses) {
       const Eigen::Matrix4d attachment = pose * docking_interface_.transform_attachment_male.inverse();
       const double segment = space_assembly_runtime::adaptiveQuinticDuration(
-          previous, attachment, minimum_duration, config_.transfer_max_duration,
-          config_.transfer_max_translation_speed, config_.transfer_max_rotation_speed);
+          previous, attachment, limits.min_duration, limits.max_duration, limits.max_translation_speed,
+          limits.max_rotation_speed);
       space_assembly_msgs::CartesianWaypoint waypoint;
       waypoint.pose = transformations::poseFromTransform(attachment);
       waypoint.duration_from_previous = ros::Duration(segment);
@@ -843,6 +902,7 @@ private:
                          ros::WallDuration(config_.recovery_settle_duration + config_.approach_timeout_margin);
     recovery_pose_reached_since_ = ros::WallTime{};
     command_publisher_.publish(command);
+    return duration;
   }
 
   void startContactProbe() {
@@ -971,7 +1031,7 @@ private:
         // depth, then withdraw along it.
         commandPreCapturePath({capture_approach_frame_ * malePose(0.0, 0.0, lift(2, 3)),
                                estimation::commonPreCapturePose(capture_approach_frame_, config_.preapproach_z)},
-                              config_.recovery_retract_duration, "contact_manifold_withdraw");
+                              transferLimits(config_.recovery_retract_duration), "contact_manifold_withdraw");
       } else {
         lift(2, 3) = std::max(config_.preapproach_z, lift(2, 3) + 0.005);
         commandPreCapturePose(capture_approach_frame_ * lift, config_.recovery_retract_duration,
@@ -1058,6 +1118,11 @@ private:
                                               << registration_.iterations << ", delta="
                                               << registration_delta_.transpose() << ", applied="
                                               << (registration_correction_applied_ ? "true" : "false"));
+    if (config_.short_preparation && config_.shared_probe_mode == "reuse" && system().capture) {
+      // Reuse registers at the common preapproach (gated above), so the capture starts here.
+      startContactProbe();
+      return;
+    }
     commandPreCapturePose(estimation::commonPreCapturePose(capture_approach_frame_, config_.preapproach_z),
                           config_.recovery_recenter_duration, "contact_manifold_return_common_preapproach");
     setPhase(Phase::kPreCaptureAlign);
@@ -1426,6 +1491,13 @@ private:
     stream << "shared_probe_mode: " << std::quoted(config_.shared_probe_mode) << '\n';
     stream << "shared_probe_path: " << std::quoted(config_.shared_probe_path) << '\n';
     stream << "shared_block_id: " << std::quoted(config_.shared_block_id) << '\n';
+    stream << "short_preparation: " << flag(config_.short_preparation) << '\n';
+    if (config_.short_preparation) {
+      writeList(stream, "short_preparation_limits_s_mps_radps_s",
+                Eigen::Vector4d(config_.short_min_duration, config_.short_max_translation_speed,
+                                config_.short_max_rotation_speed, config_.short_settle_duration)
+                    .transpose());
+    }
     stream << "coordinate: lambda_fm\n";
     stream << "spiral_contact_points: " << online_spiral_contact_points_.size() << '\n';
     stream << "spiral_plus_followup_contact_points: " << online_combined_contact_points_.size() << '\n';

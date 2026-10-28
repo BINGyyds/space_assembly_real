@@ -104,7 +104,7 @@ def parse_arguments(arguments):
         "confirm": "true",
         "dry_run": "false",
         "contact_field_model_root": "",
-
+        "short_preparation": "false",
     }
     allowed = set(values)
     seen = set()
@@ -156,6 +156,10 @@ def parse_arguments(arguments):
     research_arguments = []
     if variant != "compliance" and values["contact_field_model_root"]:
         research_arguments.append("contact_field_model_root:=" + values["contact_field_model_root"])
+    # Shorter moves and settling before the capture clock; capture timing is unchanged.
+    short_preparation = parse_bool(values["short_preparation"])
+    if short_preparation:
+        research_arguments.append("short_preparation:=true")
     run_suffix = ""
     trial_timeout = float(values["trial_timeout"])
     post_terminal_duration = float(values["post_terminal_duration"])
@@ -164,8 +168,8 @@ def parse_arguments(arguments):
         raise ValueError("trial_timeout 必须在 30--600 s")
     if not 2.2 <= post_terminal_duration <= 10.0:
         raise ValueError("post_terminal_duration 必须在 2.2--10 s（覆盖两秒保持评价窗）")
-    if not 1.0 <= inter_trial_delay <= 30.0:
-        raise ValueError("inter_trial_delay 必须在 1--30 s")
+    if not 0.5 <= inter_trial_delay <= 30.0:
+        raise ValueError("inter_trial_delay 必须在 0.5--30 s")
     output_root = Path(values["batch_output_root"])
     if not output_root.is_absolute():
         raise ValueError("batch_output_root 必须是绝对路径")
@@ -180,6 +184,7 @@ def parse_arguments(arguments):
         "bias_set": "target_matrix" if scenario == "matrix" else "camera_conjugated",
         "camera_scale": 1.0,
         "research_arguments": research_arguments,
+        "short_preparation": short_preparation,
         "run_suffix": run_suffix,
         "capture_protocol": ACTIVE_CAPTURE_PROTOCOL,
 
@@ -949,7 +954,10 @@ def estimated_duration(batches, config):
         exploring = method != 'compliance' and mode != 'reuse'
         spiral = profiles[common['exploration_profile']]['spiral']
         final_probe = profiles[common['contact_probe_profile']]['spiral']
-        seconds = float(initial) + common['approach_settle_duration'] + start_delay
+        short = options.get('short_preparation', False)
+        prep = config['online_contact_manifold']['short_preparation'] if short else {}
+        settle = prep['settle_duration'] if short else spiral['settle_duration']
+        seconds = float(prep['min_duration'] if short else initial) + common['approach_settle_duration'] + start_delay
         if exploring:
             seconds += start_delay
             if not spiral.get('start_from_current_pose', False):
@@ -960,9 +968,9 @@ def estimated_duration(batches, config):
             nominal_lift = spiral['preapproach_z'] - min(spiral['stage1']['z'], spiral['stage2']['z'])
             lift_time = min(spiral['transfer_max_duration'], max(spiral['retract_duration'],
                 1.875 * nominal_lift / spiral['transfer_max_translation_speed']))
-            seconds += lift_time + spiral['recenter_duration'] + 2 * (start_delay + spiral['settle_duration'])
+            seconds += lift_time + spiral['recenter_duration'] + 2 * (start_delay + settle)
         else:
-            seconds += spiral['settle_duration']
+            seconds += settle
         # The final motion and any early-contact adjustment share the configured execution budget.
         # post_terminal_duration covers the 2s hold; do not count hold twice.
         if mode != 'collect':
@@ -970,9 +978,10 @@ def estimated_duration(batches, config):
         else:
             seconds += options['post_terminal_duration']
         if mode:
-            seconds += spiral['retract_duration'] + spiral['settle_duration'] + start_delay
-        if mode == 'reuse':
-            seconds += spiral['recenter_duration'] + spiral['settle_duration'] + start_delay
+            seconds += (prep['min_duration'] if short else spiral['retract_duration']) + settle + start_delay
+        if mode == 'reuse' and not short:
+            # Short preparation starts the reuse capture right after registration.
+            seconds += spiral['recenter_duration'] + settle + start_delay
         count = len(options['bias_ids'])
         total += seconds * count + options['inter_trial_delay'] * (count - 1)
         if batch_index + 1 < len(batches):

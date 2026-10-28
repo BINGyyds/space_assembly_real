@@ -165,6 +165,8 @@ tools/start_control_stack.sh admittance_algorithm:=se3
 
 # 5轮 × 5方法 × B01–B12，共300次捕获；每轮每bias共享一次探索，共60段
 tools/run_test.sh test:=matrix rounds:=5
+# 短准备：回撤和接近最短 1 s、稳定 0.25 s，复用观测的方法配准后直接下降；捕获计时不变
+tools/run_test.sh test:=matrix rounds:=5 short_preparation:=true inter_trial_delay:=0.5
 
 # 5轮 × 4方法 × 唯一camera bias，共20次
 tools/run_test.sh test:=camera rounds:=5

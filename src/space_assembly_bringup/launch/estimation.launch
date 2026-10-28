@@ -9,6 +9,8 @@
   <arg name="shared_probe_mode" default="" />
   <arg name="shared_probe_path" default="" />
   <arg name="shared_block_id" default="" />
+  <!-- 短准备：只缩短捕获前的回撤、接近和稳定，复用配准后直接下降；捕获计时不变。 -->
+  <arg name="short_preparation" default="false" />
   <arg name="contact_field_model_root" default="$(find space_assembly_estimation)/lib/contact_field_models/$(arg interface)" />
   <arg name="start_contact_detector" default="true" />
   <arg name="recording_output_root" default="" />
@@ -66,6 +68,7 @@
     <param name="shared_probe_mode" value="$(arg shared_probe_mode)" />
     <param name="shared_probe_path" value="$(arg shared_probe_path)" />
     <param name="shared_block_id" value="$(arg shared_block_id)" />
+    <param name="short_preparation" type="bool" value="$(arg short_preparation)" />
     <remap from="franka_states" to="$(arg franka_state_topic)" />
   </node>
 </launch>
