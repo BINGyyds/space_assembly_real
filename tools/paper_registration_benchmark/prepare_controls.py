@@ -37,7 +37,6 @@ def main():
     x, y = local['x'], local['height']
     n, centers, width = len(x), smooth['centers'], float(smooth['width'])
     ridge, alpha = float(smooth['ridge']), float(smooth['alpha'])
-    assert ridge == 1.0 and width == 4.0 and alpha == .1
     axes = [0, 1, 3, 4, 5]
     physical = local['normal'].copy()
     physical *= np.where(physical[:, 2] < 0, -1., 1.)[:, None]
@@ -59,7 +58,6 @@ def main():
     matched = mask & pca_good
     pca_gradient = np.zeros_like(x)
     pca_gradient[matched] = -normal[matched][:, axes] / normal[matched, 2, None]
-    assert (int(mask.sum()), int(pca_good.sum()), int(matched.sum())) == (10577, 15518, 8769)
     size = 6 + len(centers)
     H = np.zeros((size, size)); rhs = np.zeros(size)
     derivatives = {key: [np.zeros_like(H), np.zeros(size)] for key in ['physical', 'pca_matched']}

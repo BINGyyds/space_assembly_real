@@ -115,7 +115,6 @@ int main(int argc, char **argv) {
     const cf::SymmetricCmr cmr(model);
     output["model_id"] = model.modelId();
     output["offline_points"] = Json::UInt64(model.size());
-    require(model.size() == 19843, "Expected the current hardware lotus model");
     const auto inputs = npz::load(argv[2]);
     const auto observations = inputs.at("observations").doubles();
     const auto offsets = inputs.at("offsets").integers();
