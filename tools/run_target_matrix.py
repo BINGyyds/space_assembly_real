@@ -35,7 +35,6 @@ VALID_VARIANTS = {
     "rac_only",
     "pcf_rac",
     "cmr_rac",
-    "cmr8_rac",
 }
 BIAS_IDS = [f"B{index:02d}" for index in range(13)]
 NONTERMINAL_PHASES = {
@@ -145,7 +144,7 @@ def parse_arguments(arguments):
     if variant not in VALID_VARIANTS and variant != "all":
         raise ValueError(
             "experiment_variant 必须是 compliance、"
-            "pcf_compliance、rac_only、cmr_rac、cmr8_rac（共享探索）或 pcf_rac / all"
+            "pcf_compliance、rac_only、cmr_rac（共享探索）或 pcf_rac / all"
         )
     if values["start_bias"] not in BIAS_IDS or values["end_bias"] not in BIAS_IDS:
         raise ValueError("start_bias/end_bias 只允许 B00--B12")
@@ -1016,6 +1015,10 @@ def main():
             supplied.get('experiment_variant','all') == 'all' or 'resume_dir' in supplied):
         import run_shared_matrix
         return run_shared_matrix.main(sys.argv[1:])
+    if supplied.get('experiment_variant') == 'cmr_rac':
+        # The eight starts are keyed by the shared block.
+        print("错误：cmr_rac 只在共享探索中运行，使用 methods:=cmr_rac", file=sys.stderr)
+        return 2
     try:
         batches = expand_batches(sys.argv[1:])
         options = batches[0]

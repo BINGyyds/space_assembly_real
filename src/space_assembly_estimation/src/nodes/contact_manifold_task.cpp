@@ -77,11 +77,10 @@ constexpr System kSystems[] = {
     {"compliance", "none", false, Solver::kNone, false, true},
     {"pcf_compliance", "contact_field_k60", true, Solver::kPcf, false, true},
     {"rac_only", "none_prior_information_k60", true, Solver::kNone, true, true},
-    {"cmr_rac", "symmetric_cmr_nearest_group6_single60", true, Solver::kCmr, true, true},
+    // CMR: eight starts (prior and seven fixed right perturbations), SE(3) mean.
+    {"cmr_rac", "symmetric_cmr_nearest_group6_mean8_single60", true, Solver::kCmrMean, true, true},
     {"pcf_rac", "contact_field_k60", true, Solver::kPcf, true, true},
     {"registration", "none_exploration_only", true, Solver::kNone, false, false},
-    // Paper CMR: eight starts (prior and seven fixed right perturbations), SE(3) mean.
-    {"cmr8_rac", "symmetric_cmr_nearest_group6_mean8_single60", true, Solver::kCmrMean, true, true},
 };
 
 const System &parseSystem(const std::string &name) {
@@ -89,7 +88,7 @@ const System &parseSystem(const std::string &name) {
     if (name == system.name) return system;
   }
   throw std::runtime_error(
-      "experiment_variant must be compliance, pcf_compliance, rac_only, cmr_rac, cmr8_rac, pcf_rac or registration");
+      "experiment_variant must be compliance, pcf_compliance, rac_only, cmr_rac, pcf_rac or registration");
 }
 
 // Duration bounds and speed caps of one quintic Cartesian segment.
@@ -103,7 +102,7 @@ struct MotionLimits {
 struct TaskConfig {
   const System *system = &kSystems[4];
   std::string shared_probe_mode, shared_probe_path, shared_block_id;
-  // cmr8_rac: JSON object of seven [v, w] right perturbations per key (block id).
+  // cmr_rac: JSON object of seven [v, w] right perturbations per key (block id).
   std::string cmr_perturbation_path, cmr_perturbation_key;
   std::string interface;  // interfaces/<name>/experiment.yaml
   std::string model_root;
@@ -280,7 +279,7 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node, const ros::NodeHa
   if ((c.system->solver != Solver::kNone || c.system->rac) && c.model_root.empty())
     throw std::runtime_error("~model_root is required");
   if (c.system->solver == Solver::kCmrMean && (c.cmr_perturbation_path.empty() || c.cmr_perturbation_key.empty()))
-    throw std::runtime_error("cmr8_rac requires cmr_perturbation_path and cmr_perturbation_key");
+    throw std::runtime_error("cmr_rac requires cmr_perturbation_path and cmr_perturbation_key");
   if (!c.shared_probe_mode.empty() && c.shared_probe_mode != "direct" && c.shared_probe_path.empty()) {
     throw std::runtime_error("shared_probe_path is required for collect/reuse");
   }

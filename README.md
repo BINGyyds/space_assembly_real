@@ -146,11 +146,10 @@ tools/run_offline_collection.sh --run-id offline_collection_001
 | `pcf_compliance` | 有 | 六维 PCF，单初值、K60 | 公共轴向柔顺捕获，采用 PCF 修正目标 |
 | `rac_only` | 有 | **不调用配准求解器** | 约束阻尼 RAC，从原始视觉先验开始 |
 | `pcf_rac` | 有 | 六维 PCF，单初值、K60 | 约束阻尼 RAC，从 PCF 修正目标开始 |
-| `cmr8_rac` | 有 | 六维 Symmetric CMR，8 初值（先验 + 7 个固定右乘扰动），SE(3) 均值 | 同一 RAC 规则，从 CMR 修正目标开始；论文 CMR+RAC |
-| `cmr_rac` | 有 | 六维 Symmetric CMR，单初值、K60 | 仅用于复现已归档的单初值记录 |
+| `cmr_rac` | 有 | 六维 Symmetric CMR，8 初值（先验 + 7 个固定右乘扰动），SE(3) 均值 | 同一 RAC 规则，从 CMR 修正目标开始；只在共享探索中运行 |
 | `registration` | 有，以示教目标为中心 | 同一组观测分别求解 PCF 与 CMR | 无捕获，退回预接近点（用于六边形、十字接口） |
 
-三类测试都按“探索块”共享探索：矩阵每轮每个 bias 一块，相机每轮一块，倍率每轮每个倍率一块。Compliance 不探索；其余方法中第一个只做探索与配准，之后各方法复用同一段观测各自配准并捕获，每次捕获都回到共同预对接位姿。`cmr8_rac` 的 7 个扰动按块名从 `config/interfaces/<接口>/cmr_perturbations.json` 读取（矩阵块与 Data 中 Fig. 8 的初值一致），记录中保存实际使用的 8 个初值。默认模型为 `lib/contact_field_models/<接口>/`，莲花瓣即论文的 50k 场，不再需要手动指定 `contact_field_model_root`。
+三类测试都按“探索块”共享探索：矩阵每轮每个 bias 一块，相机每轮一块，倍率每轮每个倍率一块。Compliance 不探索；其余方法中第一个只做探索与配准，之后各方法复用同一段观测各自配准并捕获，每次捕获都回到共同预对接位姿。`cmr_rac` 的 7 个扰动按块名从 `config/interfaces/<接口>/cmr_perturbations.json` 读取（矩阵块与 Data 中 Fig. 8 的初值一致），记录中保存实际使用的 8 个初值。默认模型为 `lib/contact_field_models/<接口>/`，莲花瓣即论文的 50k 场，不再需要手动指定 `contact_field_model_root`。
 
 ```bash
 # 终端 1：启动 franka_control、设置末端负载并发布硬件 ready
@@ -168,14 +167,14 @@ tools/start_control_stack.sh admittance_algorithm:=se3
 # 矩阵：5轮 × B01–B12，每块一段共享探索（60段）+ 5方法捕获（300次）
 tools/run_test.sh test:=matrix rounds:=5 short_preparation:=true inter_trial_delay:=0.5
 
-# 相机：5轮，每轮一段共享探索 + 5方法捕获（25次）；只比较四种方法时加 methods:=compliance,pcf_compliance,rac_only,pcf_rac
+# 相机：5轮，每轮一段共享探索 + Compliance、PCF+Comp.、RAC only、PCF+RAC 捕获（20次）
 tools/run_test.sh test:=camera rounds:=5 short_preparation:=true
 
 # 倍率：5轮 × 0.75/1.25/1.5/1.75/2倍，每块一段共享探索 + RAC only、PCF+RAC（50次）；1倍取自相机测试
 tools/run_test.sh test:=camera_scale rounds:=5 short_preparation:=true
 
-# 只补跑某些方法、复用已有探索块（文件名为块名，如 r01_B01.json），例如矩阵的八初值 CMR+RAC：
-tools/run_test.sh test:=matrix rounds:=5 methods:=cmr8_rac probe_dir:=/path/to/probes short_preparation:=true
+# 只补跑某些方法、复用已有探索块（文件名为块名，如 r01_B01.json），例如矩阵的 CMR+RAC：
+tools/run_test.sh test:=matrix rounds:=5 methods:=cmr_rac probe_dir:=/path/to/probes short_preparation:=true
 # 已有探索块的先验必须与当前示教目标一致；示教目标变化后先用 tools/reexpress_probes.py 变换到新示教目标
 
 # 中断后继续：原计划、顺序和参数从目录恢复
@@ -185,7 +184,7 @@ tools/run_test.sh test:=matrix resume_dir:=/home/developer/catkin_ws/output/test
 tools/run_test.sh test:=camera_scale rounds:=5 dry_run:=true
 ```
 
-指定单个 `experiment_variant` 时仍按旧方式逐方法独立探索，仅用于调试。
+指定单个 `experiment_variant` 时仍按旧方式逐方法独立探索，仅用于调试（`cmr_rac` 除外，它的初值按探索块给定）。
 
 ### 单次调试与结果绘图
 
