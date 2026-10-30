@@ -1,6 +1,6 @@
 <launch>
   <arg name="interface" default="$(optenv SPACE_ASSEMBLY_INTERFACE lotus)" />
-  <!-- compliance / pcf_compliance / rac_only / cmr_rac / pcf_rac -->
+  <!-- compliance / pcf_compliance / rac_only / cmr_rac / cmr8_rac / pcf_rac -->
   <arg name="experiment_variant" />
   <arg name="bias_set" default="target_matrix" />
   <arg name="bias_id" default="" />
@@ -9,6 +9,9 @@
   <arg name="shared_probe_mode" default="" />
   <arg name="shared_probe_path" default="" />
   <arg name="shared_block_id" default="" />
+  <!-- cmr8_rac：每个探索块固定 7 个右乘扰动（JSON 文件与键），初值 = 先验 + 先验·Exp(扰动)。 -->
+  <arg name="cmr_perturbation_path" default="$(find space_assembly_bringup)/config/interfaces/$(arg interface)/cmr_perturbations.json" />
+  <arg name="cmr_perturbation_key" default="" />
   <!-- 短准备：只缩短捕获前的回撤、接近和稳定，复用配准后直接下降；捕获计时不变。 -->
   <arg name="short_preparation" default="false" />
   <arg name="contact_field_model_root" default="$(find space_assembly_estimation)/lib/contact_field_models/$(arg interface)" />
@@ -68,6 +71,8 @@
     <param name="shared_probe_mode" value="$(arg shared_probe_mode)" />
     <param name="shared_probe_path" value="$(arg shared_probe_path)" />
     <param name="shared_block_id" value="$(arg shared_block_id)" />
+    <param name="cmr_perturbation_path" value="$(arg cmr_perturbation_path)" />
+    <param name="cmr_perturbation_key" value="$(arg cmr_perturbation_key)" />
     <param name="short_preparation" type="bool" value="$(arg short_preparation)" />
     <remap from="franka_states" to="$(arg franka_state_topic)" />
   </node>

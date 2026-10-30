@@ -35,6 +35,7 @@ VALID_VARIANTS = {
     "rac_only",
     "pcf_rac",
     "cmr_rac",
+    "cmr8_rac",
 }
 BIAS_IDS = [f"B{index:02d}" for index in range(13)]
 NONTERMINAL_PHASES = {
@@ -144,7 +145,7 @@ def parse_arguments(arguments):
     if variant not in VALID_VARIANTS and variant != "all":
         raise ValueError(
             "experiment_variant 必须是 compliance、"
-            "pcf_compliance、rac_only、cmr_rac（共享矩阵）或 pcf_rac / all"
+            "pcf_compliance、rac_only、cmr_rac、cmr8_rac（共享探索）或 pcf_rac / all"
         )
     if values["start_bias"] not in BIAS_IDS or values["end_bias"] not in BIAS_IDS:
         raise ValueError("start_bias/end_bias 只允许 B00--B12")
@@ -1010,7 +1011,9 @@ def main():
     if supplied.get('test') == 'registration':
         import run_registration
         return run_registration.main(sys.argv[1:])
-    if supplied.get('test','matrix') == 'matrix' and (supplied.get('experiment_variant','all') == 'all' or 'resume_dir' in supplied):
+    # Every suite shares one exploration per block; a single named variant runs the legacy per-method batch.
+    if supplied.get('test','matrix') in ('matrix', 'camera', 'camera_scale') and (
+            supplied.get('experiment_variant','all') == 'all' or 'resume_dir' in supplied):
         import run_shared_matrix
         return run_shared_matrix.main(sys.argv[1:])
     try:

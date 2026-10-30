@@ -59,7 +59,7 @@ constexpr double kMaxFreshStateAge = 0.1;
 constexpr double kRegistrationTimeout = 30.0;
 constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
 
-enum class Solver { kNone, kPcf, kCmr, kPcfAndCmr };
+enum class Solver { kNone, kPcf, kCmr, kPcfAndCmr, kCmrMean };
 
 // The five docking systems and the registration-only comparison. The backend
 // labels are written to the metadata and task_events.csv and are read by
@@ -80,6 +80,8 @@ constexpr System kSystems[] = {
     {"cmr_rac", "symmetric_cmr_nearest_group6_single60", true, Solver::kCmr, true, true},
     {"pcf_rac", "contact_field_k60", true, Solver::kPcf, true, true},
     {"registration", "none_exploration_only", true, Solver::kNone, false, false},
+    // Paper CMR: eight starts (prior and seven fixed right perturbations), SE(3) mean.
+    {"cmr8_rac", "symmetric_cmr_nearest_group6_mean8_single60", true, Solver::kCmrMean, true, true},
 };
 
 const System &parseSystem(const std::string &name) {
@@ -87,7 +89,7 @@ const System &parseSystem(const std::string &name) {
     if (name == system.name) return system;
   }
   throw std::runtime_error(
-      "experiment_variant must be compliance, pcf_compliance, rac_only, cmr_rac, pcf_rac or registration");
+      "experiment_variant must be compliance, pcf_compliance, rac_only, cmr_rac, cmr8_rac, pcf_rac or registration");
 }
 
 // Duration bounds and speed caps of one quintic Cartesian segment.
@@ -101,6 +103,8 @@ struct MotionLimits {
 struct TaskConfig {
   const System *system = &kSystems[4];
   std::string shared_probe_mode, shared_probe_path, shared_block_id;
+  // cmr8_rac: JSON object of seven [v, w] right perturbations per key (block id).
+  std::string cmr_perturbation_path, cmr_perturbation_key;
   std::string interface;  // interfaces/<name>/experiment.yaml
   std::string model_root;
   std::string capture_protocol;
@@ -178,6 +182,8 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node, const ros::NodeHa
   private_node.param<std::string>("shared_probe_mode", c.shared_probe_mode, "");
   private_node.param<std::string>("shared_probe_path", c.shared_probe_path, "");
   private_node.param<std::string>("shared_block_id", c.shared_block_id, "");
+  private_node.param<std::string>("cmr_perturbation_path", c.cmr_perturbation_path, "");
+  private_node.param<std::string>("cmr_perturbation_key", c.cmr_perturbation_key, "");
   private_node.param("short_preparation", c.short_preparation, false);
   private_node.param<std::string>("model_root", c.model_root, "");
   experiment_root.param<std::string>("interface", c.interface, "");
@@ -273,6 +279,8 @@ TaskConfig loadTaskConfig(const ros::NodeHandle &private_node, const ros::NodeHa
 
   if ((c.system->solver != Solver::kNone || c.system->rac) && c.model_root.empty())
     throw std::runtime_error("~model_root is required");
+  if (c.system->solver == Solver::kCmrMean && (c.cmr_perturbation_path.empty() || c.cmr_perturbation_key.empty()))
+    throw std::runtime_error("cmr8_rac requires cmr_perturbation_path and cmr_perturbation_key");
   if (!c.shared_probe_mode.empty() && c.shared_probe_mode != "direct" && c.shared_probe_path.empty()) {
     throw std::runtime_error("shared_probe_path is required for collect/reuse");
   }
@@ -365,7 +373,7 @@ double secondsSince(const std::chrono::steady_clock::time_point &start) {
 RegistrationOutcome registerAndShape(const cf::ContactFieldModel *model, const cf::SymmetricCmr *cmr,
                                      const System &system, const estimation::TransformVector &observations,
                                      const Eigen::Matrix4d &prior, const estimation::CaptureConfig &capture,
-                                     const Eigen::Matrix4d &goal) {
+                                     const Eigen::Matrix4d &goal, const estimation::TransformVector &cmr_starts) {
   const auto started = std::chrono::steady_clock::now();
   RegistrationOutcome outcome;
   outcome.estimate = prior;
@@ -380,6 +388,10 @@ RegistrationOutcome registerAndShape(const cf::ContactFieldModel *model, const c
     const cf::CmrResult result = cmr->solve(observations, prior);
     outcome.estimate = result.estimate_base_target;
     outcome.iterations = result.history.size();
+  } else if (system.solver == Solver::kCmrMean) {
+    const cf::CmrMeanResult result = cf::solveCmrMean(*cmr, observations, cmr_starts);
+    outcome.estimate = result.estimate_base_target;
+    for (const std::size_t iterations : result.iterations) outcome.iterations += iterations;
   }
   outcome.solver_seconds = secondsSince(started);
   if (system.solver == Solver::kPcfAndCmr) {
@@ -418,16 +430,18 @@ public:
   ContactManifoldTaskNode(ros::NodeHandle node_handle, ros::NodeHandle private_node_handle)
       : node_handle_(std::move(node_handle)), private_node_handle_(std::move(private_node_handle)) {
     loadParameters();
-    if (!config_.shared_probe_mode.empty() && bias_set_ != "target_matrix") {
-      throw std::runtime_error("shared exploration is only defined for target_matrix");
+    if (!config_.shared_probe_mode.empty() && bias_set_ != "target_matrix" && bias_set_ != "camera_conjugated") {
+      throw std::runtime_error("shared exploration is only defined for target_matrix and camera_conjugated");
     }
     if (config_.shared_probe_mode == "reuse") loadSharedProbe();
     if (system().solver != Solver::kNone || system().rac) {
       model_ = std::make_unique<cf::ContactFieldModel>(cf::ContactFieldModel::load(config_.model_root));
-      if (system().solver == Solver::kCmr || system().solver == Solver::kPcfAndCmr) {
+      if (system().solver == Solver::kCmr || system().solver == Solver::kPcfAndCmr ||
+          system().solver == Solver::kCmrMean) {
         cmr_ = std::make_unique<cf::SymmetricCmr>(*model_);
       }
     }
+    if (system().solver == Solver::kCmrMean) loadCmrPerturbations();
 
     ros::NodeHandle public_node(interface_namespace_);
     state_subscriber_ = node_handle_.subscribe("franka_states", 1, &ContactManifoldTaskNode::stateCallback, this);
@@ -987,6 +1001,28 @@ private:
     }
   }
 
+  // Seven fixed right perturbations of the prior for the eight CMR starts; the
+  // runner writes them per block so that the starts are reproducible offline.
+  void loadCmrPerturbations() {
+    std::ifstream stream(config_.cmr_perturbation_path);
+    Json::Value document;
+    Json::Reader reader;
+    if (!stream || !reader.parse(stream, document, false) || !document.isObject() ||
+        !document.isMember(config_.cmr_perturbation_key)) {
+      throw std::runtime_error("cannot read CMR perturbations `" + config_.cmr_perturbation_key + "` from " +
+                               config_.cmr_perturbation_path);
+    }
+    const Json::Value &rows = document[config_.cmr_perturbation_key];
+    if (!rows.isArray() || rows.size() != 7U) throw std::runtime_error("CMR perturbations must hold seven rows");
+    for (const Json::Value &row : rows) {
+      if (!row.isArray() || row.size() != 6U) throw std::runtime_error("each CMR perturbation needs six values");
+      cf::Vector6d perturbation;
+      for (Json::ArrayIndex k = 0; k < 6U; ++k) perturbation[static_cast<Eigen::Index>(k)] = row[k].asDouble();
+      if (!perturbation.allFinite()) throw std::runtime_error("CMR perturbations must be finite");
+      cmr_perturbations_.push_back(perturbation);
+    }
+  }
+
   // Collection keeps the exact registration input for the other systems of
   // the block and never replaces an existing probe.
   void writeSharedProbe() const {
@@ -1069,11 +1105,17 @@ private:
     setPhase(Phase::kRegister);
     publishInactiveReference();
     registration_prior_ = transform_base_female_;
+    cmr_starts_.clear();
+    if (system().solver == Solver::kCmrMean) {
+      cmr_starts_.push_back(registration_prior_);
+      for (const cf::Vector6d &perturbation : cmr_perturbations_)
+        cmr_starts_.push_back(registration_prior_ * cf::cmrExp(perturbation));
+    }
     registration_status_ = "pending";
     registration_deadline_ = ros::WallTime::now() + ros::WallDuration(kRegistrationTimeout);
     registration_future_ = std::async(std::launch::async, registerAndShape, model_.get(), cmr_.get(), system(),
                                       processed_observations_, registration_prior_, config_.capture,
-                                      malePose(0.0, 0.0, config_.insertion_z));
+                                      malePose(0.0, 0.0, config_.insertion_z), cmr_starts_);
     ROS_INFO_STREAM("contact_manifold_task: " << (system().capture ? "registering " : "retaining ")
                                                           << processed_observations_.size()
                                                           << " observations during the retraction");
@@ -1514,6 +1556,7 @@ private:
       stream << "registration_solver_version: "
              << (system().solver == Solver::kPcf   ? std::string(cf::kPcfSolverVersion)
                  : system().solver == Solver::kCmr ? std::string(cf::kCmrSolverVersion)
+                 : system().solver == Solver::kCmrMean ? std::string(cf::kCmrMeanSolverVersion)
                  : system().solver == Solver::kPcfAndCmr
                      ? std::string(cf::kPcfSolverVersion) + "+" + cf::kCmrSolverVersion
                      : std::string("none"))
@@ -1521,7 +1564,16 @@ private:
       writeList(stream, "registration_minimum_coverage_m_rad",
                 Eigen::Vector2d(config_.minimum_coverage_translation, config_.minimum_coverage_rotation).transpose());
       stream << "registration_dof: " << (solves ? 6 : 0) << '\n';
-      stream << "registration_initial_guesses: " << (solves ? 1 : 0) << '\n';
+      stream << "registration_initial_guesses: " << (solves ? cmr_starts_.empty() ? 1U : cmr_starts_.size() : 0U)
+             << '\n';
+      if (!cmr_starts_.empty()) {
+        stream << "registration_cmr_perturbation_key: " << std::quoted(config_.cmr_perturbation_key) << '\n';
+        Eigen::Matrix<double, Eigen::Dynamic, 16, Eigen::RowMajor> starts(cmr_starts_.size(), 16);
+        for (std::size_t i = 0; i < cmr_starts_.size(); ++i)
+          for (int r = 0; r < 4; ++r)
+            for (int c = 0; c < 4; ++c) starts(static_cast<Eigen::Index>(i), 4 * r + c) = cmr_starts_[i](r, c);
+        writeList(stream, "registration_cmr_starts_row_major", starts);
+      }
       stream << "registration_status: " << registration_status_ << '\n';
       stream << "registration_error: " << std::quoted(registration_error_) << '\n';
       writeList(stream, "registration_prior_base_target_row_major", registration_prior_);
@@ -1732,6 +1784,8 @@ private:
   Eigen::Matrix4d registration_prior_ = Eigen::Matrix4d::Identity();
   lie::Vector6d registration_delta_ = lie::Vector6d::Zero();
   estimation::TransformVector shared_observations_;
+  std::vector<cf::Vector6d, Eigen::aligned_allocator<cf::Vector6d>> cmr_perturbations_;
+  estimation::TransformVector cmr_starts_;
   std::unique_ptr<estimation::CaptureReference> capture_reference_;
   estimation::CaptureSample last_reference_sample_;
   std::ofstream rac_log_;

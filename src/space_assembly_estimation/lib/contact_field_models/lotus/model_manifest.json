@@ -1,6 +1,12 @@
 {
-  "model_id": "hardware_20260909_wrench_single60_frozen",
+  "model_id": "hardware_20260917_rot5_all_single60",
   "runtime_k": 60,
-  "offline_positions": 19843,
-  "valid_derivatives": 10577
+  "offline_positions": 50000,
+  "valid_derivatives": 49998,
+  "source_collections": [
+    "20260916_203217_offline_collection_001",
+    "20260916_210405_offline_collection_002",
+    "20260917_105631_offline_collection_001"
+  ],
+  "training_rule": "episode-balanced subsample of at most 50000 poses (seed 20260916); 1/6 of episodes held out for the blend weight"
 }

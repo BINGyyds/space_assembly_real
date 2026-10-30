@@ -106,6 +106,30 @@ Eigen::Matrix4d groupMean(const TransformVector &transforms) {
 
 } // namespace
 
+Eigen::Matrix4d cmrGroupMean(const TransformVector &transforms) { return groupMean(transforms); }
+
+CmrMeanResult solveCmrMean(const SymmetricCmr &cmr, const TransformVector &observations_base_male,
+                           const TransformVector &starts_base_target) {
+  if (starts_base_target.empty()) throw std::runtime_error("CMR mean needs at least one start");
+  CmrMeanResult result;
+  const Eigen::Matrix4d anchor_inverse = starts_base_target.front().inverse();
+  TransformVector relative;
+  for (const Eigen::Matrix4d &start : starts_base_target) {
+    const CmrResult solved = cmr.solve(observations_base_male, start);
+    if (!solved.estimate_base_target.allFinite()) throw std::runtime_error("a CMR start returned a nonfinite target");
+    result.estimates.push_back(solved.estimate_base_target);
+    result.iterations.push_back(solved.history.size());
+    relative.push_back(anchor_inverse * solved.estimate_base_target);
+  }
+  const Eigen::Matrix4d mean = groupMean(relative);
+  Vector6d residual = Vector6d::Zero();
+  for (const Eigen::Matrix4d &estimate : relative) residual += cmrLog(mean.inverse() * estimate);
+  residual /= static_cast<double>(relative.size());
+  if (residual.cwiseAbs().maxCoeff() > 1e-8) throw std::runtime_error("CMR SE(3) mean did not converge");
+  result.estimate_base_target = starts_base_target.front() * mean;
+  return result;
+}
+
 Eigen::Matrix4d cmrExp(const Vector6d &tangent) {
   const Eigen::Vector3d v = tangent.head<3>();
   const Eigen::Vector3d w = tangent.tail<3>();
