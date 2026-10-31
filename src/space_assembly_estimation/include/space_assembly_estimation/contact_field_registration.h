@@ -57,7 +57,7 @@ inline constexpr double kPcfReplacementRatio = 0.5;
 struct PcfStartsResult {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
   Eigen::Matrix4d estimate_base_target = Eigen::Matrix4d::Identity();
-  std::vector<PcfResult> starts;
+  std::vector<PcfResult, Eigen::aligned_allocator<PcfResult>> starts;
   std::vector<double> losses;
   std::size_t chosen = 0U;
 };
