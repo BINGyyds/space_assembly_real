@@ -15,13 +15,14 @@ import sys
 import threading
 import run_target_matrix as matrix
 
-# cmr_rac is the eight-start CMR (SE(3) mean); the camera case compares PCF with compliance and RAC only.
+# PCF and CMR use the block's eight starts; the camera case compares PCF with compliance and RAC only.
 DEFAULT_METHODS = {
     'matrix': ('compliance', 'pcf_compliance', 'rac_only', 'cmr_rac', 'pcf_rac'),
     'camera': ('compliance', 'pcf_compliance', 'rac_only', 'pcf_rac'),
     'camera_scale': ('rac_only', 'pcf_rac'),
 }
 STATE_FILE = 'shared_matrix_state.json'
+REGISTERING = ('pcf_compliance', 'cmr_rac', 'pcf_rac')
 
 
 def block_id(test, repeat, case, scale):
@@ -114,8 +115,8 @@ def batch_options(options, trial):
     batch = matrix.parse_arguments(args)
     batch.update(round=trial['round'], camera_scale=trial.get('camera_scale', 1.0), shared_probe_mode=trial['mode'],
         shared_block_id=trial['block_id'], run_suffix='_shared_'+trial['mode'])
-    if trial['method'] == 'cmr_rac':
-        batch['research_arguments'] = batch['research_arguments'] + ['cmr_perturbation_key:=' + trial['block_id']]
+    if trial['method'] in REGISTERING:
+        batch['research_arguments'] = batch['research_arguments'] + ['start_perturbation_key:=' + trial['block_id']]
     return batch
 
 

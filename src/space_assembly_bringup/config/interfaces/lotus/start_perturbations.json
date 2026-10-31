@@ -1,5 +1,5 @@
 {
- "_rule": "seven right perturbations [v (m), w (rad)] of the prior, N(0, 3 mm) and N(0, 1 deg) per axis from numpy.random.default_rng(seed); matrix block rRR_Bnn: seed [20261011, 2, 12*(RR-1)+nn-1] (the Data hardware/registration/lotus starts); camera block camera_rRR_xS: seed [20261011, 2, 1000+10*(RR-1)+slot(S)], slots 0.75,1,1.25,1.5,1.75,2 -> 0..5",
+ "_rule": "shared by PCF and CMR: seven right perturbations [v (m), w (rad)] of the prior, N(0, 3 mm) and N(0, 1 deg) per axis from numpy.random.default_rng(seed); matrix block rRR_Bnn: seed [20261011, 2, 12*(RR-1)+nn-1] (the Data hardware/registration/lotus starts); camera block camera_rRR_xS: seed [20261011, 2, 1000+10*(RR-1)+slot(S)], slots 0.75,1,1.25,1.5,1.75,2 -> 0..5",
  "r01_B01": [
   [
    -0.000943165399907372,

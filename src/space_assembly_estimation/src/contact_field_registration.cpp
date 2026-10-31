@@ -271,5 +271,21 @@ Information extractInformation(const ContactFieldModel &model, const TransformVe
   return info;
 }
 
+PcfStartsResult estimatePcfStarts(const ContactFieldModel &model, const TransformVector &observations,
+                                  const TransformVector &starts) {
+  if (starts.empty()) throw std::invalid_argument("PCF needs at least one start");
+  PcfStartsResult result;
+  for (const Eigen::Matrix4d &start : starts) {
+    result.starts.push_back(estimatePcf(model, observations, start));
+    if (result.starts.back().history.empty()) throw std::runtime_error("PCF start returned no iteration");
+    result.losses.push_back(result.starts.back().history.back().loss);
+  }
+  const auto best = std::min_element(result.losses.begin(), result.losses.end());
+  if (*best <= kPcfReplacementRatio * result.losses.front())
+    result.chosen = static_cast<std::size_t>(best - result.losses.begin());
+  result.estimate_base_target = result.starts[result.chosen].estimate_base_target;
+  return result;
+}
+
 } // namespace contact_field
 } // namespace space_assembly_estimation

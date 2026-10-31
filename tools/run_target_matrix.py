@@ -1015,9 +1015,9 @@ def main():
             supplied.get('experiment_variant','all') == 'all' or 'resume_dir' in supplied):
         import run_shared_matrix
         return run_shared_matrix.main(sys.argv[1:])
-    if supplied.get('experiment_variant') == 'cmr_rac':
+    if supplied.get('experiment_variant') in ('pcf_compliance', 'cmr_rac', 'pcf_rac'):
         # The eight starts are keyed by the shared block.
-        print("错误：cmr_rac 只在共享探索中运行，使用 methods:=cmr_rac", file=sys.stderr)
+        print("错误：PCF、CMR 方法只在共享探索中运行，使用 methods:=" + supplied['experiment_variant'], file=sys.stderr)
         return 2
     try:
         batches = expand_batches(sys.argv[1:])

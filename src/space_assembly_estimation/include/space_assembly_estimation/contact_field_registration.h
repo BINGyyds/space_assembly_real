@@ -48,6 +48,22 @@ struct PcfResult {
 PcfResult estimatePcf(const ContactFieldModel &model, const TransformVector &observations_base_male,
                       const Eigen::Matrix4d &prior_base_target);
 
+// PCF from several starts, the first being the prior: the prior-start estimate is
+// kept unless another start reaches at most kPcfReplacementRatio of its final loss,
+// in which case the start with the lowest loss is taken.
+inline constexpr const char *kPcfStartsSolverVersion = "pcf_se3_single60_starts8_halving_v1";
+inline constexpr double kPcfReplacementRatio = 0.5;
+
+struct PcfStartsResult {
+  EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+  Eigen::Matrix4d estimate_base_target = Eigen::Matrix4d::Identity();
+  std::vector<PcfResult> starts;
+  std::vector<double> losses;
+  std::size_t chosen = 0U;
+};
+PcfStartsResult estimatePcfStarts(const ContactFieldModel &model, const TransformVector &observations_base_male,
+                                  const TransformVector &starts_base_target);
+
 // Gauss-Newton information of the frozen single60 residual at a target,
 // in target-local right twist coordinates [x y z rx ry rz]; not a covariance.
 struct Information {

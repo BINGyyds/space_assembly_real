@@ -143,13 +143,13 @@ tools/run_offline_collection.sh --run-id offline_collection_001
 | 变体 | 接触后的探索 | 位姿配准 | 捕获方法与目标 |
 | --- | --- | --- | --- |
 | `compliance` | 无 | 无 | 公共轴向柔顺捕获，保持视觉先验 |
-| `pcf_compliance` | 有 | 六维 PCF，单初值、K60 | 公共轴向柔顺捕获，采用 PCF 修正目标 |
+| `pcf_compliance` | 有 | 六维 PCF，K60，8 初值（与 CMR 相同）；保留先验初值的估计，除非另一初值把损失至少减半 | 公共轴向柔顺捕获，采用 PCF 修正目标 |
 | `rac_only` | 有 | **不调用配准求解器** | 约束阻尼 RAC，从原始视觉先验开始 |
-| `pcf_rac` | 有 | 六维 PCF，单初值、K60 | 约束阻尼 RAC，从 PCF 修正目标开始 |
+| `pcf_rac` | 有 | 同 `pcf_compliance` | 约束阻尼 RAC，从 PCF 修正目标开始 |
 | `cmr_rac` | 有 | 六维 Symmetric CMR，8 初值（先验 + 7 个固定右乘扰动），SE(3) 均值 | 同一 RAC 规则，从 CMR 修正目标开始；只在共享探索中运行 |
 | `registration` | 有，以示教目标为中心 | 同一组观测分别求解 PCF 与 CMR | 无捕获，退回预接近点（用于六边形、十字接口） |
 
-三类测试都按“探索块”共享探索：矩阵每轮每个 bias 一块，相机每轮一块，倍率每轮每个倍率一块。Compliance 不探索；其余方法中第一个只做探索与配准，之后各方法复用同一段观测各自配准并捕获，每次捕获都回到共同预对接位姿。`cmr_rac` 的 7 个扰动按块名从 `config/interfaces/<接口>/cmr_perturbations.json` 读取（矩阵块与 Data 中 Fig. 8 的初值一致），记录中保存实际使用的 8 个初值。默认模型为 `lib/contact_field_models/<接口>/`，莲花瓣即论文的 50k 场，不再需要手动指定 `contact_field_model_root`。
+三类测试都按“探索块”共享探索：矩阵每轮每个 bias 一块，相机每轮一块，倍率每轮每个倍率一块。Compliance 不探索；其余方法中第一个只做探索与配准，之后各方法复用同一段观测各自配准并捕获，每次捕获都回到共同预对接位姿。PCF 与 CMR 的 7 个扰动按块名从 `config/interfaces/<接口>/start_perturbations.json` 读取（矩阵块与 Data 中 Fig. 8 的初值一致），记录中保存实际使用的 8 个初值；PCF 还保存 8 个最终损失和采用的初值序号。默认模型为 `lib/contact_field_models/<接口>/`，莲花瓣即论文的 50k 场，不再需要手动指定 `contact_field_model_root`。
 
 ```bash
 # 终端 1：启动 franka_control、设置末端负载并发布硬件 ready
@@ -184,14 +184,14 @@ tools/run_test.sh test:=matrix resume_dir:=/home/developer/catkin_ws/output/test
 tools/run_test.sh test:=camera_scale rounds:=5 dry_run:=true
 ```
 
-指定单个 `experiment_variant` 时仍按旧方式逐方法独立探索，仅用于调试（`cmr_rac` 除外，它的初值按探索块给定）。
+指定单个 `experiment_variant` 时仍按旧方式逐方法独立探索，仅用于调试；PCF、CMR 方法的初值按探索块给定，只在共享探索中运行。
 
 ### 单次调试与结果绘图
 
-单次实验使用 `run_experiment.sh`，例如：
+单次实验使用 `run_experiment.sh`；PCF、CMR 方法需指定初值所用的探索块名，例如：
 
 ```bash
-tools/run_experiment.sh experiment_variant:=pcf_rac bias_set:=camera_conjugated
+tools/run_experiment.sh experiment_variant:=pcf_rac bias_set:=camera_conjugated start_perturbation_key:=camera_r01_x1
 ```
 
 宿主机绘图：
