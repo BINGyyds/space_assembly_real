@@ -22,7 +22,7 @@ import interface_metrics
 
 
 VARIANT_ORDER = ("compliance", "pcf_compliance", "rac_only", "pcf_rac")
-CAMERA_SCALES = (0.75, 1.25, 1.5, 1.75, 2.0)
+CAMERA_SCALES = (0.75, 1.25, 1.5, 1.75)
 ACTIVE_CAPTURE_PROTOCOL = "preapproach_fixed_18s_execute_2s_hold_v6"
 # Retain historical deadlines when replaying archived trials.
 PREAPPROACH_EXECUTION_DURATIONS = {

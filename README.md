@@ -170,7 +170,7 @@ tools/run_test.sh test:=matrix rounds:=5 short_preparation:=true inter_trial_del
 # 相机：5轮，每轮一段共享探索 + Compliance、PCF+Comp.、RAC only、PCF+RAC 捕获（20次）
 tools/run_test.sh test:=camera rounds:=5 short_preparation:=true
 
-# 倍率：5轮 × 0.75/1.25/1.5/1.75/2倍，每块一段共享探索 + RAC only、PCF+RAC（50次）；1倍取自相机测试
+# 倍率：5轮 × 0.75/1.25/1.5/1.75倍，每块一段共享探索 + RAC only、PCF+RAC（40次）；1倍取自相机测试
 tools/run_test.sh test:=camera_scale rounds:=5 short_preparation:=true
 
 # 只补跑某些方法、复用已有探索块（文件名为块名，如 r01_B01.json），例如矩阵的 CMR+RAC：

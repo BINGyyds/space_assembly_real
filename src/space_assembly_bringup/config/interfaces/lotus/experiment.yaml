@@ -8,10 +8,9 @@ benchmark:
     approved: true
     frame_id: panda_link0
     tcp_frame_id: attachment
-    position: [0.561789635, -0.131338483, 0.188952801]
-    orientation_rotation_vector: [0.313557237, 3.101943075, -0.014543741]
+    position: [0.560144084, -0.129765485, 0.188397252]
+    orientation_rotation_vector: [0.341044677, 3.108302961, -0.021247679]
 
-  # target_matrix 使用 bias_id；camera_conjugated 仅使用一个固定 bias，无编号。
   default_bias_set: target_matrix
   bias_sets:
     # 主定量矩阵：偏差直接定义在示教female目标坐标系中，包含单轴平移与多轴耦合旋转。
@@ -45,8 +44,8 @@ benchmark:
         direction_target: [-0.0218083917619565, 0.0060994399156254755, 0.9997435625606563]
         rotation_target: [-0.9794906048969427, -0.1999796510202766, 0.024623039951021046, -0.2002017485850804, 0.9797304904516152, -0.006886649614543677, -0.022746753221008196, -0.011674984250337389, -0.9996730865441247]
       bias:
-        translation_camera: [0.001, 0.002, 0.0]
-        rpy_camera_deg: [1.0, -1.0, 1.5]
+        translation_camera: [0.002, -0.002, 0.0]
+        rpy_camera_deg: [-1.5, -1.5, -1.5]
 
 online_contact_manifold:
   common:
